@@ -1,0 +1,286 @@
+$lang: 6;
+# py_ast.vtra : the syntax tree of Python source (the data model of syntax_tree), token and node storage, and helpers shared by the lexer, parser and dump.
+#   A tree is one PyAst value: the source text, the tokens, and nodes in flat arrays. A node has a kind (PYK_*), a byte range of the source, and one slot per
+#   field of ast.<Kind>._fields (names and order come from CPython, see py_kinds.vtra). A slot holds a tag and a value:
+#     PYV_NONE 0 absent, PYV_NODE 1 node id, PYV_LIST 2 index into lists, PYV_INT 3 unsigned value, PYV_STR 4 index into strs (UTF-8 text),
+#     PYV_BOOL 5 0/1, PYV_BYTES 6 index into strs, PYV_BIGINT 7 decimal text in strs, PYV_FLOAT 8 literal text in strs, PYV_COMPLEX 9 literal text in strs,
+#     PYV_ELLIPSIS 10, PYV_NULL 11 the constant None, PYV_ENUM 12 index into the operator and context names (py_enum_name).
+#   Node positions are byte offsets; py_node_pos turns them into the (line, column) of ast, where the column counts UTF-8 bytes of the line.
+$import: ./py_kinds;
+
+$const: uint64 PYV_NONE <- 0;
+$const: uint64 PYV_NODE <- 1;
+$const: uint64 PYV_LIST <- 2;
+$const: uint64 PYV_INT <- 3;
+$const: uint64 PYV_STR <- 4;
+$const: uint64 PYV_BOOL <- 5;
+$const: uint64 PYV_BYTES <- 6;
+$const: uint64 PYV_BIGINT <- 7;
+$const: uint64 PYV_FLOAT <- 8;
+$const: uint64 PYV_COMPLEX <- 9;
+$const: uint64 PYV_ELLIPSIS <- 10;
+$const: uint64 PYV_NULL <- 11;
+$const: uint64 PYV_ENUM <- 12;
+
+# enumerations (expr_context, boolop, operator, unaryop, cmpop)
+$const: uint64 PYE_LOAD <- 0;
+$const: uint64 PYE_STORE <- 1;
+$const: uint64 PYE_DEL <- 2;
+$const: uint64 PYE_AND <- 3;
+$const: uint64 PYE_OR <- 4;
+$const: uint64 PYE_ADD <- 5;
+$const: uint64 PYE_SUB <- 6;
+$const: uint64 PYE_MULT <- 7;
+$const: uint64 PYE_MATMULT <- 8;
+$const: uint64 PYE_DIV <- 9;
+$const: uint64 PYE_MOD <- 10;
+$const: uint64 PYE_POW <- 11;
+$const: uint64 PYE_LSHIFT <- 12;
+$const: uint64 PYE_RSHIFT <- 13;
+$const: uint64 PYE_BITOR <- 14;
+$const: uint64 PYE_BITXOR <- 15;
+$const: uint64 PYE_BITAND <- 16;
+$const: uint64 PYE_FLOORDIV <- 17;
+$const: uint64 PYE_INVERT <- 18;
+$const: uint64 PYE_NOT <- 19;
+$const: uint64 PYE_UADD <- 20;
+$const: uint64 PYE_USUB <- 21;
+$const: uint64 PYE_EQ <- 22;
+$const: uint64 PYE_NOTEQ <- 23;
+$const: uint64 PYE_LT <- 24;
+$const: uint64 PYE_LTE <- 25;
+$const: uint64 PYE_GT <- 26;
+$const: uint64 PYE_GTE <- 27;
+$const: uint64 PYE_IS <- 28;
+$const: uint64 PYE_ISNOT <- 29;
+$const: uint64 PYE_IN <- 30;
+$const: uint64 PYE_NOTIN <- 31;
+
+# token types: 1..7 structure, 20.. operators, 100.. keywords
+$const: uint64 PYT_NAME <- 1;
+$const: uint64 PYT_NUMBER <- 2;
+$const: uint64 PYT_STRING <- 3;
+$const: uint64 PYT_NEWLINE <- 4;
+$const: uint64 PYT_INDENT <- 5;
+$const: uint64 PYT_DEDENT <- 6;
+$const: uint64 PYT_END <- 7;
+$const: uint64 PYT_LPAR <- 20;
+$const: uint64 PYT_RPAR <- 21;
+$const: uint64 PYT_LSQB <- 22;
+$const: uint64 PYT_RSQB <- 23;
+$const: uint64 PYT_LBRACE <- 24;
+$const: uint64 PYT_RBRACE <- 25;
+$const: uint64 PYT_COLON <- 26;
+$const: uint64 PYT_COMMA <- 27;
+$const: uint64 PYT_SEMI <- 28;
+$const: uint64 PYT_PLUS <- 29;
+$const: uint64 PYT_MINUS <- 30;
+$const: uint64 PYT_STAR <- 31;
+$const: uint64 PYT_SLASH <- 32;
+$const: uint64 PYT_VBAR <- 33;
+$const: uint64 PYT_AMPER <- 34;
+$const: uint64 PYT_LESS <- 35;
+$const: uint64 PYT_GREATER <- 36;
+$const: uint64 PYT_EQUAL <- 37;
+$const: uint64 PYT_DOT <- 38;
+$const: uint64 PYT_PERCENT <- 39;
+$const: uint64 PYT_EQEQUAL <- 40;
+$const: uint64 PYT_NOTEQUAL <- 41;
+$const: uint64 PYT_LESSEQUAL <- 42;
+$const: uint64 PYT_GREATEREQUAL <- 43;
+$const: uint64 PYT_TILDE <- 44;
+$const: uint64 PYT_CIRCUMFLEX <- 45;
+$const: uint64 PYT_LEFTSHIFT <- 46;
+$const: uint64 PYT_RIGHTSHIFT <- 47;
+$const: uint64 PYT_DOUBLESTAR <- 48;
+$const: uint64 PYT_PLUSEQUAL <- 49;
+$const: uint64 PYT_MINEQUAL <- 50;
+$const: uint64 PYT_STAREQUAL <- 51;
+$const: uint64 PYT_SLASHEQUAL <- 52;
+$const: uint64 PYT_PERCENTEQUAL <- 53;
+$const: uint64 PYT_AMPEREQUAL <- 54;
+$const: uint64 PYT_VBAREQUAL <- 55;
+$const: uint64 PYT_CIRCUMFLEXEQUAL <- 56;
+$const: uint64 PYT_LEFTSHIFTEQUAL <- 57;
+$const: uint64 PYT_RIGHTSHIFTEQUAL <- 58;
+$const: uint64 PYT_DOUBLESTAREQUAL <- 59;
+$const: uint64 PYT_DOUBLESLASH <- 60;
+$const: uint64 PYT_DOUBLESLASHEQUAL <- 61;
+$const: uint64 PYT_AT <- 62;
+$const: uint64 PYT_ATEQUAL <- 63;
+$const: uint64 PYT_RARROW <- 64;
+$const: uint64 PYT_ELLIPSIS <- 65;
+$const: uint64 PYT_COLONEQUAL <- 66;
+$const: uint64 PYT_BANG <- 67;
+$const: uint64 PYT_KW_FALSE <- 100;
+$const: uint64 PYT_KW_NONE <- 101;
+$const: uint64 PYT_KW_TRUE <- 102;
+$const: uint64 PYT_KW_AND <- 103;
+$const: uint64 PYT_KW_AS <- 104;
+$const: uint64 PYT_KW_ASSERT <- 105;
+$const: uint64 PYT_KW_ASYNC <- 106;
+$const: uint64 PYT_KW_AWAIT <- 107;
+$const: uint64 PYT_KW_BREAK <- 108;
+$const: uint64 PYT_KW_CLASS <- 109;
+$const: uint64 PYT_KW_CONTINUE <- 110;
+$const: uint64 PYT_KW_DEF <- 111;
+$const: uint64 PYT_KW_DEL <- 112;
+$const: uint64 PYT_KW_ELIF <- 113;
+$const: uint64 PYT_KW_ELSE <- 114;
+$const: uint64 PYT_KW_EXCEPT <- 115;
+$const: uint64 PYT_KW_FINALLY <- 116;
+$const: uint64 PYT_KW_FOR <- 117;
+$const: uint64 PYT_KW_FROM <- 118;
+$const: uint64 PYT_KW_GLOBAL <- 119;
+$const: uint64 PYT_KW_IF <- 120;
+$const: uint64 PYT_KW_IMPORT <- 121;
+$const: uint64 PYT_KW_IN <- 122;
+$const: uint64 PYT_KW_IS <- 123;
+$const: uint64 PYT_KW_LAMBDA <- 124;
+$const: uint64 PYT_KW_NONLOCAL <- 125;
+$const: uint64 PYT_KW_NOT <- 126;
+$const: uint64 PYT_KW_OR <- 127;
+$const: uint64 PYT_KW_PASS <- 128;
+$const: uint64 PYT_KW_RAISE <- 129;
+$const: uint64 PYT_KW_RETURN <- 130;
+$const: uint64 PYT_KW_TRY <- 131;
+$const: uint64 PYT_KW_WHILE <- 132;
+$const: uint64 PYT_KW_WITH <- 133;
+$const: uint64 PYT_KW_YIELD <- 134;
+
+# the entry of a list that stands for None (Dict.keys, arguments.kw_defaults, MatchMapping keys do not use it)
+$const: uint64 PY_NIL <- 18446744073709551615;
+$const: uint64 PY_MAX_DEPTH <- 3000;
+$const: uint64 PY_MAX_INPUT <- 67108864;
+
+$struct: PyAst {
+    bool ok;
+    $list[uint8] error;
+    uint64 err_at;                   # byte offset of the first error
+    uint64 root;                     # Module or Expression node
+    $list[uint8] src;
+    $list[uint64] lstart;            # byte offset of the start of each line
+    # tokens
+    $list[uint8] tt;                 # token type (PYT_*), PYT_* values above 255 do not occur
+    $list[uint64] tb;
+    $list[uint64] te;
+    # nodes
+    $list[uint8] nk;
+    $list[uint64] nb;
+    $list[uint64] ne;
+    $list[uint64] nf;                # first slot
+    $list[uint8] ft;                 # slot tag
+    $list[uint64] fv;                # slot value
+    $list[$list[uint64]] lists;
+    $list[$list[uint8]] strs;
+    # parser state
+    uint64 pos;
+    uint64 lim;                      # index of the END token of the token range being parsed
+    uint64 depth;
+    uint64 fdepth;                   # f-string nesting
+    uint64 ret;                      # second result of a helper
+}
+
+$fn: py_str_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: py_fail(a: &mut PyAst, at: uint64, m: str) -> void {
+    $if (!a.ok) { $ret; }
+    a.ok <- false;
+    a.err_at <- at;
+    a.error <- py_str_bytes(m);
+}
+# line (1 based) of a byte offset
+$fn: py_line_of(a: &PyAst, off: uint64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- a.lstart.len();
+    $while (hi - lo > 1) {
+        $var: uint64 mid <- (lo + hi) // 2;
+        $if (a.lstart[mid] <= off) { lo <- mid; } $else { hi <- mid; }
+    }
+    $ret lo + 1;
+}
+$fn: py_col_of(a: &PyAst, off: uint64) -> uint64 {
+    $var: uint64 l <- py_line_of(a, off);
+    $ret off - a.lstart[l - 1];
+}
+
+# ---------------------------------------------------------------- nodes
+$fn: py_new(a: &mut PyAst, kind: uint64, b: uint64, e: uint64) -> uint64 {
+    $var: uint64 id <- a.nk.len();
+    a.nk.push(kind as uint8);
+    a.nb.push(b);
+    a.ne.push(e);
+    a.nf.push(a.ft.len());
+    $var: uint64 n <- py_kind_nfields(kind);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (py_field_kind(kind, i) != 0) {
+            $var: $list[uint64] l <- [];
+            a.lists.push(l);
+            a.ft.push(PYV_LIST as uint8);
+            a.fv.push(a.lists.len() as uint64 - 1);
+        } $else { a.ft.push(0); a.fv.push(0); }
+        i <- i + 1;
+    }
+    $ret id;
+}
+$fn: py_set(a: &mut PyAst, n: uint64, f: uint64, tag: uint64, v: uint64) -> void {
+    $var: uint64 s <- a.nf[n] + f;
+    a.ft[s] <- tag as uint8;
+    a.fv[s] <- v;
+}
+$fn: py_set_node(a: &mut PyAst, n: uint64, f: uint64, c: uint64) -> void { py_set(a, n, f, PYV_NODE, c); }
+$fn: py_set_enum(a: &mut PyAst, n: uint64, f: uint64, e: uint64) -> void { py_set(a, n, f, PYV_ENUM, e); }
+$fn: py_new_list(a: &mut PyAst) -> uint64 {
+    $var: $list[uint64] l <- [];
+    a.lists.push(l);
+    $ret a.lists.len() as uint64 - 1;
+}
+$fn: py_list_add(a: &mut PyAst, l: uint64, n: uint64) -> void { a.lists[l].push(n); }
+$fn: py_set_list(a: &mut PyAst, n: uint64, f: uint64, l: uint64) -> void { py_set(a, n, f, PYV_LIST, l); }
+# a field holding a fresh empty list; returns the list
+$fn: py_empty_list(a: &mut PyAst, n: uint64, f: uint64) -> uint64 {
+    $var: uint64 l <- py_new_list(a);
+    py_set(a, n, f, PYV_LIST, l);
+    $ret l;
+}
+$fn: py_new_str(a: &mut PyAst, s: &$list[uint8]) -> uint64 {
+    $var: $list[uint8] c <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { c.push(s[i]); i <- i + 1; }
+    a.strs.push(c);
+    $ret a.strs.len() as uint64 - 1;
+}
+$fn: py_new_str_range(a: &mut PyAst, b: uint64, e: uint64) -> uint64 {
+    $var: $list[uint8] c <- [];
+    $var: uint64 i <- b;
+    $while (i < e) { c.push(a.src[i]); i <- i + 1; }
+    a.strs.push(c);
+    $ret a.strs.len() as uint64 - 1;
+}
+$fn: py_get_tag(a: &PyAst, n: uint64, f: uint64) -> uint64 { $ret a.ft[a.nf[n] + f] as uint64; }
+$fn: py_get_val(a: &PyAst, n: uint64, f: uint64) -> uint64 { $ret a.fv[a.nf[n] + f]; }
+$fn: py_kind(a: &PyAst, n: uint64) -> uint64 { $ret a.nk[n] as uint64; }
+# (line, column) of the start and end of a node
+$fn: py_node_line0(a: &PyAst, n: uint64) -> uint64 { $ret py_line_of(a, a.nb[n]); }
+$fn: py_node_col0(a: &PyAst, n: uint64) -> uint64 { $ret py_col_of(a, a.nb[n]); }
+$fn: py_node_line1(a: &PyAst, n: uint64) -> uint64 { $ret py_line_of(a, a.ne[n]); }
+$fn: py_node_col1(a: &PyAst, n: uint64) -> uint64 { $ret py_col_of(a, a.ne[n]); }
+
+$fn: py_enum_name(e: uint64) -> str {
+    $if (e == 0) { $ret "Load"; } $if (e == 1) { $ret "Store"; } $if (e == 2) { $ret "Del"; }
+    $if (e == 3) { $ret "And"; } $if (e == 4) { $ret "Or"; }
+    $if (e == 5) { $ret "Add"; } $if (e == 6) { $ret "Sub"; } $if (e == 7) { $ret "Mult"; } $if (e == 8) { $ret "MatMult"; }
+    $if (e == 9) { $ret "Div"; } $if (e == 10) { $ret "Mod"; } $if (e == 11) { $ret "Pow"; } $if (e == 12) { $ret "LShift"; }
+    $if (e == 13) { $ret "RShift"; } $if (e == 14) { $ret "BitOr"; } $if (e == 15) { $ret "BitXor"; } $if (e == 16) { $ret "BitAnd"; }
+    $if (e == 17) { $ret "FloorDiv"; }
+    $if (e == 18) { $ret "Invert"; } $if (e == 19) { $ret "Not"; } $if (e == 20) { $ret "UAdd"; } $if (e == 21) { $ret "USub"; }
+    $if (e == 22) { $ret "Eq"; } $if (e == 23) { $ret "NotEq"; } $if (e == 24) { $ret "Lt"; } $if (e == 25) { $ret "LtE"; }
+    $if (e == 26) { $ret "Gt"; } $if (e == 27) { $ret "GtE"; } $if (e == 28) { $ret "Is"; } $if (e == 29) { $ret "IsNot"; }
+    $if (e == 30) { $ret "In"; } $if (e == 31) { $ret "NotIn"; }
+    $ret "";
+}

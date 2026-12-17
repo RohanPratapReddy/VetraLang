@@ -1,0 +1,1198 @@
+$lang: 6;
+# py_expr.vtra : the expression parser of Python 3.14 (recursive descent over the tokens of py_lex), building nodes of py_ast.
+#   Covers every expression form of the grammar: names, constants, numbers, adjacent string literals with f-strings and t-strings (PEP 701 and 750: nested
+#   quotes, conversions, format specs, the = specifier), tuples, lists, sets, dicts and their comprehensions, generator expressions, calls with
+#   unpacking and keywords, attribute access, subscripts and slices, the operators with their precedence, comparisons chains, conditional expressions,
+#   lambda, the walrus operator, await, yield and yield from, starred expressions and parameter lists.
+#   Node positions follow CPython: a node starts at the first token of its grammar rule (so `(a) + b` starts at the parenthesis) and ends at the last token.
+$import: ./py_kinds;
+$import: ./py_ast;
+$import: ./py_lex;
+$import: ./py_literal;
+
+# ---------------------------------------------------------------- token access
+$fn: _pp_t(a: &PyAst) -> uint64 {
+    $if (a.pos >= a.lim) { $ret PYT_END; }
+    $ret a.tt[a.pos] as uint64;
+}
+$fn: _pp_t1(a: &PyAst, k: uint64) -> uint64 {
+    $if (a.pos + k >= a.lim) { $ret PYT_END; }
+    $ret a.tt[a.pos + k] as uint64;
+}
+$fn: _pp_adv(a: &mut PyAst) -> void { $if (a.pos < a.lim) { a.pos <- a.pos + 1; } }
+$fn: _pp_beg(a: &PyAst) -> uint64 { $ret a.tb[a.pos]; }
+# the end of the last token consumed, not counting line ends and indentation changes
+$fn: _pp_end(a: &PyAst) -> uint64 {
+    $if (a.pos == 0) { $ret 0; }
+    $var: uint64 k <- a.pos - 1;
+    $while (k > 0 && (a.tt[k] == PYT_NEWLINE as uint8 || a.tt[k] == PYT_DEDENT as uint8 || a.tt[k] == PYT_INDENT as uint8)) { k <- k - 1; }
+    $ret a.te[k];
+}
+$fn: _pp_bad(a: &mut PyAst) -> void { py_fail(a, a.tb[a.pos], "invalid syntax"); }
+$fn: _pp_expect(a: &mut PyAst, t: uint64, m: str) -> bool {
+    $if (_pp_t(a) == t) { _pp_adv(a); $ret true; }
+    py_fail(a, a.tb[a.pos], m);
+    $ret false;
+}
+$fn: _pp_enter(a: &mut PyAst) -> bool {
+    a.depth <- a.depth + 1;
+    $if (a.depth > PY_MAX_DEPTH) { py_fail(a, a.tb[a.pos], "too many nested constructs"); $ret false; }
+    $ret true;
+}
+$fn: _pp_leave(a: &mut PyAst) -> void { a.depth <- a.depth - 1; }
+$fn: _pp_is_name(a: &PyAst, w: str) -> bool {
+    $if (_pp_t(a) != PYT_NAME) { $ret false; }
+    $ret _pl_eq(a, a.tb[a.pos], a.te[a.pos], w);
+}
+$fn: _pp_name_at(a: &PyAst, k: uint64, w: str) -> bool {
+    $if (_pp_t1(a, k) != PYT_NAME) { $ret false; }
+    $ret _pl_eq(a, a.tb[a.pos + k], a.te[a.pos + k], w);
+}
+
+# ---------------------------------------------------------------- node helpers
+$fn: _pe_mk(a: &mut PyAst, kind: uint64, sb: uint64) -> uint64 { $ret py_new(a, kind, sb, _pp_end(a)); }
+$fn: _pe_name_node(a: &mut PyAst, ti: uint64, ctx: uint64) -> uint64 {
+    $var: uint64 n <- py_new(a, PYK_NAME, a.tb[ti], a.te[ti]);
+    py_set(a, n, 0, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+    py_set_enum(a, n, 1, ctx);
+    $ret n;
+}
+$fn: _pe_starts_expr(t: uint64) -> bool {
+    $ret t == PYT_NAME || t == PYT_NUMBER || t == PYT_STRING || t == PYT_LPAR || t == PYT_LSQB || t == PYT_LBRACE || t == PYT_MINUS || t == PYT_PLUS
+        || t == PYT_TILDE || t == PYT_ELLIPSIS || t == PYT_KW_NOT || t == PYT_KW_LAMBDA || t == PYT_KW_AWAIT || t == PYT_KW_NONE || t == PYT_KW_TRUE
+        || t == PYT_KW_FALSE || t == PYT_STAR;
+}
+# applies ctx to a target; refuses what cannot be assigned to (or deleted)
+$fn: _pe_set_ctx(a: &mut PyAst, n: uint64, ctx: uint64) -> void {
+    $if (!a.ok) { $ret; }
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_NAME) { py_set_enum(a, n, 1, ctx); $ret; }
+    $if (k == PYK_ATTRIBUTE || k == PYK_SUBSCRIPT) { py_set_enum(a, n, 2, ctx); $ret; }
+    $if (k == PYK_STARRED && ctx == PYE_STORE) {
+        py_set_enum(a, n, 1, ctx);
+        _pe_set_ctx(a, py_get_val(a, n, 0), ctx);
+        $ret;
+    }
+    $if (k == PYK_TUPLE || k == PYK_LIST) {
+        py_set_enum(a, n, 1, ctx);
+        $var: uint64 l <- py_get_val(a, n, 0);
+        $var: uint64 i <- 0;
+        $while (i < a.lists[l].len() as uint64 && a.ok) {
+            _pe_set_ctx(a, a.lists[l][i], ctx);
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $if (ctx == PYE_STORE) { py_fail(a, a.nb[n], "cannot assign to this expression"); }
+    $else { py_fail(a, a.nb[n], "cannot delete this expression"); }
+}
+
+# ---------------------------------------------------------------- strings
+# flags of the string token ti: 1 raw, 2 bytes, 4 f, 8 t, 16 u; body range in a.ret (start) and the end through the second helper
+$fn: _pe_str_info(a: &PyAst, ti: uint64) -> uint64 {
+    $var: uint64 b <- a.tb[ti];
+    $var: uint64 p <- b;
+    $while (a.src[p] != '\'' && a.src[p] != '"') { p <- p + 1; }
+    $ret _pl_prefix(a, b, p);
+}
+$fn: _pe_str_quote_pos(a: &PyAst, ti: uint64) -> uint64 {
+    $var: uint64 p <- a.tb[ti];
+    $while (a.src[p] != '\'' && a.src[p] != '"') { p <- p + 1; }
+    $ret p;
+}
+# length of the quote run (1 or 3) of token ti
+$fn: _pe_str_qlen(a: &PyAst, ti: uint64) -> uint64 {
+    $var: uint64 p <- _pe_str_quote_pos(a, ti);
+    $var: uint64 e <- a.te[ti];
+    $if (e - p >= 6 && a.src[p + 1] == a.src[p] && a.src[p + 2] == a.src[p]) { $ret 3; }
+    $ret 1;
+}
+
+# a run of literal text of an f-string, merged across tokens
+$struct: _PfRun {
+    $list[uint8] buf;
+    uint64 b;
+    uint64 e;
+    bool has;
+}
+$fn: _pf_touch(r: &mut _PfRun, b: uint64) -> void {
+    $if (!r.has) { r.has <- true; r.b <- b; }
+}
+$fn: _pf_flush(a: &mut PyAst, r: &mut _PfRun, vals: uint64) -> void {
+    $if (r.has && r.buf.len() > 0) {
+        $var: uint64 n <- py_new(a, PYK_CONSTANT, r.b, r.e);
+        py_set(a, n, 0, PYV_STR, py_new_str(a, &r.buf));
+        py_list_add(a, vals, n);
+    }
+    r.buf <- [];
+    r.has <- false;
+}
+# the end of the expression part of a replacement field whose text starts at i: the first of "}", "!" (not "!="), ":" or the = specifier at depth 0
+$fn: _pf_expr_end(a: &mut PyAst, i: uint64, t: uint64) -> uint64 {
+    $var: uint64 j <- i;
+    $var: uint64 depth <- 0;
+    $while (a.ok) {
+        $if (j >= t) { py_fail(a, i, "f-string: expecting '}'"); $ret 0; }
+        $var: uint8 c <- a.src[j];
+        $if (c == '(' || c == '[' || c == '{') { depth <- depth + 1; j <- j + 1; }
+        $elif (c == ')' || c == ']') {
+            $if (depth == 0) { py_fail(a, j, "f-string: unmatched bracket"); $ret 0; }
+            depth <- depth - 1;
+            j <- j + 1;
+        }
+        $elif (c == '}') {
+            $if (depth == 0) { $ret j; }
+            depth <- depth - 1;
+            j <- j + 1;
+        }
+        $elif (c == '\'' || c == '"') {
+            $var: uint64 ps <- j;
+            $while (ps > i && ((a.src[ps - 1] >= 'a' && a.src[ps - 1] <= 'z') || (a.src[ps - 1] >= 'A' && a.src[ps - 1] <= 'Z')) && j - ps < 2) { ps <- ps - 1; }
+            $var: uint64 fl <- _pl_prefix(a, ps, j);
+            $if (fl == 255) { fl <- 0; }
+            $var: bool t3 <- _pl_at(a, j + 1, t) == c && _pl_at(a, j + 2, t) == c;
+            $var: uint64 body <- j + 1;
+            $if (t3) { body <- j + 3; }
+            j <- _pl_str_end(a, body, t, c, t3, (fl & 1) != 0, (fl & 12) != 0);
+            $if (!a.ok) { $ret 0; }
+        }
+        $elif (c == '#') { $while (j < t && !_pl_nl(a.src[j])) { j <- j + 1; } }
+        $elif (c == '!' && _pl_at(a, j + 1, t) == '=') { j <- j + 2; }
+        $elif (c == '!' && depth == 0) { $ret j; }
+        $elif (c == ':' && depth == 0) { $ret j; }
+        $elif (c == '=' && depth == 0) {
+            $var: uint8 pv <- 0;
+            $if (j > i) { pv <- a.src[j - 1]; }
+            $if (_pl_at(a, j + 1, t) == '=') { j <- j + 2; }
+            $elif (pv == '=' || pv == '!' || pv == '<' || pv == '>') { j <- j + 1; }
+            $else { $ret j; }
+        }
+        $elif (c == '\\') { j <- j + 2; }
+        $else { j <- j + 1; }
+    }
+    $ret 0;
+}
+# parses src[es .. ee) as the expression of a replacement field
+$fn: _pf_expr(a: &mut PyAst, es: uint64, ee: uint64) -> uint64 {
+    $var: uint64 q <- es;
+    $while (q < ee && (a.src[q] == ' ' || a.src[q] == '\t' || a.src[q] == 12 || _pl_nl(a.src[q]))) { q <- q + 1; }
+    $if (q >= ee) { py_fail(a, es, "f-string: valid expression required before '}'"); $ret 0; }
+    $if (a.fdepth >= 50) { py_fail(a, es, "f-string: expressions nested too deeply"); $ret 0; }
+    $var: uint64 sp <- a.pos;
+    $var: uint64 sl <- a.lim;
+    $var: uint64 st <- a.tt.len() as uint64;
+    _pl_window(a, es, ee, true);
+    $if (!a.ok) { $ret 0; }
+    a.pos <- st;
+    a.lim <- a.tt.len() as uint64 - 1;
+    a.fdepth <- a.fdepth + 1;
+    $var: uint64 n <- 0;
+    $if (_pp_t(a) == PYT_KW_YIELD) { n <- _pe_yield(a); } $else { n <- _pe_star_exprs(a); }
+    $if (a.ok && _pp_t(a) != PYT_END) { _pp_bad(a); }
+    a.fdepth <- a.fdepth - 1;
+    a.pos <- sp;
+    a.lim <- sl;
+    $ret n;
+}
+# the literal text and replacement fields of src[s .. t) of an f-string or t-string body (or of a format specification, which ends at its "}")
+# returns the index where it stopped (the closing brace of a format specification, or t)
+$fn: _pf_body(a: &mut PyAst, s: uint64, t: uint64, raw: bool, tmpl: bool, triple: bool, spec: bool, r: &mut _PfRun, vals: uint64) -> uint64 {
+    $var: uint64 i <- s;
+    $while (i < t && a.ok) {
+        $var: uint8 c <- a.src[i];
+        $if (c == '{' && !spec && _pl_at(a, i + 1, t) == '{') {
+            _pf_touch(r, i);
+            r.buf.push('{');
+            i <- i + 2;
+            r.e <- i;
+        }
+        $elif (c == '}' && !spec && _pl_at(a, i + 1, t) == '}') {
+            _pf_touch(r, i);
+            r.buf.push('}');
+            i <- i + 2;
+            r.e <- i;
+        }
+        $elif (c == '}') {
+            $if (spec) { $ret i; }
+            py_fail(a, i, "f-string: single '}' is not allowed");
+            $ret t;
+        }
+        $elif (c == '{') {
+            i <- _pf_field(a, i, t, raw, tmpl, triple, r, vals);
+        }
+        $elif (c == '\\' && !raw) {
+            _pf_touch(r, i);
+            $if (_pl_at(a, i + 1, t) == 'N' && _pl_at(a, i + 2, t) == '{') {
+                py_fail(a, i, "\\N{name} escapes are not supported (no Unicode name database)");
+                $ret t;
+            }
+            $if (_pl_at(a, i + 1, t) == '{' || _pl_at(a, i + 1, t) == '}') { r.buf.push('\\'); i <- i + 1; }
+            $else { i <- _pc_escape(a, i, t, false, &mut r.buf); }
+            r.e <- i;
+        }
+        $elif (_pl_nl(c) && spec && !triple) {
+            py_fail(a, i, "f-string: newlines are not allowed in format specifiers for single quoted f-strings");
+            $ret t;
+        }
+        $elif (c == 13) {
+            _pf_touch(r, i);
+            r.buf.push(10);
+            $if (_pl_at(a, i + 1, t) == 10) { i <- i + 2; } $else { i <- i + 1; }
+            r.e <- i;
+        }
+        $else {
+            _pf_touch(r, i);
+            r.buf.push(c);
+            i <- i + 1;
+            r.e <- i;
+        }
+    }
+    $if (spec && a.ok) { py_fail(a, s, "f-string: expecting '}'"); }
+    $ret i;
+}
+# the replacement field whose "{" is at i; appends its node to vals and returns the index after its "}"
+$fn: _pf_field(a: &mut PyAst, i: uint64, t: uint64, raw: bool, tmpl: bool, triple: bool, r: &mut _PfRun, vals: uint64) -> uint64 {
+    $var: uint64 es <- i + 1;
+    $var: uint64 ee <- _pf_expr_end(a, es, t);
+    $if (!a.ok) { $ret t; }
+    $var: uint64 j <- ee;
+    $var: bool debug <- false;
+    $var: uint64 dend <- ee;
+    $if (j < t && a.src[j] == '=') {
+        debug <- true;
+        j <- j + 1;
+        $while (j < t && (a.src[j] == ' ' || a.src[j] == '\t' || a.src[j] == 12 || _pl_nl(a.src[j]))) { j <- j + 1; }
+        dend <- j;
+    }
+    $var: uint64 conv <- PY_NIL;
+    $if (j < t && a.src[j] == '!') {
+        j <- j + 1;
+        $var: uint8 cc <- _pl_at(a, j, t);
+        $if (cc == 's' || cc == 'r' || cc == 'a') { conv <- cc as uint64; j <- j + 1; }
+        $else { py_fail(a, j, "f-string: invalid conversion character: expected 's', 'r', or 'a'"); $ret t; }
+        $while (j < t && (a.src[j] == ' ' || a.src[j] == '\t' || a.src[j] == 12 || _pl_nl(a.src[j]))) { j <- j + 1; }
+    }
+    $if (j >= t) { py_fail(a, i, "f-string: expecting '}'"); $ret t; }
+    $var: uint64 val <- _pf_expr(a, es, ee);
+    $if (!a.ok) { $ret t; }
+    $var: uint64 spec <- PY_NIL;
+    $if (a.src[j] == ':') {
+        $var: _PfRun sr <- _PfRun { buf: [], b: 0, e: 0, has: false };
+        $var: uint64 sl <- py_new_list(a);
+        $var: uint64 k <- _pf_body(a, j + 1, t, raw, tmpl, triple, true, &mut sr, sl);
+        $if (!a.ok) { $ret t; }
+        _pf_flush(a, &mut sr, sl);
+        spec <- py_new(a, PYK_JOINEDSTR, j, k);
+        py_set_list(a, spec, 0, sl);
+        j <- k;
+    }
+    $if (j >= t || a.src[j] != '}') { py_fail(a, i, "f-string: expecting '}'"); $ret t; }
+    $if (debug) {
+        _pf_touch(r, es);
+        $var: uint64 q <- es;
+        $while (q < dend) {
+            $if (a.src[q] == 13) {
+                r.buf.push(10);
+                $if (q + 1 < dend && a.src[q + 1] == 10) { q <- q + 1; }
+            } $else { r.buf.push(a.src[q]); }
+            q <- q + 1;
+        }
+        r.e <- dend;
+        $if (conv == PY_NIL && spec == PY_NIL) { conv <- 'r' as uint64; }
+    }
+    _pf_flush(a, r, vals);
+    $var: uint64 n <- 0;
+    $if (tmpl) {
+        n <- py_new(a, PYK_INTERPOLATION, i, j + 1);
+        py_set_node(a, n, 0, val);
+        py_set(a, n, 1, PYV_STR, py_new_str_range(a, es, ee));
+        py_set(a, n, 2, PYV_INT, conv);
+        $if (spec != PY_NIL) { py_set_node(a, n, 3, spec); }
+    } $else {
+        n <- py_new(a, PYK_FORMATTEDVALUE, i, j + 1);
+        py_set_node(a, n, 0, val);
+        py_set(a, n, 1, PYV_INT, conv);
+        $if (spec != PY_NIL) { py_set_node(a, n, 2, spec); }
+    }
+    py_list_add(a, vals, n);
+    $ret j + 1;
+}
+$fn: _pe_strings(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 first <- a.pos;
+    $var: uint64 k <- a.pos;
+    $var: bool any_f <- false;
+    $var: bool any_t <- false;
+    $var: bool any_b <- false;
+    $var: bool any_s <- false;
+    $while (k < a.lim && a.tt[k] == PYT_STRING as uint8) {
+        $var: uint64 fl <- _pe_str_info(a, k);
+        $if ((fl & 2) != 0) { any_b <- true; }
+        $else { any_s <- true; }
+        $if ((fl & 4) != 0) { any_f <- true; }
+        $if ((fl & 8) != 0) { any_t <- true; }
+        k <- k + 1;
+    }
+    $var: uint64 last <- k - 1;
+    $if (any_b && any_s) { py_fail(a, sb, "cannot mix bytes and nonbytes literals"); $ret 0; }
+    $if (any_t && (any_f || any_b)) { py_fail(a, sb, "cannot mix t-string literals with string or bytes literals"); $ret 0; }
+    $if (any_t) {
+        $var: uint64 q <- first;
+        $while (q <= last) { $if ((_pe_str_info(a, q) & 8) == 0) { py_fail(a, sb, "cannot mix t-string literals with string or bytes literals"); $ret 0; } q <- q + 1; }
+    }
+    $var: uint64 end <- a.te[last];
+    $if (!any_f && !any_t) {
+        $var: $list[uint8] out <- [];
+        $var: uint64 q2 <- first;
+        $while (q2 <= last && a.ok) {
+            $var: uint64 fl2 <- _pe_str_info(a, q2);
+            $var: uint64 ql <- _pe_str_qlen(a, q2);
+            $var: uint64 qp <- _pe_str_quote_pos(a, q2);
+            py_unescape(a, qp + ql, a.te[q2] - ql, (fl2 & 1) != 0, (fl2 & 2) != 0, &mut out);
+            q2 <- q2 + 1;
+        }
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- py_new(a, PYK_CONSTANT, sb, end);
+        $if (any_b) { py_set(a, n, 0, PYV_BYTES, py_new_str(a, &out)); } $else { py_set(a, n, 0, PYV_STR, py_new_str(a, &out)); }
+        $if (!any_b && a.src[a.tb[first]] == 'u') {
+            $var: $list[uint8] u <- [];
+            u.push('u');
+            py_set(a, n, 1, PYV_STR, py_new_str(a, &u));
+        }
+        a.pos <- last + 1;
+        $ret n;
+    }
+    $var: uint64 vals <- py_new_list(a);
+    $var: _PfRun run <- _PfRun { buf: [], b: 0, e: 0, has: false };
+    $var: uint64 q3 <- first;
+    $while (q3 <= last && a.ok) {
+        $var: uint64 fl3 <- _pe_str_info(a, q3);
+        $var: uint64 ql3 <- _pe_str_qlen(a, q3);
+        $var: uint64 qp3 <- _pe_str_quote_pos(a, q3);
+        $if ((fl3 & 12) != 0) {
+            _pf_body(a, qp3 + ql3, a.te[q3] - ql3, (fl3 & 1) != 0, any_t, ql3 == 3, false, &mut run, vals);
+        } $else {
+            _pf_touch(&mut run, a.tb[q3]);
+            py_unescape(a, qp3 + ql3, a.te[q3] - ql3, (fl3 & 1) != 0, false, &mut run.buf);
+            run.e <- a.te[q3];
+        }
+        q3 <- q3 + 1;
+    }
+    $if (!a.ok) { $ret 0; }
+    _pf_flush(a, &mut run, vals);
+    $var: uint64 kind <- PYK_JOINEDSTR;
+    $if (any_t) { kind <- PYK_TEMPLATESTR; }
+    $var: uint64 js <- py_new(a, kind, sb, end);
+    py_set_list(a, js, 0, vals);
+    a.pos <- last + 1;
+    $ret js;
+}
+
+# ---------------------------------------------------------------- operators
+$fn: _pe_binop_of(lvl: uint64, t: uint64) -> uint64 {
+    $if (lvl == 0 && t == PYT_VBAR) { $ret PYE_BITOR; }
+    $if (lvl == 1 && t == PYT_CIRCUMFLEX) { $ret PYE_BITXOR; }
+    $if (lvl == 2 && t == PYT_AMPER) { $ret PYE_BITAND; }
+    $if (lvl == 3 && t == PYT_LEFTSHIFT) { $ret PYE_LSHIFT; }
+    $if (lvl == 3 && t == PYT_RIGHTSHIFT) { $ret PYE_RSHIFT; }
+    $if (lvl == 4 && t == PYT_PLUS) { $ret PYE_ADD; }
+    $if (lvl == 4 && t == PYT_MINUS) { $ret PYE_SUB; }
+    $if (lvl == 5 && t == PYT_STAR) { $ret PYE_MULT; }
+    $if (lvl == 5 && t == PYT_SLASH) { $ret PYE_DIV; }
+    $if (lvl == 5 && t == PYT_DOUBLESLASH) { $ret PYE_FLOORDIV; }
+    $if (lvl == 5 && t == PYT_PERCENT) { $ret PYE_MOD; }
+    $if (lvl == 5 && t == PYT_AT) { $ret PYE_MATMULT; }
+    $ret 255;
+}
+$fn: _pe_binlevel(a: &mut PyAst, lvl: uint64) -> uint64 {
+    $if (lvl >= 6) { $ret _pe_factor(a); }
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 left <- _pe_binlevel(a, lvl + 1);
+    $while (a.ok) {
+        $var: uint64 op <- _pe_binop_of(lvl, _pp_t(a));
+        $if (op == 255) { $break; }
+        _pp_adv(a);
+        $var: uint64 right <- _pe_binlevel(a, lvl + 1);
+        $if (!a.ok) { $break; }
+        $var: uint64 n <- _pe_mk(a, PYK_BINOP, sb);
+        py_set_node(a, n, 0, left);
+        py_set_enum(a, n, 1, op);
+        py_set_node(a, n, 2, right);
+        left <- n;
+    }
+    $ret left;
+}
+$fn: _pe_factor(a: &mut PyAst) -> uint64 {
+    $var: uint64 t <- _pp_t(a);
+    $if (t == PYT_PLUS || t == PYT_MINUS || t == PYT_TILDE) {
+        $if (!_pp_enter(a)) { $ret 0; }
+        $var: uint64 sb <- _pp_beg(a);
+        _pp_adv(a);
+        $var: uint64 operand <- _pe_factor(a);
+        _pp_leave(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_UNARYOP, sb);
+        $var: uint64 op <- PYE_UADD;
+        $if (t == PYT_MINUS) { op <- PYE_USUB; }
+        $if (t == PYT_TILDE) { op <- PYE_INVERT; }
+        py_set_enum(a, n, 0, op);
+        py_set_node(a, n, 1, operand);
+        $ret n;
+    }
+    $ret _pe_power(a);
+}
+$fn: _pe_power(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 left <- _pe_await(a);
+    $if (a.ok && _pp_t(a) == PYT_DOUBLESTAR) {
+        _pp_adv(a);
+        $if (!_pp_enter(a)) { $ret 0; }
+        $var: uint64 right <- _pe_factor(a);
+        _pp_leave(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_BINOP, sb);
+        py_set_node(a, n, 0, left);
+        py_set_enum(a, n, 1, PYE_POW);
+        py_set_node(a, n, 2, right);
+        $ret n;
+    }
+    $ret left;
+}
+$fn: _pe_await(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_KW_AWAIT) {
+        $var: uint64 sb <- _pp_beg(a);
+        _pp_adv(a);
+        $var: uint64 v <- _pe_primary(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_AWAIT, sb);
+        py_set_node(a, n, 0, v);
+        $ret n;
+    }
+    $ret _pe_primary(a);
+}
+
+# ---------------------------------------------------------------- comparisons and boolean operators
+# the comparison operator at the cursor: 255 none; sets a.ret to the number of tokens
+$fn: _pe_cmpop(a: &mut PyAst) -> uint64 {
+    $var: uint64 t <- _pp_t(a);
+    a.ret <- 1;
+    $if (t == PYT_EQEQUAL) { $ret PYE_EQ; }
+    $if (t == PYT_NOTEQUAL) { $ret PYE_NOTEQ; }
+    $if (t == PYT_LESS) { $ret PYE_LT; }
+    $if (t == PYT_LESSEQUAL) { $ret PYE_LTE; }
+    $if (t == PYT_GREATER) { $ret PYE_GT; }
+    $if (t == PYT_GREATEREQUAL) { $ret PYE_GTE; }
+    $if (t == PYT_KW_IN) { $ret PYE_IN; }
+    $if (t == PYT_KW_NOT && _pp_t1(a, 1) == PYT_KW_IN) { a.ret <- 2; $ret PYE_NOTIN; }
+    $if (t == PYT_KW_IS) {
+        $if (_pp_t1(a, 1) == PYT_KW_NOT) { a.ret <- 2; $ret PYE_ISNOT; }
+        $ret PYE_IS;
+    }
+    $ret 255;
+}
+$fn: _pe_comparison(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 left <- _pe_binlevel(a, 0);
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 op <- _pe_cmpop(a);
+    $if (op == 255) { $ret left; }
+    $var: uint64 ops <- py_new_list(a);
+    $var: uint64 cs <- py_new_list(a);
+    $while (a.ok && op != 255) {
+        $var: uint64 cnt <- a.ret;
+        $var: uint64 q <- 0;
+        $while (q < cnt) { _pp_adv(a); q <- q + 1; }
+        py_list_add(a, ops, op);
+        $var: uint64 r <- _pe_binlevel(a, 0);
+        $if (!a.ok) { $ret 0; }
+        py_list_add(a, cs, r);
+        op <- _pe_cmpop(a);
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_COMPARE, sb);
+    py_set_node(a, n, 0, left);
+    py_set_list(a, n, 1, ops);
+    py_set_list(a, n, 2, cs);
+    $ret n;
+}
+$fn: _pe_inversion(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_KW_NOT) {
+        $if (!_pp_enter(a)) { $ret 0; }
+        $var: uint64 sb <- _pp_beg(a);
+        _pp_adv(a);
+        $var: uint64 v <- _pe_inversion(a);
+        _pp_leave(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_UNARYOP, sb);
+        py_set_enum(a, n, 0, PYE_NOT);
+        py_set_node(a, n, 1, v);
+        $ret n;
+    }
+    $ret _pe_comparison(a);
+}
+$fn: _pe_boolchain(a: &mut PyAst, is_or: bool) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 first <- 0;
+    $if (is_or) { first <- _pe_boolchain(a, false); } $else { first <- _pe_inversion(a); }
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 want <- PYT_KW_AND;
+    $if (is_or) { want <- PYT_KW_OR; }
+    $if (_pp_t(a) != want) { $ret first; }
+    $var: uint64 vals <- py_new_list(a);
+    py_list_add(a, vals, first);
+    $while (a.ok && _pp_t(a) == want) {
+        _pp_adv(a);
+        $var: uint64 nx <- 0;
+        $if (is_or) { nx <- _pe_boolchain(a, false); } $else { nx <- _pe_inversion(a); }
+        $if (!a.ok) { $ret 0; }
+        py_list_add(a, vals, nx);
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_BOOLOP, sb);
+    $if (is_or) { py_set_enum(a, n, 0, PYE_OR); } $else { py_set_enum(a, n, 0, PYE_AND); }
+    py_set_list(a, n, 1, vals);
+    $ret n;
+}
+$fn: _pe_disjunction(a: &mut PyAst) -> uint64 { $ret _pe_boolchain(a, true); }
+
+# ---------------------------------------------------------------- expressions
+$fn: _pe_expression(a: &mut PyAst) -> uint64 {
+    $if (!_pp_enter(a)) { $ret 0; }
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 r <- 0;
+    $if (_pp_t(a) == PYT_KW_LAMBDA) { r <- _pe_lambda(a); }
+    $else {
+        $var: uint64 body <- _pe_disjunction(a);
+        r <- body;
+        $if (a.ok && _pp_t(a) == PYT_KW_IF) {
+            _pp_adv(a);
+            $var: uint64 test <- _pe_disjunction(a);
+            $if (a.ok && _pp_expect(a, PYT_KW_ELSE, "expected 'else' after 'if' expression")) {
+                $var: uint64 orelse <- _pe_expression(a);
+                $if (a.ok) {
+                    r <- _pe_mk(a, PYK_IFEXP, sb);
+                    py_set_node(a, r, 0, test);
+                    py_set_node(a, r, 1, body);
+                    py_set_node(a, r, 2, orelse);
+                }
+            }
+        }
+    }
+    _pp_leave(a);
+    $ret r;
+}
+$fn: _pe_named_expr(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_NAME && _pp_t1(a, 1) == PYT_COLONEQUAL) {
+        $var: uint64 sb <- _pp_beg(a);
+        $var: uint64 target <- _pe_name_node(a, a.pos, PYE_STORE);
+        _pp_adv(a);
+        _pp_adv(a);
+        $var: uint64 v <- _pe_expression(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_NAMEDEXPR, sb);
+        py_set_node(a, n, 0, target);
+        py_set_node(a, n, 1, v);
+        $ret n;
+    }
+    $ret _pe_expression(a);
+}
+$fn: _pe_star_expr(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_STAR) {
+        $var: uint64 sb <- _pp_beg(a);
+        _pp_adv(a);
+        $var: uint64 v <- _pe_binlevel(a, 0);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_STARRED, sb);
+        py_set_node(a, n, 0, v);
+        py_set_enum(a, n, 1, PYE_LOAD);
+        $ret n;
+    }
+    $ret _pe_expression(a);
+}
+$fn: _pe_star_named(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_STAR) { $ret _pe_star_expr(a); }
+    $ret _pe_named_expr(a);
+}
+# a comma separated list of star expressions: a tuple when there is a comma
+$fn: _pe_star_exprs(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 first <- _pe_star_expr(a);
+    $if (!a.ok || _pp_t(a) != PYT_COMMA) { $ret first; }
+    $var: uint64 elts <- py_new_list(a);
+    py_list_add(a, elts, first);
+    $while (a.ok && _pp_t(a) == PYT_COMMA) {
+        _pp_adv(a);
+        $if (!_pe_starts_expr(_pp_t(a))) { $break; }
+        $var: uint64 nx <- _pe_star_expr(a);
+        $if (!a.ok) { $ret 0; }
+        py_list_add(a, elts, nx);
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_TUPLE, sb);
+    py_set_list(a, n, 0, elts);
+    py_set_enum(a, n, 1, PYE_LOAD);
+    $ret n;
+}
+$fn: _pe_yield(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $if (_pp_t(a) == PYT_KW_FROM) {
+        _pp_adv(a);
+        $var: uint64 v <- _pe_expression(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_YIELDFROM, sb);
+        py_set_node(a, n, 0, v);
+        $ret n;
+    }
+    $var: uint64 v2 <- PY_NIL;
+    $if (_pe_starts_expr(_pp_t(a))) { v2 <- _pe_star_exprs(a); $if (!a.ok) { $ret 0; } }
+    $var: uint64 n2 <- _pe_mk(a, PYK_YIELD, sb);
+    $if (v2 != PY_NIL) { py_set_node(a, n2, 0, v2); }
+    $ret n2;
+}
+# targets of for loops, comprehensions and with items: star targets, parsed below the comparison level so that "in" stays free
+$fn: _pe_target(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_STAR) {
+        $var: uint64 sb <- _pp_beg(a);
+        _pp_adv(a);
+        $var: uint64 v <- _pe_binlevel(a, 0);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_STARRED, sb);
+        py_set_node(a, n, 0, v);
+        py_set_enum(a, n, 1, PYE_LOAD);
+        $ret n;
+    }
+    $ret _pe_binlevel(a, 0);
+}
+$fn: _pe_target_list(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 first <- _pe_target(a);
+    $var: uint64 res <- first;
+    $if (a.ok && _pp_t(a) == PYT_COMMA) {
+        $var: uint64 elts <- py_new_list(a);
+        py_list_add(a, elts, first);
+        $while (a.ok && _pp_t(a) == PYT_COMMA) {
+            _pp_adv(a);
+            $if (!_pe_starts_expr(_pp_t(a))) { $break; }
+            $var: uint64 nx <- _pe_target(a);
+            $if (!a.ok) { $ret 0; }
+            py_list_add(a, elts, nx);
+        }
+        res <- _pe_mk(a, PYK_TUPLE, sb);
+        py_set_list(a, res, 0, elts);
+        py_set_enum(a, res, 1, PYE_LOAD);
+    }
+    $if (a.ok) { _pe_set_ctx(a, res, PYE_STORE); }
+    $ret res;
+}
+
+# ---------------------------------------------------------------- comprehensions
+$fn: _pe_comp_clauses(a: &mut PyAst, gens: uint64) -> void {
+    $while (a.ok && (_pp_t(a) == PYT_KW_FOR || (_pp_t(a) == PYT_KW_ASYNC && _pp_t1(a, 1) == PYT_KW_FOR))) {
+        $var: uint64 sb <- _pp_beg(a);
+        $var: uint64 is_async <- 0;
+        $if (_pp_t(a) == PYT_KW_ASYNC) { is_async <- 1; _pp_adv(a); }
+        _pp_adv(a);
+        $var: uint64 target <- _pe_target_list(a);
+        $if (!a.ok || !_pp_expect(a, PYT_KW_IN, "invalid syntax")) { $ret; }
+        $var: uint64 it <- _pe_disjunction(a);
+        $if (!a.ok) { $ret; }
+        $var: uint64 n <- _pe_mk(a, PYK_COMPREHENSION, sb);
+        py_set_node(a, n, 0, target);
+        py_set_node(a, n, 1, it);
+        $var: uint64 ifs <- py_get_val(a, n, 2);
+        $while (a.ok && _pp_t(a) == PYT_KW_IF) {
+            _pp_adv(a);
+            $var: uint64 c <- _pe_disjunction(a);
+            $if (!a.ok) { $ret; }
+            py_list_add(a, ifs, c);
+        }
+        py_set(a, n, 3, PYV_INT, is_async);
+        a.ne[n] <- _pp_end(a);
+        py_list_add(a, gens, n);
+    }
+}
+$fn: _pe_at_comp(a: &PyAst) -> bool {
+    $ret _pp_t(a) == PYT_KW_FOR || (_pp_t(a) == PYT_KW_ASYNC && _pp_t1(a, 1) == PYT_KW_FOR);
+}
+
+# ---------------------------------------------------------------- parameters
+$fn: _pe_arg(a: &mut PyAst, annot: bool, star_ok: bool) -> uint64 {
+    $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 ti <- a.pos;
+    _pp_adv(a);
+    $var: uint64 an <- PY_NIL;
+    $if (annot && _pp_t(a) == PYT_COLON) {
+        _pp_adv(a);
+        $if (star_ok && _pp_t(a) == PYT_STAR) { an <- _pe_star_expr(a); } $else { an <- _pe_expression(a); }
+        $if (!a.ok) { $ret 0; }
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_ARG, sb);
+    py_set(a, n, 0, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+    $if (an != PY_NIL) { py_set_node(a, n, 1, an); }
+    $ret n;
+}
+# the parameters of a def (until ")") or a lambda (until ":"); does not consume the closing token
+$fn: _pe_params(a: &mut PyAst, is_lambda: bool) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 n <- py_new(a, PYK_ARGUMENTS, sb, sb);
+    $var: uint64 posonly <- py_get_val(a, n, 0);
+    $var: uint64 args <- py_get_val(a, n, 1);
+    $var: uint64 kwonly <- py_get_val(a, n, 3);
+    $var: uint64 kwdef <- py_get_val(a, n, 4);
+    $var: uint64 defs <- py_get_val(a, n, 6);
+    $var: uint64 endt <- PYT_RPAR;
+    $if (is_lambda) { endt <- PYT_COLON; }
+    $var: bool seen_default <- false;
+    $var: bool seen_slash <- false;
+    $var: bool seen_star <- false;
+    $var: bool bare <- false;
+    $var: bool seen_kw <- false;
+    $while (a.ok && _pp_t(a) != endt) {
+        $if (seen_kw) { py_fail(a, _pp_beg(a), "arguments cannot follow var-keyword argument"); $break; }
+        $var: uint64 t <- _pp_t(a);
+        $if (t == PYT_SLASH) {
+            $if (seen_slash || seen_star || a.lists[args].len() == 0) { py_fail(a, _pp_beg(a), "invalid use of / in parameters"); $break; }
+            $var: uint64 i <- 0;
+            $while (i < a.lists[args].len() as uint64) { py_list_add(a, posonly, a.lists[args][i]); i <- i + 1; }
+            $while (a.lists[args].len() > 0) { a.lists[args].pop(); }
+            seen_slash <- true;
+            _pp_adv(a);
+        } $elif (t == PYT_STAR) {
+            $if (seen_star) { py_fail(a, _pp_beg(a), "* argument may appear only once"); $break; }
+            _pp_adv(a);
+            seen_star <- true;
+            $if (_pp_t(a) == PYT_COMMA) { bare <- true; }
+            $elif (_pp_t(a) == endt || _pp_t(a) == PYT_DOUBLESTAR) { py_fail(a, _pp_beg(a), "named arguments must follow bare *"); $break; }
+            $else {
+                $var: uint64 va <- _pe_arg(a, !is_lambda, true);
+                $if (!a.ok) { $break; }
+                py_set_node(a, n, 2, va);
+            }
+        } $elif (t == PYT_DOUBLESTAR) {
+            _pp_adv(a);
+            $var: uint64 ka <- _pe_arg(a, !is_lambda, false);
+            $if (!a.ok) { $break; }
+            py_set_node(a, n, 5, ka);
+            seen_kw <- true;
+        } $else {
+            $var: uint64 p <- _pe_arg(a, !is_lambda, false);
+            $if (!a.ok) { $break; }
+            $var: uint64 dv <- PY_NIL;
+            $if (_pp_t(a) == PYT_EQUAL) {
+                _pp_adv(a);
+                dv <- _pe_expression(a);
+                $if (!a.ok) { $break; }
+            }
+            $if (seen_star) {
+                py_list_add(a, kwonly, p);
+                py_list_add(a, kwdef, dv);
+                bare <- false;
+            } $else {
+                py_list_add(a, args, p);
+                $if (dv != PY_NIL) { py_list_add(a, defs, dv); seen_default <- true; }
+                $elif (seen_default) { py_fail(a, a.nb[p], "parameter without a default follows parameter with a default"); $break; }
+            }
+        }
+        $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+    }
+    $if (a.ok && bare) { py_fail(a, _pp_beg(a), "named arguments must follow bare *"); }
+    $if (a.ok && _pp_t(a) != endt) { _pp_bad(a); }
+    $if (a.ok) { a.ne[n] <- _pp_end(a); }
+    $ret n;
+}
+$fn: _pe_lambda(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $var: uint64 ps <- _pe_params(a, true);
+    $if (!a.ok || !_pp_expect(a, PYT_COLON, "invalid syntax")) { $ret 0; }
+    $var: uint64 body <- _pe_expression(a);
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 n <- _pe_mk(a, PYK_LAMBDA, sb);
+    py_set_node(a, n, 0, ps);
+    py_set_node(a, n, 1, body);
+    $ret n;
+}
+
+# ---------------------------------------------------------------- calls, subscripts, atoms
+# the arguments after "(" up to (not including) ")"; lp is the offset of the "("
+$fn: _pe_call_args(a: &mut PyAst, args: uint64, kws: uint64, lp: uint64) -> void {
+    # lp is PY_NIL for class bases, where a generator expression is refused
+    $var: bool seen_kw <- false;
+    $var: bool seen_unpack <- false;
+    $var: uint64 count <- 0;
+    $while (a.ok && _pp_t(a) != PYT_RPAR) {
+        $var: uint64 t <- _pp_t(a);
+        $if (t == PYT_STAR) {
+            $if (seen_unpack) { py_fail(a, _pp_beg(a), "iterable argument unpacking follows keyword argument unpacking"); $ret; }
+            $var: uint64 s <- _pe_star_expr(a);
+            $if (!a.ok) { $ret; }
+            py_list_add(a, args, s);
+        } $elif (t == PYT_DOUBLESTAR) {
+            $var: uint64 sb <- _pp_beg(a);
+            _pp_adv(a);
+            $var: uint64 v <- _pe_expression(a);
+            $if (!a.ok) { $ret; }
+            $var: uint64 k <- _pe_mk(a, PYK_KEYWORD, sb);
+            py_set_node(a, k, 1, v);
+            py_list_add(a, kws, k);
+            seen_unpack <- true;
+        } $elif (t == PYT_NAME && _pp_t1(a, 1) == PYT_EQUAL) {
+            $var: uint64 sb2 <- _pp_beg(a);
+            $var: uint64 ti <- a.pos;
+            _pp_adv(a);
+            _pp_adv(a);
+            $var: uint64 v2 <- _pe_expression(a);
+            $if (!a.ok) { $ret; }
+            $var: uint64 k2 <- _pe_mk(a, PYK_KEYWORD, sb2);
+            py_set(a, k2, 0, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+            py_set_node(a, k2, 1, v2);
+            py_list_add(a, kws, k2);
+            seen_kw <- true;
+        } $else {
+            $var: uint64 e <- _pe_named_expr(a);
+            $if (!a.ok) { $ret; }
+            $if (_pe_at_comp(a)) {
+                $if (lp == PY_NIL) { py_fail(a, a.nb[e], "invalid syntax"); $ret; }
+                $if (py_kind(a, e) == PYK_STARRED) { py_fail(a, a.nb[e], "iterable unpacking cannot be used in comprehension"); $ret; }
+                $if (count != 0) { py_fail(a, a.nb[e], "Generator expression must be parenthesized"); $ret; }
+                $var: uint64 gens <- py_new_list(a);
+                _pe_comp_clauses(a, gens);
+                $if (!a.ok) { $ret; }
+                $if (_pp_t(a) != PYT_RPAR) { py_fail(a, a.nb[e], "Generator expression must be parenthesized"); $ret; }
+                $var: uint64 g <- py_new(a, PYK_GENERATOREXP, lp, a.te[a.pos]);
+                py_set_node(a, g, 0, e);
+                py_set_list(a, g, 1, gens);
+                py_list_add(a, args, g);
+                $ret;
+            }
+            $if (seen_unpack) { py_fail(a, a.nb[e], "positional argument follows keyword argument unpacking"); $ret; }
+            $if (seen_kw) { py_fail(a, a.nb[e], "positional argument follows keyword argument"); $ret; }
+            py_list_add(a, args, e);
+        }
+        count <- count + 1;
+        $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+    }
+}
+$fn: _pe_slice_item(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_STAR) { $ret _pe_star_expr(a); }
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 lower <- PY_NIL;
+    $if (_pp_t(a) != PYT_COLON) {
+        lower <- _pe_named_expr(a);
+        $if (!a.ok) { $ret 0; }
+        $if (_pp_t(a) != PYT_COLON) { $ret lower; }
+    }
+    _pp_adv(a);
+    $var: uint64 upper <- PY_NIL;
+    $var: uint64 step <- PY_NIL;
+    $var: uint64 t <- _pp_t(a);
+    $if (t != PYT_COLON && t != PYT_COMMA && t != PYT_RSQB) {
+        upper <- _pe_expression(a);
+        $if (!a.ok) { $ret 0; }
+    }
+    $if (_pp_t(a) == PYT_COLON) {
+        _pp_adv(a);
+        $var: uint64 t2 <- _pp_t(a);
+        $if (t2 != PYT_COMMA && t2 != PYT_RSQB) {
+            step <- _pe_expression(a);
+            $if (!a.ok) { $ret 0; }
+        }
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_SLICE, sb);
+    $if (lower != PY_NIL) { py_set_node(a, n, 0, lower); }
+    $if (upper != PY_NIL) { py_set_node(a, n, 1, upper); }
+    $if (step != PY_NIL) { py_set_node(a, n, 2, step); }
+    $ret n;
+}
+$fn: _pe_slices(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 first <- _pe_slice_item(a);
+    $if (!a.ok || (_pp_t(a) != PYT_COMMA && py_kind(a, first) != PYK_STARRED)) { $ret first; }
+    $var: uint64 elts <- py_new_list(a);
+    py_list_add(a, elts, first);
+    $while (a.ok && _pp_t(a) == PYT_COMMA) {
+        _pp_adv(a);
+        $if (_pp_t(a) == PYT_RSQB) { $break; }
+        $var: uint64 it <- _pe_slice_item(a);
+        $if (!a.ok) { $ret 0; }
+        py_list_add(a, elts, it);
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_TUPLE, sb);
+    py_set_list(a, n, 0, elts);
+    py_set_enum(a, n, 1, PYE_LOAD);
+    $ret n;
+}
+$fn: _pe_primary(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 n <- _pe_atom(a);
+    $while (a.ok) {
+        $var: uint64 t <- _pp_t(a);
+        $if (t == PYT_DOT) {
+            _pp_adv(a);
+            $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+            $var: uint64 ti <- a.pos;
+            _pp_adv(a);
+            $var: uint64 at <- _pe_mk(a, PYK_ATTRIBUTE, sb);
+            py_set_node(a, at, 0, n);
+            py_set(a, at, 1, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+            py_set_enum(a, at, 2, PYE_LOAD);
+            n <- at;
+        } $elif (t == PYT_LPAR) {
+            $var: uint64 lp <- _pp_beg(a);
+            _pp_adv(a);
+            $if (!_pp_enter(a)) { $ret 0; }
+            $var: uint64 args <- py_new_list(a);
+            $var: uint64 kws <- py_new_list(a);
+            _pe_call_args(a, args, kws, lp);
+            _pp_leave(a);
+            $if (!a.ok || !_pp_expect(a, PYT_RPAR, "'(' was never closed")) { $ret 0; }
+            $var: uint64 c <- _pe_mk(a, PYK_CALL, sb);
+            py_set_node(a, c, 0, n);
+            py_set_list(a, c, 1, args);
+            py_set_list(a, c, 2, kws);
+            n <- c;
+        } $elif (t == PYT_LSQB) {
+            _pp_adv(a);
+            $if (!_pp_enter(a)) { $ret 0; }
+            $var: uint64 sl <- _pe_slices(a);
+            _pp_leave(a);
+            $if (!a.ok || !_pp_expect(a, PYT_RSQB, "'[' was never closed")) { $ret 0; }
+            $var: uint64 s <- _pe_mk(a, PYK_SUBSCRIPT, sb);
+            py_set_node(a, s, 0, n);
+            py_set_node(a, s, 1, sl);
+            py_set_enum(a, s, 2, PYE_LOAD);
+            n <- s;
+        } $else { $break; }
+    }
+    $ret n;
+}
+$fn: _pe_atom(a: &mut PyAst) -> uint64 {
+    $var: uint64 t <- _pp_t(a);
+    $var: uint64 sb <- _pp_beg(a);
+    $if (t == PYT_NAME) {
+        $var: uint64 n <- _pe_name_node(a, a.pos, PYE_LOAD);
+        _pp_adv(a);
+        $ret n;
+    }
+    $if (t == PYT_KW_TRUE || t == PYT_KW_FALSE || t == PYT_KW_NONE) {
+        $var: uint64 c <- py_new(a, PYK_CONSTANT, sb, a.te[a.pos]);
+        $if (t == PYT_KW_TRUE) { py_set(a, c, 0, PYV_BOOL, 1); }
+        $if (t == PYT_KW_FALSE) { py_set(a, c, 0, PYV_BOOL, 0); }
+        $if (t == PYT_KW_NONE) { py_set(a, c, 0, PYV_NULL, 0); }
+        _pp_adv(a);
+        $ret c;
+    }
+    $if (t == PYT_NUMBER) {
+        $var: uint64 c2 <- py_new(a, PYK_CONSTANT, sb, a.te[a.pos]);
+        py_number_value(a, c2, a.tb[a.pos], a.te[a.pos]);
+        _pp_adv(a);
+        $ret c2;
+    }
+    $if (t == PYT_ELLIPSIS) {
+        $var: uint64 c3 <- py_new(a, PYK_CONSTANT, sb, a.te[a.pos]);
+        py_set(a, c3, 0, PYV_ELLIPSIS, 0);
+        _pp_adv(a);
+        $ret c3;
+    }
+    $if (t == PYT_STRING) { $ret _pe_strings(a); }
+    $if (t == PYT_LPAR) { $ret _pe_group(a); }
+    $if (t == PYT_LSQB) { $ret _pe_list_display(a); }
+    $if (t == PYT_LBRACE) { $ret _pe_brace_display(a); }
+    _pp_bad(a);
+    $ret 0;
+}
+$fn: _pe_group(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $if (!_pp_enter(a)) { $ret 0; }
+    $var: uint64 res <- 0;
+    $if (_pp_t(a) == PYT_RPAR) {
+        _pp_adv(a);
+        res <- _pe_mk(a, PYK_TUPLE, sb);
+        py_set_enum(a, res, 1, PYE_LOAD);
+    } $elif (_pp_t(a) == PYT_KW_YIELD) {
+        res <- _pe_yield(a);
+        $if (a.ok) { _pp_expect(a, PYT_RPAR, "'(' was never closed"); }
+    } $else {
+        $var: uint64 first <- _pe_star_named(a);
+        $if (a.ok) {
+            $if (_pe_at_comp(a)) {
+                $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "iterable unpacking cannot be used in comprehension"); }
+                $var: uint64 gens <- py_new_list(a);
+                _pe_comp_clauses(a, gens);
+                $if (a.ok && _pp_expect(a, PYT_RPAR, "'(' was never closed")) {
+                    res <- _pe_mk(a, PYK_GENERATOREXP, sb);
+                    py_set_node(a, res, 0, first);
+                    py_set_list(a, res, 1, gens);
+                }
+            } $elif (_pp_t(a) == PYT_COMMA) {
+                $var: uint64 elts <- py_new_list(a);
+                py_list_add(a, elts, first);
+                $while (a.ok && _pp_t(a) == PYT_COMMA) {
+                    _pp_adv(a);
+                    $if (_pp_t(a) == PYT_RPAR) { $break; }
+                    $var: uint64 it <- _pe_star_named(a);
+                    $if (!a.ok) { $break; }
+                    py_list_add(a, elts, it);
+                }
+                $if (a.ok && _pp_expect(a, PYT_RPAR, "'(' was never closed")) {
+                    res <- _pe_mk(a, PYK_TUPLE, sb);
+                    py_set_list(a, res, 0, elts);
+                    py_set_enum(a, res, 1, PYE_LOAD);
+                }
+            } $else {
+                $if (_pp_expect(a, PYT_RPAR, "'(' was never closed")) {
+                    $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "cannot use starred expression here"); }
+                    res <- first;
+                }
+            }
+        }
+    }
+    _pp_leave(a);
+    $ret res;
+}
+$fn: _pe_list_display(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $if (!_pp_enter(a)) { $ret 0; }
+    $var: uint64 res <- 0;
+    $var: uint64 elts <- py_new_list(a);
+    $if (_pp_t(a) == PYT_RSQB) {
+        _pp_adv(a);
+        res <- _pe_mk(a, PYK_LIST, sb);
+        py_set_list(a, res, 0, elts);
+        py_set_enum(a, res, 1, PYE_LOAD);
+    } $else {
+        $var: uint64 first <- _pe_star_named(a);
+        $if (a.ok) {
+            $if (_pe_at_comp(a)) {
+                $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "iterable unpacking cannot be used in comprehension"); }
+                $var: uint64 gens <- py_new_list(a);
+                _pe_comp_clauses(a, gens);
+                $if (a.ok && _pp_expect(a, PYT_RSQB, "'[' was never closed")) {
+                    res <- _pe_mk(a, PYK_LISTCOMP, sb);
+                    py_set_node(a, res, 0, first);
+                    py_set_list(a, res, 1, gens);
+                }
+            } $else {
+                py_list_add(a, elts, first);
+                $while (a.ok && _pp_t(a) == PYT_COMMA) {
+                    _pp_adv(a);
+                    $if (_pp_t(a) == PYT_RSQB) { $break; }
+                    $var: uint64 it <- _pe_star_named(a);
+                    $if (!a.ok) { $break; }
+                    py_list_add(a, elts, it);
+                }
+                $if (a.ok && _pp_expect(a, PYT_RSQB, "'[' was never closed")) {
+                    res <- _pe_mk(a, PYK_LIST, sb);
+                    py_set_list(a, res, 0, elts);
+                    py_set_enum(a, res, 1, PYE_LOAD);
+                }
+            }
+        }
+    }
+    _pp_leave(a);
+    $ret res;
+}
+# the remaining items of a dict display after the first pair
+$fn: _pe_dict_rest(a: &mut PyAst, keys: uint64, vals: uint64) -> void {
+    $while (a.ok && _pp_t(a) == PYT_COMMA) {
+        _pp_adv(a);
+        $if (_pp_t(a) == PYT_RBRACE) { $break; }
+        $if (_pp_t(a) == PYT_DOUBLESTAR) {
+            _pp_adv(a);
+            $var: uint64 v <- _pe_binlevel(a, 0);
+            $if (!a.ok) { $ret; }
+            py_list_add(a, keys, PY_NIL);
+            py_list_add(a, vals, v);
+        } $else {
+            $var: uint64 k <- _pe_expression(a);
+            $if (!a.ok || !_pp_expect(a, PYT_COLON, "':' expected after dictionary key")) { $ret; }
+            $var: uint64 v2 <- _pe_expression(a);
+            $if (!a.ok) { $ret; }
+            py_list_add(a, keys, k);
+            py_list_add(a, vals, v2);
+        }
+    }
+}
+$fn: _pe_brace_display(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $if (!_pp_enter(a)) { $ret 0; }
+    $var: uint64 res <- 0;
+    $var: uint64 keys <- py_new_list(a);
+    $var: uint64 vals <- py_new_list(a);
+    $if (_pp_t(a) == PYT_RBRACE) {
+        _pp_adv(a);
+        res <- _pe_mk(a, PYK_DICT, sb);
+        py_set_list(a, res, 0, keys);
+        py_set_list(a, res, 1, vals);
+    } $elif (_pp_t(a) == PYT_DOUBLESTAR) {
+        _pp_adv(a);
+        $var: uint64 v <- _pe_binlevel(a, 0);
+        $if (a.ok) {
+            py_list_add(a, keys, PY_NIL);
+            py_list_add(a, vals, v);
+            _pe_dict_rest(a, keys, vals);
+            $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                res <- _pe_mk(a, PYK_DICT, sb);
+                py_set_list(a, res, 0, keys);
+                py_set_list(a, res, 1, vals);
+            }
+        }
+    } $else {
+        $var: uint64 first <- _pe_star_named(a);
+        $if (a.ok) {
+            $if (_pp_t(a) == PYT_COLON) {
+                $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "cannot use a starred expression in a dictionary key"); }
+                _pp_adv(a);
+                $var: uint64 v2 <- _pe_expression(a);
+                $if (a.ok) {
+                    $if (_pe_at_comp(a)) {
+                        $var: uint64 gens <- py_new_list(a);
+                        _pe_comp_clauses(a, gens);
+                        $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                            res <- _pe_mk(a, PYK_DICTCOMP, sb);
+                            py_set_node(a, res, 0, first);
+                            py_set_node(a, res, 1, v2);
+                            py_set_list(a, res, 2, gens);
+                        }
+                    } $else {
+                        py_list_add(a, keys, first);
+                        py_list_add(a, vals, v2);
+                        _pe_dict_rest(a, keys, vals);
+                        $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                            res <- _pe_mk(a, PYK_DICT, sb);
+                            py_set_list(a, res, 0, keys);
+                            py_set_list(a, res, 1, vals);
+                        }
+                    }
+                }
+            } $elif (_pe_at_comp(a)) {
+                $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "iterable unpacking cannot be used in comprehension"); }
+                $var: uint64 gens2 <- py_new_list(a);
+                _pe_comp_clauses(a, gens2);
+                $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                    res <- _pe_mk(a, PYK_SETCOMP, sb);
+                    py_set_node(a, res, 0, first);
+                    py_set_list(a, res, 1, gens2);
+                }
+            } $else {
+                $var: uint64 elts <- py_new_list(a);
+                py_list_add(a, elts, first);
+                $while (a.ok && _pp_t(a) == PYT_COMMA) {
+                    _pp_adv(a);
+                    $if (_pp_t(a) == PYT_RBRACE) { $break; }
+                    $var: uint64 it <- _pe_star_named(a);
+                    $if (!a.ok) { $break; }
+                    py_list_add(a, elts, it);
+                }
+                $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                    res <- _pe_mk(a, PYK_SET, sb);
+                    py_set_list(a, res, 0, elts);
+                }
+            }
+        }
+    }
+    _pp_leave(a);
+    $ret res;
+}

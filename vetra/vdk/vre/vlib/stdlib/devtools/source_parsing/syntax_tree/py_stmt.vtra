@@ -1,0 +1,1092 @@
+$lang: 6;
+# py_stmt.vtra : the statement parser of Python 3.14 and the entry points py_parse (exec and eval mode).
+#   Simple statements (assignment forms with chains, annotations and augmented operators, import forms, del, global, nonlocal, assert, raise, return,
+#   pass, break, continue, type alias), compound statements (if, while, for, try with except and except*, including `except A, B:`, with with parenthesized items,
+#   def, class, decorators, async forms, match with every pattern form) and PEP 695 type parameters. The soft keywords match, case and type are decided by
+#   the line they start, as the grammar does. Only syntax is checked: `return` outside a function, `break` outside a loop and duplicate keyword arguments are
+#   compile-stage errors in CPython and are accepted here, as ast.parse accepts them.
+$import: ./py_kinds;
+$import: ./py_ast;
+$import: ./py_lex;
+$import: ./py_literal;
+$import: ./py_expr;
+
+# ---------------------------------------------------------------- patterns
+$fn: _pp_name_text_is(a: &PyAst, ti: uint64, w: str) -> bool { $ret _pl_eq(a, a.tb[ti], a.te[ti], w); }
+# true when the number token at token index ti is an imaginary literal
+$fn: _pc_imag(a: &PyAst, ti: uint64) -> bool {
+    $var: uint8 c <- a.src[a.te[ti] - 1];
+    $ret c == 'j' || c == 'J';
+}
+# an unsigned or negative number, optionally followed by an imaginary part
+$fn: _pt_number(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: bool neg <- false;
+    $if (_pp_t(a) == PYT_MINUS) { neg <- true; _pp_adv(a); }
+    $if (_pp_t(a) != PYT_NUMBER) { _pp_bad(a); $ret 0; }
+    $var: uint64 nb <- _pp_beg(a);
+    $var: uint64 ntok <- a.pos;
+    $var: uint64 c <- py_new(a, PYK_CONSTANT, nb, a.te[a.pos]);
+    py_number_value(a, c, a.tb[a.pos], a.te[a.pos]);
+    _pp_adv(a);
+    $var: uint64 left <- c;
+    $if (_pc_imag(a, ntok)) { $if (_pp_t(a) == PYT_PLUS || _pp_t(a) == PYT_MINUS) { py_fail(a, nb, "real number required in complex literal"); $ret 0; } }
+    $if (neg) {
+        left <- _pe_mk(a, PYK_UNARYOP, sb);
+        py_set_enum(a, left, 0, PYE_USUB);
+        py_set_node(a, left, 1, c);
+    }
+    $if (_pp_t(a) == PYT_PLUS || _pp_t(a) == PYT_MINUS) {
+        $var: uint64 op <- PYE_ADD;
+        $if (_pp_t(a) == PYT_MINUS) { op <- PYE_SUB; }
+        $if (_pp_t1(a, 1) != PYT_NUMBER) { _pp_bad(a); $ret 0; }
+        _pp_adv(a);
+        $var: uint64 rb <- _pp_beg(a);
+        $if (!_pc_imag(a, a.pos)) { py_fail(a, rb, "imaginary number required in complex literal"); $ret 0; }
+        $var: uint64 r <- py_new(a, PYK_CONSTANT, rb, a.te[a.pos]);
+        py_number_value(a, r, a.tb[a.pos], a.te[a.pos]);
+        _pp_adv(a);
+        $var: uint64 bo <- _pe_mk(a, PYK_BINOP, sb);
+        py_set_node(a, bo, 0, left);
+        py_set_enum(a, bo, 1, op);
+        py_set_node(a, bo, 2, r);
+        $ret bo;
+    }
+    $ret left;
+}
+# a dotted name as an expression
+$fn: _pt_dotted(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 n <- _pe_name_node(a, a.pos, PYE_LOAD);
+    _pp_adv(a);
+    $while (a.ok && _pp_t(a) == PYT_DOT) {
+        _pp_adv(a);
+        $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+        $var: uint64 ti <- a.pos;
+        _pp_adv(a);
+        $var: uint64 at <- _pe_mk(a, PYK_ATTRIBUTE, sb);
+        py_set_node(a, at, 0, n);
+        py_set(a, at, 1, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+        py_set_enum(a, at, 2, PYE_LOAD);
+        n <- at;
+    }
+    $ret n;
+}
+# the value of a literal pattern or a mapping key: a number, a string, None, True, False, or a dotted name; sets a.ret to 1 for None, True and False
+$fn: _pt_literal_expr(a: &mut PyAst) -> uint64 {
+    $var: uint64 t <- _pp_t(a);
+    a.ret <- 0;
+    $if (t == PYT_NUMBER || t == PYT_MINUS) { $ret _pt_number(a); }
+    $if (t == PYT_STRING) {
+        $var: uint64 s <- _pe_strings(a);
+        $if (a.ok && py_kind(a, s) != PYK_CONSTANT) { py_fail(a, a.nb[s], "patterns may only match literals and attribute lookups"); }
+        $ret s;
+    }
+    $if (t == PYT_KW_NONE || t == PYT_KW_TRUE || t == PYT_KW_FALSE) {
+        $var: uint64 sb <- _pp_beg(a);
+        $var: uint64 c <- py_new(a, PYK_CONSTANT, sb, a.te[a.pos]);
+        $if (t == PYT_KW_TRUE) { py_set(a, c, 0, PYV_BOOL, 1); }
+        $if (t == PYT_KW_FALSE) { py_set(a, c, 0, PYV_BOOL, 0); }
+        $if (t == PYT_KW_NONE) { py_set(a, c, 0, PYV_NULL, 0); }
+        _pp_adv(a);
+        a.ret <- 1;
+        $ret c;
+    }
+    $if (t == PYT_NAME && _pp_t1(a, 1) == PYT_DOT) { $ret _pt_dotted(a); }
+    _pp_bad(a);
+    $ret 0;
+}
+$fn: _pt_maybe_star(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_STAR) {
+        $var: uint64 sb <- _pp_beg(a);
+        _pp_adv(a);
+        $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+        $var: uint64 ti <- a.pos;
+        _pp_adv(a);
+        $var: uint64 n <- _pe_mk(a, PYK_MATCHSTAR, sb);
+        $if (!_pp_name_text_is(a, ti, "_")) { py_set(a, n, 0, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti])); }
+        $ret n;
+    }
+    $ret _pt_pattern(a);
+}
+$fn: _pt_sequence(a: &mut PyAst, close: uint64, sb: uint64) -> uint64 {
+    $var: uint64 pats <- py_new_list(a);
+    $while (a.ok && _pp_t(a) != close) {
+        $var: uint64 p <- _pt_maybe_star(a);
+        $if (!a.ok) { $ret 0; }
+        py_list_add(a, pats, p);
+        $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+    }
+    $if (!a.ok || !_pp_expect(a, close, "invalid syntax")) { $ret 0; }
+    $var: uint64 n <- _pe_mk(a, PYK_MATCHSEQUENCE, sb);
+    py_set_list(a, n, 0, pats);
+    $ret n;
+}
+$fn: _pt_closed(a: &mut PyAst) -> uint64 {
+    $var: uint64 t <- _pp_t(a);
+    $var: uint64 sb <- _pp_beg(a);
+    $if (t == PYT_NUMBER || t == PYT_MINUS || t == PYT_STRING) {
+        $var: uint64 v <- _pt_literal_expr(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n <- _pe_mk(a, PYK_MATCHVALUE, sb);
+        py_set_node(a, n, 0, v);
+        $ret n;
+    }
+    $if (t == PYT_KW_NONE || t == PYT_KW_TRUE || t == PYT_KW_FALSE) {
+        $var: uint64 c <- _pt_literal_expr(a);
+        $var: uint64 n2 <- _pe_mk(a, PYK_MATCHSINGLETON, sb);
+        py_set(a, n2, 0, py_get_tag(a, c, 0), py_get_val(a, c, 0));
+        $ret n2;
+    }
+    $if (t == PYT_NAME) {
+        $var: uint64 t1 <- _pp_t1(a, 1);
+        $if (_pp_name_text_is(a, a.pos, "_") && t1 != PYT_DOT && t1 != PYT_LPAR && t1 != PYT_EQUAL) {
+            _pp_adv(a);
+            $ret _pe_mk(a, PYK_MATCHAS, sb);
+        }
+        $if (t1 != PYT_DOT && t1 != PYT_LPAR) {
+            $var: uint64 ti <- a.pos;
+            _pp_adv(a);
+            $var: uint64 cap <- _pe_mk(a, PYK_MATCHAS, sb);
+            py_set(a, cap, 1, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+            $ret cap;
+        }
+        $var: uint64 nm <- _pt_dotted(a);
+        $if (!a.ok) { $ret 0; }
+        $if (_pp_t(a) == PYT_LPAR) {
+            _pp_adv(a);
+            $var: uint64 pats <- py_new_list(a);
+            $var: uint64 kws <- py_new_list(a);
+            $var: uint64 kpats <- py_new_list(a);
+            $while (a.ok && _pp_t(a) != PYT_RPAR) {
+                $if (_pp_t(a) == PYT_NAME && _pp_t1(a, 1) == PYT_EQUAL) {
+                    py_list_add(a, kws, py_new_str_range(a, a.tb[a.pos], a.te[a.pos]));
+                    _pp_adv(a);
+                    _pp_adv(a);
+                    $var: uint64 kp <- _pt_pattern(a);
+                    $if (!a.ok) { $ret 0; }
+                    py_list_add(a, kpats, kp);
+                } $else {
+                    $if (a.lists[kws].len() > 0) { py_fail(a, _pp_beg(a), "positional patterns follow keyword patterns"); $ret 0; }
+                    $var: uint64 pp <- _pt_pattern(a);
+                    $if (!a.ok) { $ret 0; }
+                    py_list_add(a, pats, pp);
+                }
+                $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+            }
+            $if (!a.ok || !_pp_expect(a, PYT_RPAR, "invalid syntax")) { $ret 0; }
+            $var: uint64 mc <- _pe_mk(a, PYK_MATCHCLASS, sb);
+            py_set_node(a, mc, 0, nm);
+            py_set_list(a, mc, 1, pats);
+            py_set_list(a, mc, 2, kws);
+            py_set_list(a, mc, 3, kpats);
+            $ret mc;
+        }
+        $var: uint64 mv <- _pe_mk(a, PYK_MATCHVALUE, sb);
+        py_set_node(a, mv, 0, nm);
+        $ret mv;
+    }
+    $if (t == PYT_LPAR) {
+        _pp_adv(a);
+        $if (!_pp_enter(a)) { $ret 0; }
+        $var: uint64 res <- 0;
+        $if (_pp_t(a) == PYT_RPAR) {
+            _pp_adv(a);
+            res <- _pe_mk(a, PYK_MATCHSEQUENCE, sb);
+        } $else {
+            $var: uint64 first <- _pt_maybe_star(a);
+            $if (a.ok) {
+                $if (_pp_t(a) == PYT_COMMA) {
+                    $var: uint64 pats2 <- py_new_list(a);
+                    py_list_add(a, pats2, first);
+                    $while (a.ok && _pp_t(a) == PYT_COMMA) {
+                        _pp_adv(a);
+                        $if (_pp_t(a) == PYT_RPAR) { $break; }
+                        $var: uint64 it <- _pt_maybe_star(a);
+                        $if (!a.ok) { $break; }
+                        py_list_add(a, pats2, it);
+                    }
+                    $if (a.ok && _pp_expect(a, PYT_RPAR, "invalid syntax")) {
+                        res <- _pe_mk(a, PYK_MATCHSEQUENCE, sb);
+                        py_set_list(a, res, 0, pats2);
+                    }
+                } $elif (a.ok && _pp_expect(a, PYT_RPAR, "invalid syntax")) {
+                    $if (py_kind(a, first) == PYK_MATCHSTAR) { py_fail(a, a.nb[first], "star pattern cannot be parenthesized"); }
+                    res <- first;
+                }
+            }
+        }
+        _pp_leave(a);
+        $ret res;
+    }
+    $if (t == PYT_LSQB) {
+        _pp_adv(a);
+        $if (!_pp_enter(a)) { $ret 0; }
+        $var: uint64 r2 <- _pt_sequence(a, PYT_RSQB, sb);
+        _pp_leave(a);
+        $ret r2;
+    }
+    $if (t == PYT_LBRACE) {
+        _pp_adv(a);
+        $if (!_pp_enter(a)) { $ret 0; }
+        $var: uint64 keys <- py_new_list(a);
+        $var: uint64 pats3 <- py_new_list(a);
+        $var: uint64 rest <- PY_NIL;
+        $while (a.ok && _pp_t(a) != PYT_RBRACE) {
+            $if (_pp_t(a) == PYT_DOUBLESTAR) {
+                _pp_adv(a);
+                $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $break; }
+                rest <- py_new_str_range(a, a.tb[a.pos], a.te[a.pos]);
+                _pp_adv(a);
+            } $else {
+                $var: uint64 k <- _pt_literal_expr(a);
+                $if (!a.ok || !_pp_expect(a, PYT_COLON, "invalid syntax")) { $break; }
+                $var: uint64 vp <- _pt_pattern(a);
+                $if (!a.ok) { $break; }
+                py_list_add(a, keys, k);
+                py_list_add(a, pats3, vp);
+            }
+            $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+        }
+        $if (a.ok) { _pp_expect(a, PYT_RBRACE, "invalid syntax"); }
+        _pp_leave(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 mm <- _pe_mk(a, PYK_MATCHMAPPING, sb);
+        py_set_list(a, mm, 0, keys);
+        py_set_list(a, mm, 1, pats3);
+        $if (rest != PY_NIL) { py_set(a, mm, 2, PYV_STR, rest); }
+        $ret mm;
+    }
+    _pp_bad(a);
+    $ret 0;
+}
+$fn: _pt_or(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 first <- _pt_closed(a);
+    $if (!a.ok || _pp_t(a) != PYT_VBAR) { $ret first; }
+    $var: uint64 pats <- py_new_list(a);
+    py_list_add(a, pats, first);
+    $while (a.ok && _pp_t(a) == PYT_VBAR) {
+        _pp_adv(a);
+        $var: uint64 nx <- _pt_closed(a);
+        $if (!a.ok) { $ret 0; }
+        py_list_add(a, pats, nx);
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_MATCHOR, sb);
+    py_set_list(a, n, 0, pats);
+    $ret n;
+}
+$fn: _pt_pattern(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 p <- _pt_or(a);
+    $if (a.ok && _pp_t(a) == PYT_KW_AS) {
+        _pp_adv(a);
+        $if (_pp_t(a) != PYT_NAME || _pp_name_text_is(a, a.pos, "_")) { _pp_bad(a); $ret 0; }
+        $var: uint64 ti <- a.pos;
+        _pp_adv(a);
+        $var: uint64 n <- _pe_mk(a, PYK_MATCHAS, sb);
+        py_set_node(a, n, 0, p);
+        py_set(a, n, 1, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+        $ret n;
+    }
+    $ret p;
+}
+$fn: _pt_patterns(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 first <- _pt_maybe_star(a);
+    $if (!a.ok) { $ret 0; }
+    $if (_pp_t(a) == PYT_COMMA) {
+        $var: uint64 pats <- py_new_list(a);
+        py_list_add(a, pats, first);
+        $while (a.ok && _pp_t(a) == PYT_COMMA) {
+            _pp_adv(a);
+            $if (_pp_t(a) == PYT_COLON || _pp_t(a) == PYT_KW_IF) { $break; }
+            $var: uint64 nx <- _pt_maybe_star(a);
+            $if (!a.ok) { $ret 0; }
+            py_list_add(a, pats, nx);
+        }
+        $var: uint64 n <- _pe_mk(a, PYK_MATCHSEQUENCE, sb);
+        py_set_list(a, n, 0, pats);
+        $ret n;
+    }
+    $if (py_kind(a, first) == PYK_MATCHSTAR) { py_fail(a, a.nb[first], "star pattern needs a sequence"); $ret 0; }
+    $ret first;
+}
+
+# ---------------------------------------------------------------- simple statements
+$fn: _ps_augop(t: uint64) -> uint64 {
+    $if (t == PYT_PLUSEQUAL) { $ret PYE_ADD; }
+    $if (t == PYT_MINEQUAL) { $ret PYE_SUB; }
+    $if (t == PYT_STAREQUAL) { $ret PYE_MULT; }
+    $if (t == PYT_SLASHEQUAL) { $ret PYE_DIV; }
+    $if (t == PYT_PERCENTEQUAL) { $ret PYE_MOD; }
+    $if (t == PYT_AMPEREQUAL) { $ret PYE_BITAND; }
+    $if (t == PYT_VBAREQUAL) { $ret PYE_BITOR; }
+    $if (t == PYT_CIRCUMFLEXEQUAL) { $ret PYE_BITXOR; }
+    $if (t == PYT_LEFTSHIFTEQUAL) { $ret PYE_LSHIFT; }
+    $if (t == PYT_RIGHTSHIFTEQUAL) { $ret PYE_RSHIFT; }
+    $if (t == PYT_DOUBLESTAREQUAL) { $ret PYE_POW; }
+    $if (t == PYT_DOUBLESLASHEQUAL) { $ret PYE_FLOORDIV; }
+    $if (t == PYT_ATEQUAL) { $ret PYE_MATMULT; }
+    $ret 255;
+}
+$fn: _ps_rhs(a: &mut PyAst) -> uint64 {
+    $if (_pp_t(a) == PYT_KW_YIELD) { $ret _pe_yield(a); }
+    $ret _pe_star_exprs(a);
+}
+$fn: _ps_expr_stmt(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 start_tok <- a.pos;
+    $var: uint64 first <- 0;
+    $if (_pp_t(a) == PYT_KW_YIELD) { first <- _pe_yield(a); } $else { first <- _pe_star_exprs(a); }
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 t <- _pp_t(a);
+    $if (t == PYT_COLON) {
+        $var: uint64 k <- py_kind(a, first);
+        $if (k != PYK_NAME && k != PYK_ATTRIBUTE && k != PYK_SUBSCRIPT) {
+            $if (k == PYK_TUPLE) { py_fail(a, a.nb[first], "only single target (not tuple) can be annotated"); }
+            $elif (k == PYK_LIST) { py_fail(a, a.nb[first], "only single target (not list) can be annotated"); }
+            $else { py_fail(a, a.nb[first], "illegal target for annotation"); }
+            $ret 0;
+        }
+        _pp_adv(a);
+        $var: uint64 ann <- _pe_expression(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 val <- PY_NIL;
+        $if (_pp_t(a) == PYT_EQUAL) {
+            _pp_adv(a);
+            val <- _ps_rhs(a);
+            $if (!a.ok) { $ret 0; }
+        }
+        _pe_set_ctx(a, first, PYE_STORE);
+        $var: uint64 n <- _pe_mk(a, PYK_ANNASSIGN, sb);
+        py_set_node(a, n, 0, first);
+        py_set_node(a, n, 1, ann);
+        $if (val != PY_NIL) { py_set_node(a, n, 2, val); }
+        $var: uint64 simple <- 0;
+        $if (k == PYK_NAME && a.tt[start_tok] == PYT_NAME as uint8) { simple <- 1; }
+        py_set(a, n, 3, PYV_INT, simple);
+        $ret n;
+    }
+    $var: uint64 aug <- _ps_augop(t);
+    $if (aug != 255) {
+        $var: uint64 k2 <- py_kind(a, first);
+        $if (k2 != PYK_NAME && k2 != PYK_ATTRIBUTE && k2 != PYK_SUBSCRIPT) {
+            py_fail(a, a.nb[first], "illegal expression for augmented assignment");
+            $ret 0;
+        }
+        _pp_adv(a);
+        $var: uint64 v <- _ps_rhs(a);
+        $if (!a.ok) { $ret 0; }
+        _pe_set_ctx(a, first, PYE_STORE);
+        $var: uint64 n2 <- _pe_mk(a, PYK_AUGASSIGN, sb);
+        py_set_node(a, n2, 0, first);
+        py_set_enum(a, n2, 1, aug);
+        py_set_node(a, n2, 2, v);
+        $ret n2;
+    }
+    $if (t == PYT_EQUAL) {
+        $var: uint64 targets <- py_new_list(a);
+        py_list_add(a, targets, first);
+        $var: uint64 value <- 0;
+        $while (a.ok && _pp_t(a) == PYT_EQUAL) {
+            _pp_adv(a);
+            $var: uint64 nx <- _ps_rhs(a);
+            $if (!a.ok) { $ret 0; }
+            $if (_pp_t(a) == PYT_EQUAL) { py_list_add(a, targets, nx); } $else { value <- nx; }
+        }
+        $var: uint64 i <- 0;
+        $while (i < a.lists[targets].len() as uint64 && a.ok) {
+            $var: uint64 tg <- a.lists[targets][i];
+            $if (py_kind(a, tg) == PYK_YIELD || py_kind(a, tg) == PYK_YIELDFROM) { py_fail(a, a.nb[tg], "assignment to yield expression not possible"); $ret 0; }
+            _pe_set_ctx(a, tg, PYE_STORE);
+            i <- i + 1;
+        }
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n3 <- _pe_mk(a, PYK_ASSIGN, sb);
+        py_set_list(a, n3, 0, targets);
+        py_set_node(a, n3, 1, value);
+        $ret n3;
+    }
+    $var: uint64 n4 <- _pe_mk(a, PYK_EXPR, sb);
+    py_set_node(a, n4, 0, first);
+    $ret n4;
+}
+# a dotted name written as the text "a.b.c"
+$fn: _ps_dotted(a: &mut PyAst, out: &mut $list[uint8]) -> void {
+    $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret; }
+    $var: uint64 i <- a.tb[a.pos];
+    $while (i < a.te[a.pos]) { out.push(a.src[i]); i <- i + 1; }
+    _pp_adv(a);
+    $while (a.ok && _pp_t(a) == PYT_DOT) {
+        _pp_adv(a);
+        $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret; }
+        out.push('.');
+        $var: uint64 j <- a.tb[a.pos];
+        $while (j < a.te[a.pos]) { out.push(a.src[j]); j <- j + 1; }
+        _pp_adv(a);
+    }
+}
+$fn: _ps_alias_as(a: &mut PyAst, n: uint64) -> void {
+    $if (_pp_t(a) == PYT_KW_AS) {
+        _pp_adv(a);
+        $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret; }
+        py_set(a, n, 1, PYV_STR, py_new_str_range(a, a.tb[a.pos], a.te[a.pos]));
+        _pp_adv(a);
+    }
+    a.ne[n] <- _pp_end(a);
+}
+$fn: _ps_import(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $var: uint64 names <- py_new_list(a);
+    $while (a.ok) {
+        $var: uint64 ab <- _pp_beg(a);
+        $var: $list[uint8] nm <- [];
+        _ps_dotted(a, &mut nm);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 al <- py_new(a, PYK_ALIAS, ab, _pp_end(a));
+        py_set(a, al, 0, PYV_STR, py_new_str(a, &nm));
+        _ps_alias_as(a, al);
+        py_list_add(a, names, al);
+        $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+    }
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 n <- _pe_mk(a, PYK_IMPORT, sb);
+    py_set_list(a, n, 0, names);
+    $ret n;
+}
+$fn: _ps_from(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $var: uint64 level <- 0;
+    $while (_pp_t(a) == PYT_DOT || _pp_t(a) == PYT_ELLIPSIS) {
+        $if (_pp_t(a) == PYT_DOT) { level <- level + 1; } $else { level <- level + 3; }
+        _pp_adv(a);
+    }
+    $var: $list[uint8] mod <- [];
+    $var: bool has_mod <- false;
+    $if (_pp_t(a) == PYT_NAME) { _ps_dotted(a, &mut mod); has_mod <- true; }
+    $if (!a.ok) { $ret 0; }
+    $if (!has_mod && level == 0) { _pp_bad(a); $ret 0; }
+    $if (!_pp_expect(a, PYT_KW_IMPORT, "invalid syntax")) { $ret 0; }
+    $var: uint64 names <- py_new_list(a);
+    $if (_pp_t(a) == PYT_STAR) {
+        $var: uint64 ab <- _pp_beg(a);
+        _pp_adv(a);
+        $var: uint64 al <- py_new(a, PYK_ALIAS, ab, _pp_end(a));
+        $var: $list[uint8] star <- [];
+        star.push('*');
+        py_set(a, al, 0, PYV_STR, py_new_str(a, &star));
+        py_list_add(a, names, al);
+    } $else {
+        $var: bool paren <- false;
+        $if (_pp_t(a) == PYT_LPAR) { paren <- true; _pp_adv(a); }
+        $var: bool trailing <- false;
+        $while (a.ok) {
+            $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+            $var: uint64 ab2 <- _pp_beg(a);
+            $var: uint64 ti <- a.pos;
+            _pp_adv(a);
+            $var: uint64 al2 <- py_new(a, PYK_ALIAS, ab2, _pp_end(a));
+            py_set(a, al2, 0, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+            _ps_alias_as(a, al2);
+            py_list_add(a, names, al2);
+            trailing <- false;
+            $if (_pp_t(a) == PYT_COMMA) {
+                _pp_adv(a);
+                trailing <- true;
+                $if (paren && _pp_t(a) == PYT_RPAR) { $break; }
+            } $else { $break; }
+        }
+        $if (!a.ok) { $ret 0; }
+        $if (trailing && !paren) { py_fail(a, _pp_beg(a), "trailing comma not allowed without surrounding parentheses"); $ret 0; }
+        $if (paren && !_pp_expect(a, PYT_RPAR, "invalid syntax")) { $ret 0; }
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_IMPORTFROM, sb);
+    $if (has_mod) { py_set(a, n, 0, PYV_STR, py_new_str(a, &mod)); }
+    py_set_list(a, n, 1, names);
+    py_set(a, n, 2, PYV_INT, level);
+    $ret n;
+}
+$fn: _ps_names_stmt(a: &mut PyAst, kind: uint64) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $var: uint64 names <- py_new_list(a);
+    $while (a.ok) {
+        $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+        py_list_add(a, names, py_new_str_range(a, a.tb[a.pos], a.te[a.pos]));
+        _pp_adv(a);
+        $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+    }
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 n <- _pe_mk(a, kind, sb);
+    py_set_list(a, n, 0, names);
+    $ret n;
+}
+$fn: _ps_type_params(a: &mut PyAst, tp: uint64) -> void {
+    _pp_adv(a);
+    $if (_pp_t(a) == PYT_RSQB) { py_fail(a, _pp_beg(a), "Type parameter list cannot be empty"); $ret; }
+    $while (a.ok && _pp_t(a) != PYT_RSQB) {
+        $var: uint64 sb <- _pp_beg(a);
+        $var: uint64 t <- _pp_t(a);
+        $var: uint64 kind <- PYK_TYPEVAR;
+        $if (t == PYT_STAR) { kind <- PYK_TYPEVARTUPLE; _pp_adv(a); }
+        $elif (t == PYT_DOUBLESTAR) { kind <- PYK_PARAMSPEC; _pp_adv(a); }
+        $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret; }
+        $var: uint64 ti <- a.pos;
+        _pp_adv(a);
+        $var: uint64 bound <- PY_NIL;
+        $var: uint64 def <- PY_NIL;
+        $if (kind == PYK_TYPEVAR && _pp_t(a) == PYT_COLON) {
+            _pp_adv(a);
+            bound <- _pe_expression(a);
+            $if (!a.ok) { $ret; }
+        }
+        $if (_pp_t(a) == PYT_EQUAL) {
+            _pp_adv(a);
+            $if (kind == PYK_TYPEVARTUPLE) { def <- _pe_star_expr(a); } $else { def <- _pe_expression(a); }
+            $if (!a.ok) { $ret; }
+        }
+        $var: uint64 n <- _pe_mk(a, kind, sb);
+        py_set(a, n, 0, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+        $if (kind == PYK_TYPEVAR) {
+            $if (bound != PY_NIL) { py_set_node(a, n, 1, bound); }
+            $if (def != PY_NIL) { py_set_node(a, n, 2, def); }
+        } $elif (def != PY_NIL) { py_set_node(a, n, 1, def); }
+        py_list_add(a, tp, n);
+        $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+    }
+    $if (a.ok) { _pp_expect(a, PYT_RSQB, "invalid syntax"); }
+}
+$fn: _ps_simple(a: &mut PyAst) -> uint64 {
+    $var: uint64 t <- _pp_t(a);
+    $var: uint64 sb <- _pp_beg(a);
+    $if (t == PYT_KW_PASS) { _pp_adv(a); $ret _pe_mk(a, PYK_PASS, sb); }
+    $if (t == PYT_KW_BREAK) { _pp_adv(a); $ret _pe_mk(a, PYK_BREAK, sb); }
+    $if (t == PYT_KW_CONTINUE) { _pp_adv(a); $ret _pe_mk(a, PYK_CONTINUE, sb); }
+    $if (t == PYT_KW_RETURN) {
+        _pp_adv(a);
+        $var: uint64 v <- PY_NIL;
+        $if (_pe_starts_expr(_pp_t(a))) { v <- _pe_star_exprs(a); $if (!a.ok) { $ret 0; } }
+        $var: uint64 n <- _pe_mk(a, PYK_RETURN, sb);
+        $if (v != PY_NIL) { py_set_node(a, n, 0, v); }
+        $ret n;
+    }
+    $if (t == PYT_KW_RAISE) {
+        _pp_adv(a);
+        $var: uint64 exc <- PY_NIL;
+        $var: uint64 cause <- PY_NIL;
+        $if (_pe_starts_expr(_pp_t(a))) {
+            exc <- _pe_expression(a);
+            $if (!a.ok) { $ret 0; }
+            $if (_pp_t(a) == PYT_KW_FROM) {
+                _pp_adv(a);
+                cause <- _pe_expression(a);
+                $if (!a.ok) { $ret 0; }
+            }
+        }
+        $var: uint64 n2 <- _pe_mk(a, PYK_RAISE, sb);
+        $if (exc != PY_NIL) { py_set_node(a, n2, 0, exc); }
+        $if (cause != PY_NIL) { py_set_node(a, n2, 1, cause); }
+        $ret n2;
+    }
+    $if (t == PYT_KW_GLOBAL) { $ret _ps_names_stmt(a, PYK_GLOBAL); }
+    $if (t == PYT_KW_NONLOCAL) { $ret _ps_names_stmt(a, PYK_NONLOCAL); }
+    $if (t == PYT_KW_DEL) {
+        _pp_adv(a);
+        $var: uint64 targets <- py_new_list(a);
+        $while (a.ok) {
+            $var: uint64 tg <- _pe_binlevel(a, 0);
+            $if (!a.ok) { $ret 0; }
+            _pe_set_ctx(a, tg, PYE_DEL);
+            py_list_add(a, targets, tg);
+            $if (_pp_t(a) == PYT_COMMA) {
+                _pp_adv(a);
+                $if (!_pe_starts_expr(_pp_t(a))) { $break; }
+            } $else { $break; }
+        }
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n3 <- _pe_mk(a, PYK_DELETE, sb);
+        py_set_list(a, n3, 0, targets);
+        $ret n3;
+    }
+    $if (t == PYT_KW_ASSERT) {
+        _pp_adv(a);
+        $var: uint64 test <- _pe_expression(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 msg <- PY_NIL;
+        $if (_pp_t(a) == PYT_COMMA) {
+            _pp_adv(a);
+            msg <- _pe_expression(a);
+            $if (!a.ok) { $ret 0; }
+        }
+        $var: uint64 n4 <- _pe_mk(a, PYK_ASSERT, sb);
+        py_set_node(a, n4, 0, test);
+        $if (msg != PY_NIL) { py_set_node(a, n4, 1, msg); }
+        $ret n4;
+    }
+    $if (t == PYT_KW_IMPORT) { $ret _ps_import(a); }
+    $if (t == PYT_KW_FROM) { $ret _ps_from(a); }
+    $if (t == PYT_NAME && _pp_name_at(a, 0, "type") && _pp_t1(a, 1) == PYT_NAME && (_pp_t1(a, 2) == PYT_LSQB || _pp_t1(a, 2) == PYT_EQUAL)) {
+        _pp_adv(a);
+        $var: uint64 name <- _pe_name_node(a, a.pos, PYE_STORE);
+        _pp_adv(a);
+        $var: uint64 tp <- py_new_list(a);
+        $if (_pp_t(a) == PYT_LSQB) { _ps_type_params(a, tp); $if (!a.ok) { $ret 0; } }
+        $if (!_pp_expect(a, PYT_EQUAL, "invalid syntax")) { $ret 0; }
+        $var: uint64 v2 <- _pe_expression(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 n5 <- _pe_mk(a, PYK_TYPEALIAS, sb);
+        py_set_node(a, n5, 0, name);
+        py_set_list(a, n5, 1, tp);
+        py_set_node(a, n5, 2, v2);
+        $ret n5;
+    }
+    $ret _ps_expr_stmt(a);
+}
+$fn: _ps_simple_stmts(a: &mut PyAst, body: uint64) -> void {
+    $while (a.ok) {
+        $var: uint64 s <- _ps_simple(a);
+        $if (!a.ok) { $ret; }
+        py_list_add(a, body, s);
+        $if (_pp_t(a) == PYT_SEMI) {
+            _pp_adv(a);
+            $if (_pp_t(a) == PYT_NEWLINE) { $break; }
+        } $else { $break; }
+    }
+    $if (a.ok) { _pp_expect(a, PYT_NEWLINE, "invalid syntax"); }
+}
+
+# ---------------------------------------------------------------- compound statements
+$fn: _ps_block(a: &mut PyAst, body: uint64) -> void {
+    $if (!_pp_expect(a, PYT_COLON, "expected ':'")) { $ret; }
+    $if (_pp_t(a) == PYT_NEWLINE) {
+        _pp_adv(a);
+        $if (_pp_t(a) != PYT_INDENT) { py_fail(a, _pp_beg(a), "expected an indented block"); $ret; }
+        _pp_adv(a);
+        $if (!_pp_enter(a)) { $ret; }
+        $while (a.ok && _pp_t(a) != PYT_DEDENT && _pp_t(a) != PYT_END) { _ps_statement(a, body); }
+        _pp_leave(a);
+        $if (a.ok && _pp_t(a) == PYT_DEDENT) { _pp_adv(a); }
+    } $else {
+        _ps_simple_stmts(a, body);
+    }
+}
+$fn: _ps_if(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $var: uint64 test <- _pe_named_expr(a);
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 n <- py_new(a, PYK_IF, sb, sb);
+    py_set_node(a, n, 0, test);
+    _ps_block(a, py_get_val(a, n, 1));
+    $if (!a.ok) { $ret 0; }
+    $if (_pp_t(a) == PYT_KW_ELIF) {
+        $var: uint64 e <- _ps_if(a);
+        $if (!a.ok) { $ret 0; }
+        py_list_add(a, py_get_val(a, n, 2), e);
+    } $elif (_pp_t(a) == PYT_KW_ELSE) {
+        _pp_adv(a);
+        _ps_block(a, py_get_val(a, n, 2));
+    }
+    a.ne[n] <- _pp_end(a);
+    $ret n;
+}
+$fn: _ps_else(a: &mut PyAst, lst: uint64) -> void {
+    $if (a.ok && _pp_t(a) == PYT_KW_ELSE) {
+        _pp_adv(a);
+        _ps_block(a, lst);
+    }
+}
+$fn: _ps_while(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $var: uint64 test <- _pe_named_expr(a);
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 n <- py_new(a, PYK_WHILE, sb, sb);
+    py_set_node(a, n, 0, test);
+    _ps_block(a, py_get_val(a, n, 1));
+    _ps_else(a, py_get_val(a, n, 2));
+    $if (!a.ok) { $ret 0; }
+    a.ne[n] <- _pp_end(a);
+    $ret n;
+}
+$fn: _ps_for(a: &mut PyAst, sb: uint64, is_async: bool) -> uint64 {
+    _pp_adv(a);
+    $var: uint64 target <- _pe_target_list(a);
+    $if (!a.ok || !_pp_expect(a, PYT_KW_IN, "invalid syntax")) { $ret 0; }
+    $var: uint64 it <- _pe_star_exprs(a);
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 kind <- PYK_FOR;
+    $if (is_async) { kind <- PYK_ASYNCFOR; }
+    $var: uint64 n <- py_new(a, kind, sb, sb);
+    py_set_node(a, n, 0, target);
+    py_set_node(a, n, 1, it);
+    _ps_block(a, py_get_val(a, n, 2));
+    _ps_else(a, py_get_val(a, n, 3));
+    $if (!a.ok) { $ret 0; }
+    a.ne[n] <- _pp_end(a);
+    $ret n;
+}
+$fn: _ps_try(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $var: uint64 n <- py_new(a, PYK_TRY, sb, sb);
+    _ps_block(a, py_get_val(a, n, 0));
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 handlers <- py_get_val(a, n, 1);
+    $var: bool star <- false;
+    $var: bool plain <- false;
+    $while (a.ok && _pp_t(a) == PYT_KW_EXCEPT) {
+        $var: uint64 hb <- _pp_beg(a);
+        _pp_adv(a);
+        $if (_pp_t(a) == PYT_STAR) { star <- true; _pp_adv(a); } $else { plain <- true; }
+        $if (star && plain) { py_fail(a, hb, "cannot have both 'except' and 'except*' on the same 'try'"); $ret 0; }
+        $var: uint64 ty <- PY_NIL;
+        $var: uint64 nm <- PY_NIL;
+        $if (_pp_t(a) != PYT_COLON) {
+            $var: uint64 tb <- _pp_beg(a);
+            ty <- _pe_expression(a);
+            $if (!a.ok) { $ret 0; }
+            $var: bool bare_tuple <- false;
+            $if (_pp_t(a) == PYT_COMMA) {
+                $var: uint64 elts <- py_new_list(a);
+                py_list_add(a, elts, ty);
+                $while (a.ok && _pp_t(a) == PYT_COMMA) {
+                    _pp_adv(a);
+                    $if (_pp_t(a) == PYT_COLON || _pp_t(a) == PYT_KW_AS) { $break; }
+                    $var: uint64 nx <- _pe_expression(a);
+                    $if (!a.ok) { $ret 0; }
+                    py_list_add(a, elts, nx);
+                }
+                $var: uint64 tu <- _pe_mk(a, PYK_TUPLE, tb);
+                py_set_list(a, tu, 0, elts);
+                py_set_enum(a, tu, 1, PYE_LOAD);
+                ty <- tu;
+                bare_tuple <- true;
+            }
+            $if (_pp_t(a) == PYT_KW_AS) {
+                $if (bare_tuple) { py_fail(a, tb, "multiple exception types must be parenthesized when using 'as'"); $ret 0; }
+                _pp_adv(a);
+                $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+                nm <- py_new_str_range(a, a.tb[a.pos], a.te[a.pos]);
+                _pp_adv(a);
+            }
+        } $elif (star) { py_fail(a, _pp_beg(a), "expected one or more exception types"); $ret 0; }
+        $var: uint64 h <- py_new(a, PYK_EXCEPTHANDLER, hb, hb);
+        $if (ty != PY_NIL) { py_set_node(a, h, 0, ty); }
+        $if (nm != PY_NIL) { py_set(a, h, 1, PYV_STR, nm); }
+        _ps_block(a, py_get_val(a, h, 2));
+        $if (!a.ok) { $ret 0; }
+        a.ne[h] <- _pp_end(a);
+        py_list_add(a, handlers, h);
+    }
+    $var: bool has_handlers <- a.lists[handlers].len() > 0;
+    $if (has_handlers) { _ps_else(a, py_get_val(a, n, 2)); }
+    $if (a.ok && _pp_t(a) == PYT_KW_FINALLY) {
+        _pp_adv(a);
+        _ps_block(a, py_get_val(a, n, 3));
+    } $elif (a.ok && !has_handlers) { py_fail(a, _pp_beg(a), "expected 'except' or 'finally' block"); }
+    $if (!a.ok) { $ret 0; }
+    $if (star) { a.nk[n] <- PYK_TRYSTAR as uint8; }
+    a.ne[n] <- _pp_end(a);
+    $ret n;
+}
+$fn: _ps_with_item(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 ce <- _pe_expression(a);
+    $if (!a.ok) { $ret 0; }
+    $var: uint64 ov <- PY_NIL;
+    $if (_pp_t(a) == PYT_KW_AS) {
+        _pp_adv(a);
+        ov <- _pe_target(a);
+        $if (!a.ok) { $ret 0; }
+        _pe_set_ctx(a, ov, PYE_STORE);
+        $if (!a.ok) { $ret 0; }
+    }
+    $var: uint64 n <- _pe_mk(a, PYK_WITHITEM, sb);
+    py_set_node(a, n, 0, ce);
+    $if (ov != PY_NIL) { py_set_node(a, n, 1, ov); }
+    $ret n;
+}
+# true when the "(" at the cursor closes before a ":" that follows it
+$fn: _ps_paren_then_colon(a: &PyAst) -> bool {
+    $var: uint64 k <- a.pos;
+    $var: uint64 d <- 0;
+    $while (k < a.lim) {
+        $var: uint64 t <- a.tt[k] as uint64;
+        $if (t == PYT_LPAR || t == PYT_LSQB || t == PYT_LBRACE) { d <- d + 1; }
+        $elif (t == PYT_RPAR || t == PYT_RSQB || t == PYT_RBRACE) {
+            d <- d - 1;
+            $if (d == 0) { $ret k + 1 < a.lim && a.tt[k + 1] == PYT_COLON as uint8; }
+        }
+        k <- k + 1;
+    }
+    $ret false;
+}
+$fn: _ps_with(a: &mut PyAst, sb: uint64, is_async: bool) -> uint64 {
+    _pp_adv(a);
+    $var: uint64 kind <- PYK_WITH;
+    $if (is_async) { kind <- PYK_ASYNCWITH; }
+    $var: uint64 n <- py_new(a, kind, sb, sb);
+    $var: uint64 items <- py_get_val(a, n, 0);
+    $var: bool done <- false;
+    $if (_pp_t(a) == PYT_LPAR && _ps_paren_then_colon(a)) {
+        $var: uint64 save_pos <- a.pos;
+        $var: uint64 save_n <- a.lists[items].len() as uint64;
+        _pp_adv(a);
+        $while (a.ok && _pp_t(a) != PYT_RPAR) {
+            $var: uint64 it <- _ps_with_item(a);
+            $if (!a.ok) { $break; }
+            py_list_add(a, items, it);
+            $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+        }
+        $if (a.ok && _pp_t(a) == PYT_RPAR && a.lists[items].len() as uint64 > save_n) {
+            _pp_adv(a);
+            done <- true;
+        } $else {
+            a.ok <- true;
+            a.error <- [];
+            a.pos <- save_pos;
+            $while (a.lists[items].len() as uint64 > save_n) { a.lists[items].pop(); }
+        }
+    }
+    $if (!done) {
+        $while (a.ok) {
+            $var: uint64 it2 <- _ps_with_item(a);
+            $if (!a.ok) { $ret 0; }
+            py_list_add(a, items, it2);
+            $if (_pp_t(a) == PYT_COMMA) { _pp_adv(a); } $else { $break; }
+        }
+    }
+    $if (!a.ok) { $ret 0; }
+    _ps_block(a, py_get_val(a, n, 1));
+    $if (!a.ok) { $ret 0; }
+    a.ne[n] <- _pp_end(a);
+    $ret n;
+}
+$fn: _ps_def(a: &mut PyAst, sb: uint64, is_async: bool, decos: uint64) -> uint64 {
+    _pp_adv(a);
+    $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+    $var: uint64 ti <- a.pos;
+    _pp_adv(a);
+    $var: uint64 tp <- py_new_list(a);
+    $if (_pp_t(a) == PYT_LSQB) { _ps_type_params(a, tp); $if (!a.ok) { $ret 0; } }
+    $if (!_pp_expect(a, PYT_LPAR, "expected '('")) { $ret 0; }
+    $if (!_pp_enter(a)) { $ret 0; }
+    $var: uint64 ps <- _pe_params(a, false);
+    _pp_leave(a);
+    $if (!a.ok || !_pp_expect(a, PYT_RPAR, "invalid syntax")) { $ret 0; }
+    $var: uint64 ret <- PY_NIL;
+    $if (_pp_t(a) == PYT_RARROW) {
+        _pp_adv(a);
+        ret <- _pe_expression(a);
+        $if (!a.ok) { $ret 0; }
+    }
+    $var: uint64 kind <- PYK_FUNCTIONDEF;
+    $if (is_async) { kind <- PYK_ASYNCFUNCTIONDEF; }
+    $var: uint64 n <- py_new(a, kind, sb, sb);
+    py_set(a, n, 0, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+    py_set_node(a, n, 1, ps);
+    py_set_list(a, n, 3, decos);
+    $if (ret != PY_NIL) { py_set_node(a, n, 4, ret); }
+    py_set_list(a, n, 6, tp);
+    _ps_block(a, py_get_val(a, n, 2));
+    $if (!a.ok) { $ret 0; }
+    a.ne[n] <- _pp_end(a);
+    $ret n;
+}
+$fn: _ps_class(a: &mut PyAst, sb: uint64, decos: uint64) -> uint64 {
+    _pp_adv(a);
+    $if (_pp_t(a) != PYT_NAME) { _pp_bad(a); $ret 0; }
+    $var: uint64 ti <- a.pos;
+    _pp_adv(a);
+    $var: uint64 tp <- py_new_list(a);
+    $if (_pp_t(a) == PYT_LSQB) { _ps_type_params(a, tp); $if (!a.ok) { $ret 0; } }
+    $var: uint64 n <- py_new(a, PYK_CLASSDEF, sb, sb);
+    py_set(a, n, 0, PYV_STR, py_new_str_range(a, a.tb[ti], a.te[ti]));
+    py_set_list(a, n, 4, decos);
+    py_set_list(a, n, 5, tp);
+    $if (_pp_t(a) == PYT_LPAR) {
+        _pp_adv(a);
+        $if (!_pp_enter(a)) { $ret 0; }
+        _pe_call_args(a, py_get_val(a, n, 1), py_get_val(a, n, 2), PY_NIL);
+        _pp_leave(a);
+        $if (!a.ok || !_pp_expect(a, PYT_RPAR, "'(' was never closed")) { $ret 0; }
+    }
+    _ps_block(a, py_get_val(a, n, 3));
+    $if (!a.ok) { $ret 0; }
+    a.ne[n] <- _pp_end(a);
+    $ret n;
+}
+$fn: _ps_decorated(a: &mut PyAst) -> uint64 {
+    $var: uint64 decos <- py_new_list(a);
+    $while (a.ok && _pp_t(a) == PYT_AT) {
+        _pp_adv(a);
+        $var: uint64 d <- _pe_named_expr(a);
+        $if (!a.ok || !_pp_expect(a, PYT_NEWLINE, "invalid syntax")) { $ret 0; }
+        py_list_add(a, decos, d);
+    }
+    $var: uint64 sb <- _pp_beg(a);
+    $if (_pp_t(a) == PYT_KW_DEF) { $ret _ps_def(a, sb, false, decos); }
+    $if (_pp_t(a) == PYT_KW_CLASS) { $ret _ps_class(a, sb, decos); }
+    $if (_pp_t(a) == PYT_KW_ASYNC && _pp_t1(a, 1) == PYT_KW_DEF) {
+        _pp_adv(a);
+        $ret _ps_def(a, sb, true, decos);
+    }
+    _pp_bad(a);
+    $ret 0;
+}
+# a line "match subject:" followed by an indented "case"
+$fn: _ps_is_match(a: &PyAst) -> bool {
+    $if (!_pp_name_at(a, 0, "match")) { $ret false; }
+    $var: uint64 k <- a.pos + 1;
+    $while (k < a.lim && a.tt[k] != PYT_NEWLINE as uint8) { k <- k + 1; }
+    $if (k >= a.lim || k == a.pos + 1) { $ret false; }
+    $if (a.tt[k - 1] != PYT_COLON as uint8) { $ret false; }
+    $if (k + 2 >= a.lim) { $ret false; }
+    $if (a.tt[k + 1] != PYT_INDENT as uint8 || a.tt[k + 2] != PYT_NAME as uint8) { $ret false; }
+    $ret _pl_eq(a, a.tb[k + 2], a.te[k + 2], "case");
+}
+$fn: _ps_match(a: &mut PyAst) -> uint64 {
+    $var: uint64 sb <- _pp_beg(a);
+    _pp_adv(a);
+    $var: uint64 sb2 <- _pp_beg(a);
+    $var: uint64 subj <- _pe_star_named(a);
+    $if (!a.ok) { $ret 0; }
+    $if (py_kind(a, subj) == PYK_STARRED && _pp_t(a) != PYT_COMMA) { py_fail(a, a.nb[subj], "invalid syntax"); $ret 0; }
+    $if (_pp_t(a) == PYT_COMMA) {
+        $var: uint64 elts <- py_new_list(a);
+        py_list_add(a, elts, subj);
+        $while (a.ok && _pp_t(a) == PYT_COMMA) {
+            _pp_adv(a);
+            $if (_pp_t(a) == PYT_COLON) { $break; }
+            $var: uint64 it <- _pe_star_named(a);
+            $if (!a.ok) { $ret 0; }
+            py_list_add(a, elts, it);
+        }
+        subj <- _pe_mk(a, PYK_TUPLE, sb2);
+        py_set_list(a, subj, 0, elts);
+        py_set_enum(a, subj, 1, PYE_LOAD);
+    }
+    $if (!_pp_expect(a, PYT_COLON, "expected ':'") || !_pp_expect(a, PYT_NEWLINE, "invalid syntax") || !_pp_expect(a, PYT_INDENT, "expected an indented block")) { $ret 0; }
+    $var: uint64 n <- py_new(a, PYK_MATCH, sb, sb);
+    py_set_node(a, n, 0, subj);
+    $var: uint64 cases <- py_get_val(a, n, 1);
+    $if (!_pp_enter(a)) { $ret 0; }
+    $while (a.ok && _pp_name_at(a, 0, "case")) {
+        $var: uint64 cb <- _pp_beg(a);
+        _pp_adv(a);
+        $var: uint64 pat <- _pt_patterns(a);
+        $if (!a.ok) { $ret 0; }
+        $var: uint64 guard <- PY_NIL;
+        $if (_pp_t(a) == PYT_KW_IF) {
+            _pp_adv(a);
+            guard <- _pe_named_expr(a);
+            $if (!a.ok) { $ret 0; }
+        }
+        $var: uint64 mc <- py_new(a, PYK_MATCH_CASE, cb, cb);
+        py_set_node(a, mc, 0, pat);
+        $if (guard != PY_NIL) { py_set_node(a, mc, 1, guard); }
+        _ps_block(a, py_get_val(a, mc, 2));
+        $if (!a.ok) { $ret 0; }
+        a.ne[mc] <- _pp_end(a);
+        py_list_add(a, cases, mc);
+    }
+    _pp_leave(a);
+    $if (a.ok && _pp_t(a) == PYT_DEDENT) { _pp_adv(a); } $elif (a.ok) { _pp_bad(a); }
+    $if (!a.ok) { $ret 0; }
+    a.ne[n] <- _pp_end(a);
+    $ret n;
+}
+$fn: _ps_statement(a: &mut PyAst, body: uint64) -> void {
+    $var: uint64 t <- _pp_t(a);
+    $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 n <- PY_NIL;
+    $if (t == PYT_KW_IF) { n <- _ps_if(a); }
+    $elif (t == PYT_KW_WHILE) { n <- _ps_while(a); }
+    $elif (t == PYT_KW_FOR) { n <- _ps_for(a, sb, false); }
+    $elif (t == PYT_KW_TRY) { n <- _ps_try(a); }
+    $elif (t == PYT_KW_WITH) { n <- _ps_with(a, sb, false); }
+    $elif (t == PYT_KW_DEF) { n <- _ps_def(a, sb, false, py_new_list(a)); }
+    $elif (t == PYT_KW_CLASS) { n <- _ps_class(a, sb, py_new_list(a)); }
+    $elif (t == PYT_AT) { n <- _ps_decorated(a); }
+    $elif (t == PYT_KW_ASYNC) {
+        $var: uint64 t1 <- _pp_t1(a, 1);
+        $if (t1 == PYT_KW_DEF) { _pp_adv(a); n <- _ps_def(a, sb, true, py_new_list(a)); }
+        $elif (t1 == PYT_KW_FOR) { _pp_adv(a); n <- _ps_for(a, sb, true); }
+        $elif (t1 == PYT_KW_WITH) { _pp_adv(a); n <- _ps_with(a, sb, true); }
+        $else { _pp_adv(a); _pp_bad(a); }
+    }
+    $elif (t == PYT_INDENT) { py_fail(a, sb, "unexpected indent"); }
+    $elif (t == PYT_NAME && _ps_is_match(a)) { n <- _ps_match(a); }
+    $else {
+        _ps_simple_stmts(a, body);
+        $ret;
+    }
+    $if (a.ok && n != PY_NIL) { py_list_add(a, body, n); }
+}
+
+# ---------------------------------------------------------------- __future__
+$fn: _ps_str_is(a: &PyAst, id: uint64, w: str) -> bool {
+    $if (a.strs[id].len() as uint64 != w.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (a.strs[id][i] != w[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _ps_future_name_ok(a: &PyAst, id: uint64) -> bool {
+    $ret _ps_str_is(a, id, "nested_scopes") || _ps_str_is(a, id, "generators") || _ps_str_is(a, id, "division") || _ps_str_is(a, id, "absolute_import")
+        || _ps_str_is(a, id, "with_statement") || _ps_str_is(a, id, "print_function") || _ps_str_is(a, id, "unicode_literals")
+        || _ps_str_is(a, id, "barry_as_FLUFL") || _ps_str_is(a, id, "generator_stop") || _ps_str_is(a, id, "annotations");
+}
+# the leading `from __future__ import` statements of a module name only known features (a docstring may come first)
+$fn: _ps_future_check(a: &mut PyAst, body: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.lists[body].len() as uint64 && a.ok) {
+        $var: uint64 s <- a.lists[body][i];
+        $var: uint64 k <- py_kind(a, s);
+        $if (i == 0 && k == PYK_EXPR) {
+            $var: uint64 v <- py_get_val(a, s, 0);
+            $if (py_kind(a, v) == PYK_CONSTANT && py_get_tag(a, v, 0) == PYV_STR) { i <- i + 1; $continue; }
+        }
+        $if (k != PYK_IMPORTFROM || py_get_tag(a, s, 0) != PYV_STR || !_ps_str_is(a, py_get_val(a, s, 0), "__future__") || py_get_val(a, s, 2) != 0) { $ret; }
+        $var: uint64 names <- py_get_val(a, s, 1);
+        $var: uint64 j <- 0;
+        $while (j < a.lists[names].len() as uint64 && a.ok) {
+            $var: uint64 al <- a.lists[names][j];
+            $var: uint64 nm <- py_get_val(a, al, 0);
+            $if (_ps_str_is(a, nm, "braces")) { py_fail(a, a.nb[al], "not a chance"); }
+            $elif (!_ps_future_name_ok(a, nm)) { py_fail(a, a.nb[al], "future feature is not defined"); }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- entry points
+# mode 0: a module; mode 1: a single expression (an Expression node); the result's root is the node
+$fn: py_parse(src: &$list[uint8], mode: uint64) -> PyAst {
+    $var: PyAst a <- py_tokenize(src);
+    $if (!a.ok) { $ret a; }
+    a.pos <- 0;
+    a.lim <- a.tt.len() as uint64 - 1;
+    $if (mode == 1) {
+        $while (_pp_t(&a) == PYT_NEWLINE) { _pp_adv(&mut a); }
+        $var: uint64 e <- _pe_star_exprs(&mut a);
+        $while (a.ok && _pp_t(&a) == PYT_NEWLINE) { _pp_adv(&mut a); }
+        $if (a.ok && _pp_t(&a) != PYT_END) { _pp_bad(&mut a); }
+        $if (a.ok) {
+            $var: uint64 n <- py_new(&mut a, PYK_EXPRESSION, 0, 0);
+            py_set_node(&mut a, n, 0, e);
+            a.root <- n;
+        }
+        $ret a;
+    }
+    $var: uint64 m <- py_new(&mut a, PYK_MODULE, 0, 0);
+    $var: uint64 body <- py_get_val(&a, m, 0);
+    $while (a.ok && _pp_t(&a) != PYT_END) { _ps_statement(&mut a, body); }
+    $if (a.ok) { _ps_future_check(&mut a, body); }
+    a.root <- m;
+    $ret a;
+}

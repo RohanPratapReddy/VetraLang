@@ -1,0 +1,174 @@
+$lang: 6;
+# py_literal.vtra : the values of Python number and string literals.
+#   Integers up to 64 bits are kept as numbers; larger ones as decimal text (hexadecimal, octal and binary literals are converted; a decimal literal of more
+#   than 4300 digits is refused, as CPython does). Floats and imaginary numbers keep their literal text without underscores. String escapes follow the
+#   language reference: \newline, \\ \' \" \a \b \f \n \r \t \v, octal, \x, \u, \U (not in bytes); \N{name} needs the Unicode name database and is refused.
+#   A line break inside a literal is read as \n whatever its form. Lone surrogates from \ud800 are written as three-byte sequences.
+$import: ./py_kinds;
+$import: ./py_ast;
+$import: ./py_lex;
+
+$fn: _pc_utf8(out: &mut $list[uint8], cp: uint64) -> void {
+    $if (cp < 128) { out.push(cp as uint8); }
+    $elif (cp < 2048) { out.push((192 | (cp >&s 6)) as uint8); out.push((128 | (cp & 63)) as uint8); }
+    $elif (cp < 65536) { out.push((224 | (cp >&s 12)) as uint8); out.push((128 | ((cp >&s 6) & 63)) as uint8); out.push((128 | (cp & 63)) as uint8); }
+    $else {
+        out.push((240 | (cp >&s 18)) as uint8);
+        out.push((128 | ((cp >&s 12) & 63)) as uint8);
+        out.push((128 | ((cp >&s 6) & 63)) as uint8);
+        out.push((128 | (cp & 63)) as uint8);
+    }
+}
+$fn: _pc_hexv(c: uint8) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as uint64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as uint64 + 10; }
+    $ret (c - 'A') as uint64 + 10;
+}
+# the escape sequence whose backslash is at i inside src[.. t); appends its value and returns the index after it
+$fn: _pc_escape(a: &mut PyAst, i: uint64, t: uint64, is_bytes: bool, out: &mut $list[uint8]) -> uint64 {
+    $var: uint64 j <- i + 1;
+    $if (j >= t) { out.push('\\'); $ret j; }
+    $var: uint8 c <- a.src[j];
+    $var: uint64 nl <- _pl_nllen(a, j, t);
+    $if (nl > 0) { $ret j + nl; }
+    $if (c == '\\' || c == '\'' || c == '"') { out.push(c); $ret j + 1; }
+    $if (c == 'a') { out.push(7); $ret j + 1; }
+    $if (c == 'b') { out.push(8); $ret j + 1; }
+    $if (c == 'f') { out.push(12); $ret j + 1; }
+    $if (c == 'n') { out.push(10); $ret j + 1; }
+    $if (c == 'r') { out.push(13); $ret j + 1; }
+    $if (c == 't') { out.push(9); $ret j + 1; }
+    $if (c == 'v') { out.push(11); $ret j + 1; }
+    $if (c >= '0' && c <= '7') {
+        $var: uint64 v <- 0;
+        $var: uint64 k <- 0;
+        $while (k < 3 && j + k < t && a.src[j + k] >= '0' && a.src[j + k] <= '7') {
+            v <- v * 8 + (a.src[j + k] - '0') as uint64;
+            k <- k + 1;
+        }
+        $if (is_bytes) { out.push((v & 255) as uint8); } $else { _pc_utf8(out, v); }
+        $ret j + k;
+    }
+    $if (c == 'x') {
+        $if (j + 2 >= t || !_pl_hex(a.src[j + 1]) || !_pl_hex(a.src[j + 2])) { py_fail(a, i, "truncated \\xXX escape"); $ret t; }
+        $var: uint64 v2 <- _pc_hexv(a.src[j + 1]) * 16 + _pc_hexv(a.src[j + 2]);
+        $if (is_bytes) { out.push(v2 as uint8); } $else { _pc_utf8(out, v2); }
+        $ret j + 3;
+    }
+    $if (!is_bytes && (c == 'u' || c == 'U')) {
+        $var: uint64 n <- 4;
+        $if (c == 'U') { n <- 8; }
+        $var: uint64 v3 <- 0;
+        $var: uint64 k3 <- 0;
+        $while (k3 < n) {
+            $if (j + 1 + k3 >= t || !_pl_hex(a.src[j + 1 + k3])) {
+                $if (c == 'u') { py_fail(a, i, "truncated \\uXXXX escape"); } $else { py_fail(a, i, "truncated \\UXXXXXXXX escape"); }
+                $ret t;
+            }
+            v3 <- v3 * 16 + _pc_hexv(a.src[j + 1 + k3]);
+            k3 <- k3 + 1;
+        }
+        $if (v3 > 1114111) { py_fail(a, i, "illegal Unicode character"); $ret t; }
+        _pc_utf8(out, v3);
+        $ret j + 1 + n;
+    }
+    $if (!is_bytes && c == 'N' && j + 1 < t && a.src[j + 1] == '{') {
+        py_fail(a, i, "\\N{name} escapes are not supported (no Unicode name database)");
+        $ret t;
+    }
+    # an unknown escape keeps the backslash
+    out.push('\\');
+    $ret j;
+}
+# decodes the body src[s .. t) of a string literal into out
+$fn: py_unescape(a: &mut PyAst, s: uint64, t: uint64, raw: bool, is_bytes: bool, out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- s;
+    $while (i < t && a.ok) {
+        $var: uint8 c <- a.src[i];
+        $if (c == '\\' && !raw) { i <- _pc_escape(a, i, t, is_bytes, out); }
+        $elif (c == 13) {
+            out.push(10);
+            $if (i + 1 < t && a.src[i + 1] == 10) { i <- i + 2; } $else { i <- i + 1; }
+        }
+        $else {
+            $if (is_bytes && c >= 128) { py_fail(a, i, "bytes can only contain ASCII literal characters"); $ret; }
+            out.push(c);
+            i <- i + 1;
+        }
+    }
+}
+
+# ---------------------------------------------------------------- numbers
+# acc = acc * mul + add on a little endian list of decimal digits
+$fn: _pc_mul_add(d: &mut $list[uint8], mul: uint64, add: uint64) -> void {
+    $var: uint64 carry <- add;
+    $var: uint64 i <- 0;
+    $while (i < d.len() as uint64) {
+        $var: uint64 x <- (d[i] as uint64) * mul + carry;
+        d[i] <- (x % 10) as uint8;
+        carry <- x // 10;
+        i <- i + 1;
+    }
+    $while (carry > 0) { d.push((carry % 10) as uint8); carry <- carry // 10; }
+}
+# fills field 0 of the Constant node n from the number literal src[b .. e)
+$fn: py_number_value(a: &mut PyAst, n: uint64, b: uint64, e: uint64) -> void {
+    $var: $list[uint8] t <- [];
+    $var: uint64 i <- b;
+    $while (i < e) { $if (a.src[i] != '_') { t.push(a.src[i]); } i <- i + 1; }
+    $var: uint64 len <- t.len() as uint64;
+    $var: uint8 last <- t[len - 1];
+    $if (last == 'j' || last == 'J') {
+        py_set(a, n, 0, PYV_COMPLEX, py_new_str(a, &t));
+        $ret;
+    }
+    $var: uint64 base <- 10;
+    $var: uint64 st <- 0;
+    $if (len > 2 && t[0] == '0') {
+        $var: uint8 k <- t[1];
+        $if (k == 'x' || k == 'X') { base <- 16; st <- 2; }
+        $elif (k == 'o' || k == 'O') { base <- 8; st <- 2; }
+        $elif (k == 'b' || k == 'B') { base <- 2; st <- 2; }
+    }
+    $if (base == 10) {
+        $var: bool fl <- false;
+        $var: uint64 q <- 0;
+        $while (q < len) { $if (t[q] == '.' || t[q] == 'e' || t[q] == 'E') { fl <- true; } q <- q + 1; }
+        $if (fl) {
+            py_set(a, n, 0, PYV_FLOAT, py_new_str(a, &t));
+            $ret;
+        }
+    }
+    $var: uint64 v <- 0;
+    $var: bool big <- false;
+    $var: uint64 p <- st;
+    $while (p < len) {
+        $var: uint64 d <- _pc_hexv(t[p]);
+        $if (!big) {
+            $if (v > (18446744073709551615 - d) // base) { big <- true; } $else { v <- v * base + d; }
+        }
+        p <- p + 1;
+    }
+    $if (!big) { py_set(a, n, 0, PYV_INT, v); $ret; }
+    $if (base == 10) {
+        $var: uint64 z <- 0;
+        $while (z + 1 < len && t[z] == '0') { z <- z + 1; }
+        $if (len - z > 4300) { py_fail(a, b, "Exceeds the limit (4300 digits) for integer string conversion"); $ret; }
+        $var: $list[uint8] o <- [];
+        $while (z < len) { o.push(t[z]); z <- z + 1; }
+        py_set(a, n, 0, PYV_BIGINT, py_new_str(a, &o));
+        $ret;
+    }
+    $if (len - st > 20000) { py_fail(a, b, "integer literal too long"); $ret; }
+    $var: $list[uint8] dg <- [];
+    dg.push(0);
+    $var: uint64 p2 <- st;
+    $while (p2 < len) {
+        _pc_mul_add(&mut dg, base, _pc_hexv(t[p2]));
+        p2 <- p2 + 1;
+    }
+    $var: $list[uint8] o2 <- [];
+    $var: uint64 k2 <- dg.len() as uint64;
+    $while (k2 > 0) { k2 <- k2 - 1; o2.push(dg[k2] + '0'); }
+    py_set(a, n, 0, PYV_BIGINT, py_new_str(a, &o2));
+}

@@ -1,0 +1,113 @@
+$lang: 6;
+# py_dump.vtra : a canonical text form of a Python syntax tree, and its hash.
+#   Kind(field=value, ...) with every field, lists in brackets, None for absent values, strings as 'text' and bytes as b'text' (bytes outside 0x20..0x7e,
+#   the quote and the backslash written \xhh), floats and imaginary numbers as F<literal> and J<literal>, operators and contexts by name, and for nodes
+#   with positions @line:column-line:column (columns in UTF-8 bytes). The same text is produced from CPython's ast by tools/py_ast_dump.py, which makes the
+#   two trees comparable byte for byte.
+$import: ./py_kinds;
+$import: ./py_ast;
+
+$fn: _pd_put(out: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i]); i <- i + 1; }
+}
+$fn: _pd_u(out: &mut $list[uint8], v: uint64) -> void {
+    $var: $list[uint8] dg <- [];
+    $var: uint64 x <- v;
+    $if (x == 0) { dg.push('0'); }
+    $while (x > 0) { dg.push(('0' as uint8) + (x % 10) as uint8); x <- x // 10; }
+    $var: uint64 k <- dg.len() as uint64;
+    $while (k > 0) { k <- k - 1; out.push(dg[k]); }
+}
+$fn: _pd_text(out: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c >= 32 && c < 127 && c != '\\' && c != '\'') { out.push(c); }
+        $elif (c == '\\') { out.push('\\'); out.push('\\'); }
+        $elif (c == '\'') { out.push('\\'); out.push('\''); }
+        $else {
+            out.push('\\');
+            out.push('x');
+            $var: uint8 h <- c / 16;
+            $var: uint8 l <- c % 16;
+            $if (h < 10) { out.push('0' + h); } $else { out.push('a' + h - 10); }
+            $if (l < 10) { out.push('0' + l); } $else { out.push('a' + l - 10); }
+        }
+        i <- i + 1;
+    }
+}
+$fn: _pd_has_pos(k: uint64) -> bool {
+    $ret k != PYK_MODULE && k != PYK_EXPRESSION && k != PYK_COMPREHENSION && k != PYK_ARGUMENTS && k != PYK_WITHITEM && k != PYK_MATCH_CASE;
+}
+$fn: _pd_node(a: &PyAst, n: uint64, out: &mut $list[uint8]) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    _pd_put(out, py_kind_name(k));
+    out.push('(');
+    $var: uint64 nf <- py_kind_nfields(k);
+    $var: uint64 i <- 0;
+    $while (i < nf) {
+        $if (i > 0) { _pd_put(out, ", "); }
+        _pd_put(out, py_field_name(k, i));
+        out.push('=');
+        $var: uint64 tag <- py_get_tag(a, n, i);
+        $var: uint64 v <- py_get_val(a, n, i);
+        $var: uint64 fk <- py_field_kind(k, i);
+        $if (tag == PYV_NODE) { _pd_node(a, v, out); }
+        $elif (tag == PYV_LIST) {
+            out.push('[');
+            $var: uint64 j <- 0;
+            $while (j < a.lists[v].len() as uint64) {
+                $if (j > 0) { _pd_put(out, ", "); }
+                $var: uint64 e <- a.lists[v][j];
+                $if (fk == 2) { out.push('\''); _pd_text(out, &a.strs[e]); out.push('\''); }
+                $elif (fk == 3) { _pd_put(out, py_enum_name(e)); }
+                $elif (e == PY_NIL) { _pd_put(out, "None"); }
+                $else { _pd_node(a, e, out); }
+                j <- j + 1;
+            }
+            out.push(']');
+        }
+        $elif (tag == PYV_INT) {
+            $if (v == PY_NIL && (k == PYK_FORMATTEDVALUE || k == PYK_INTERPOLATION)) { _pd_put(out, "-1"); } $else { _pd_u(out, v); }
+        }
+        $elif (tag == PYV_STR) { out.push('\''); _pd_text(out, &a.strs[v]); out.push('\''); }
+        $elif (tag == PYV_BYTES) { out.push('b'); out.push('\''); _pd_text(out, &a.strs[v]); out.push('\''); }
+        $elif (tag == PYV_BOOL) { $if (v == 1) { _pd_put(out, "True"); } $else { _pd_put(out, "False"); } }
+        $elif (tag == PYV_BIGINT) { $var: uint64 q <- 0; $while (q < a.strs[v].len() as uint64) { out.push(a.strs[v][q]); q <- q + 1; } }
+        $elif (tag == PYV_FLOAT) { out.push('F'); $var: uint64 q2 <- 0; $while (q2 < a.strs[v].len() as uint64) { out.push(a.strs[v][q2]); q2 <- q2 + 1; } }
+        $elif (tag == PYV_COMPLEX) { out.push('J'); $var: uint64 q3 <- 0; $while (q3 < a.strs[v].len() as uint64) { out.push(a.strs[v][q3]); q3 <- q3 + 1; } }
+        $elif (tag == PYV_ELLIPSIS) { _pd_put(out, "Ellipsis"); }
+        $elif (tag == PYV_ENUM) { _pd_put(out, py_enum_name(v)); }
+        $else { _pd_put(out, "None"); }
+        i <- i + 1;
+    }
+    out.push(')');
+    $if (_pd_has_pos(k)) {
+        out.push('@');
+        _pd_u(out, py_node_line0(a, n));
+        out.push(':');
+        _pd_u(out, py_node_col0(a, n));
+        out.push('-');
+        _pd_u(out, py_node_line1(a, n));
+        out.push(':');
+        _pd_u(out, py_node_col1(a, n));
+    }
+}
+# the canonical text of a parsed tree
+$fn: py_dump(a: &PyAst) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $if (a.ok) { _pd_node(a, a.root, &mut out); }
+    $ret out;
+}
+# FNV-1a, 64 bit
+$fn: py_hash(t: &$list[uint8]) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        h <- h ^ (t[i] as uint64);
+        h <- wrapping_mul(h, 1099511628211);
+        i <- i + 1;
+    }
+    $ret h;
+}

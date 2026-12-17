@@ -1,0 +1,636 @@
+$lang: 6;
+# py_lex.vtra : the tokenizer of Python 3.14 source into the token arrays of PyAst.
+#   Tokens: NAME (keywords get their own type), NUMBER, STRING (an f-string or t-string is one token, scanned with PEP 701 rules: nested quotes, braces
+#   and format specs), operators, NEWLINE, INDENT, DEDENT, END. Blank and comment-only lines produce nothing; a backslash joins lines; line breaks inside
+#   brackets are ignored; tabs and spaces must indent consistently (the two column rule of CPython). Names may contain any non-ASCII byte (the Unicode
+#   identifier classes are not checked); a few non-printable code points are refused. Errors set PyAst.ok, error and err_at.
+$import: ./py_kinds;
+$import: ./py_ast;
+
+$fn: _pl_tok(a: &mut PyAst, t: uint64, b: uint64, e: uint64) -> void {
+    a.tt.push(t as uint8);
+    a.tb.push(b);
+    a.te.push(e);
+}
+$fn: _pl_at(a: &PyAst, i: uint64, to: uint64) -> uint8 {
+    $if (i >= to) { $ret 0; }
+    $ret a.src[i];
+}
+$fn: _pl_idstart(c: uint8) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128;
+}
+$fn: _pl_idc(c: uint8) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128 || (c >= '0' && c <= '9');
+}
+$fn: _pl_digit(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+$fn: _pl_hex(c: uint8) -> bool { $ret (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+$fn: _pl_nl(c: uint8) -> bool { $ret c == 10 || c == 13; }
+# length of a line break at i (0 when none)
+$fn: _pl_nllen(a: &PyAst, i: uint64, to: uint64) -> uint64 {
+    $var: uint8 c <- _pl_at(a, i, to);
+    $if (c == 10) { $ret 1; }
+    $if (c == 13) {
+        $if (_pl_at(a, i + 1, to) == 10) { $ret 2; }
+        $ret 1;
+    }
+    $ret 0;
+}
+$fn: _pl_eq(a: &PyAst, b: uint64, e: uint64, w: str) -> bool {
+    $if (e - b != w.len) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < w.len) { $if (a.src[b + k] != w[k]) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+$fn: _pl_starts(a: &PyAst, i: uint64, to: uint64, w: str) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < w.len) { $if (_pl_at(a, i + k, to) != w[k]) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+$fn: _pl_keyword(a: &PyAst, b: uint64, e: uint64) -> uint64 {
+    $var: uint64 n <- e - b;
+    $if (n < 2 || n > 8) { $ret PYT_NAME; }
+    $var: uint8 c <- a.src[b];
+    $if (c == 'F') { $if (_pl_eq(a, b, e, "False")) { $ret PYT_KW_FALSE; } $ret PYT_NAME; }
+    $if (c == 'N') { $if (_pl_eq(a, b, e, "None")) { $ret PYT_KW_NONE; } $ret PYT_NAME; }
+    $if (c == 'T') { $if (_pl_eq(a, b, e, "True")) { $ret PYT_KW_TRUE; } $ret PYT_NAME; }
+    $if (c == 'a') {
+        $if (_pl_eq(a, b, e, "and")) { $ret PYT_KW_AND; }
+        $if (_pl_eq(a, b, e, "as")) { $ret PYT_KW_AS; }
+        $if (_pl_eq(a, b, e, "assert")) { $ret PYT_KW_ASSERT; }
+        $if (_pl_eq(a, b, e, "async")) { $ret PYT_KW_ASYNC; }
+        $if (_pl_eq(a, b, e, "await")) { $ret PYT_KW_AWAIT; }
+        $ret PYT_NAME;
+    }
+    $if (c == 'b') { $if (_pl_eq(a, b, e, "break")) { $ret PYT_KW_BREAK; } $ret PYT_NAME; }
+    $if (c == 'c') {
+        $if (_pl_eq(a, b, e, "class")) { $ret PYT_KW_CLASS; }
+        $if (_pl_eq(a, b, e, "continue")) { $ret PYT_KW_CONTINUE; }
+        $ret PYT_NAME;
+    }
+    $if (c == 'd') {
+        $if (_pl_eq(a, b, e, "def")) { $ret PYT_KW_DEF; }
+        $if (_pl_eq(a, b, e, "del")) { $ret PYT_KW_DEL; }
+        $ret PYT_NAME;
+    }
+    $if (c == 'e') {
+        $if (_pl_eq(a, b, e, "elif")) { $ret PYT_KW_ELIF; }
+        $if (_pl_eq(a, b, e, "else")) { $ret PYT_KW_ELSE; }
+        $if (_pl_eq(a, b, e, "except")) { $ret PYT_KW_EXCEPT; }
+        $ret PYT_NAME;
+    }
+    $if (c == 'f') {
+        $if (_pl_eq(a, b, e, "finally")) { $ret PYT_KW_FINALLY; }
+        $if (_pl_eq(a, b, e, "for")) { $ret PYT_KW_FOR; }
+        $if (_pl_eq(a, b, e, "from")) { $ret PYT_KW_FROM; }
+        $ret PYT_NAME;
+    }
+    $if (c == 'g') { $if (_pl_eq(a, b, e, "global")) { $ret PYT_KW_GLOBAL; } $ret PYT_NAME; }
+    $if (c == 'i') {
+        $if (_pl_eq(a, b, e, "if")) { $ret PYT_KW_IF; }
+        $if (_pl_eq(a, b, e, "import")) { $ret PYT_KW_IMPORT; }
+        $if (_pl_eq(a, b, e, "in")) { $ret PYT_KW_IN; }
+        $if (_pl_eq(a, b, e, "is")) { $ret PYT_KW_IS; }
+        $ret PYT_NAME;
+    }
+    $if (c == 'l') { $if (_pl_eq(a, b, e, "lambda")) { $ret PYT_KW_LAMBDA; } $ret PYT_NAME; }
+    $if (c == 'n') {
+        $if (_pl_eq(a, b, e, "nonlocal")) { $ret PYT_KW_NONLOCAL; }
+        $if (_pl_eq(a, b, e, "not")) { $ret PYT_KW_NOT; }
+        $ret PYT_NAME;
+    }
+    $if (c == 'o') { $if (_pl_eq(a, b, e, "or")) { $ret PYT_KW_OR; } $ret PYT_NAME; }
+    $if (c == 'p') { $if (_pl_eq(a, b, e, "pass")) { $ret PYT_KW_PASS; } $ret PYT_NAME; }
+    $if (c == 'r') {
+        $if (_pl_eq(a, b, e, "raise")) { $ret PYT_KW_RAISE; }
+        $if (_pl_eq(a, b, e, "return")) { $ret PYT_KW_RETURN; }
+        $ret PYT_NAME;
+    }
+    $if (c == 't') { $if (_pl_eq(a, b, e, "try")) { $ret PYT_KW_TRY; } $ret PYT_NAME; }
+    $if (c == 'w') {
+        $if (_pl_eq(a, b, e, "while")) { $ret PYT_KW_WHILE; }
+        $if (_pl_eq(a, b, e, "with")) { $ret PYT_KW_WITH; }
+        $ret PYT_NAME;
+    }
+    $if (c == 'y') { $if (_pl_eq(a, b, e, "yield")) { $ret PYT_KW_YIELD; } $ret PYT_NAME; }
+    $ret PYT_NAME;
+}
+
+# ---------------------------------------------------------------- numbers
+# digits with single underscores between them, starting at i with a digit accepted by kind (10, 16, 8, 2); returns the end, or i when there is no digit
+$fn: _pl_digits(a: &mut PyAst, i: uint64, to: uint64, base: uint64) -> uint64 {
+    $var: uint64 j <- i;
+    $var: bool last_us <- false;
+    $var: bool any <- false;
+    $while (j < to) {
+        $var: uint8 c <- a.src[j];
+        $var: bool ok <- false;
+        $if (base == 16) { ok <- _pl_hex(c); } $else { ok <- _pl_digit(c); }
+        $if (ok) { any <- true; last_us <- false; j <- j + 1; }
+        $elif (c == '_') {
+            $if (!any || last_us) { py_fail(a, j, "invalid number: bad underscore"); $ret j; }
+            last_us <- true;
+            j <- j + 1;
+        }
+        $else { $break; }
+    }
+    $if (last_us) { py_fail(a, j - 1, "invalid number: trailing underscore"); }
+    $ret j;
+}
+# the number token at i; returns its end
+$fn: _pl_number(a: &mut PyAst, i: uint64, to: uint64) -> uint64 {
+    $var: uint64 j <- i;
+    $var: uint8 c <- a.src[i];
+    $var: bool is_float <- false;
+    $if (c == '0' && (_pl_at(a, i + 1, to) == 'x' || _pl_at(a, i + 1, to) == 'X' || _pl_at(a, i + 1, to) == 'o' || _pl_at(a, i + 1, to) == 'O' || _pl_at(a, i + 1, to) == 'b' || _pl_at(a, i + 1, to) == 'B')) {
+        $var: uint8 k <- _pl_at(a, i + 1, to);
+        $var: uint64 base <- 16;
+        $if (k == 'o' || k == 'O') { base <- 8; }
+        $if (k == 'b' || k == 'B') { base <- 2; }
+        j <- i + 2;
+        $if (_pl_at(a, j, to) == '_') { j <- j + 1; }
+        $var: uint64 st <- j;
+        j <- _pl_digits(a, j, to, base);
+        $if (!a.ok) { $ret j; }
+        $if (j == st) { py_fail(a, i, "invalid hexadecimal, octal or binary literal"); $ret j; }
+        $var: uint64 q <- st;
+        $while (q < j) {
+            $var: uint8 d <- a.src[q];
+            $if (d != '_') {
+                $if (base == 8 && d > '7') { py_fail(a, q, "invalid digit in octal literal"); $ret j; }
+                $if (base == 2 && d > '1') { py_fail(a, q, "invalid digit in binary literal"); $ret j; }
+            }
+            q <- q + 1;
+        }
+    } $else {
+        $var: bool lead_zero <- false;
+        $var: bool nonzero <- false;
+        $if (c != '.') {
+            j <- _pl_digits(a, i, to, 10);
+            $if (!a.ok) { $ret j; }
+            $if (a.src[i] == '0') {
+                lead_zero <- true;
+                $var: uint64 q <- i;
+                $while (q < j) { $if (a.src[q] != '0' && a.src[q] != '_') { nonzero <- true; } q <- q + 1; }
+            }
+        }
+        $if (_pl_at(a, j, to) == '.') {
+            is_float <- true;
+            j <- j + 1;
+            $if (_pl_digit(_pl_at(a, j, to))) { j <- _pl_digits(a, j, to, 10); $if (!a.ok) { $ret j; } }
+        }
+        $var: uint8 e <- _pl_at(a, j, to);
+        $if (e == 'e' || e == 'E') {
+            $var: uint64 q <- j + 1;
+            $var: uint8 s <- _pl_at(a, q, to);
+            $if (s == '+' || s == '-') { q <- q + 1; }
+            $if (_pl_digit(_pl_at(a, q, to))) {
+                is_float <- true;
+                j <- _pl_digits(a, q, to, 10);
+                $if (!a.ok) { $ret j; }
+            }
+        }
+        $var: uint8 im <- _pl_at(a, j, to);
+        $if (im == 'j' || im == 'J') { is_float <- true; j <- j + 1; }
+        $elif (lead_zero && nonzero && !is_float) {
+            py_fail(a, i, "leading zeros in decimal integer literals are not permitted");
+            $ret j;
+        }
+    }
+    # a name character right after the number is an error, except for the keywords that may follow a number
+    $var: uint8 n <- _pl_at(a, j, to);
+    $if (_pl_idc(n)) {
+        $var: bool kw <- false;
+        $if (n == 'a' && _pl_starts(a, j, to, "and")) { kw <- true; }
+        $if (n == 'e' && _pl_starts(a, j, to, "else")) { kw <- true; }
+        $if (n == 'f' && _pl_starts(a, j, to, "for")) { kw <- true; }
+        $if (n == 'i' && (_pl_starts(a, j, to, "if") || _pl_starts(a, j, to, "in") || _pl_starts(a, j, to, "is"))) { kw <- true; }
+        $if (n == 'n' && _pl_starts(a, j, to, "not")) { kw <- true; }
+        $if (n == 'o' && _pl_starts(a, j, to, "or")) { kw <- true; }
+        $if (!kw) { py_fail(a, i, "invalid number literal"); }
+    }
+    $ret j;
+}
+
+# ---------------------------------------------------------------- strings
+# true when the letters b..e before a quote form a string prefix; sets flags: 1 raw, 2 bytes, 4 f-string, 8 t-string, 16 u
+$fn: _pl_prefix(a: &PyAst, b: uint64, e: uint64) -> uint64 {
+    $var: uint64 n <- e - b;
+    $if (n == 0) { $ret 0; }
+    $if (n > 2) { $ret 255; }
+    $var: uint64 fl <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 seen <- 0;
+    $while (k < n) {
+        $var: uint8 c <- a.src[b + k];
+        $if (c >= 'A' && c <= 'Z') { c <- c + 32; }
+        $if (c == 'r') { fl <- fl | 1; seen <- seen + 1; }
+        $elif (c == 'b') { fl <- fl | 2; seen <- seen + 1; }
+        $elif (c == 'f') { fl <- fl | 4; seen <- seen + 1; }
+        $elif (c == 't') { fl <- fl | 8; seen <- seen + 1; }
+        $elif (c == 'u') { fl <- fl | 16; seen <- seen + 1; }
+        $else { $ret 255; }
+        k <- k + 1;
+    }
+    $if (n == 2) {
+        # only r with b, f or t, in either order
+        $if ((fl & 1) == 0) { $ret 255; }
+        $if ((fl & (2 | 4 | 8)) == 0) { $ret 255; }
+        $if (seen != 2) { $ret 255; }
+        $ret fl;
+    }
+    $ret fl;
+}
+# returns the offset of the "}" that closes the replacement field whose "{" precedes i (the expression starts at i); 0 on error
+$fn: _pl_fexpr_end(a: &mut PyAst, i: uint64, to: uint64, q: uint8, triple: bool) -> uint64 {
+    $var: uint64 j <- i;
+    $var: uint64 depth <- 0;
+    $while (a.ok) {
+        $if (j >= to) { py_fail(a, i, "f-string: expecting '}'"); $ret 0; }
+        $var: uint8 c <- a.src[j];
+        $if (c == '(' || c == '[' || c == '{') { depth <- depth + 1; j <- j + 1; }
+        $elif (c == ')' || c == ']') {
+            $if (depth == 0) { py_fail(a, j, "f-string: unmatched bracket"); $ret 0; }
+            depth <- depth - 1;
+            j <- j + 1;
+        }
+        $elif (c == '}') {
+            $if (depth == 0) { $ret j; }
+            depth <- depth - 1;
+            j <- j + 1;
+        }
+        $elif (c == '\'' || c == '"') {
+            $var: uint64 ps <- j;
+            $while (ps > i && ((a.src[ps - 1] >= 'a' && a.src[ps - 1] <= 'z') || (a.src[ps - 1] >= 'A' && a.src[ps - 1] <= 'Z')) && j - ps < 2) { ps <- ps - 1; }
+            $var: uint64 fl <- _pl_prefix(a, ps, j);
+            $if (fl == 255) { fl <- 0; ps <- j; }
+            $var: bool t3 <- _pl_at(a, j + 1, to) == c && _pl_at(a, j + 2, to) == c;
+            $var: uint64 body <- j + 1;
+            $if (t3) { body <- j + 3; }
+            $var: uint64 en <- _pl_str_end(a, body, to, c, t3, (fl & 1) != 0, (fl & 12) != 0);
+            $if (!a.ok) { $ret 0; }
+            j <- en;
+        }
+        $elif (c == '#') {
+            $while (j < to && !_pl_nl(a.src[j])) { j <- j + 1; }
+        }
+        $elif (c == '!' && _pl_at(a, j + 1, to) == '=') { j <- j + 2; }
+        $elif (c == ':' && depth == 0) {
+            # format specification up to the closing brace; replacement fields may nest
+            j <- j + 1;
+            $while (a.ok) {
+                $if (j >= to) { py_fail(a, i, "f-string: expecting '}'"); $ret 0; }
+                $var: uint8 d <- a.src[j];
+                $if (d == '}') { $ret j; }
+                $if (d == '{') {
+                    $var: uint64 inner <- _pl_fexpr_end(a, j + 1, to, q, triple);
+                    $if (!a.ok) { $ret 0; }
+                    j <- inner + 1;
+                }
+                $elif (d == q && (!triple || (_pl_at(a, j + 1, to) == q && _pl_at(a, j + 2, to) == q))) {
+                    py_fail(a, j, "f-string: expecting '}'");
+                    $ret 0;
+                }
+                $elif (d == '\\' && _pl_at(a, j + 1, to) != '{' && _pl_at(a, j + 1, to) != '}') { j <- j + 2; }
+                $else { j <- j + 1; }
+            }
+            $ret 0;
+        }
+        $elif (c == '\\') { j <- j + 2; }
+        $else { j <- j + 1; }
+    }
+    $ret 0;
+}
+# i is the offset after the opening quote(s); returns the offset after the closing quote(s); 0 on error
+$fn: _pl_str_end(a: &mut PyAst, i: uint64, to: uint64, q: uint8, triple: bool, raw: bool, fmode: bool) -> uint64 {
+    $var: uint64 j <- i;
+    $while (a.ok) {
+        $if (j >= to) { py_fail(a, i, "unterminated string literal"); $ret 0; }
+        $var: uint8 c <- a.src[j];
+        $if (c == '\\') {
+            $var: uint8 n <- _pl_at(a, j + 1, to);
+            $if (fmode && !raw && n == 'N' && _pl_at(a, j + 2, to) == '{') {
+                j <- j + 3;
+                $while (j < to && a.src[j] != '}' && !_pl_nl(a.src[j])) { j <- j + 1; }
+                $if (j < to && a.src[j] == '}') { j <- j + 1; }
+            }
+            $elif (fmode && (n == '{' || n == '}')) { j <- j + 1; }
+            $elif (n == 13 && _pl_at(a, j + 2, to) == 10) { j <- j + 3; }
+            $else { j <- j + 2; }
+        }
+        $elif (c == q) {
+            $if (!triple) { $ret j + 1; }
+            $if (_pl_at(a, j + 1, to) == q && _pl_at(a, j + 2, to) == q) { $ret j + 3; }
+            j <- j + 1;
+        }
+        $elif (_pl_nl(c) && !triple) {
+            py_fail(a, i, "unterminated string literal");
+            $ret 0;
+        }
+        $elif (fmode && c == '{') {
+            $if (_pl_at(a, j + 1, to) == '{') { j <- j + 2; }
+            $else {
+                $var: uint64 en <- _pl_fexpr_end(a, j + 1, to, q, triple);
+                $if (!a.ok) { $ret 0; }
+                j <- en + 1;
+            }
+        }
+        $elif (fmode && c == '}') {
+            $if (_pl_at(a, j + 1, to) == '}') { j <- j + 2; } $else { j <- j + 1; }
+        }
+        $else { j <- j + 1; }
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- operators
+# pushes the operator token at i and returns its length (0 for a byte that starts no operator)
+$fn: _pl_op(a: &mut PyAst, i: uint64, to: uint64) -> uint64 {
+    $var: uint8 c <- a.src[i];
+    $var: uint8 d <- _pl_at(a, i + 1, to);
+    $var: uint8 e <- _pl_at(a, i + 2, to);
+    $var: uint64 t <- 0;
+    $var: uint64 n <- 1;
+    $if (c == '(') { t <- PYT_LPAR; }
+    $elif (c == ')') { t <- PYT_RPAR; }
+    $elif (c == '[') { t <- PYT_LSQB; }
+    $elif (c == ']') { t <- PYT_RSQB; }
+    $elif (c == '{') { t <- PYT_LBRACE; }
+    $elif (c == '}') { t <- PYT_RBRACE; }
+    $elif (c == ',') { t <- PYT_COMMA; }
+    $elif (c == ';') { t <- PYT_SEMI; }
+    $elif (c == '~') { t <- PYT_TILDE; }
+    $elif (c == ':') {
+        $if (d == '=') { t <- PYT_COLONEQUAL; n <- 2; } $else { t <- PYT_COLON; }
+    }
+    $elif (c == '.') {
+        $if (d == '.' && e == '.') { t <- PYT_ELLIPSIS; n <- 3; } $else { t <- PYT_DOT; }
+    }
+    $elif (c == '+') {
+        $if (d == '=') { t <- PYT_PLUSEQUAL; n <- 2; } $else { t <- PYT_PLUS; }
+    }
+    $elif (c == '-') {
+        $if (d == '=') { t <- PYT_MINEQUAL; n <- 2; }
+        $elif (d == '>') { t <- PYT_RARROW; n <- 2; }
+        $else { t <- PYT_MINUS; }
+    }
+    $elif (c == '*') {
+        $if (d == '*') {
+            $if (e == '=') { t <- PYT_DOUBLESTAREQUAL; n <- 3; } $else { t <- PYT_DOUBLESTAR; n <- 2; }
+        }
+        $elif (d == '=') { t <- PYT_STAREQUAL; n <- 2; }
+        $else { t <- PYT_STAR; }
+    }
+    $elif (c == '/') {
+        $if (d == '/') {
+            $if (e == '=') { t <- PYT_DOUBLESLASHEQUAL; n <- 3; } $else { t <- PYT_DOUBLESLASH; n <- 2; }
+        }
+        $elif (d == '=') { t <- PYT_SLASHEQUAL; n <- 2; }
+        $else { t <- PYT_SLASH; }
+    }
+    $elif (c == '%') {
+        $if (d == '=') { t <- PYT_PERCENTEQUAL; n <- 2; } $else { t <- PYT_PERCENT; }
+    }
+    $elif (c == '&') {
+        $if (d == '=') { t <- PYT_AMPEREQUAL; n <- 2; } $else { t <- PYT_AMPER; }
+    }
+    $elif (c == '|') {
+        $if (d == '=') { t <- PYT_VBAREQUAL; n <- 2; } $else { t <- PYT_VBAR; }
+    }
+    $elif (c == '^') {
+        $if (d == '=') { t <- PYT_CIRCUMFLEXEQUAL; n <- 2; } $else { t <- PYT_CIRCUMFLEX; }
+    }
+    $elif (c == '@') {
+        $if (d == '=') { t <- PYT_ATEQUAL; n <- 2; } $else { t <- PYT_AT; }
+    }
+    $elif (c == '=') {
+        $if (d == '=') { t <- PYT_EQEQUAL; n <- 2; } $else { t <- PYT_EQUAL; }
+    }
+    $elif (c == '!') {
+        $if (d == '=') { t <- PYT_NOTEQUAL; n <- 2; } $else { t <- PYT_BANG; }
+    }
+    $elif (c == '<') {
+        $if (d == '<') {
+            $if (e == '=') { t <- PYT_LEFTSHIFTEQUAL; n <- 3; } $else { t <- PYT_LEFTSHIFT; n <- 2; }
+        }
+        $elif (d == '=') { t <- PYT_LESSEQUAL; n <- 2; }
+        $else { t <- PYT_LESS; }
+    }
+    $elif (c == '>') {
+        $if (d == '>') {
+            $if (e == '=') { t <- PYT_RIGHTSHIFTEQUAL; n <- 3; } $else { t <- PYT_RIGHTSHIFT; n <- 2; }
+        }
+        $elif (d == '=') { t <- PYT_GREATEREQUAL; n <- 2; }
+        $else { t <- PYT_GREATER; }
+    }
+    $else { $ret 0; }
+    _pl_tok(a, t, i, i + n);
+    $ret n;
+}
+# length of a refused non-printable code point at i, else 0
+$fn: _pl_bad_cp(a: &PyAst, i: uint64, to: uint64) -> uint64 {
+    $var: uint8 c <- a.src[i];
+    $var: uint8 d <- _pl_at(a, i + 1, to);
+    $var: uint8 e <- _pl_at(a, i + 2, to);
+    $if (c == 194 && (d == 160 || d == 173)) { $ret 2; }
+    $if (c == 226 && d == 128 && ((e >= 128 && e <= 143) || e == 168 || e == 169 || e == 175)) { $ret 3; }
+    $if (c == 226 && d == 129 && e == 159) { $ret 3; }
+    $if (c == 227 && d == 128 && e == 128) { $ret 3; }
+    $if (c == 239 && d == 187 && e == 191) { $ret 3; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- the scanner
+$fn: _pl_matching(c: uint8) -> uint8 {
+    $if (c == '(') { $ret ')'; }
+    $if (c == '[') { $ret ']'; }
+    $ret '}';
+}
+# tokenizes src[from .. to); nested windows (the expression of a replacement field) ignore line breaks and indentation and end with an END token
+$fn: _pl_window(a: &mut PyAst, from: uint64, to: uint64, nested: bool) -> void {
+    $var: uint64 i <- from;
+    $var: $list[uint64] ind <- [];
+    $var: $list[uint64] alt <- [];
+    ind.push(0);
+    alt.push(0);
+    $var: $list[uint8] bs <- [];
+    $var: $list[uint64] bp <- [];
+    $var: bool bol <- !nested;
+    $var: bool linetok <- false;
+    $while (a.ok) {
+        $if (bol && bs.len() == 0) {
+            $var: uint64 col <- 0;
+            $var: uint64 ac <- 0;
+            $var: uint64 j <- i;
+            $while (j < to) {
+                $var: uint8 w <- a.src[j];
+                $if (w == ' ') { col <- col + 1; ac <- ac + 1; }
+                $elif (w == '\t') { col <- (col // 8 + 1) * 8; ac <- ac + 1; }
+                $elif (w == 12) { col <- 0; ac <- 0; }
+                $else { $break; }
+                j <- j + 1;
+            }
+            $if (j >= to) { i <- j; $break; }
+            $var: uint8 c0 <- a.src[j];
+            $if (c0 == '#') {
+                $while (j < to && !_pl_nl(a.src[j])) { j <- j + 1; }
+                $var: uint64 nl0 <- _pl_nllen(a, j, to);
+                i <- j + nl0;
+                $if (nl0 == 0) { $break; }
+                $continue;
+            }
+            $if (_pl_nl(c0)) { i <- j + _pl_nllen(a, j, to); $continue; }
+            $var: uint64 top <- ind[ind.len() - 1];
+            $var: uint64 atop <- alt[alt.len() - 1];
+            $if (col == top) {
+                $if (ac != atop) { py_fail(a, j, "inconsistent use of tabs and spaces in indentation"); $break; }
+            } $elif (col > top) {
+                $if (ac <= atop) { py_fail(a, j, "inconsistent use of tabs and spaces in indentation"); $break; }
+                $if (ind.len() >= 100) { py_fail(a, j, "too many levels of indentation"); $break; }
+                ind.push(col);
+                alt.push(ac);
+                _pl_tok(a, PYT_INDENT, j, j);
+            } $else {
+                $while (ind.len() > 1 && col < ind[ind.len() - 1]) {
+                    ind.pop();
+                    alt.pop();
+                    _pl_tok(a, PYT_DEDENT, j, j);
+                }
+                $if (col != ind[ind.len() - 1]) { py_fail(a, j, "unindent does not match any outer indentation level"); $break; }
+                $if (ac != alt[alt.len() - 1]) { py_fail(a, j, "inconsistent use of tabs and spaces in indentation"); $break; }
+            }
+            i <- j;
+            bol <- false;
+        }
+        $if (i >= to) { $break; }
+        $var: uint8 c <- a.src[i];
+        $if (c == ' ' || c == '\t' || c == 12) { i <- i + 1; $continue; }
+        $if (c == '#') {
+            $while (i < to && !_pl_nl(a.src[i])) { i <- i + 1; }
+            $continue;
+        }
+        $if (_pl_nl(c)) {
+            $var: uint64 nl <- _pl_nllen(a, i, to);
+            $if (bs.len() == 0 && !nested) {
+                $if (linetok) { _pl_tok(a, PYT_NEWLINE, i, i + nl); }
+                linetok <- false;
+                bol <- true;
+            }
+            i <- i + nl;
+            $continue;
+        }
+        $if (c == '\\') {
+            $var: uint64 nl2 <- _pl_nllen(a, i + 1, to);
+            $if (nl2 == 0) {
+                $if (i + 1 >= to) { py_fail(a, i, "unexpected EOF while parsing"); } $else { py_fail(a, i, "unexpected character after line continuation character"); }
+                $break;
+            }
+            i <- i + 1 + nl2;
+            $if (i >= to) { py_fail(a, i - 1, "unexpected EOF while parsing"); $break; }
+            $continue;
+        }
+        $if (_pl_digit(c) || (c == '.' && _pl_digit(_pl_at(a, i + 1, to)))) {
+            $var: uint64 en <- _pl_number(a, i, to);
+            $if (!a.ok) { $break; }
+            _pl_tok(a, PYT_NUMBER, i, en);
+            linetok <- true;
+            i <- en;
+            $continue;
+        }
+        $if (c == '\'' || c == '"') {
+            $var: bool t3 <- _pl_at(a, i + 1, to) == c && _pl_at(a, i + 2, to) == c;
+            $var: uint64 body <- i + 1;
+            $if (t3) { body <- i + 3; }
+            $var: uint64 en2 <- _pl_str_end(a, body, to, c, t3, false, false);
+            $if (!a.ok) { $break; }
+            _pl_tok(a, PYT_STRING, i, en2);
+            linetok <- true;
+            i <- en2;
+            $continue;
+        }
+        $if (_pl_idstart(c)) {
+            $var: uint64 bad <- _pl_bad_cp(a, i, to);
+            $if (bad > 0) { py_fail(a, i, "invalid non-printable character"); $break; }
+            $var: uint64 j2 <- i;
+            $while (j2 < to && _pl_idc(a.src[j2])) {
+                $if (a.src[j2] >= 128 && _pl_bad_cp(a, j2, to) > 0) { $break; }
+                j2 <- j2 + 1;
+            }
+            $var: uint8 nq <- _pl_at(a, j2, to);
+            $if ((nq == '\'' || nq == '"') && j2 - i <= 2) {
+                $var: uint64 fl <- _pl_prefix(a, i, j2);
+                $if (fl != 255) {
+                    $var: bool t3b <- _pl_at(a, j2 + 1, to) == nq && _pl_at(a, j2 + 2, to) == nq;
+                    $var: uint64 body2 <- j2 + 1;
+                    $if (t3b) { body2 <- j2 + 3; }
+                    $var: uint64 en3 <- _pl_str_end(a, body2, to, nq, t3b, (fl & 1) != 0, (fl & 12) != 0);
+                    $if (!a.ok) { $break; }
+                    _pl_tok(a, PYT_STRING, i, en3);
+                    linetok <- true;
+                    i <- en3;
+                    $continue;
+                }
+            }
+            _pl_tok(a, _pl_keyword(a, i, j2), i, j2);
+            linetok <- true;
+            i <- j2;
+            $continue;
+        }
+        $if (c >= 128) {
+            py_fail(a, i, "invalid character");
+            $break;
+        }
+        $var: uint64 n <- _pl_op(a, i, to);
+        $if (n == 0) { py_fail(a, i, "invalid character"); $break; }
+        $if (c == '(' || c == '[' || c == '{') {
+            $if (bs.len() >= 200) { py_fail(a, i, "too many nested parentheses"); $break; }
+            bs.push(c);
+            bp.push(i);
+        }
+        $elif (c == ')' || c == ']' || c == '}') {
+            $if (bs.len() == 0) { py_fail(a, i, "unmatched closing bracket"); $break; }
+            $if (_pl_matching(bs[bs.len() - 1]) != c) { py_fail(a, i, "closing bracket does not match opening bracket"); $break; }
+            bs.pop();
+            bp.pop();
+        }
+        linetok <- true;
+        i <- i + n;
+    }
+    $if (a.ok && bs.len() > 0) { py_fail(a, bp[bp.len() - 1], "bracket was never closed"); }
+    $if (a.ok) {
+        $if (!nested) {
+            $if (linetok) { _pl_tok(a, PYT_NEWLINE, to, to); }
+            $while (ind.len() > 1) { ind.pop(); _pl_tok(a, PYT_DEDENT, to, to); }
+        }
+        _pl_tok(a, PYT_END, to, to);
+    }
+}
+
+# splits the source into lines (\n, \r\n and \r end a line)
+$fn: _pl_lines(a: &mut PyAst) -> void {
+    a.lstart.push(0);
+    $var: uint64 i <- 0;
+    $var: uint64 n <- a.src.len() as uint64;
+    $while (i < n) {
+        $var: uint8 c <- a.src[i];
+        $if (c == 10) { a.lstart.push(i + 1); }
+        $elif (c == 13) {
+            $if (i + 1 < n && a.src[i + 1] == 10) { i <- i + 1; }
+            a.lstart.push(i + 1);
+        }
+        i <- i + 1;
+    }
+}
+# builds the PyAst of a source text and tokenizes it
+$fn: py_ast_new(src: &$list[uint8]) -> PyAst {
+    $var: PyAst a <- PyAst { ok: true, error: [], err_at: 0, root: 0, src: [], lstart: [], tt: [], tb: [], te: [], nk: [], nb: [], ne: [], nf: [], ft: [], fv: [], lists: [], strs: [], pos: 0, lim: 0, depth: 0, fdepth: 0, ret: 0 };
+    $var: uint64 i <- 0;
+    $while (i < src.len() as uint64) { a.src.push(src[i]); i <- i + 1; }
+    $ret a;
+}
+$fn: py_tokenize(src: &$list[uint8]) -> PyAst {
+    $var: PyAst a <- py_ast_new(src);
+    $if (a.src.len() as uint64 > PY_MAX_INPUT) { py_fail(&mut a, 0, "input too large"); $ret a; }
+    _pl_lines(&mut a);
+    _pl_window(&mut a, 0, a.src.len() as uint64, false);
+    $ret a;
+}
