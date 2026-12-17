@@ -1,0 +1,61 @@
+$lang: 6;
+# stores of every width, of constants and of variables, through sums of registers, inside loops that also check the index
+$var: Arr[uint8:64] b8;
+$var: Arr[uint16:64] b16;
+$var: Arr[uint32:64] b32;
+$var: Arr[uint64:64] b64;
+$fn: fill(int64 k) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 64) { b8[i] <- 7; b16[i] <- 300; b32[i] <- 70000; b64[i] <- 5000000000; i <- i + 1; }
+    i <- 0;
+    $while (i < 64) { b8[i] <- (i + k) as uint8; b16[i] <- (i * k) as uint16; b32[i] <- (i * 1000 + k) as uint32; b64[i] <- (i * 1000000007 + k) as uint64; i <- i + 1; }
+    $var: int64 sum <- 0;
+    i <- 0;
+    $while (i < 64) { sum <- (sum + b8[i] as int64 + b16[i] as int64 + b32[i] as int64 + b64[i] as int64) % 1000003; i <- i + 1; }
+    $ret sum;
+}
+$fn: crowded(int64 k) -> int64 {
+    $var: int64 a <- k + 1;
+    $var: int64 b <- k + 2;
+    $var: int64 c <- k + 3;
+    $var: int64 d <- k + 4;
+    $var: int64 e <- k + 5;
+    $var: int64 f <- k + 6;
+    $var: int64 g <- k + 7;
+    $var: int64 h <- k + 8;
+    $var: int64 i <- 0;
+    $while (i < 64) {
+        b8[i] <- a as uint8; b16[i] <- b as uint16; b32[i] <- c as uint32; b64[i] <- d as uint64;
+        a <- a + e; b <- b + f; c <- c + g; d <- d + h; e <- e + 1; f <- f + 2; g <- g + 3; h <- h + 4;
+        i <- i + 1;
+    }
+    $var: int64 sum <- 0;
+    i <- 0;
+    $while (i < 64) { sum <- (sum + b8[i] as int64 + b16[i] as int64 + b32[i] as int64 + b64[i] as int64) % 1000003; i <- i + 1; }
+    $ret sum;
+}
+$fn: unsigned_loop(uint64 n) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 sum <- 0;
+    $while (i < 64) { b8[i] <- 3; i <- i + 1; }
+    i <- 0;
+    $while (i < n) { sum <- sum + b8[i] as int64; i <- i + 1; }
+    $ret sum;
+}
+$fn: past_the_end(int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 sum <- 0;
+    $while (i < n) { b8[i] <- 1; sum <- sum + 1; i <- i + 1; }
+    $ret sum;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 bad <- 0;
+    $var: int64 x <- fill(argc + 2);
+    $var: int64 y <- crowded(argc + 2);
+    $if (x % 251 != 70) { bad <- bad + 1; }
+    $if (y % 251 != 205) { bad <- bad + 16; }
+    $if (unsigned_loop(10) != 30) { bad <- bad + 2; }
+    $if (unsigned_loop(64) != 192) { bad <- bad + 4; }
+    $if (past_the_end(64) != 64) { bad <- bad + 8; }
+    $ret bad;
+}

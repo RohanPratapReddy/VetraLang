@@ -29,6 +29,12 @@ $const: int64 X_START_POS <- 5064;
 $const: int64 X_RA <- 5072;
 $const: int64 X_RN <- 5080;
 $const: int64 X_NPARAM <- 5152;
+$const: int64 X_STUBS <- 5168;           # out-of-line tails of the loop tests that also hold a bounds check: 5 words each, X_NSTUB of them
+$const: int64 X_NSTUB <- 5176;
+$const: int64 X_PAST <- 5184;            # the instruction to go on with after the one being emitted, or 0
+$const: int64 X_LD <- 5192;              # the read of the variable between the loop test and its bounds check, or 0 (plus one)
+$const: int64 X_FUSE <- 5200;            # an address sum that the store after it takes over, or 0
+$const: int64 STUB_CAP <- 4096;
 $const: int64 X_NEXT2 <- 5160;           # the emitting instruction after X_NEXT
 $const: int64 X_RSAVE <- 5088;
 $const: int64 X_RBASE <- 5096;
@@ -382,6 +388,21 @@ $fn: ra_arith(ptr cx, ptr r) -> bool {
     $if (kt_get(cx, d, 32) != 1) { dst <- ra_at(cx, temp_off(cx, d)); }
     $var: bool own <- dst >= 0 && (constant || (src >= 0 && src != dst));
     $if (!own && !nothing && src < 0) { $ret false; }
+    # the result goes straight back to the variable it was read from: the operation is done in that register
+    $var: ptr nx <- rd(cx, X_NEXT) as ptr;
+    $if (!nothing && nx as int64 != 0 && rd(cx, X_KSAFE) == 1 && rd(nx, 0) == VO_STLOC && rd(nx, 24) == d && kt_get(cx, d, 24) == 1 && kt_get(cx, d, 16) == 1 && ty_bits(ty_mach(cx, rd(nx, 8))) == 64) {
+        $var: int64 sr <- ra_at(cx, slot_off(cx, rd(nx, 40)));
+        $if (sr >= 0 && ra_src(cx, a) == sr && (constant || (src >= 0 && src != sr)) && !(op == VO_MUL && constant && chk != 1)) {
+            ra_apply(cx, op, sr, constant, v, src);
+            $if (chk == 1 && (op == VO_ADD || op == VO_SUB || op == VO_MUL)) {
+                $var: int64 cc2 <- 0x80;
+                $if (!sgn && op != VO_MUL) { cc2 <- 0x82; }
+                jcc_trap(cx, cc2, TRAP_OVERFLOW);
+            }
+            wr(cx, X_SKIP, 1);
+            $ret true;
+        }
+    }
     $var: int64 target <- 0;
     $if (own) { target <- dst; ra_into(cx, dst, a); } $else { ld_a(cx, a); }
     $if (!nothing && op == VO_MUL && constant && chk != 1 && v > 1 && (v & (v - 1)) == 0) {
@@ -407,6 +428,47 @@ $fn: fits_check(ptr cx, int64 ty) -> void {
     jcc_trap(cx, 0x85, TRAP_OVERFLOW);
 }
 
+# The store of a value to an address that is the sum of two registers, or to one register, or of a constant, goes straight to memory:
+# w bits to [base + idx] (idx -1 for none) from register v, or the constant v when imm.
+$fn: st_mem(ptr cx, int64 w, int64 base, int64 idx, bool imm, int64 v) -> void {
+    $if (w == 16) { eb(cx, 0x66); }
+    $var: int64 rex <- 0x40;
+    $if (w == 64) { rex <- rex | 8; }
+    $if (!imm && v >= 8) { rex <- rex | 4; }
+    $if (idx >= 8) { rex <- rex | 2; }
+    $if (base >= 8) { rex <- rex | 1; }
+    eb(cx, rex);
+    $if (imm) { $if (w == 8) { eb(cx, 0xC6); } $else { eb(cx, 0xC7); } }
+    $else { $if (w == 8) { eb(cx, 0x88); } $else { eb(cx, 0x89); } }
+    $var: int64 field <- 0;
+    $if (!imm) { field <- v & 7; }
+    $var: int64 mode <- 0;
+    $if ((base & 7) == 5) { mode <- 1; }
+    $if (idx >= 0 || (base & 7) == 4) {
+        eb(cx, (mode <&s 6) | (field <&s 3) | 4);
+        $var: int64 index <- 4;
+        $if (idx >= 0) { index <- idx & 7; }
+        eb(cx, (index <&s 3) | (base & 7));
+    } $else { eb(cx, (mode <&s 6) | (field <&s 3) | (base & 7)); }
+    $if (mode == 1) { eb(cx, 0); }
+    $if (imm) {
+        $if (w == 8) { eb(cx, v & 255); }
+        $else $if (w == 16) { eb(cx, v & 255); eb(cx, (v >&s 8) & 255); }
+        $else { e32(cx, v); }
+    }
+}
+# true, and nothing emitted, for an unchecked 64-bit sum of two registers that only the store after it reads, as its address
+$fn: fuse_address(ptr cx, ptr r) -> bool {
+    $var: ptr nx <- rd(cx, X_NEXT) as ptr;
+    $if (nx as int64 == 0 || rd(cx, X_KSAFE) != 1 || rd(r, 0) != VO_ADD || rd(r, 40) == 1) { $ret false; }
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 d <- rd(r, 16);
+    $if (ty_bits(ty) != 64 || ty_is_float(ty) || rd(nx, 0) != VO_STORE || rd(nx, 24) != d || rd(nx, 32) == d) { $ret false; }
+    $if (kt_get(cx, d, 24) != 1 || kt_get(cx, d, 16) != 1 || kt_const(cx, rd(r, 32)) || kt_const(cx, rd(r, 24))) { $ret false; }
+    $if (ra_src(cx, rd(r, 24)) < 0 || ra_src(cx, rd(r, 32)) < 0) { $ret false; }
+    wr(cx, X_FUSE, r as int64);
+    $ret true;
+}
 $fn: gen_arith(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -414,6 +476,7 @@ $fn: gen_arith(ptr cx, ptr r) -> void {
     $var: int64 bits <- ty_bits(ty);
     $var: int64 sgn <- 0;
     $if (ty_is_signed(ty)) { sgn <- 1; }
+    $if (fuse_address(cx, r)) { $ret; }
     $if (ra_arith(cx, r)) { $ret; }
     $var: bool ib <- kt_const(cx, rd(r, 32)) && (op != VO_MUL || sgn == 1);
     $var: int64 iv <- kt_get(cx, rd(r, 32), 8);
@@ -599,6 +662,85 @@ $fn: gen_shift(ptr cx, ptr r) -> void {
     st_d(cx, rd(r, 16));
 }
 
+# A loop test "i < N" followed by the bounds check "i >= M" (unsigned, M not below N) of an access that uses i at once: when i is below N as an unsigned number
+# both hold, so one compare does for both; only when that fails does a stub, away from the loop, tell the exit (i >= N) from the trap (i negative).
+# For an unsigned loop test the check is already settled. Returns the index of the trap that ends the check, or -1 for any other code.
+$fn: dup_find(ptr cx, ptr r) -> int64 {
+    $if (rd(cx, X_KSAFE) != 1 || rd(cx, X_KT) == 0 || rd(r, 0) != VO_LT || !kt_const(cx, rd(r, 32))) { $ret 0 - 1; }
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 lim <- kt_get(cx, rd(r, 32), 8);
+    $if (ty_bits(ty) != 64 || lim <= 0 || rd(cx, X_NSTUB) >= STUB_CAP) { $ret 0 - 1; }
+    $var: ptr nx <- rd(cx, X_NEXT) as ptr;
+    $if (nx as int64 == 0 || rd(nx, 0) != VO_BRZ || rd(nx, 24) != rd(r, 16) || kt_get(cx, rd(r, 16), 24) != 1 || kt_get(cx, rd(r, 16), 16) != 1) { $ret 0 - 1; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 at <- (r as int64 - vir_rec(cx, 0) as int64) / V_REC;
+    $var: ptr kt <- rd(cx, X_KT) as ptr;
+    $var: int64 j <- at + 1;
+    $while (j < n && kt_silent(kt, vir_rec(cx, j))) { j <- j + 1; }
+    wr(cx, X_LD, 0);
+    $var: int64 k <- j + 1;
+    $var: int64 ldx <- 0 - 1;
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+    $while (k < n && kt_silent(kt, vir_rec(cx, k))) { k <- k + 1; }
+    # a label nothing jumps to, between the two, leaves the way the code runs as it is
+    $while (k < n && rd(vir_rec(cx, k), 0) == VO_LABEL) {
+        $var: int64 id <- rd(vir_rec(cx, k), 40);
+        $var: int64 w <- 0;
+        $while (w < n) {
+            $var: ptr u <- vir_rec(cx, w);
+            $if ((rd(u, 0) == VO_JMP || rd(u, 0) == VO_BRZ || rd(u, 0) == VO_BRNZ) && rd(u, 40) == id) { $ret 0 - 1; }
+            w <- w + 1;
+        }
+        k <- k + 1;
+        $while (k < n && kt_silent(kt, vir_rec(cx, k))) { k <- k + 1; }
+    }
+    # the variable read again for the access: it is done in front of the bounds check, and stays in the code
+    $if (pass == 0 && k < n && rd(vir_rec(cx, k), 0) == VO_LDLOC) { ldx <- k; k <- k + 1; }
+    pass <- pass + 1;
+    }
+    $if (k >= n) { $ret 0 - 1; }
+    $var: ptr c <- vir_rec(cx, k);
+    $var: int64 cty <- ty_mach(cx, rd(c, 8));
+    $if (rd(c, 0) != VO_GE || ty_bits(cty) != 64 || ty_is_signed(cty) || !kt_const(cx, rd(c, 32)) || kt_get(cx, rd(c, 32), 8) < lim) { $ret 0 - 1; }
+    $if (kt_get(cx, rd(c, 16), 24) != 1 || kt_get(cx, rd(c, 16), 16) != 1) { $ret 0 - 1; }
+    # the same value, with nothing between that writes it
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 t1 <- rd(r, 24);
+    $var: int64 t2 <- rd(c, 24);
+    $if (t1 != t2) {
+        $var: int64 s1 <- kt_get(cx, t1, 40) - 1;
+        $var: int64 back <- at - 1;
+        $while (s1 < 0 && back >= 0 && back > at - 8) {
+            $var: ptr d1 <- vir_rec(cx, back);
+            $if (rd(d1, 0) == VO_LDLOC && rd(d1, 16) == t1) { s1 <- rd(d1, 40); }
+            back <- back - 1;
+        }
+        $var: int64 s2 <- kt_get(cx, t2, 40) - 1;
+        $if (ldx >= 0 && rd(vir_rec(cx, ldx), 16) == t2) { s2 <- rd(vir_rec(cx, ldx), 40); }
+        $if (s1 < 0 || s1 != s2) { $ret 0 - 1; }
+    }
+    $if (ldx >= 0 && rd(vir_rec(cx, ldx), 16) != t2) { $ret 0 - 1; }
+    wr(cx, X_LD, ldx + 1);
+    $var: int64 m <- k + 1;
+    $while (m < n && kt_silent(kt, vir_rec(cx, m))) { m <- m + 1; }
+    $if (m >= n) { $ret 0 - 1; }
+    $var: ptr b <- vir_rec(cx, m);
+    $if (rd(b, 0) != VO_BRZ || rd(b, 24) != rd(c, 16)) { $ret 0 - 1; }
+    $var: int64 q <- m + 1;
+    $while (q < n && kt_silent(kt, vir_rec(cx, q))) { q <- q + 1; }
+    $if (q + 1 >= n || rd(vir_rec(cx, q), 0) != VO_TRAP) { $ret 0 - 1; }
+    $var: ptr lab <- vir_rec(cx, q + 1);
+    $if (rd(lab, 0) != VO_LABEL || rd(lab, 40) != rd(b, 40)) { $ret 0 - 1; }
+    $ret q;
+}
+$fn: dup_stub(ptr cx, int64 pos, int64 left, int64 lim, int64 exit, int64 kind) -> void {
+    $if (rd(cx, X_STUBS) == 0) { wr(cx, X_STUBS, arena_alloc(cx, STUB_CAP * 40) as int64); }
+    $var: ptr e <- rd(cx, X_STUBS) as ptr + rd(cx, X_NSTUB) * 40;
+    wr(e, 0, pos); wr(e, 8, left); wr(e, 16, lim); wr(e, 24, exit);
+    wr(e, 32, kind);
+    wr(cx, X_NSTUB, rd(cx, X_NSTUB) + 1);
+}
 $fn: gen_cmp(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 ty <- ty_mach(cx, rd(r, 8));
@@ -621,6 +763,21 @@ $fn: gen_cmp(ptr cx, ptr r) -> void {
     }
     $if (constant) { op_ri(cx, 7, left, kt_get(cx, rd(r, 32), 8)); }
     $else { op_rr(cx, 0x39, left, right); }
+    $var: int64 dup <- 0 - 1;
+    $if (constant && ty_bits(ty) == 64) { dup <- dup_find(cx, r); }
+    $if (dup >= 0 && uns == 0) {
+        # one unsigned compare for the loop test and the bounds check; the stub tells the two apart
+        ebytes2(cx, 0x0F, 0x83);
+        dup_stub(cx, x_pos(cx), left, kt_get(cx, rd(r, 32), 8), rd(rd(cx, X_NEXT) as ptr, 40), rd(vir_rec(cx, dup), 40));
+        e32(cx, 0);
+        wr(cx, X_PAST, dup + 1);
+        $if (rd(cx, X_LD) != 0) {
+            $var: ptr ld <- vir_rec(cx, rd(cx, X_LD) - 1);
+            wr(cx, X_NEXT, 0); wr(cx, X_NEXT2, 0);
+            gen_instr(cx, ld);
+        }
+        $ret;
+    }
     $var: int64 cc <- 0x94;
     $if (op == VO_NE) { cc <- 0x95; }
     $else $if (op == VO_LT) { cc <- 0x9C; $if (uns == 1) { cc <- 0x92; } }
@@ -643,6 +800,10 @@ $fn: gen_cmp(ptr cx, ptr r) -> void {
         ebytes2(cx, 0x0F, jc);
         add_jfix(cx, x_pos(cx), rd(nx, 40)); e32(cx, 0);
         wr(cx, X_SKIP, 1);
+        $if (dup >= 0) {
+            wr(cx, X_PAST, dup + 1);
+            $if (rd(cx, X_LD) != 0) { wr(cx, X_NEXT, 0); wr(cx, X_NEXT2, 0); gen_instr(cx, vir_rec(cx, rd(cx, X_LD) - 1)); }
+        }
         $ret;
     }
     ebytes3(cx, 0x0F, cc, 0xC0);
@@ -928,12 +1089,20 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
         st_d(cx, dst); $ret;
     }
     $if (op == VO_STORE) {
-        ld_a(cx, a); ld_c(cx, b);
         $var: int64 w <- ty_bits(ty);
-        $if (w == 8) { ebytes2(cx, 0x88, 0x08); }
-        $else $if (w == 16) { ebytes3(cx, 0x66, 0x89, 0x08); }
-        $else $if (w == 32) { ebytes2(cx, 0x89, 0x08); }
-        $else { ebytes3(cx, 0x48, 0x89, 0x08); }
+        $var: int64 base <- 0;
+        $var: int64 idx <- 0 - 1;
+        $var: ptr sum <- rd(cx, X_FUSE) as ptr;
+        wr(cx, X_FUSE, 0);
+        $if (sum as int64 != 0 && rd(sum, 16) == a) { base <- ra_src(cx, rd(sum, 24)); idx <- ra_src(cx, rd(sum, 32)); }
+        $else {
+            base <- ra_src(cx, a);
+            $if (base < 0) { ld_a(cx, a); base <- 0; }
+        }
+        $if (kt_const(cx, b) && w != 128) { st_mem(cx, w, base, idx, true, kt_get(cx, b, 8)); $ret; }
+        $var: int64 from <- ra_src(cx, b);
+        $if (from < 0) { ld_c(cx, b); from <- 1; }
+        st_mem(cx, w, base, idx, false, from);
         $ret;
     }
     $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, a); $ret; }
@@ -2233,7 +2402,7 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $while (k < np) { mov_rbp_load(cx, 16 + 8 * (k - 6)); mov_store(cx, 0, slot_off(cx, k)); k <- k + 1; }
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 i <- 0;
-    wr(cx, X_RAXT, 0); wr(cx, X_CARRY, 0);
+    wr(cx, X_RAXT, 0); wr(cx, X_CARRY, 0); wr(cx, X_NSTUB, 0); wr(cx, X_PAST, 0); wr(cx, X_FUSE, 0);
     $while (i < n) {
         wr(cx, X_NEXT, 0);
         $var: int64 nj <- i + 1;
@@ -2250,9 +2419,22 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
             $if (rd(cx, X_SKIP) == 2) { past <- nj2 + 1; }
             wr(cx, X_SKIP, 0); wr(cx, X_RAXT, 0); i <- past;
         }
+        $else $if (rd(cx, X_PAST) != 0) { i <- rd(cx, X_PAST); wr(cx, X_PAST, 0); wr(cx, X_RAXT, 0); }
         $else { i <- i + 1; }
     }
     wr(cx, X_KT, 0); wr(cx, X_KN, 0); wr(cx, X_KSAFE, 0); wr(cx, X_NEXT, 0); wr(cx, X_LBACK, 0);
+    # the tails of the combined loop tests: below the limit signed is the exit, else the trap
+    $var: int64 sk <- 0;
+    $while (sk < rd(cx, X_NSTUB)) {
+        $var: ptr se <- rd(cx, X_STUBS) as ptr + sk * 40;
+        patch32(cx, rd(se, 0), x_pos(cx) - (rd(se, 0) + 4));
+        op_ri(cx, 7, rd(se, 8), rd(se, 16));
+        ebytes2(cx, 0x0F, 0x8D);
+        add_jfix(cx, x_pos(cx), rd(se, 24)); e32(cx, 0);
+        jmp_trap(cx, rd(se, 32));
+        sk <- sk + 1;
+    }
+    wr(cx, X_NSTUB, 0); wr(cx, X_PAST, 0);
     # resolve jumps
     i <- 0;
     $while (i < rd(cx, X_NJFIX)) {
