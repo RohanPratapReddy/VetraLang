@@ -1,0 +1,333 @@
+$lang: 6;
+# elf_parse.vtra : a reader of ELF files (32 and 64 bit, either byte order): the file header, program headers,
+# section headers, symbol tables, relocations (REL and RELA), the dynamic section and notes. Every offset is checked
+# against the file size; an entry that does not fit makes the parse fail (ok false).
+$import: ./ef_reader;
+
+$struct: ElfSegment {
+    uint64 type;
+    uint64 flags;
+    uint64 offset;
+    uint64 vaddr;
+    uint64 paddr;
+    uint64 filesz;
+    uint64 memsz;
+    uint64 align;
+}
+$struct: ElfSection {
+    $list[uint8] name;
+    uint64 name_off;
+    uint64 type;
+    uint64 flags;
+    uint64 addr;
+    uint64 offset;
+    uint64 size;
+    uint64 link;
+    uint64 info;
+    uint64 addralign;
+    uint64 entsize;
+}
+$struct: ElfFile {
+    uint64 class;              # 1 for 32 bit, 2 for 64 bit
+    bool big;                  # big endian
+    uint64 osabi;
+    uint64 abiversion;
+    uint64 type;
+    uint64 machine;
+    uint64 version;
+    uint64 entry;
+    uint64 phoff;
+    uint64 shoff;
+    uint64 flags;
+    uint64 ehsize;
+    uint64 phentsize;
+    uint64 phnum;
+    uint64 shentsize;
+    uint64 shnum;
+    uint64 shstrndx;
+    $list[ElfSegment] segments;
+    $list[ElfSection] sections;
+    bool ok;
+}
+$struct: ElfSymbol {
+    $list[uint8] name;
+    uint64 name_off;
+    uint64 value;
+    uint64 size;
+    uint64 bind;
+    uint64 type;
+    uint64 visibility;
+    uint64 shndx;
+}
+$struct: ElfReloc {
+    uint64 offset;
+    uint64 sym;
+    uint64 type;
+    int64 addend;
+    bool has_addend;
+}
+$struct: ElfDyn {
+    uint64 tag;
+    uint64 value;
+}
+$struct: ElfNote {
+    $list[uint8] name;
+    uint64 type;
+    uint64 desc_start;
+    uint64 desc_size;
+}
+
+$fn: _el_word(data: &$list[uint8], r: &mut ByteReader, class: uint64, big: bool) -> uint64 {
+    $if (class == 1) { $ret br_uint(data, r, 4, big); }
+    $ret br_uint(data, r, 8, big);
+}
+# the NUL terminated string at off of the file (empty when it runs past the end)
+$fn: elf_cstring(data: &$list[uint8], off: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- off;
+    $while (i < data.len() && data[i] != 0) { out.push(data[i]); i <- i + 1; }
+    $ret out;
+}
+$fn: _el_empty() -> ElfFile {
+    $ret ElfFile { class: 0, big: false, osabi: 0, abiversion: 0, type: 0, machine: 0, version: 0, entry: 0, phoff: 0, shoff: 0, flags: 0, ehsize: 0,
+        phentsize: 0, phnum: 0, shentsize: 0, shnum: 0, shstrndx: 0, segments: $list[ElfSegment]::new(), sections: $list[ElfSection]::new(), ok: false };
+}
+$fn: _el_section(data: &$list[uint8], f: &ElfFile, index: uint64) -> ElfSection {
+    $var: $list[uint8] none <- [];
+    $var: ElfSection s <- ElfSection { name: none, name_off: 0, type: 0, flags: 0, addr: 0, offset: 0, size: 0, link: 0, info: 0, addralign: 0, entsize: 0 };
+    $var: ByteReader r <- br_at(f.shoff + index * f.shentsize, f.shoff + (index + 1) * f.shentsize);
+    $if (r.end > data.len()) { r.ok <- false; }
+    s.name_off <- br_uint(data, &mut r, 4, f.big);
+    s.type <- br_uint(data, &mut r, 4, f.big);
+    s.flags <- _el_word(data, &mut r, f.class, f.big);
+    s.addr <- _el_word(data, &mut r, f.class, f.big);
+    s.offset <- _el_word(data, &mut r, f.class, f.big);
+    s.size <- _el_word(data, &mut r, f.class, f.big);
+    s.link <- br_uint(data, &mut r, 4, f.big);
+    s.info <- br_uint(data, &mut r, 4, f.big);
+    s.addralign <- _el_word(data, &mut r, f.class, f.big);
+    s.entsize <- _el_word(data, &mut r, f.class, f.big);
+    $if (!r.ok) { s.type <- 0xFFFFFFFFFFFFFFFF; }
+    $ret s;
+}
+$fn: elf_parse(data: &$list[uint8]) -> ElfFile {
+    $var: ElfFile f <- _el_empty();
+    $if (data.len() < 16 || data[0] != 0x7F || data[1] != 0x45 || data[2] != 0x4C || data[3] != 0x46) { $ret f; }
+    $if ((data[4] != 1 && data[4] != 2) || (data[5] != 1 && data[5] != 2)) { $ret f; }
+    f.class <- data[4] as uint64;
+    f.big <- data[5] == 2;
+    f.osabi <- data[7] as uint64;
+    f.abiversion <- data[8] as uint64;
+    $var: ByteReader r <- br_at(16, data.len());
+    f.type <- br_uint(data, &mut r, 2, f.big);
+    f.machine <- br_uint(data, &mut r, 2, f.big);
+    f.version <- br_uint(data, &mut r, 4, f.big);
+    f.entry <- _el_word(data, &mut r, f.class, f.big);
+    f.phoff <- _el_word(data, &mut r, f.class, f.big);
+    f.shoff <- _el_word(data, &mut r, f.class, f.big);
+    f.flags <- br_uint(data, &mut r, 4, f.big);
+    f.ehsize <- br_uint(data, &mut r, 2, f.big);
+    f.phentsize <- br_uint(data, &mut r, 2, f.big);
+    f.phnum <- br_uint(data, &mut r, 2, f.big);
+    f.shentsize <- br_uint(data, &mut r, 2, f.big);
+    f.shnum <- br_uint(data, &mut r, 2, f.big);
+    f.shstrndx <- br_uint(data, &mut r, 2, f.big);
+    $if (!r.ok) { $ret f; }
+    $var: uint64 want_sh <- 40;
+    $var: uint64 want_ph <- 32;
+    $if (f.class == 2) { want_sh <- 64; want_ph <- 56; }
+    # more than 0xFF00 sections or 0xFFFF segments are counted in section 0
+    $if (f.shoff != 0) {
+        $if (f.shentsize < want_sh || f.shoff > data.len() || f.shentsize > data.len()) { $ret f; }
+        $if (f.shnum == 0 || f.phnum == 0xFFFF || f.shstrndx == 0xFFFF) {
+            $var: ElfSection s0 <- _el_section(data, &f, 0);
+            $if (s0.type == 0xFFFFFFFFFFFFFFFF) { $ret f; }
+            $if (f.shnum == 0) { f.shnum <- s0.size; }
+            $if (f.phnum == 0xFFFF) { f.phnum <- s0.info; }
+            $if (f.shstrndx == 0xFFFF) { f.shstrndx <- s0.link; }
+        }
+        $if (f.shnum > 0 && (f.shnum > data.len() // f.shentsize || f.shoff + f.shnum * f.shentsize > data.len())) { $ret f; }
+    } $else { f.shnum <- 0; }
+    $if (f.phoff != 0 && f.phnum > 0) {
+        $if (f.phentsize < want_ph || f.phnum > data.len() // f.phentsize || f.phoff + f.phnum * f.phentsize > data.len()) { $ret f; }
+        $var: uint64 i <- 0;
+        $while (i < f.phnum) {
+            $var: ByteReader p <- br_at(f.phoff + i * f.phentsize, f.phoff + (i + 1) * f.phentsize);
+            $var: ElfSegment s <- ElfSegment { type: 0, flags: 0, offset: 0, vaddr: 0, paddr: 0, filesz: 0, memsz: 0, align: 0 };
+            s.type <- br_uint(data, &mut p, 4, f.big);
+            $if (f.class == 2) { s.flags <- br_uint(data, &mut p, 4, f.big); }
+            s.offset <- _el_word(data, &mut p, f.class, f.big);
+            s.vaddr <- _el_word(data, &mut p, f.class, f.big);
+            s.paddr <- _el_word(data, &mut p, f.class, f.big);
+            s.filesz <- _el_word(data, &mut p, f.class, f.big);
+            s.memsz <- _el_word(data, &mut p, f.class, f.big);
+            $if (f.class == 1) { s.flags <- br_uint(data, &mut p, 4, f.big); }
+            s.align <- _el_word(data, &mut p, f.class, f.big);
+            $if (!p.ok) { $ret f; }
+            f.segments.push(s);
+            i <- i + 1;
+        }
+    }
+    $var: uint64 k <- 0;
+    $while (k < f.shnum) {
+        $var: ElfSection s <- _el_section(data, &f, k);
+        $if (s.type == 0xFFFFFFFFFFFFFFFF) { $ret f; }
+        f.sections.push(s);
+        k <- k + 1;
+    }
+    # the section names come from the section header string table
+    $if (f.shnum > 0 && f.shstrndx < f.shnum) {
+        $var: uint64 base <- f.sections[f.shstrndx].offset;
+        $if (f.sections[f.shstrndx].type != 8 && base <= data.len()) {
+            k <- 0;
+            $while (k < f.shnum) {
+                f.sections[k].name <- elf_cstring(data, base + f.sections[k].name_off);
+                k <- k + 1;
+            }
+        }
+    }
+    f.ok <- true;
+    $ret f;
+}
+# the index of the section with this name, or -1
+$fn: elf_find_section(f: &ElfFile, name: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < f.sections.len()) {
+        $var: bool same <- f.sections[i].name.len() == name.len();
+        $var: uint64 k <- 0;
+        $while (same && k < name.len()) { same <- f.sections[i].name[k] == name[k]; k <- k + 1; }
+        $if (same) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+# the contents of a section as a byte range (start, end) of the file; a NOBITS section is empty
+$fn: elf_section_end(data: &$list[uint8], f: &ElfFile, index: uint64) -> uint64 {
+    $if (index >= f.sections.len() || f.sections[index].type == 8) { $ret 0; }
+    $var: uint64 s <- f.sections[index].offset;
+    $var: uint64 n <- f.sections[index].size;
+    $if (s > data.len() || n > data.len() - s) { $ret 0; }
+    $ret s + n;
+}
+$fn: _el_entry_reader(data: &$list[uint8], f: &ElfFile, index: uint64, i: uint64, size: uint64) -> ByteReader {
+    $var: uint64 s <- f.sections[index].offset + i * size;
+    $ret br_at(s, s + size);
+}
+# the symbols of a SYMTAB or DYNSYM section, with names from the linked string table
+$fn: elf_symbols(data: &$list[uint8], f: &ElfFile, index: uint64) -> $list[ElfSymbol] {
+    $var: $list[ElfSymbol] out <- $list[ElfSymbol]::new();
+    $if (index >= f.sections.len()) { $ret out; }
+    $var: uint64 esize <- 16;
+    $if (f.class == 2) { esize <- 24; }
+    $var: uint64 end <- elf_section_end(data, f, index);
+    $if (end == 0) { $ret out; }
+    $var: uint64 str_off <- 0;
+    $var: uint64 link <- f.sections[index].link;
+    $if (link < f.sections.len()) { str_off <- f.sections[link].offset; }
+    $var: uint64 n <- f.sections[index].size // esize;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: ByteReader r <- _el_entry_reader(data, f, index, i, esize);
+        $var: ElfSymbol y <- ElfSymbol { name: [], name_off: 0, value: 0, size: 0, bind: 0, type: 0, visibility: 0, shndx: 0 };
+        $var: uint64 info <- 0;
+        $var: uint64 other <- 0;
+        y.name_off <- br_uint(data, &mut r, 4, f.big);
+        $if (f.class == 1) {
+            y.value <- br_uint(data, &mut r, 4, f.big);
+            y.size <- br_uint(data, &mut r, 4, f.big);
+            info <- br_u8(data, &mut r) as uint64;
+            other <- br_u8(data, &mut r) as uint64;
+            y.shndx <- br_uint(data, &mut r, 2, f.big);
+        } $else {
+            info <- br_u8(data, &mut r) as uint64;
+            other <- br_u8(data, &mut r) as uint64;
+            y.shndx <- br_uint(data, &mut r, 2, f.big);
+            y.value <- br_uint(data, &mut r, 8, f.big);
+            y.size <- br_uint(data, &mut r, 8, f.big);
+        }
+        $if (!r.ok) { $ret out; }
+        y.bind <- info >&s 4;
+        y.type <- info & 15;
+        y.visibility <- other & 3;
+        $if (str_off != 0 || link < f.sections.len()) { y.name <- elf_cstring(data, str_off + y.name_off); }
+        out.push(y);
+        i <- i + 1;
+    }
+    $ret out;
+}
+# the entries of a REL or RELA section
+$fn: elf_relocations(data: &$list[uint8], f: &ElfFile, index: uint64) -> $list[ElfReloc] {
+    $var: $list[ElfReloc] out <- $list[ElfReloc]::new();
+    $if (index >= f.sections.len()) { $ret out; }
+    $var: bool rela <- f.sections[index].type == 4;
+    $if (!rela && f.sections[index].type != 9) { $ret out; }
+    $var: uint64 w <- 4;
+    $if (f.class == 2) { w <- 8; }
+    $var: uint64 esize <- 2 * w;
+    $if (rela) { esize <- 3 * w; }
+    $if (elf_section_end(data, f, index) == 0) { $ret out; }
+    $var: uint64 n <- f.sections[index].size // esize;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: ByteReader r <- _el_entry_reader(data, f, index, i, esize);
+        $var: ElfReloc x <- ElfReloc { offset: 0, sym: 0, type: 0, addend: 0, has_addend: rela };
+        x.offset <- br_uint(data, &mut r, w, f.big);
+        $var: uint64 info <- br_uint(data, &mut r, w, f.big);
+        $if (f.class == 1) { x.sym <- info >&s 8; x.type <- info & 255; }
+        $else { x.sym <- info >&s 32; x.type <- info & 0xFFFFFFFF; }
+        $if (rela) {
+            $var: uint64 a <- br_uint(data, &mut r, w, f.big);
+            $if (f.class == 1 && (a & 0x80000000) != 0) { a <- a | 0xFFFFFFFF00000000; }
+            x.addend <- a as int64;
+        }
+        $if (!r.ok) { $ret out; }
+        out.push(x);
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: elf_dynamic(data: &$list[uint8], f: &ElfFile, index: uint64) -> $list[ElfDyn] {
+    $var: $list[ElfDyn] out <- $list[ElfDyn]::new();
+    $if (index >= f.sections.len() || f.sections[index].type != 6) { $ret out; }
+    $var: uint64 w <- 4;
+    $if (f.class == 2) { w <- 8; }
+    $if (elf_section_end(data, f, index) == 0) { $ret out; }
+    $var: uint64 n <- f.sections[index].size // (2 * w);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: ByteReader r <- _el_entry_reader(data, f, index, i, 2 * w);
+        $var: uint64 tag <- br_uint(data, &mut r, w, f.big);
+        $var: uint64 v <- br_uint(data, &mut r, w, f.big);
+        $if (!r.ok) { $ret out; }
+        out.push(ElfDyn { tag: tag, value: v });
+        $if (tag == 0) { $ret out; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+# the notes of a NOTE section (the descriptor is the byte range desc_start for desc_size bytes)
+$fn: elf_notes(data: &$list[uint8], f: &ElfFile, index: uint64) -> $list[ElfNote] {
+    $var: $list[ElfNote] out <- $list[ElfNote]::new();
+    $if (index >= f.sections.len() || f.sections[index].type != 7) { $ret out; }
+    $var: uint64 end <- elf_section_end(data, f, index);
+    $if (end == 0) { $ret out; }
+    $var: uint64 pad <- 4;
+    $if (f.sections[index].addralign == 8) { pad <- 8; }
+    $var: ByteReader r <- br_at(f.sections[index].offset, end);
+    $while (r.ok && br_left(&r) >= 12) {
+        $var: uint64 nsz <- br_uint(data, &mut r, 4, f.big);
+        $var: uint64 dsz <- br_uint(data, &mut r, 4, f.big);
+        $var: uint64 ty <- br_uint(data, &mut r, 4, f.big);
+        $var: $list[uint8] nm <- br_bytes(data, &mut r, nsz);
+        $if (nsz > 0 && nm[nsz - 1] == 0) { nm.pop(); }
+        $var: uint64 padn <- (4 - nsz % 4) % 4;
+        br_skip(&mut r, padn);
+        $var: uint64 ds <- r.pos;
+        br_skip(&mut r, dsz);
+        $if (!r.ok) { $ret out; }
+        out.push(ElfNote { name: nm, type: ty, desc_start: ds, desc_size: dsz });
+        br_skip(&mut r, (pad - dsz % pad) % pad);
+    }
+    $ret out;
+}
+$export: $all;

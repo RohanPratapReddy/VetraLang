@@ -1,0 +1,456 @@
+$lang: 6;
+# dwarf_parse.vtra : DWARF debug information (versions 2 to 5, 32 and 64 bit formats) read from an ELF file:
+# the compilation units, the tree of debugging information entries with every attribute form decoded, and the line
+# number programs. Offsets that live in relocations (the section offsets of a relocatable object) are not applied,
+# so a linked file is the useful input. Strings are not copied: an attribute keeps the byte range in the file.
+$import: ./ef_reader;
+$import: ./elf_parse;
+
+$struct: DwarfUnit {
+    uint64 offset;             # of the unit header in .debug_info
+    uint64 length;
+    uint64 version;
+    uint64 unit_type;
+    uint64 abbrev_off;
+    uint64 addr_size;
+    bool dwarf64;
+    uint64 first_die;          # the number of the first entry of the unit in the entry list
+    uint64 end;                # one past the unit
+    uint64 str_off_base;
+    uint64 addr_base;
+}
+$struct: DwarfDie {
+    uint64 offset;
+    uint64 unit;
+    uint64 tag;
+    uint64 depth;
+    uint64 parent;             # the entry number plus one of the parent, 0 for a unit entry
+    uint64 first_attr;
+    uint64 attr_count;
+    bool children;
+}
+# value: the number (address, constant, flag, absolute reference, section offset, or the index of a strx/addrx form);
+# at: the file offset of the encoded value; for strings and blocks start and len are a byte range of the file
+$struct: DwarfAttr {
+    uint64 name;
+    uint64 form;
+    uint64 value;
+    uint64 at;
+    uint64 start;
+    uint64 len;
+    bool has_range;
+}
+$struct: DwarfInfo {
+    $list[DwarfUnit] units;
+    $list[DwarfDie] dies;
+    $list[DwarfAttr] attrs;
+    bool ok;
+}
+
+$fn: _dw_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i]); i <- i + 1; }
+    $ret out;
+}
+# the section as (start, end) in the file; end 0 when the file has no such section
+$fn: _dw_section(data: &$list[uint8], f: &ElfFile, name: str) -> ByteReader {
+    $var: $list[uint8] nm <- _dw_bytes(name);
+    $var: int64 ix <- elf_find_section(f, &nm);
+    $if (ix < 0) { $ret ByteReader { pos: 0, end: 0, ok: false }; }
+    $var: uint64 e <- elf_section_end(data, f, ix as uint64);
+    $if (e == 0) { $ret ByteReader { pos: 0, end: 0, ok: false }; }
+    $ret br_at(f.sections[ix as uint64].offset, e);
+}
+$fn: _dw_cstr_len(data: &$list[uint8], at: uint64, limit: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < limit && i < data.len() && data[i] != 0) { i <- i + 1; }
+    $ret i - at;
+}
+$struct: _DwAbbrevs {
+    $list[uint64] code;
+    $list[uint64] tag;
+    $list[uint8] children;
+    $list[uint64] first;
+    $list[uint64] count;
+    $list[uint64] sp_name;
+    $list[uint64] sp_form;
+    $list[uint64] sp_ic;
+}
+$fn: _dw_parse_abbrevs(data: &$list[uint8], sec: &ByteReader, off: uint64) -> _DwAbbrevs {
+    $var: _DwAbbrevs a <- _DwAbbrevs { code: [], tag: [], children: [], first: [], count: [], sp_name: [], sp_form: [], sp_ic: [] };
+    $var: ByteReader r <- br_at(sec.pos + off, sec.end);
+    $while (r.ok && r.pos < r.end) {
+        $var: uint64 code <- br_uleb(data, &mut r, 64);
+        $if (code == 0) { $break; }
+        $var: uint64 tag <- br_uleb(data, &mut r, 64);
+        $var: uint8 ch <- br_u8(data, &mut r);
+        a.code.push(code); a.tag.push(tag); a.children.push(ch); a.first.push(a.sp_name.len());
+        $var: uint64 n <- 0;
+        $while (r.ok) {
+            $var: uint64 nm <- br_uleb(data, &mut r, 64);
+            $var: uint64 fm <- br_uleb(data, &mut r, 64);
+            $var: uint64 ic <- 0;
+            $if (fm == 0x21) { ic <- br_sleb(data, &mut r, 64) as uint64; }
+            $if (nm == 0 && fm == 0) { $break; }
+            a.sp_name.push(nm); a.sp_form.push(fm); a.sp_ic.push(ic);
+            n <- n + 1;
+        }
+        a.count.push(n);
+    }
+    $ret a;
+}
+$fn: _dw_find_abbrev(a: &_DwAbbrevs, code: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.code.len()) { $if (a.code[i] == code) { $ret i as int64; } i <- i + 1; }
+    $ret -1;
+}
+# decodes one attribute of the given form at the reader; the unit says how wide addresses and offsets are
+$fn: _dw_attr(data: &$list[uint8], r: &mut ByteReader, form: uint64, ic: uint64, u: &DwarfUnit, name: uint64) -> DwarfAttr {
+    $var: uint64 offsz <- 4;
+    $if (u.dwarf64) { offsz <- 8; }
+    $var: DwarfAttr x <- DwarfAttr { name: name, form: form, value: 0, at: r.pos, start: 0, len: 0, has_range: false };
+    $var: uint64 fm <- form;
+    $if (fm == 0x16) { fm <- br_uleb(data, r, 64); x.form <- fm; x.at <- r.pos; }
+    $if (fm == 0x01) { x.value <- br_uint(data, r, u.addr_size, false); }
+    $elif (fm == 0x0b || fm == 0x0c || fm == 0x11 || fm == 0x25 || fm == 0x29) { x.value <- br_u8(data, r) as uint64; }
+    $elif (fm == 0x05 || fm == 0x12 || fm == 0x26 || fm == 0x2a) { x.value <- br_uint(data, r, 2, false); }
+    $elif (fm == 0x27 || fm == 0x2b) { x.value <- br_uint(data, r, 3, false); }
+    $elif (fm == 0x06 || fm == 0x13 || fm == 0x1c || fm == 0x28 || fm == 0x2c) { x.value <- br_uint(data, r, 4, false); }
+    $elif (fm == 0x07 || fm == 0x14 || fm == 0x20 || fm == 0x24) { x.value <- br_uint(data, r, 8, false); }
+    $elif (fm == 0x0d) { x.value <- br_sleb(data, r, 64) as uint64; }
+    $elif (fm == 0x0f || fm == 0x15 || fm == 0x1a || fm == 0x1b || fm == 0x22 || fm == 0x23 || fm == 0x1f01 || fm == 0x1f02) { x.value <- br_uleb(data, r, 64); }
+    $elif (fm == 0x19) { x.value <- 1; }
+    $elif (fm == 0x21) { x.value <- ic; }
+    $elif (fm == 0x08) {
+        x.start <- r.pos; x.has_range <- true;
+        x.len <- _dw_cstr_len(data, r.pos, r.end);
+        br_skip(r, x.len + 1);
+    }
+    $elif (fm == 0x0e || fm == 0x1f || fm == 0x10 || fm == 0x17 || fm == 0x1d || fm == 0x1f21 || fm == 0x1f20) { x.value <- br_uint(data, r, offsz, false); }
+    $elif (fm == 0x09 || fm == 0x18 || fm == 0x0a || fm == 0x03 || fm == 0x04) {
+        $var: uint64 n <- 0;
+        $if (fm == 0x0a) { n <- br_u8(data, r) as uint64; }
+        $elif (fm == 0x03) { n <- br_uint(data, r, 2, false); }
+        $elif (fm == 0x04) { n <- br_uint(data, r, 4, false); }
+        $else { n <- br_uleb(data, r, 64); }
+        x.value <- n; x.start <- r.pos; x.len <- n; x.has_range <- true;
+        br_skip(r, n);
+    }
+    $elif (fm == 0x1e) { x.start <- r.pos; x.len <- 16; x.has_range <- true; br_skip(r, 16); }
+    $else { r.ok <- false; }
+    # relative references become absolute
+    $if (fm == 0x11 || fm == 0x12 || fm == 0x13 || fm == 0x14 || fm == 0x15) { x.value <- x.value + u.offset; }
+    $ret x;
+}
+$fn: dwarf_parse_info(data: &$list[uint8], f: &ElfFile) -> DwarfInfo {
+    $var: DwarfInfo info <- DwarfInfo { units: $list[DwarfUnit]::new(), dies: $list[DwarfDie]::new(), attrs: $list[DwarfAttr]::new(), ok: false };
+    $var: ByteReader sec <- _dw_section(data, f, ".debug_info");
+    $var: ByteReader abs <- _dw_section(data, f, ".debug_abbrev");
+    $if (sec.end == 0 || abs.end == 0) { $ret info; }
+    $var: ByteReader str <- _dw_section(data, f, ".debug_str");
+    $var: ByteReader lstr <- _dw_section(data, f, ".debug_line_str");
+    $var: ByteReader sto <- _dw_section(data, f, ".debug_str_offsets");
+    $var: ByteReader adr <- _dw_section(data, f, ".debug_addr");
+    $var: ByteReader lol <- _dw_section(data, f, ".debug_loclists");
+    $var: ByteReader rnl <- _dw_section(data, f, ".debug_rnglists");
+    $var: ByteReader r <- br_at(sec.pos, sec.end);
+    $while (r.ok && r.pos < r.end) {
+        $var: DwarfUnit u <- DwarfUnit { offset: r.pos - sec.pos, length: 0, version: 0, unit_type: 1, abbrev_off: 0, addr_size: 8, dwarf64: false,
+            first_die: info.dies.len(), end: 0, str_off_base: 0, addr_base: 0 };
+        $var: uint64 len <- br_uint(data, &mut r, 4, false);
+        $if (len == 0xFFFFFFFF) { u.dwarf64 <- true; len <- br_uint(data, &mut r, 8, false); }
+        $if (!r.ok || len > br_left(&r)) { $ret info; }
+        u.length <- len;
+        u.end <- r.pos + len;
+        $var: uint64 offsz <- 4;
+        $if (u.dwarf64) { offsz <- 8; }
+        u.version <- br_uint(data, &mut r, 2, false);
+        $if (u.version < 2 || u.version > 5) { $ret info; }
+        $if (u.version >= 5) {
+            u.unit_type <- br_u8(data, &mut r) as uint64;
+            u.addr_size <- br_u8(data, &mut r) as uint64;
+            u.abbrev_off <- br_uint(data, &mut r, offsz, false);
+            $if (u.unit_type == 4 || u.unit_type == 5) { br_skip(&mut r, 8); }
+            $if (u.unit_type == 2 || u.unit_type == 6) { br_skip(&mut r, 8 + offsz); }
+        } $else {
+            u.abbrev_off <- br_uint(data, &mut r, offsz, false);
+            u.addr_size <- br_u8(data, &mut r) as uint64;
+        }
+        $if (!r.ok || u.addr_size > 8 || u.addr_size == 0) { $ret info; }
+        $var: _DwAbbrevs ab <- _dw_parse_abbrevs(data, &abs, u.abbrev_off);
+        $var: ByteReader ur <- br_at(r.pos, u.end);
+        $var: $list[uint64] stack <- [];
+        $var: uint64 unit_index <- info.units.len();
+        $var: uint64 first_attr <- info.attrs.len();
+        $while (ur.ok && ur.pos < u.end) {
+            $var: uint64 die_off <- ur.pos - sec.pos;
+            $var: uint64 code <- br_uleb(data, &mut ur, 64);
+            $if (code == 0) {
+                $if (stack.len() > 0) { stack.pop(); }
+                $continue;
+            }
+            $var: int64 ai <- _dw_find_abbrev(&ab, code);
+            $if (ai < 0) { $ret info; }
+            $var: uint64 a <- ai as uint64;
+            $var: DwarfDie d <- DwarfDie { offset: die_off, unit: unit_index, tag: ab.tag[a], depth: stack.len(), parent: 0, first_attr: info.attrs.len(),
+                attr_count: ab.count[a], children: ab.children[a] != 0 };
+            $if (stack.len() > 0) { d.parent <- stack[stack.len() - 1] + 1; }
+            $var: uint64 k <- 0;
+            $while (k < ab.count[a]) {
+                $var: uint64 sp <- ab.first[a] + k;
+                $var: DwarfAttr x <- _dw_attr(data, &mut ur, ab.sp_form[sp], ab.sp_ic[sp], &u, ab.sp_name[sp]);
+                $if (!ur.ok) { $ret info; }
+                $if (x.form >= 0 && info.dies.len() == u.first_die) {
+                    $if (x.name == 0x72) { u.str_off_base <- x.value; }
+                    $if (x.name == 0x73) { u.addr_base <- x.value; }
+                }
+                info.attrs.push(x);
+                k <- k + 1;
+            }
+            info.dies.push(d);
+            $if (d.children) { stack.push(info.dies.len() - 1); }
+        }
+        $if (!ur.ok) { $ret info; }
+        # string and address indexes are resolved once the unit's bases are known
+        $var: uint64 ai2 <- first_attr;
+        $while (ai2 < info.attrs.len()) {
+            $var: uint64 fm <- info.attrs[ai2].form;
+            $var: uint64 idx <- info.attrs[ai2].value;
+            $var: uint64 strx_size <- 0;
+            $if (fm == 0x1a || fm == 0x1f02) { strx_size <- 1; }
+            $elif (fm == 0x25 || fm == 0x26 || fm == 0x27 || fm == 0x28) { strx_size <- 1; }
+            $if (strx_size == 1 && sto.end != 0) {
+                $var: uint64 base <- u.str_off_base;
+                $if (base == 0) { base <- 8; $if (u.dwarf64) { base <- 16; } }
+                $var: ByteReader q <- br_at(sto.pos + base + idx * offsz, sto.end);
+                $var: uint64 so <- br_uint(data, &mut q, offsz, false);
+                $if (q.ok && str.end != 0 && str.pos + so < str.end) {
+                    info.attrs[ai2].start <- str.pos + so;
+                    info.attrs[ai2].len <- _dw_cstr_len(data, str.pos + so, str.end);
+                    info.attrs[ai2].has_range <- true;
+                }
+            }
+            $elif (fm == 0x0e && str.end != 0 && str.pos + idx < str.end) {
+                info.attrs[ai2].start <- str.pos + idx;
+                info.attrs[ai2].len <- _dw_cstr_len(data, str.pos + idx, str.end);
+                info.attrs[ai2].has_range <- true;
+            }
+            $elif (fm == 0x1f && lstr.end != 0 && lstr.pos + idx < lstr.end) {
+                info.attrs[ai2].start <- lstr.pos + idx;
+                info.attrs[ai2].len <- _dw_cstr_len(data, lstr.pos + idx, lstr.end);
+                info.attrs[ai2].has_range <- true;
+            }
+            $elif ((fm == 0x1b || fm == 0x29 || fm == 0x2a || fm == 0x2b || fm == 0x2c || fm == 0x1f01) && adr.end != 0) {
+                $var: uint64 base <- u.addr_base;
+                $if (base == 0) { base <- 8; }
+                $var: ByteReader q <- br_at(adr.pos + base + idx * u.addr_size, adr.end);
+                $var: uint64 av <- br_uint(data, &mut q, u.addr_size, false);
+                $if (q.ok) { info.attrs[ai2].value <- av; }
+            }
+            $if ((fm == 0x22 || fm == 0x23) && info.attrs.len() > first_attr) {
+                # the index selects an offset in the table at the unit's base; the result is a section offset
+                $var: ByteReader tb <- lol;
+                $var: uint64 want <- 0x8c;
+                $if (fm == 0x23) { tb <- rnl; want <- 0x8d; }
+                $var: uint64 base <- 0;
+                $var: bool have <- false;
+                $var: uint64 fa <- info.dies.len();
+                $var: uint64 q <- first_attr;
+                $while (q < first_attr + 256 && q < info.attrs.len() && !have) {
+                    $if (info.attrs[q].name == want) { base <- info.attrs[q].value; have <- true; }
+                    q <- q + 1;
+                }
+                $if (have && tb.end != 0) {
+                    $var: ByteReader q2 <- br_at(tb.pos + base + idx * offsz, tb.end);
+                    $var: uint64 ov <- br_uint(data, &mut q2, offsz, false);
+                    $if (q2.ok) { info.attrs[ai2].value <- base + ov; }
+                }
+            }
+            ai2 <- ai2 + 1;
+        }
+        info.units.push(u);
+        r.pos <- u.end;
+    }
+    info.ok <- r.ok;
+    $ret info;
+}
+# the first attribute of a die with the given name (DW_AT_ code), as an index into the attribute list, or -1
+$fn: dwarf_find_attr(info: &DwarfInfo, die: uint64, name: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < info.dies[die].attr_count) {
+        $if (info.attrs[info.dies[die].first_attr + i].name == name) { $ret (info.dies[die].first_attr + i) as int64; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+# ---------------------------------------------------------------- line number programs
+$struct: DwarfLineRow {
+    uint64 address;
+    uint64 file;
+    uint64 line;
+    uint64 column;
+    uint64 flags;              # bit 0 is_stmt, 1 basic_block, 2 end_sequence, 3 prologue_end, 4 epilogue_begin
+    uint64 isa;
+    uint64 discriminator;
+}
+# a file entry: the directory index and the name as a byte range of the file
+$struct: DwarfLineFile {
+    uint64 dir;
+    uint64 name_start;
+    uint64 name_len;
+}
+$struct: DwarfLineTable {
+    uint64 offset;
+    uint64 version;
+    $list[DwarfLineFile] files;
+    $list[DwarfLineFile] dirs;
+    $list[DwarfLineRow] rows;
+    bool ok;
+}
+$struct: _DwForm {
+    uint64 start;
+    uint64 len;
+    uint64 num;
+}
+$fn: _dw_form_value(data: &$list[uint8], r: &mut ByteReader, form: uint64, offsz: uint64, str: &ByteReader, lstr: &ByteReader) -> _DwForm {
+    $var: _DwForm o <- _DwForm { start: 0, len: 0, num: 0 };
+    $if (form == 0x08) { o.start <- r.pos; o.len <- _dw_cstr_len(data, r.pos, r.end); br_skip(r, o.len + 1); }
+    $elif (form == 0x0e || form == 0x1f) {
+        $var: uint64 off <- br_uint(data, r, offsz, false);
+        $if (form == 0x0e && str.end != 0) { o.start <- str.pos + off; o.len <- _dw_cstr_len(data, str.pos + off, str.end); }
+        $if (form == 0x1f && lstr.end != 0) { o.start <- lstr.pos + off; o.len <- _dw_cstr_len(data, lstr.pos + off, lstr.end); }
+    }
+    $elif (form == 0x0f) { o.num <- br_uleb(data, r, 64); }
+    $elif (form == 0x0b) { o.num <- br_u8(data, r) as uint64; }
+    $elif (form == 0x05) { o.num <- br_uint(data, r, 2, false); }
+    $elif (form == 0x06) { o.num <- br_uint(data, r, 4, false); }
+    $elif (form == 0x07) { o.num <- br_uint(data, r, 8, false); }
+    $elif (form == 0x1e) { br_skip(r, 16); }
+    $elif (form == 0x09) { $var: uint64 n <- br_uleb(data, r, 64); br_skip(r, n); }
+    $else { r.ok <- false; }
+    $ret o;
+}
+# the line number program at the given offset of .debug_line
+$fn: dwarf_line_table(data: &$list[uint8], f: &ElfFile, off: uint64) -> DwarfLineTable {
+    $var: DwarfLineTable t <- DwarfLineTable { offset: off, version: 0, files: $list[DwarfLineFile]::new(), dirs: $list[DwarfLineFile]::new(), rows: $list[DwarfLineRow]::new(), ok: false };
+    $var: ByteReader sec <- _dw_section(data, f, ".debug_line");
+    $var: ByteReader str <- _dw_section(data, f, ".debug_str");
+    $var: ByteReader lstr <- _dw_section(data, f, ".debug_line_str");
+    $if (sec.end == 0 || sec.pos + off >= sec.end) { $ret t; }
+    $var: ByteReader r <- br_at(sec.pos + off, sec.end);
+    $var: uint64 offsz <- 4;
+    $var: uint64 len <- br_uint(data, &mut r, 4, false);
+    $if (len == 0xFFFFFFFF) { offsz <- 8; len <- br_uint(data, &mut r, 8, false); }
+    $if (!r.ok || len > br_left(&r)) { $ret t; }
+    $var: uint64 end <- r.pos + len;
+    t.version <- br_uint(data, &mut r, 2, false);
+    $if (t.version < 2 || t.version > 5) { $ret t; }
+    $var: uint64 addr_size <- 8;
+    $if (t.version >= 5) { addr_size <- br_u8(data, &mut r) as uint64; br_u8(data, &mut r); }
+    $var: uint64 hlen <- br_uint(data, &mut r, offsz, false);
+    $var: uint64 prog <- r.pos + hlen;
+    $var: uint64 min_inst <- br_u8(data, &mut r) as uint64;
+    $var: uint64 max_ops <- 1;
+    $if (t.version >= 4) { max_ops <- br_u8(data, &mut r) as uint64; }
+    $var: uint64 def_stmt <- br_u8(data, &mut r) as uint64;
+    $var: int64 line_base <- br_u8(data, &mut r) as int64;
+    $if (line_base >= 128) { line_base <- line_base - 256; }
+    $var: uint64 line_range <- br_u8(data, &mut r) as uint64;
+    $var: uint64 opbase <- br_u8(data, &mut r) as uint64;
+    $if (!r.ok || line_range == 0 || opbase == 0 || max_ops == 0) { $ret t; }
+    $var: $list[uint64] oplen <- [];
+    $var: uint64 i <- 1;
+    $while (i < opbase) { oplen.push(br_u8(data, &mut r) as uint64); i <- i + 1; }
+    $if (t.version >= 5) {
+        $var: uint64 pass <- 0;
+        $while (pass < 2) {
+            $var: uint64 nf <- br_u8(data, &mut r) as uint64;
+            $var: $list[uint64] ct <- [];
+            $var: $list[uint64] fm <- [];
+            i <- 0;
+            $while (i < nf) { ct.push(br_uleb(data, &mut r, 64)); fm.push(br_uleb(data, &mut r, 64)); i <- i + 1; }
+            $var: uint64 cnt <- br_uleb(data, &mut r, 64);
+            $var: uint64 e <- 0;
+            $while (r.ok && e < cnt) {
+                $var: DwarfLineFile lf <- DwarfLineFile { dir: 0, name_start: 0, name_len: 0 };
+                i <- 0;
+                $while (r.ok && i < nf) {
+                    $var: _DwForm v <- _dw_form_value(data, &mut r, fm[i], offsz, &str, &lstr);
+                    $if (ct[i] == 1) { lf.name_start <- v.start; lf.name_len <- v.len; }
+                    $elif (ct[i] == 2) { lf.dir <- v.num; }
+                    i <- i + 1;
+                }
+                $if (pass == 0) { t.dirs.push(lf); } $else { t.files.push(lf); }
+                e <- e + 1;
+            }
+            pass <- pass + 1;
+        }
+    } $else {
+        $while (r.ok) {
+            $var: uint64 n <- _dw_cstr_len(data, r.pos, end);
+            $if (n == 0) { br_skip(&mut r, 1); $break; }
+            t.dirs.push(DwarfLineFile { dir: 0, name_start: r.pos, name_len: n });
+            br_skip(&mut r, n + 1);
+        }
+        $while (r.ok) {
+            $var: uint64 n <- _dw_cstr_len(data, r.pos, end);
+            $if (n == 0) { br_skip(&mut r, 1); $break; }
+            $var: DwarfLineFile lf <- DwarfLineFile { dir: 0, name_start: r.pos, name_len: n };
+            br_skip(&mut r, n + 1);
+            lf.dir <- br_uleb(data, &mut r, 64);
+            br_uleb(data, &mut r, 64);
+            br_uleb(data, &mut r, 64);
+            t.files.push(lf);
+        }
+    }
+    $if (!r.ok) { $ret t; }
+    $var: ByteReader p <- br_at(prog, end);
+    $var: DwarfLineRow row <- DwarfLineRow { address: 0, file: 1, line: 1, column: 0, flags: def_stmt, isa: 0, discriminator: 0 };
+    $while (p.ok && p.pos < end) {
+        $var: uint64 op <- br_u8(data, &mut p) as uint64;
+        $if (op >= opbase) {
+            $var: uint64 adj <- op - opbase;
+            row.address <- row.address + (adj // line_range) * min_inst;
+            row.line <- ((row.line as int64) + line_base + ((adj % line_range) as int64)) as uint64;
+            t.rows.push(row);
+            row.flags <- row.flags & 1;
+            row.discriminator <- 0;
+        } $elif (op == 0) {
+            $var: uint64 n <- br_uleb(data, &mut p, 64);
+            $var: uint64 next <- p.pos + n;
+            $if (n == 0 || next > end) { $ret t; }
+            $var: uint64 sub <- br_u8(data, &mut p) as uint64;
+            $if (sub == 1) {
+                row.flags <- row.flags | 4;
+                t.rows.push(row);
+                row <- DwarfLineRow { address: 0, file: 1, line: 1, column: 0, flags: def_stmt, isa: 0, discriminator: 0 };
+            } $elif (sub == 2) { row.address <- br_uint(data, &mut p, n - 1, false); }
+            $elif (sub == 4) { row.discriminator <- br_uleb(data, &mut p, 64); }
+            p.pos <- next;
+        } $elif (op == 1) {
+            t.rows.push(row);
+            row.flags <- row.flags & 1;
+            row.discriminator <- 0;
+        } $elif (op == 2) { row.address <- row.address + br_uleb(data, &mut p, 64) * min_inst; }
+        $elif (op == 3) { row.line <- ((row.line as int64) + br_sleb(data, &mut p, 64)) as uint64; }
+        $elif (op == 4) { row.file <- br_uleb(data, &mut p, 64); }
+        $elif (op == 5) { row.column <- br_uleb(data, &mut p, 64); }
+        $elif (op == 6) { row.flags <- row.flags ^ 1; }
+        $elif (op == 7) { row.flags <- row.flags | 2; }
+        $elif (op == 8) { row.address <- row.address + ((255 - opbase) // line_range) * min_inst; }
+        $elif (op == 9) { row.address <- row.address + br_uint(data, &mut p, 2, false); }
+        $elif (op == 10) { row.flags <- row.flags | 8; }
+        $elif (op == 11) { row.flags <- row.flags | 16; }
+        $elif (op == 12) { row.isa <- br_uleb(data, &mut p, 64); }
+        $else {
+            $var: uint64 nargs <- oplen[op - 1];
+            i <- 0;
+            $while (i < nargs) { br_uleb(data, &mut p, 64); i <- i + 1; }
+        }
+    }
+    t.ok <- p.ok;
+    $ret t;
+}
+$export: $all;

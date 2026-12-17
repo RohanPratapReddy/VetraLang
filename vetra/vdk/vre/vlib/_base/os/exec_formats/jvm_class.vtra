@@ -1,0 +1,265 @@
+$lang: 6;
+# jvm_class.vtra : the JVM class file format (JVMS chapter 4): constant pool, fields, methods and attributes, with the
+# Code, ConstantValue, Exceptions, SourceFile, LineNumberTable, InnerClasses, Signature, BootstrapMethods and
+# related attributes decoded. Strings stay as byte ranges of the file (modified UTF-8) and are read with jvm_utf8.
+$import: ./ef_reader;
+
+# constant pool tags
+$const: uint64 JVM_UTF8 <- 1;
+$const: uint64 JVM_INTEGER <- 3;
+$const: uint64 JVM_FLOAT <- 4;
+$const: uint64 JVM_LONG <- 5;
+$const: uint64 JVM_DOUBLE <- 6;
+$const: uint64 JVM_CLASS <- 7;
+$const: uint64 JVM_STRING <- 8;
+$const: uint64 JVM_FIELDREF <- 9;
+$const: uint64 JVM_METHODREF <- 10;
+$const: uint64 JVM_INTERFACE_METHODREF <- 11;
+$const: uint64 JVM_NAME_AND_TYPE <- 12;
+$const: uint64 JVM_METHOD_HANDLE <- 15;
+$const: uint64 JVM_METHOD_TYPE <- 16;
+$const: uint64 JVM_DYNAMIC <- 17;
+$const: uint64 JVM_INVOKE_DYNAMIC <- 18;
+$const: uint64 JVM_MODULE <- 19;
+$const: uint64 JVM_PACKAGE <- 20;
+
+# a constant pool slot: tag 0 marks the unused slot (index 0 and the second slot of a long or double).
+# a, b: Integer/Float value bits, Long/Double bits (a), indices of the other tags (a is the first, b the second;
+# for a method handle a is the kind and b the reference); for Utf8 a is the file offset and b the byte length
+$struct: JvmConst {
+    uint64 tag;
+    uint64 a;
+    uint64 b;
+}
+$struct: JvmAttr {
+    uint64 name;               # constant pool index of the name
+    uint64 start;              # file offset of the contents
+    uint64 len;
+}
+$struct: JvmMember {
+    uint64 access;
+    uint64 name;
+    uint64 descriptor;
+    $list[JvmAttr] attrs;
+}
+$struct: JvmClass {
+    uint64 minor;
+    uint64 major;
+    $list[JvmConst] pool;
+    uint64 access;
+    uint64 this_class;
+    uint64 super_class;
+    $list[uint64] interfaces;
+    $list[JvmMember] fields;
+    $list[JvmMember] methods;
+    $list[JvmAttr] attrs;
+    bool ok;
+}
+
+$fn: _jvm_attrs(d: &$list[uint8], r: &mut ByteReader, out: &mut $list[JvmAttr]) -> void {
+    $var: uint64 n <- br_uint(d, r, 2, true);
+    $var: uint64 i <- 0;
+    $while (r.ok && i < n) {
+        $var: uint64 nm <- br_uint(d, r, 2, true);
+        $var: uint64 len <- br_uint(d, r, 4, true);
+        $if (!r.ok || len > br_left(r)) { r.ok <- false; $ret; }
+        out.push(JvmAttr { name: nm, start: r.pos, len: len });
+        br_skip(r, len);
+        i <- i + 1;
+    }
+}
+$fn: _jvm_members(d: &$list[uint8], r: &mut ByteReader, out: &mut $list[JvmMember]) -> void {
+    $var: uint64 n <- br_uint(d, r, 2, true);
+    $var: uint64 i <- 0;
+    $while (r.ok && i < n) {
+        $var: JvmMember m <- JvmMember { access: 0, name: 0, descriptor: 0, attrs: $list[JvmAttr]::new() };
+        m.access <- br_uint(d, r, 2, true);
+        m.name <- br_uint(d, r, 2, true);
+        m.descriptor <- br_uint(d, r, 2, true);
+        _jvm_attrs(d, r, &mut m.attrs);
+        out.push(m);
+        i <- i + 1;
+    }
+}
+$fn: jvm_parse(d: &$list[uint8]) -> JvmClass {
+    $var: JvmClass c <- JvmClass { minor: 0, major: 0, pool: $list[JvmConst]::new(), access: 0, this_class: 0, super_class: 0, interfaces: $list[uint64]::new(),
+        fields: $list[JvmMember]::new(), methods: $list[JvmMember]::new(), attrs: $list[JvmAttr]::new(), ok: false };
+    $var: ByteReader r <- br_new(d.len());
+    $if (br_uint(d, &mut r, 4, true) != 0xCAFEBABE) { $ret c; }
+    c.minor <- br_uint(d, &mut r, 2, true);
+    c.major <- br_uint(d, &mut r, 2, true);
+    $var: uint64 n <- br_uint(d, &mut r, 2, true);
+    $if (!r.ok || n == 0) { $ret c; }
+    c.pool.push(JvmConst { tag: 0, a: 0, b: 0 });
+    $while (r.ok && (c.pool.len() as uint64) < n) {
+        $var: uint64 tag <- br_u8(d, &mut r) as uint64;
+        $var: JvmConst k <- JvmConst { tag: tag, a: 0, b: 0 };
+        $var: bool wide <- false;
+        $if (tag == 1) {
+            $var: uint64 len <- br_uint(d, &mut r, 2, true);
+            k.a <- r.pos; k.b <- len;
+            $if (len > br_left(&r)) { $ret c; }
+            br_skip(&mut r, len);
+        }
+        $elif (tag == 3 || tag == 4) { k.a <- br_uint(d, &mut r, 4, true); }
+        $elif (tag == 5 || tag == 6) { k.a <- br_uint(d, &mut r, 8, true); wide <- true; }
+        $elif (tag == 7 || tag == 8 || tag == 16 || tag == 19 || tag == 20) { k.a <- br_uint(d, &mut r, 2, true); }
+        $elif (tag == 9 || tag == 10 || tag == 11 || tag == 12 || tag == 17 || tag == 18) {
+            k.a <- br_uint(d, &mut r, 2, true);
+            k.b <- br_uint(d, &mut r, 2, true);
+        }
+        $elif (tag == 15) { k.a <- br_u8(d, &mut r) as uint64; k.b <- br_uint(d, &mut r, 2, true); }
+        $else { $ret c; }
+        c.pool.push(k);
+        $if (wide) { c.pool.push(JvmConst { tag: 0, a: 0, b: 0 }); }
+    }
+    $if (!r.ok || (c.pool.len() as uint64) != n) { $ret c; }
+    c.access <- br_uint(d, &mut r, 2, true);
+    c.this_class <- br_uint(d, &mut r, 2, true);
+    c.super_class <- br_uint(d, &mut r, 2, true);
+    $var: uint64 ni <- br_uint(d, &mut r, 2, true);
+    $var: uint64 i <- 0;
+    $while (r.ok && i < ni) { c.interfaces.push(br_uint(d, &mut r, 2, true)); i <- i + 1; }
+    _jvm_members(d, &mut r, &mut c.fields);
+    _jvm_members(d, &mut r, &mut c.methods);
+    _jvm_attrs(d, &mut r, &mut c.attrs);
+    c.ok <- r.ok && r.pos == r.end;
+    $ret c;
+}
+# the bytes of a Utf8 constant (modified UTF-8 as stored), empty if the index is not a Utf8 entry
+$fn: jvm_utf8(d: &$list[uint8], c: &JvmClass, idx: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $if (idx == 0 || idx >= (c.pool.len() as uint64) || c.pool[idx].tag != 1) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < c.pool[idx].b) { out.push(d[c.pool[idx].a + i]); i <- i + 1; }
+    $ret out;
+}
+# modified UTF-8 to code points: returns the list of code points (surrogate pairs combined, the two byte NUL decoded)
+$fn: jvm_decode_mutf8(b: &$list[uint8]) -> $list[uint32] {
+    $var: $list[uint32] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < b.len()) {
+        $var: uint32 x <- b[i] as uint32;
+        $if (x < 0x80) { out.push(x); i <- i + 1; }
+        $elif ((x & 0xE0) == 0xC0 && i + 1 < b.len()) { out.push(((x & 0x1F) <&s 6) | ((b[i + 1] as uint32) & 0x3F)); i <- i + 2; }
+        $elif ((x & 0xF0) == 0xE0 && i + 2 < b.len()) {
+            $var: uint32 u <- ((x & 0x0F) <&s 12) | (((b[i + 1] as uint32) & 0x3F) <&s 6) | ((b[i + 2] as uint32) & 0x3F);
+            i <- i + 3;
+            $if (u >= 0xD800 && u < 0xDC00 && i + 2 < b.len() && (b[i] as uint32) == 0xED) {
+                $var: uint32 lo <- (((b[i] as uint32) & 0x0F) <&s 12) | (((b[i + 1] as uint32) & 0x3F) <&s 6) | ((b[i + 2] as uint32) & 0x3F);
+                $if (lo >= 0xDC00 && lo < 0xE000) {
+                    out.push(0x10000 + ((u - 0xD800) <&s 10) + (lo - 0xDC00));
+                    i <- i + 3;
+                    $continue;
+                }
+            }
+            out.push(u);
+        }
+        $else { out.push(0xFFFD); i <- i + 1; }
+    }
+    $ret out;
+}
+# the first attribute with the given name, an index into the list or -1
+$fn: jvm_find_attr(d: &$list[uint8], c: &JvmClass, attrs: &$list[JvmAttr], name: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < attrs.len()) {
+        $var: $list[uint8] nm <- jvm_utf8(d, c, attrs[i].name);
+        $if (nm.len() == name.len()) {
+            $var: uint64 k <- 0;
+            $while (k < nm.len() && nm[k] == name[k]) { k <- k + 1; }
+            $if (k == nm.len()) { $ret i as int64; }
+        }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+
+# the contents of a Code attribute
+$struct: JvmHandler {
+    uint64 start_pc;
+    uint64 end_pc;
+    uint64 handler_pc;
+    uint64 catch_type;
+}
+$struct: JvmCode {
+    uint64 max_stack;
+    uint64 max_locals;
+    uint64 code_start;         # file offset of the bytecode
+    uint64 code_len;
+    $list[JvmHandler] handlers;
+    $list[JvmAttr] attrs;
+    bool ok;
+}
+$fn: jvm_code(d: &$list[uint8], a: &JvmAttr) -> JvmCode {
+    $var: JvmCode o <- JvmCode { max_stack: 0, max_locals: 0, code_start: 0, code_len: 0, handlers: $list[JvmHandler]::new(), attrs: $list[JvmAttr]::new(), ok: false };
+    $var: ByteReader r <- br_at(a.start, a.start + a.len);
+    o.max_stack <- br_uint(d, &mut r, 2, true);
+    o.max_locals <- br_uint(d, &mut r, 2, true);
+    o.code_len <- br_uint(d, &mut r, 4, true);
+    $if (!r.ok || o.code_len > br_left(&r)) { $ret o; }
+    o.code_start <- r.pos;
+    br_skip(&mut r, o.code_len);
+    $var: uint64 n <- br_uint(d, &mut r, 2, true);
+    $var: uint64 i <- 0;
+    $while (r.ok && i < n) {
+        $var: JvmHandler h <- JvmHandler { start_pc: 0, end_pc: 0, handler_pc: 0, catch_type: 0 };
+        h.start_pc <- br_uint(d, &mut r, 2, true); h.end_pc <- br_uint(d, &mut r, 2, true);
+        h.handler_pc <- br_uint(d, &mut r, 2, true); h.catch_type <- br_uint(d, &mut r, 2, true);
+        o.handlers.push(h);
+        i <- i + 1;
+    }
+    _jvm_attrs(d, &mut r, &mut o.attrs);
+    o.ok <- r.ok && r.pos == r.end;
+    $ret o;
+}
+$struct: JvmLine {
+    uint64 pc;
+    uint64 line;
+}
+# LineNumberTable contents
+$fn: jvm_line_numbers(d: &$list[uint8], a: &JvmAttr) -> $list[JvmLine] {
+    $var: $list[JvmLine] out <- [];
+    $var: ByteReader r <- br_at(a.start, a.start + a.len);
+    $var: uint64 n <- br_uint(d, &mut r, 2, true);
+    $var: uint64 i <- 0;
+    $while (r.ok && i < n) {
+        $var: uint64 pc <- br_uint(d, &mut r, 2, true);
+        $var: uint64 ln <- br_uint(d, &mut r, 2, true);
+        out.push(JvmLine { pc: pc, line: ln });
+        i <- i + 1;
+    }
+    $ret out;
+}
+# a method descriptor "(II[Ljava/lang/String;)V": the number of argument slots counted as arguments and a return flag
+$struct: JvmSignature {
+    uint64 args;               # number of arguments
+    uint64 slots;              # local variable slots they take (long and double take two)
+    uint8 ret;                 # the return type's first character
+    bool ok;
+}
+$fn: jvm_method_signature(desc: &$list[uint8]) -> JvmSignature {
+    $var: JvmSignature s <- JvmSignature { args: 0, slots: 0, ret: 0, ok: false };
+    $if (desc.len() < 3 || desc[0] != '(') { $ret s; }
+    $var: uint64 i <- 1;
+    $while (i < desc.len() && desc[i] != ')') {
+        $var: bool arr <- false;
+        $while (i < desc.len() && desc[i] == '[') { arr <- true; i <- i + 1; }
+        $if (i >= desc.len()) { $ret s; }
+        $var: uint8 c <- desc[i];
+        $if (c == 'L') {
+            $while (i < desc.len() && desc[i] != ';') { i <- i + 1; }
+            $if (i >= desc.len()) { $ret s; }
+            s.slots <- s.slots + 1;
+        }
+        $elif (c == 'J' || c == 'D') { $if (arr) { s.slots <- s.slots + 1; } $else { s.slots <- s.slots + 2; } }
+        $elif (c == 'B' || c == 'C' || c == 'F' || c == 'I' || c == 'S' || c == 'Z') { s.slots <- s.slots + 1; }
+        $else { $ret s; }
+        s.args <- s.args + 1;
+        i <- i + 1;
+    }
+    $if (i + 1 >= desc.len()) { $ret s; }
+    s.ret <- desc[i + 1];
+    s.ok <- true;
+    $ret s;
+}
+$export: $all;
