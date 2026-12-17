@@ -28,7 +28,7 @@ $fn: sg_mentions(ptr s, int64 n, ptr w) -> bool {
     $ret false;
 }
 $fn: sg_wanted(ptr s, int64 n) -> bool {
-    $ret sg_mentions(s, n, "@list") || sg_mentions(s, n, "@set") || sg_mentions(s, n, "@dict") || sg_mentions(s, n, "@arr") || sg_mentions(s, n, "@queue") || sg_mentions(s, n, "$queue:") || pk_mentioned(s, n) || ns_mentioned(s, n);
+    $ret sg_mentions(s, n, "@list") || sg_mentions(s, n, "@set") || sg_mentions(s, n, "@dict") || sg_mentions(s, n, "@arr") || sg_mentions(s, n, "@queue") || sg_mentions(s, n, "$queue:") || sg_mentions(s, n, "$par_for") || pk_mentioned(s, n) || ns_mentioned(s, n);
 }
 # "$queue: ($name <- "x"; $dtype: T; $capacity <- n) <- {};" at i is "$var: $queue[T] x <- $queue[T]::new();" (with_capacity(n) when a
 # capacity is written; the "<- {}" may be left out). A queue without an element type stays as written
@@ -191,6 +191,88 @@ $fn: sg_modify(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
     $ret close + 1;
 }
 # the rewritten text of src, or 0 when nothing was translated; its length is left in C_TMP_LEN and the way back in C_LAYCUR
+# "$par_for: (x in a..b; $pool <- "p"; $tier <- "t"; $chunk <- c) { body }" at i is a call of the runtime with the body made a closure over pieces of the range:
+#   par_range(a, b, c, $lambda (par_lo: int64, par_hi: int64) -> void: { $for (x in par_lo..par_hi) { body } });
+# (concurrency/execution/par). "a..=b" runs to b included; a chunk that is not written is chosen by the runtime. The pool and the tier are accepted and do not
+# change the lowering, except the pool "shard": par_range_shard takes the part of the range that belongs to this shard of a job that the host scatters. The pieces run at the same time on several threads, so the body must write disjoint items (or use atomics); "$ret" is refused in it, because it
+# could only leave one piece, and a "$break" ends the loop of its piece only. The runtime is imported by the program that uses the loop
+$fn: sg_par_for(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
+    $var: int64 we <- ly_word_end(ly, i + 1, n);
+    $if (!ly_is(ly, i + 1, we, "par_for")) { $ret i; }
+    $var: int64 p <- ly_lead(ly, we, n);
+    $if (ly_at(ly, p) == 58) { p <- ly_lead(ly, p + 1, n); }
+    $if (ly_at(ly, p) != 40) { $ret i; }
+    $var: int64 close <- ly_match(ly, p, n);
+    $if (close >= n) { ly_refuse(cx, ly, i, "the header of $par_for is not closed"); $ret i; }
+    $var: int64 body <- ly_lead(ly, close + 1, n);
+    $if (ly_at(ly, body) != 123) { ly_refuse(cx, ly, i, "$par_for needs a block in braces after its header"); $ret i; }
+    $var: int64 bend <- ly_match(ly, body, n);
+    $if (bend >= n) { ly_refuse(cx, ly, i, "the block of $par_for is not closed"); $ret i; }
+    $if (sg_mentions(rd(ly, LY_SRC) as ptr + body, bend - body, "$ret")) { ly_refuse(cx, ly, i, "$par_for: a body cannot return: it runs in pieces on several threads, and a return could leave one piece only"); $ret i; }
+    # the first entry: x in a..b
+    $var: int64 a <- ly_lead(ly, p + 1, close);
+    $var: int64 e <- ly_find(ly, a, close, 59);
+    $var: int64 t <- ly_trim_right(ly, a, e);
+    $var: int64 ve <- ly_word_end(ly, a, t);
+    $if (ve == a) { ly_refuse(cx, ly, i, "$par_for: the loop variable is a plain name, then in and a range a..b"); $ret i; }
+    $var: int64 kw <- ly_lead(ly, ve, t);
+    $var: int64 ke <- ly_word_end(ly, kw, t);
+    $if (!ly_is(ly, kw, ke, "in")) { ly_refuse(cx, ly, i, "$par_for: the loop variable is followed by in"); $ret i; }
+    $var: int64 r <- ly_lead(ly, ke, t);
+    $var: int64 dots <- r;
+    $loop {
+        dots <- ly_find(ly, dots, t, 46);
+        $if (dots >= t || ly_at(ly, dots + 1) == 46) { $break; }
+        dots <- dots + 1;
+    }
+    $if (dots >= t) { ly_refuse(cx, ly, i, "$par_for: the range is written a..b or a..=b"); $ret i; }
+    $var: int64 inclusive <- 0;
+    $var: int64 bs <- dots + 2;
+    $if (ly_at(ly, bs) == 61) { inclusive <- 1; bs <- bs + 1; }
+    bs <- ly_lead(ly, bs, t);
+    $var: int64 ae <- ly_trim_right(ly, r, dots);
+    $if (ae <= r || bs >= t) { ly_refuse(cx, ly, i, "$par_for: the range needs both ends"); $ret i; }
+    # the options
+    $var: int64 ca <- 0;
+    $var: int64 ce <- 0;
+    $var: int64 shard <- 0;
+    $while (e < close) {
+        $var: int64 o <- ly_lead(ly, e + 1, close);
+        $if (o >= close) { $break; }
+        $var: int64 oe <- ly_find(ly, o, close, 59);
+        $var: int64 ot <- ly_trim_right(ly, o, oe);
+        $var: int64 ks <- o;
+        $if (ly_at(ly, ks) == 36) { ks <- ks + 1; }
+        $var: int64 kend <- ly_word_end(ly, ks, ot);
+        $var: int64 v <- ly_lead(ly, kend, ot);
+        $if (ly_at(ly, v) == 58) { v <- v + 1; } $else $if (ly_at(ly, v) == 60 && ly_at(ly, v + 1) == 45) { v <- v + 2; }
+        $else { ly_refuse(cx, ly, o, "$par_for: an option is written $name <- value"); $ret i; }
+        v <- ly_lead(ly, v, ot);
+        $if (v >= ot) { ly_refuse(cx, ly, o, "$par_for: an option needs a value"); $ret i; }
+        $if (ly_is(ly, ks, kend, "chunk")) { ca <- v; ce <- ot; }
+        $else $if (ly_is(ly, ks, kend, "pool")) {
+            # the pool "shard" is the one of the shards of a job: the loop takes the part of this shard (concurrency/execution/par: par_range_shard)
+            $if (ly_at(ly, v) == 34 && ly_is(ly, v + 1, ot - 1, "shard")) { shard <- 1; }
+        }
+        $else $if (!ly_is(ly, ks, kend, "tier")) { ly_refuse(cx, ly, o, "$par_for: the options are $pool, $tier and $chunk"); $ret i; }
+        e <- oe;
+    }
+    $if (shard == 1) { ly_put(cx, ly, "par_range_shard(", i); } $else { ly_put(cx, ly, "par_range(", i); }
+    ly_copy(cx, ly, r, ae);
+    ly_put(cx, ly, ", ", ae);
+    $if (inclusive == 1) { ly_put(cx, ly, "(", bs); ly_copy(cx, ly, bs, t); ly_put(cx, ly, ") + 1", t); }
+    $else { ly_copy(cx, ly, bs, t); }
+    ly_put(cx, ly, ", ", t);
+    $if (ca != 0) { ly_copy(cx, ly, ca, ce); } $else { ly_put(cx, ly, "0", close); }
+    ly_put(cx, ly, ", $lambda (par_lo: int64, par_hi: int64) -> void: { $for (", i);
+    ly_copy(cx, ly, a, ve);
+    ly_put(cx, ly, " in par_lo..par_hi) ", ve);
+    $var: int64 k <- i;
+    $while (k < body) { $if (ly_at(ly, k) == 10) { ly_copy(cx, ly, k, k + 1); } k <- k + 1; }
+    ly_copy(cx, ly, body, bend + 1);
+    ly_put(cx, ly, " });", bend);
+    $ret bend + 1;
+}
 $fn: sg_rewrite(ptr cx, ptr src, int64 n) -> ptr {
     $var: ptr ly <- arena_alloc(cx, LY_BYTES);
     wr(ly, LY_SRC, src as int64); wr(ly, LY_N, n); wr(ly, LY_BAD, 0); wr(ly, LY_LEN, 0); wr(ly, LY_NPAIR, 0);
@@ -241,7 +323,7 @@ $fn: sg_rewrite(ptr cx, ptr src, int64 n) -> ptr {
             ly_copy(cx, ly, from, i);
             from <- i;
             $var: int64 next <- i;
-            $if (ly_at(ly, i) == 36) { next <- sg_queue(cx, ly, i, n); }
+            $if (ly_at(ly, i) == 36) { next <- sg_par_for(cx, ly, i, n); $if (next == i) { next <- sg_queue(cx, ly, i, n); } }
             $else { next <- sg_modify(cx, ly, i, n); $if (next == i) { next <- sg_queue_modify(cx, ly, i, n); } }
             $if (next != i) { done <- done + 1; from <- next; i <- next; $continue; }
         }

@@ -1,0 +1,119 @@
+$lang: 6;
+# par.vtra : the runtime of the parallel loop "$par_for" (conventions: conditional, control and loops, 10.3).
+#   par_range(int64 lo, int64 hi, int64 chunk, Fn(int64, int64) -> void body) -> int64
+#       calls body(a, b) for pieces [a, b) of [lo, hi) that together cover the range once, on as many threads as the process may run on; 0, or the error of
+#       the thread library. A piece is chunk items (chunk 0 chooses it: four pieces for each thread), taken by the threads one after the other from a shared counter, so a
+#       thread that finishes early takes more. A range too short for two pieces, or a process that may run on one cpu only, runs on the calling thread alone.
+#       The calling thread works too, and the call returns when every piece is done. The body must not write one item from two pieces (disjoint indexing) or must
+#       use atomics: the pieces run at the same time.
+#   par_range_shard(lo, hi, chunk, body) -> int64   the loop of a program that the job host runs as several shards ("scatter", $pool <- "shard"): this shard takes its part
+#       of [lo, hi) (shard number VETRA_SHARD of VETRA_SHARDS, read from the environment of the process; one shard when they are not set), and par_range runs that part on
+#       the threads of this process. The parts of the shards tile the range exactly. What a shard writes must be where the others can read it (a file, a shared buffer):
+#       the shards are processes, and a variable of one is not seen by the others.
+#   par_threads() -> int64   how many threads par_range uses at most
+$import: ./threads;
+$import: ./errors;
+$import: ../../sync/primitives/base/word_ops;
+
+$const: int64 PAR_MAX_THREADS <- 64;
+
+$struct: ParJob {
+    int64 next;
+    int64 hi;
+    int64 chunk;
+    Fn(int64, int64) -> void body;
+}
+
+$fn: par_threads() -> int64 {
+    $var: int64 n <- conc_hardware_concurrency() as int64;
+    $if (n < 1) { $ret 1; }
+    $if (n > PAR_MAX_THREADS) { $ret PAR_MAX_THREADS; }
+    $ret n;
+}
+
+# the pieces are taken until none is left
+$fn: par_take(job: &mut ParJob) -> void {
+    $loop {
+        $var: int64 a <- atomic_fetch_add_u64((&mut job.next) as ptr as &uint8, job.chunk as uint64) as int64;
+        $if (a >= job.hi) { $ret; }
+        $var: int64 b <- a + job.chunk;
+        $if (b > job.hi) { b <- job.hi; }
+        job.body(a, b);
+    }
+}
+
+$fn: par_thread(arg: uint64) -> int64 {
+    $var: &mut ParJob job <- arg as ptr as &mut ParJob;
+    par_take(job);
+    $ret 0;
+}
+
+
+$fn: par_range(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> void) -> int64 {
+    $if (hi <= lo) { $ret 0; }
+    $var: int64 n <- hi - lo;
+    $var: int64 threads <- par_threads();
+    $var: int64 c <- chunk;
+    $if (c < 1) { c <- n // (threads * 4); $if (c < 1) { c <- 1; } }
+    $var: int64 pieces <- (n + c - 1) // c;
+    $if (pieces < threads) { threads <- pieces; }
+    $if (threads <= 1) { body(lo, hi); $ret 0; }
+    $var: ParJob job;
+    job.next <- lo; job.hi <- hi; job.chunk <- c; job.body <- body;
+    # the table of threads belongs to one parallel loop at a time: a loop inside a piece runs on its own thread
+    $var: Arr[ConcThread:64] mine;
+    $var: int64 started <- 0;
+    $var: int64 err <- 0;
+    $while (started < threads - 1) {
+        $var: int64 r <- conc_thread_spawn(&mut mine[started], par_thread, (&mut job) as ptr as uint64, 0);
+        $if (r != 0) { err <- r; $break; }
+        started <- started + 1;
+    }
+    par_take(&mut job);
+    $var: int64 k <- 0;
+    $while (k < started) {
+        $var: int64 res <- 0;
+        conc_thread_join(&mut mine[k], 0, &mut res);
+        k <- k + 1;
+    }
+    $ret err;
+}
+
+# the number that the variable key (written with its "=") holds in the environment of this process, or fallback
+$fn: par_env_number(key: ptr, fallback: int64) -> int64 {
+    $var: ptr buf <- $sys_mmap(65536) as ptr;
+    $var: int64 fd <- $sys_call(2, "/proc/self/environ", 0, 0);
+    $var: int64 n <- 0;
+    $if (fd >= 0) {
+        $loop { $var: int64 r <- $sys_call(0, fd, buf + n, 65535 - n); $if (r <= 0) { $break; } n <- n + r; }
+        $sys_call(3, fd);
+    }
+    $var: int64 klen <- 0;
+    $while (load_u8(key + klen) != 0) { klen <- klen + 1; }
+    $var: int64 result <- fallback;
+    $var: int64 at <- 0;
+    $while (at < n) {
+        $var: int64 k <- 0;
+        $while (k < klen && at + k < n && load_u8(buf + at + k) == load_u8(key + k)) { k <- k + 1; }
+        $if (k == klen) {
+            $var: int64 v <- 0;
+            $var: int64 d <- 0;
+            $while (at + klen + d < n && load_u8(buf + at + klen + d) >= 48 && load_u8(buf + at + klen + d) <= 57 && d < 15) { v <- v * 10 + (load_u8(buf + at + klen + d) as int64) - 48; d <- d + 1; }
+            $if (d > 0) { result <- v; }
+            $break;
+        }
+        $while (at < n && load_u8(buf + at) != 0) { at <- at + 1; }
+        at <- at + 1;
+    }
+    $sys_munmap(buf, 65536);
+    $ret result;
+}
+
+$fn: par_range_shard(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> void) -> int64 {
+    $var: int64 shards <- par_env_number(c"VETRA_SHARDS=", 1);
+    $var: int64 shard <- par_env_number(c"VETRA_SHARD=", 0);
+    $if (shards < 1 || shard < 0 || shard >= shards) { $ret par_range(lo, hi, chunk, body); }
+    $var: int64 n <- hi - lo;
+    $if (n <= 0) { $ret 0; }
+    $ret par_range(lo + n * shard // shards, lo + n * (shard + 1) // shards, chunk, body);
+}

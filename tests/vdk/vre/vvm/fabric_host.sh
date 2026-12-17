@@ -16,7 +16,7 @@ trap 'rm -rf "$W"' EXIT
 export XDG_CACHE_HOME=$W/cache HOME=$W
 pass=0; fail=0
 . "$ROOT/tests/progress.sh"
-progress_start "fabric host" 21
+progress_start "fabric host" 28
 if [ -z "$HOST" ]; then
   HOST=$W/job_host
   sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/kernel_host/main.vtra" -o "$HOST" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
@@ -29,6 +29,8 @@ G=$W/good.vbf; B=$W/bad.vbf; S=$W/slow.vbf
 build calls '$unsafe $fn: main(int64 argc, ptr argv) -> int64 { $ret $sys_call(39); }'
 C=$W/calls.vbf
 sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/fabric/launchers/cuda.vtra" -o "$W/cuda_launcher" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
+sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/fabric/launchers/amd.vtra" -o "$W/amd_launcher" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
+sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/fabric/launchers/remote.vtra" -o "$W/remote_launcher" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
 export VETRA_PBC=$PBC
 cat > "$W/ranges.vtra" <<EOT
 \$lang: 6;
@@ -100,6 +102,7 @@ printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 500\nweight gpu 1 1000\n' "$W
 export FABRIC_LOG=$W/launch.log
 
 run() { # commands -> $W/out
+  rm -f "$H/run/vetra/hosts/weights"
   : > "$FABRIC_LOG"
   printf "$1" | timeout 120 "$HOST" "$EXEC" --root "$H" >"$W/out" 2>"$W/err"; got=$?
 }
@@ -190,11 +193,19 @@ exec "$@"
 EOT
 chmod +x "$W/launch_fast.sh" "$W/launch_slow.sh"
 printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 1000\nweight gpu 1 1000\n' "$W/launch_fast.sh" "$W/launch_slow.sh" > "$H/etc/vetra/fabric.devices"
+rm -f "$H/run/vetra/hosts/weights"
 : > "$FABRIC_LOG"
 { printf "scatter 8 on gpu $G\n"; sleep 6; printf "pools\nscatter 12 on gpu $G\nstop\n"; } | timeout 120 "$HOST" "$EXEC" --root "$H" >"$W/out" 2>"$W/err"; got=$?
 w0=$(sed -n 's/^weight gpu:0 1000 -> \([0-9]*\)$/\1/p' "$W/out"); w1=$(sed -n 's/^weight gpu:1 1000 -> \([0-9]*\)$/\1/p' "$W/out")
 second0=$(sed -n '/^group 1 /,$p' "$W/out" | grep -c '^place [0-9]* gpu:0')
 if [ "$got" = 0 ] && [ -n "$w0" ] && [ -n "$w1" ] && [ "$w0" -gt 1000 ] && [ "$w1" -lt 1000 ] && grep -q "^device 2 gpu:0 .* weight $w0 " "$W/out" && [ "$second0" -ge 7 ]; then ok; else bad_ weights_follow_measured_speed "status $got" "w0=$w0 w1=$w1 second0=$second0" "$(grep -v '^place' "$W/out")"; fi
+
+progress_step learned_weights_are_kept
+saved=$(cat "$H/run/vetra/hosts/weights" 2>/dev/null)
+printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 1000\nweight gpu 1 1000\n' "$W/launch_fast.sh" "$W/launch_slow.sh" > "$H/etc/vetra/fabric.devices"
+printf 'pools\nstop\n' | timeout 60 "$HOST" "$EXEC" --root "$H" >"$W/out2" 2>&1
+w0=$(sed -n 's/^device 2 gpu:0 .* weight \([0-9]*\) .*/\1/p' "$W/out2")
+if echo "$saved" | grep -q '^weight gpu 0 ' && [ -n "$w0" ] && [ "$w0" != 1000 ] && echo "$saved" | grep -q "^weight gpu 0 $w0\$"; then ok; else bad_ learned_weights_kept "saved: $saved" "w0=$w0" "$(grep '^device' "$W/out2")"; fi
 
 progress_step one_device_alone_keeps_weight
 printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 1000\nweight gpu 1 1000\n' "$W/launch_fast.sh" "$W/launch_slow.sh" > "$H/etc/vetra/fabric.devices"
@@ -232,6 +243,84 @@ if [ "$got" = 0 ] && [ "$files" = 13 ] && [ "$tiles" = yes ] && grep -q '^group 
 progress_step spread_follows_the_weights
 g0=$(grep -c '^place [0-9]* gpu:0' "$W/out"); g1=$(grep -c '^place [0-9]* gpu:1' "$W/out"); cp=$(grep -c '^place [0-9]* cpu:' "$W/out")
 if [ "$((g0 + g1 + cp))" = 13 ] && [ "$g1" -gt "$g0" ] && [ "$cp" -ge 1 ]; then ok; else bad_ spread_follows_weights "gpu0=$g0 gpu1=$g1 cpu=$cp"; fi
+
+progress_step amd_launcher_without_runtime
+printf 'bind gpu 0 %s\nbind gpu 1 %s\n' "$W/amd_launcher" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+run "run on gpu:0 $G\nrun on gpu:0 $C\nstop\n"
+if [ "$got" = 1 ] && grep -q '^job 1 status 81' "$W/out" && grep -q '^job 2 status 90' "$W/out" && grep -q 'HIP runtime is not there' "$W/err"; then ok; else bad_ amd_launcher "status $got" "$(cat "$W/out")" "$(cat "$W/err")"; fi
+
+progress_step remote_launcher_runs_through_the_transport
+printf 'device dpu 4 0 64 %s\n' "$W/remote_launcher" > "$H/etc/vetra/fabric.devices"
+export VETRA_REMOTE="sh -c" VETRA_TARGET=x86_64-linux
+run "run on dpu $G\nrun on dpu $B\nstop\n"
+unset VETRA_REMOTE VETRA_TARGET
+if [ "$got" = 1 ] && grep -q '^place 1 dpu:0' "$W/out" && grep -q '^job 1 status 0' "$W/out" && grep -q '^job 2 status 7' "$W/out"; then ok; else bad_ remote_launcher "status $got" "$(cat "$W/out")" "$(cat "$W/err")"; fi
+
+progress_step remote_launcher_needs_a_transport
+unset VETRA_REMOTE
+run "run on dpu $G\nstop\n"
+if [ "$got" = 1 ] && grep -q '^job 1 status 92' "$W/out" && grep -q 'no transport is named' "$W/err"; then ok; else bad_ remote_no_transport "status $got" "$(cat "$W/out")" "$(cat "$W/err")"; fi
+
+progress_step remote_device_is_a_pool_member
+printf 'device dpu 4 0 64 %s\nbind gpu 0 %s\nweight gpu 0 64\n' "$W/remote_launcher" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+export VETRA_REMOTE="sh -c" VETRA_TARGET=x86_64-linux
+run "scatter 8 on dpu,gpu $G\nstop\n"
+unset VETRA_REMOTE VETRA_TARGET
+if [ "$got" = 0 ] && grep -q '^group 1 shards 8 status 0' "$W/out" && [ "$(grep -c '^place [0-9]* dpu:0' "$W/out")" = 4 ] && [ "$(grep -c '^place [0-9]* gpu:0' "$W/out")" = 4 ]; then ok; else bad_ remote_pool "status $got" "$(cat "$W/out")"; fi
+
+progress_step par_for_over_shards
+cat > "$W/spread.vtra" <<EOT
+\$lang: 6;
+\$import: $ROOT/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+\$import: $ROOT/vetra/vdk/vre/vvm/exec/fabric/shard::*;
+\$import: $ROOT/vetra/vdk/vre/vlib/_base/sync/primitives/base/word_ops;
+\$static: uint64 count;
+\$static: Arr[uint8:8] one;
+\$unsafe \$fn: mark(fd: int64, x: int64) -> void {
+    one[0] <- 1;
+    \$sys_call(18, fd, (&one) as ptr, 1, x);
+    atomic_fetch_add_u64((&count) as ptr as &uint8, 1);
+}
+\$unsafe \$fn: put_number(ptr dst, int64 v) -> int64 {
+    \$var: Arr[uint8:24] digits;
+    \$var: int64 at <- 23;
+    \$var: int64 rest <- v;
+    \$loop { digits[at] <- (48 + rest % 10) as uint8; rest <- rest // 10; at <- at - 1; \$if (rest == 0) { \$break; } }
+    \$var: int64 n <- 23 - at;
+    \$var: int64 i <- 0;
+    \$while (i < n) { store_u8(dst + i, digits[at + 1 + i]); i <- i + 1; }
+    \$ret n;
+}
+\$unsafe \$fn: main(argc: int64, argv: ptr) -> int64 {
+    \$var: ptr envp <- argv + (argc + 1) * 8;
+    \$var: int64 fd <- \$sys_call(2, "marks", 1, 0);
+    \$if (fd < 0) { \$ret 3; }
+    \$par_for: (x in 0..5000; \$pool <- "shard"; \$chunk <- 16) { mark(fd, x); }
+    \$sys_call(3, fd);
+    \$var: Arr[uint8:64] name;
+    \$var: ptr base <- "total.";
+    \$var: int64 at <- 0;
+    \$while (load_u8(base + at) != 0) { name[at] <- load_u8(base + at); at <- at + 1; }
+    at <- at + put_number((&name) as ptr + at, shard_index(envp));
+    name[at] <- 0;
+    \$var: Arr[uint8:32] text;
+    \$var: int64 t <- put_number((&text) as ptr, count as int64);
+    text[t] <- 10; t <- t + 1;
+    \$var: int64 out <- \$sys_call(2, (&name) as ptr, 577, 420);
+    \$if (out < 0) { \$ret 4; }
+    \$sys_call(1, out, (&text) as ptr, t);
+    \$sys_call(3, out);
+    \$ret 0;
+}
+EOT
+sh "$NATIVE" --privilege=off --emit-vbf "$W/spread.vbf" "$W/spread.vtra" -o "$W/spread" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
+printf 'bind gpu 0 %s\nbind gpu 1 %s\nweight gpu 0 30\nweight gpu 1 60\n' "$W/launch.sh" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
+mkdir -p "$W/spread_out"; rm -f "$W/spread_out"/*; head -c 5000 /dev/zero > "$W/spread_out/marks"
+cd "$W/spread_out"; run "scatter 9 on any $W/spread.vbf\nstop\n"; cd "$ROOT"
+zeros=$(tr -d '\001' < "$W/spread_out/marks" | wc -c)
+sum=$(cat "$W/spread_out"/total.* 2>/dev/null | awk '{s+=$1} END{print s+0}')
+nfiles=$(ls "$W/spread_out" | grep -c '^total\.')
+if [ "$got" = 0 ] && [ "$zeros" = 0 ] && [ "$sum" = 5000 ] && [ "$nfiles" = 9 ] && grep -q '^group 1 shards 9 status 0' "$W/out"; then ok; else bad_ par_for_over_shards "status $got unmarked=$zeros sum=$sum files=$nfiles" "$(cat "$W/out" | grep -v '^place\|^job')" "$(head -3 "$W/err")"; fi
 
 echo "fabric host: passed $pass, failed $fail"
 [ "$fail" = 0 ]

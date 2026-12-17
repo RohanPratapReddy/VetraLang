@@ -464,8 +464,8 @@ $unsafe $fn: fab_manifest_line(ptr line, int64 n) -> void {
     $if (fab_equal(wa, "weight") && p4 >= 0) { $var: int64 w <- fab_word_number(we); $if (w > 0) { fab_weight[d2] <- w; } $ret; }
     $if (fab_equal(wa, "down")) { fab_state[d2] <- FS_DOWN; }
 }
-$unsafe $fn: fab_probe_manifest(ptr root, ptr buf, ptr path) -> void {
-    fab_path(path, root, "/etc/vetra/fabric.devices", "", "");
+# the lines of a file of devices (the manifest form) applied to the table; false when the file cannot be read
+$unsafe $fn: fab_apply_file(ptr path) -> bool {
     $var: ptr text <- $sys_mmap(65536) as ptr;
     $var: int64 n <- fab_read(path, text, 65536);
     $var: int64 from <- 0;
@@ -478,6 +478,11 @@ $unsafe $fn: fab_probe_manifest(ptr root, ptr buf, ptr path) -> void {
         i <- i + 1;
     }
     $sys_munmap(text, 65536);
+    $ret n > 0;
+}
+$unsafe $fn: fab_probe_manifest(ptr root, ptr buf, ptr path) -> void {
+    fab_path(path, root, "/etc/vetra/fabric.devices", "", "");
+    fab_apply_file(path);
 }
 # the table of devices of the host under root ("" for this host); the number of devices. A device that only a launcher can run stays FS_DETECTED until one is bound
 $unsafe $fn: fab_probe(ptr root) -> int64 {

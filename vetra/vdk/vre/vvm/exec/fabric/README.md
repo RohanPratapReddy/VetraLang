@@ -37,22 +37,30 @@ A host that dies must not leave processes or files that stay for ever. Four laye
 
 ## Weights and memory
 
-- After a `scatter`, the weights of the devices that ran shards are moved halfway to the shares their measured speeds give (workers divided by the mean time of a shard), with the sum kept, and each change is printed (`weight gpu:0 500 -> 554`). One group moves them only halfway so that a noisy group cannot turn them over. They live in the host, not on disk.
+- After a `scatter`, the weights of the devices that ran shards are moved halfway to the shares their measured speeds give (workers divided by the mean time of a shard), with the sum kept, and each change is printed (`weight gpu:0 500 -> 554`). One group moves them only halfway so that a noisy group cannot turn them over. They are kept in the file `weights` of the state folder and stand over the manifest the next time a host starts.
 - A device with a known memory is a budget: a container larger than the memory is refused, one that does not fit next to the jobs already there waits for one to end (`pools` shows `used`). This is bookkeeping of the host, not an address space inside `$vmem`.
 
 ## Launchers
 
-`launchers/cuda.vtra` (NVIDIA): `pbc --target=nvptx64` turns the container into PTX, the CUDA driver (`libcuda`, found at run time through the library `vlib/_base/hw/gpu`) loads it, the entry `main` is launched on one thread. Without a driver it ends with 81; a container that makes system calls is refused with 90 (the PTX back end does not support them); the other codes are in the file. **It has never run on a GPU.** No launcher exists yet for AMD (the AMDGCN back end is there), TPUs or DPUs.
+A launcher is started as `launcher <executor> <container>` with `VETRA_DEVICE`, `VETRA_SHARD`, `VETRA_SHARDS` in its environment, and its exit status is the status of the job.
 
-## One program over devices (`shard.vtra`)
+- `launchers/cuda.vtra` (NVIDIA): `pbc --target=nvptx64` makes PTX from the container, the CUDA driver (found at run time) loads it, the entry `main` is launched on one thread. No driver: 81. System calls in the container: 90 (the back end refuses them).
+- `launchers/amd.vtra` (AMD): the same with `pbc --target=amdgcn` (an AMDHSA code object for gfx900) and the HIP runtime. No runtime: 81; system calls: 90; a device of another generation refuses the object: 85.
+- `launchers/remote.vtra` (a DPU, or any board that is a computer of its own): the container is compiled for the architecture of the device (`VETRA_TARGET`, aarch64-linux by default), sent through the transport named in `VETRA_REMOTE` (for a DPU `ssh root@<its management address>`), run there, and the status of the program is the status of the job. Without a transport: 92. This is the way a BlueField card's Arm cores are used: they run ordinary programs.
 
-`scatter` starts the same container as several shards. A program that cuts its work with `shard_start` and `shard_end` (from `VETRA_SHARD`, `VETRA_SHARDS`) takes a part that tiles the range exactly with the others; devices that weigh more get more shards, so more of the range. This spreads one program over processes and devices; it is not `$par_for`.
+The CUDA and AMD launchers have never run on a GPU, and neither has the PTX or AMDGCN back end; they are tested up to the driver. The remote launcher is tested end to end with a local transport; it has not been used against a real DPU. There is no launcher for TPUs or NPUs: `pbc` has no back end for them.
+
+## One program over devices
+
+- **`$par_for`** (compiler, `compl/bytecode/sugar.vtra`): `$par_for: (x in a..b; $chunk <- c) { body }` (or `a..=b`) becomes a call of `par_range` (`vlib/_base/concurrency/execution/par.vtra`) with the body as a closure over pieces of the range; the program imports that file. The pieces are taken from a shared counter by one thread for each cpu the process may use, the calling thread included. The body must write disjoint items or use atomics, `$ret` is refused in it. On six cores a loop of heavy iterations runs 4.4 times faster than the same loop written with `$while`.
+- **`$pool <- "shard"`** makes the loop take only the part of the range that belongs to this shard of a job that the host scatters (`par_range_shard`): `scatter 9 on any prog` runs the program as nine processes, devices that weigh more get more of them, and each process runs its part on its own threads. The shards are processes, so what a shard writes must be where the others can read it (a file, a shared buffer).
+- `shard.vtra` gives a program that does not use `$par_for` the same part by hand (`shard_start`, `shard_end`).
 
 ## What is not there
 
 - No GPU, TPU or DPU has run here: this host has none. The routing, environment, memory budgets, learned weights and failure handling are tested with a described host and launcher scripts; the CUDA launcher is tested up to the driver (no driver: status 81; system calls: status 90), not past it.
 - `$vmem` tier 1 is host memory reserved under that name; it is not device memory and there is no per-device address space. Visibility is a unit bit on the buffer; the budget above is kept by the host.
-- `$par_for` is a word of the language that no compiler lowers: a loop does not yet become a grid of work over devices, and `vbf_exec` itself is not multi-device.
-- No launcher for AMD, TPU, DPU or NPU.
+- `$par_for` runs on the threads of the cpus and, with the pool `shard`, over the processes that the host scatters; it is not lowered to a grid of work on a GPU, and `vbf_exec` itself is not multi-device.
+- No launcher for TPUs or NPUs.
 
 Tests: `tests/vdk/vre/vvm/fabric/devices_policy.sh`, `tests/vdk/vre/vvm/fabric_host.sh`, `tests/vdk/vre/vvm/reaper_host.sh`.

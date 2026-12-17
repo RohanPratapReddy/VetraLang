@@ -1,0 +1,12 @@
+$lang: 6;
+$import: ../../../../vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+# the pool "shard" outside a scatter: one shard, so the whole range is run
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: Arr[int64:1000] a;
+    $var: int64 i <- 0;
+    $while (i < 1000) { a[i] <- 0; i <- i + 1; }
+    $par_for: (x in 0..1000; $pool <- "shard"; $chunk <- 7) { a[x] <- a[x] + 1; }
+    i <- 0;
+    $while (i < 1000) { $if (a[i] != 1) { $ret 1; } i <- i + 1; }
+    $ret 0;
+}

@@ -1,0 +1,11 @@
+$lang: 6;
+$import: ../../../../vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+$import: ../../../../vetra/vdk/vre/vlib/_base/sync/primitives/base/word_ops;
+# the pieces run at the same time: an atomic sum over all of them is exact
+$static: uint64 total;
+$fn: total_word() -> &mut uint8 { $unsafe { $ret (&mut total) as ptr as &mut uint8; } }
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $par_for (x in 0..200000; $chunk <- 64) { atomic_fetch_add_u64(total_word(), (x + 1) as uint64); }
+    $if (total != 20000100000) { $ret 1; }
+    $ret 0;
+}

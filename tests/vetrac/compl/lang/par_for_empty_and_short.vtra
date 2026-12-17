@@ -1,0 +1,25 @@
+$lang: 6;
+$import: ../../../../vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+# a range that is empty, a range of one item, and bounds that are expressions: nothing runs twice, nothing is left out
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: Arr[int64:64] a;
+    $var: int64 i <- 0;
+    $while (i < 64) { a[i] <- 0; i <- i + 1; }
+    $var: int64 lo <- 10;
+    $var: int64 n <- 20;
+    $par_for (x in lo..lo) { a[0] <- 99; }
+    $par_for (x in 5..5) { a[0] <- 99; }
+    $par_for (x in 7..8) { a[x] <- a[x] + 1; }
+    $par_for (x in lo..lo + n) { a[x] <- a[x] + 1; }
+    $par_for (x in 0..(n - 20)) { a[0] <- 99; }
+    $if (a[0] != 0) { $ret 1; }
+    i <- 0;
+    $while (i < 64) {
+        $var: int64 want <- 0;
+        $if (i == 7) { want <- 1; }
+        $if (i >= 10 && i < 30) { want <- 1; }
+        $if (a[i] != want) { $ret 2 + i; }
+        i <- i + 1;
+    }
+    $ret 0;
+}

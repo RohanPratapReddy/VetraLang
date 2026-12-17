@@ -57,6 +57,7 @@ $var: Arr[int64:64] job_began;      # when the job was handed to a worker, in mi
 $var: Arr[int64:1024] group_us;     # for each group and device: time of the shards that ended well, and how many
 $var: Arr[int64:1024] group_ran;
 $var: int64 host_pid;
+$var: Arr[uint8:640] weights_file;      # where the learned weights are kept, in the folder of the books
 $var: int64 last_sweep;
 $var: int64 tgt_want;               # what the command in hand named
 $var: ptr tgt_path;
@@ -100,6 +101,29 @@ $unsafe $fn: group_note(int64 group, int64 status) -> void {
         learn(group);
     }
 }
+$unsafe $fn: weights_path_make(ptr dir) -> void {
+    $var: int64 at <- rp_cat((&weights_file) as ptr, 0, dir);
+    rp_cat((&weights_file) as ptr, at, "/weights");
+}
+# the weights as the file of devices writes them; the file is written whole under another name and moved over the old one
+$unsafe $fn: weights_save() -> void {
+    $if (load_u8((&weights_file) as ptr) == 0) { $ret; }
+    $var: ptr text <- $sys_mmap(8192) as ptr;
+    $var: int64 at <- 0;
+    $var: int64 d <- 0;
+    $while (d < fab_count && at < 7500) {
+        $if (fab_runnable(d)) {
+            at <- rp_cat(text, at, "weight "); at <- rp_cat(text, at, fab_kind_name(fab_kind[d])); at <- rp_cat(text, at, " ");
+            at <- rp_cat_num(text, at, fab_index[d]); at <- rp_cat(text, at, " "); at <- rp_cat_num(text, at, fab_weight[d]); at <- rp_cat(text, at, "\n");
+        }
+        d <- d + 1;
+    }
+    $var: Arr[uint8:700] tmp;
+    $var: int64 t <- rp_cat((&tmp) as ptr, 0, (&weights_file) as ptr);
+    rp_cat((&tmp) as ptr, t, ".new");
+    $if (rp_put((&tmp) as ptr, text, at)) { $sys_call(82, (&tmp) as ptr, (&weights_file) as ptr); }
+    $sys_munmap(text, 8192);
+}
 # a clock in microseconds that only goes forward
 $unsafe $fn: micros() -> int64 {
     $var: Arr[int64:2] ts;
@@ -126,6 +150,7 @@ $unsafe $fn: learn(int64 g) -> void {
         d <- d + 1;
     }
     $if (measured < 2 || sum_thr == 0) { $ret; }
+    $var: int64 changed <- 0;
     d <- 0;
     $while (d < fab_count) {
         $if (thr[d] > 0) {
@@ -137,10 +162,12 @@ $unsafe $fn: learn(int64 g) -> void {
                 device_text((&name) as ptr, d);
                 say("weight "); say((&name) as ptr); say(" "); say_number(fab_weight[d]); say(" -> "); say_number(next); say("\n");
                 fab_weight[d] <- next;
+                changed <- 1;
             }
         }
         d <- d + 1;
     }
+    $if (changed == 1) { weights_save(); }
 }
 $unsafe $fn: say_end(int64 number, int64 status) -> void {
     $if (status != 0) { failed_at[number % 4096] <- number; }
@@ -671,7 +698,13 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (fab_length(root) > 200 || fab_length(state) > 300) { say("error a folder name is too long\n"); $ret 2; }
     # the devices, and the workers: a pool for each processor group (one worker for each core, as many as fit), one worker for each other device that has a launcher
     host_pid <- $sys_call(39);
+    $var: Arr[uint8:512] books;
+    $if (load_u8(state) != 0) { rp_cat((&books) as ptr, 0, state); }
+    $else { rp_cat((&books) as ptr, rp_cat((&books) as ptr, 0, root), "/run/vetra/hosts"); }
     fab_probe(root);
+    # the weights that earlier hosts learned stand over those of the manifest
+    weights_path_make((&books) as ptr);
+    fab_apply_file((&weights_file) as ptr);
     $if (fab_runnable_count(FK_CPU) == 0) {
         # a host that does not say what its processors are still has some
         $var: int64 c <- fab_add(FK_CPU, 4, 0, 0, 0);
@@ -721,9 +754,6 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: bool ended <- false;          # no more input will come
     $var: bool too_long <- false;
     # the books of this host, and the hosts that died before it: their workers are ended and a post-mortem is written for each
-    $var: Arr[uint8:512] books;
-    $if (load_u8(state) != 0) { rp_cat((&books) as ptr, 0, state); }
-    $else { rp_cat((&books) as ptr, rp_cat((&books) as ptr, 0, root), "/run/vetra/hosts"); }
     rp_start((&books) as ptr, host_pid);
     rp_sweep();
     last_sweep <- rp_now();

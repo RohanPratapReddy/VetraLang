@@ -1,0 +1,23 @@
+$lang: 6;
+$import: ../../../../vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+# $par_for: both range forms, the options, an outer variable read and a continue in the body; every item is written once
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: Arr[int64:100000] a;
+    $var: int64 i <- 0;
+    $while (i < 100000) { a[i] <- 0; i <- i + 1; }
+    $var: int64 k <- 3;
+    $par_for: (j in 0..100000; $pool <- "bulk"; $tier <- "nano_routine"; $chunk <- 512) {
+        $if (j % 1000 == 999) { $continue; }
+        a[j] <- j * 2 + k;
+    }
+    $par_for (m in 0..=99) { a[m] <- a[m] + 1000000; }
+    i <- 0;
+    $while (i < 100000) {
+        $var: int64 want <- i * 2 + 3;
+        $if (i % 1000 == 999) { want <- 0; }
+        $if (i <= 99) { want <- want + 1000000; }
+        $if (a[i] != want) { $ret 1 + i % 100; }
+        i <- i + 1;
+    }
+    $ret 0;
+}

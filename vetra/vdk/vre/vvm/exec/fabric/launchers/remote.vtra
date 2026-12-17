@@ -1,0 +1,136 @@
+$lang: 6;
+# launcher for a device that is a computer of its own, such as a DPU (an Arm computer on the card) or a board reached over a network: started by the job host as
+#   remote <executor> <container>
+# The container is compiled by pbc for the architecture of the device, the program is sent to the device through a transport command, run there, and the status of
+# the program is the status of the job.
+#   VETRA_REMOTE   the transport, words separated by blanks; it is given one more word, a command line for the device's shell (ssh and  sh -c  both take it): for a
+#                  DPU,  "ssh -o BatchMode=yes root@192.168.100.2"  (the address of its management interface)
+#   VETRA_TARGET   the target name of pbc; aarch64-linux when it is not set
+#   VETRA_PBC      pbc; without it the file of that name beside the executor
+# The command line that the device runs reads the program from its standard input into a file of its own, runs it, takes the file away and ends with the status of the
+# program. Ends with: the status of the program; 64 wrong arguments; 90 pbc cannot make a program for the target; 91 pbc cannot be run; 92 no transport is named; 93 the
+# transport cannot be run (a transport that fails with its own status gives that status, so a status of 255 from ssh is a connection that failed).
+# What is not there: nothing is sent back but the status (the program writes its results where the device can reach them, and the shards of a scatter take
+# disjoint parts by VETRA_SHARD); the device number and the shard are not passed on to the program; nothing here has been run against a real DPU.
+$import: ../devices;
+
+$unsafe $fn: say_err(ptr text) -> void { $sys_call(1, 2, text, fab_length(text)); }
+$unsafe $fn: env_value(ptr envp, ptr key) -> ptr {
+    $var: int64 i <- 0;
+    $while (load_i64(envp + i * 8) != 0) {
+        $var: ptr e <- load_i64(envp + i * 8) as ptr;
+        $var: int64 k <- 0;
+        $while (load_u8(key + k) != 0 && load_u8(e + k) == load_u8(key + k)) { k <- k + 1; }
+        $if (load_u8(key + k) == 0) { $ret e + k; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# the file that the word names: a word with a slash is the path itself, any other is looked for in the directories of PATH; into out, whose address is returned
+$unsafe $fn: resolve(ptr envp, ptr word, ptr out) -> ptr {
+    $var: int64 n <- fab_length(word);
+    $var: int64 k <- 0;
+    $var: bool slash <- false;
+    $while (k < n) { $if (load_u8(word + k) == 47) { slash <- true; } k <- k + 1; }
+    $if (slash || n > 200) { $ret word; }
+    $var: ptr path <- env_value(envp, "PATH=");
+    $if (path as int64 == 0) { path <- "/usr/local/bin:/usr/bin:/bin"; }
+    $var: int64 at <- 0;
+    $loop {
+        $var: int64 d <- 0;
+        $while (load_u8(path + at + d) != 0 && load_u8(path + at + d) != 58 && d < 600) { store_u8(out + d, load_u8(path + at + d)); d <- d + 1; }
+        $if (d > 0) {
+            store_u8(out + d, 47);
+            $var: int64 j <- 0;
+            $while (j < n) { store_u8(out + d + 1 + j, load_u8(word + j)); j <- j + 1; }
+            store_u8(out + d + 1 + n, 0);
+            $if ($sys_call(21, out, 1) == 0) { $ret out; }
+        }
+        $if (load_u8(path + at + d) == 0) { $break; }
+        at <- at + d + 1;
+    }
+    $ret word;
+}
+# runs argv with the standard input taken from fd (when it is not negative) and waits; the status as exit() gives it, or -1 when it cannot be run
+$unsafe $fn: run_wait(ptr path, ptr args, ptr envp, int64 input_fd, ptr status) -> int64 {
+    $var: int64 pid <- $sys_call(57);
+    $if (pid == 0) {
+        $if (input_fd >= 0) { $sys_call(33, input_fd, 0); }
+        $sys_call(59, path, args, envp);
+        $sys_exit(127);
+    }
+    $if (pid < 0) { $ret 0 - 1; }
+    $if ($sys_call(61, pid, status, 0, 0) != pid) { $ret 0 - 1; }
+    $var: int64 st <- load_i64(status) & 0xFFFFFFFF;
+    $if ((st & 127) != 0) { $ret 128 + (st & 127); }
+    $ret (st >&s 8) & 255;
+}
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 3) { say_err("usage: remote <executor> <container>\n"); $ret 64; }
+    $var: ptr envp <- argv + (argc + 1) * 8;
+    $var: ptr executor <- load_i64(argv + 8) as ptr;
+    $var: ptr container <- load_i64(argv + 16) as ptr;
+    $var: ptr transport <- env_value(envp, "VETRA_REMOTE=");
+    $if (transport as int64 == 0 || load_u8(transport) == 0) { say_err("remote: no transport is named (VETRA_REMOTE)\n"); $ret 92; }
+    $var: ptr target <- env_value(envp, "VETRA_TARGET=");
+    $if (target as int64 == 0 || load_u8(target) == 0) { target <- "aarch64-linux"; }
+    $var: ptr scratch <- $sys_mmap(32768) as ptr;
+    $var: ptr pbc <- env_value(envp, "VETRA_PBC=");
+    $if (pbc as int64 == 0) {
+        $var: int64 n <- fab_length(executor);
+        $var: int64 slash <- n;
+        $while (slash > 0 && load_u8(executor + slash - 1) != 47) { slash <- slash - 1; }
+        $var: int64 k <- 0;
+        $while (k < slash && k < 3000) { store_u8(scratch + k, load_u8(executor + k)); k <- k + 1; }
+        store_u8(scratch + k, 112); store_u8(scratch + k + 1, 98); store_u8(scratch + k + 2, 99); store_u8(scratch + k + 3, 0);
+        pbc <- scratch;
+    }
+    # the program for the device goes to an anonymous file that pbc opens by its name in /proc
+    $var: int64 out <- $sys_call(319, "program", 0);
+    $if (out < 0) { say_err("remote: no memory file for the program\n"); $ret 91; }
+    $var: ptr outname <- scratch + 4000;
+    $var: int64 at <- 0;
+    $var: ptr base <- "/proc/self/fd/";
+    $while (load_u8(base + at) != 0) { store_u8(outname + at, load_u8(base + at)); at <- at + 1; }
+    at <- at + fab_number_text(outname + at, out);
+    $var: ptr tflag <- scratch + 4100;
+    $var: int64 tl <- 0;
+    $var: ptr pre <- "--target=";
+    $while (load_u8(pre + tl) != 0) { store_u8(tflag + tl, load_u8(pre + tl)); tl <- tl + 1; }
+    $var: int64 tn <- 0;
+    $while (load_u8(target + tn) != 0 && tn < 100) { store_u8(tflag + tl + tn, load_u8(target + tn)); tn <- tn + 1; }
+    store_u8(tflag + tl + tn, 0);
+    $var: ptr args <- scratch + 4300;
+    store_i64(args, pbc as int64); store_i64(args + 8, tflag as int64); store_i64(args + 16, container as int64);
+    store_i64(args + 24, "-o" as int64); store_i64(args + 32, outname as int64); store_i64(args + 40, 0);
+    $var: ptr status <- scratch + 4400;
+    $var: int64 pr <- run_wait(pbc, args, envp, 0 - 1, status);
+    $if (pr < 0 || pr == 127) { say_err("remote: pbc cannot be run\n"); $ret 91; }
+    $if (pr != 0) { say_err("remote: pbc cannot make a program for the target\n"); $ret 90; }
+    $var: int64 size <- $sys_call(8, out, 0, 2);
+    $if (size <= 0) { say_err("remote: pbc wrote no program\n"); $ret 90; }
+    $sys_call(8, out, 0, 0);
+    # the transport: its words, then the command line for the device
+    $var: ptr words <- scratch + 8192;
+    $var: ptr text <- scratch + 12288;
+    $var: int64 nw <- 0;
+    $var: int64 c <- 0;
+    $var: int64 inword <- 0;
+    $while (load_u8(transport + c) != 0 && c < 2000) {
+        $var: int64 ch <- load_u8(transport + c) as int64;
+        $if (ch == 32 || ch == 9) { store_u8(text + c, 0); inword <- 0; }
+        $else { $if (inword == 0 && nw < 60) { store_i64(words + nw * 8, (text + c) as int64); nw <- nw + 1; inword <- 1; } store_u8(text + c, ch as uint8); }
+        c <- c + 1;
+    }
+    store_u8(text + c, 0);
+    $if (nw == 0) { say_err("remote: no transport is named (VETRA_REMOTE)\n"); $ret 92; }
+    $var: ptr line <- scratch + 16384;
+    $var: ptr script <- "sh -c 'T=/tmp/vetra_job.$$; cat > $T && chmod 700 $T && $T; r=$?; rm -f $T; exit $r'";
+    $var: int64 sl <- 0;
+    $while (load_u8(script + sl) != 0) { store_u8(line + sl, load_u8(script + sl)); sl <- sl + 1; }
+    store_u8(line + sl, 0);
+    store_i64(words + nw * 8, line as int64); store_i64(words + (nw + 1) * 8, 0);
+    $var: int64 rc <- run_wait(resolve(envp, load_i64(words) as ptr, scratch + 20480), words, envp, out, status);
+    $if (rc < 0 || rc == 127) { say_err("remote: the transport cannot be run\n"); $ret 93; }
+    $ret rc;
+}
