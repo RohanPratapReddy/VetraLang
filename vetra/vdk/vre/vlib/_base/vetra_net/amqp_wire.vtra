@@ -1,0 +1,387 @@
+$lang: 6;
+# amqp_wire.vtra : AMQP 0-9-1 framing: the protocol header, method frames for every method of the connection, channel, exchange,
+# queue, basic, confirm and tx classes (arguments driven by a schema table, bit arguments packed into shared octets), content header
+# frames with the basic properties, body and heartbeat frames, and field tables / arrays with every value type.
+
+$const: uint64 AMQP_FRAME_METHOD <- 1;
+$const: uint64 AMQP_FRAME_HEADER <- 2;
+$const: uint64 AMQP_FRAME_BODY <- 3;
+$const: uint64 AMQP_FRAME_HEARTBEAT <- 8;
+
+# kind is the type letter of a field-table value: t b B s u I i l L f d D S A T F V x; num holds integers, booleans, timestamps,
+# float bits (f: 32 bit pattern, d: 64 bit pattern) and for D the scale in bits 32-39 with the 32 bit value below; s holds string
+# and byte-array contents; for A the elements are in items, for F the values are in items and their names in keys
+$struct: AmqpValue {
+    uint64 kind;
+    uint64 num;
+    $list[uint8] s;
+    $list[AmqpValue] items;
+    $list[$list[uint8]] keys;
+}
+$struct: AmqpProps {
+    $list[bool] has;             # 14 entries: content-type, content-encoding, headers, delivery-mode, priority, correlation-id, reply-to,
+    $list[AmqpValue] vals;       # expiration, message-id, timestamp, type, user-id, app-id, cluster-id
+}
+$struct: AmqpFrame {
+    uint64 status;               # 0 ok, 1 more bytes needed, 2 malformed
+    uint64 size;
+    uint64 type;
+    uint64 channel;
+    uint64 class_id;
+    uint64 method_id;
+    $list[AmqpValue] args;
+    uint64 body_size;
+    AmqpProps props;
+    $list[uint8] body;
+}
+
+$fn: amqp_value(kind: uint8) -> AmqpValue {
+    $ret AmqpValue { kind: kind as uint64, num: 0, s: [], items: $list[AmqpValue]::new(), keys: $list[$list[uint8]]::new() };
+}
+$fn: amqp_num(kind: uint8, n: uint64) -> AmqpValue {
+    $var: AmqpValue v <- amqp_value(kind);
+    v.num <- n;
+    $ret v;
+}
+$fn: amqp_str(kind: uint8, s: str) -> AmqpValue {
+    $var: AmqpValue v <- amqp_value(kind);
+    $var: uint64 i <- 0;
+    $while (i < s.len) { v.s.push(s[i]); i <- i + 1; }
+    $ret v;
+}
+$fn: amqp_props_new() -> AmqpProps {
+    $var: AmqpProps p <- AmqpProps { has: $list[bool]::new(), vals: $list[AmqpValue]::new() };
+    $var: uint64 i <- 0;
+    $while (i < 14) { p.has.push(false); p.vals.push(amqp_value('V')); i <- i + 1; }
+    $ret p;
+}
+# the argument types of a method as letters: o octet, s short, l long, q longlong, S shortstr, L longstr, T table, b bit; "" when the
+# method is not part of the protocol
+$fn: amqp_schema(class_id: uint64, method_id: uint64) -> str {
+    $if (class_id == 10) {
+        $if (method_id == 10) { $ret "ooTLL"; }
+        $if (method_id == 11) { $ret "TSLS"; }
+        $if (method_id == 20) { $ret "L"; }
+        $if (method_id == 21) { $ret "L"; }
+        $if (method_id == 30 || method_id == 31) { $ret "sls"; }
+        $if (method_id == 40) { $ret "SSb"; }
+        $if (method_id == 41) { $ret "S"; }
+        $if (method_id == 50) { $ret "sSss"; }
+        $if (method_id == 51 || method_id == 61 || method_id == 71) { $ret "-"; }
+        $if (method_id == 60) { $ret "S"; }
+        $if (method_id == 70) { $ret "LS"; }
+    }
+    $if (class_id == 20) {
+        $if (method_id == 10) { $ret "S"; }
+        $if (method_id == 11) { $ret "L"; }
+        $if (method_id == 20 || method_id == 21) { $ret "b"; }
+        $if (method_id == 40) { $ret "sSss"; }
+        $if (method_id == 41) { $ret "-"; }
+    }
+    $if (class_id == 40) {
+        $if (method_id == 10) { $ret "sSSbbbbbT"; }
+        $if (method_id == 11 || method_id == 21 || method_id == 31 || method_id == 51) { $ret "-"; }
+        $if (method_id == 20) { $ret "sSbb"; }
+        $if (method_id == 30 || method_id == 40) { $ret "sSSSbT"; }
+    }
+    $if (class_id == 50) {
+        $if (method_id == 10) { $ret "sSbbbbbT"; }
+        $if (method_id == 11) { $ret "Sll"; }
+        $if (method_id == 20) { $ret "sSSSbT"; }
+        $if (method_id == 21 || method_id == 51) { $ret "-"; }
+        $if (method_id == 30) { $ret "sSb"; }
+        $if (method_id == 31 || method_id == 41) { $ret "l"; }
+        $if (method_id == 40) { $ret "sSbbb"; }
+        $if (method_id == 50) { $ret "sSSST"; }
+    }
+    $if (class_id == 60) {
+        $if (method_id == 10) { $ret "lsb"; }
+        $if (method_id == 11 || method_id == 111) { $ret "-"; }
+        $if (method_id == 20) { $ret "sSSbbbbT"; }
+        $if (method_id == 21 || method_id == 31) { $ret "S"; }
+        $if (method_id == 30) { $ret "Sb"; }
+        $if (method_id == 40) { $ret "sSSbb"; }
+        $if (method_id == 50) { $ret "sSSS"; }
+        $if (method_id == 60) { $ret "SqbSS"; }
+        $if (method_id == 70) { $ret "sSb"; }
+        $if (method_id == 71) { $ret "qbSSl"; }
+        $if (method_id == 72) { $ret "S"; }
+        $if (method_id == 80) { $ret "qb"; }
+        $if (method_id == 90) { $ret "qb"; }
+        $if (method_id == 100 || method_id == 110) { $ret "b"; }
+        $if (method_id == 120) { $ret "qbb"; }
+    }
+    $if (class_id == 85) {
+        $if (method_id == 10) { $ret "b"; }
+        $if (method_id == 11) { $ret "-"; }
+    }
+    $if (class_id == 90) {
+        $if (method_id == 10 || method_id == 11 || method_id == 20 || method_id == 21 || method_id == 30 || method_id == 31) { $ret "-"; }
+    }
+    $ret "";
+}
+
+# ---------------------------------------------------------------- writing
+$fn: _aw_u(o: &mut $list[uint8], v: uint64, n: uint64) -> void {
+    $var: uint64 i <- n;
+    $while (i > 0) { o.push(((v >&s ((i - 1) * 8)) & 0xFF) as uint8); i <- i - 1; }
+}
+$fn: _aw_app(o: &mut $list[uint8], a: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; }
+}
+$fn: _aw_shortstr(o: &mut $list[uint8], s: &$list[uint8]) -> bool {
+    $if (s.len() > 255) { $ret false; }
+    o.push(s.len() as uint8);
+    _aw_app(o, s);
+    $ret true;
+}
+$fn: _aw_longstr(o: &mut $list[uint8], s: &$list[uint8]) -> void { _aw_u(o, s.len() as uint64, 4); _aw_app(o, s); }
+# a field-table value (type letter first); false when the kind is unknown
+$fn: _aw_value(o: &mut $list[uint8], v: &AmqpValue) -> bool {
+    $var: uint64 k <- v.kind;
+    o.push(k as uint8);
+    $if (k == 't' || k == 'b' || k == 'B') { _aw_u(o, v.num, 1); }
+    $elif (k == 's' || k == 'u') { _aw_u(o, v.num, 2); }
+    $elif (k == 'I' || k == 'i' || k == 'f') { _aw_u(o, v.num, 4); }
+    $elif (k == 'l' || k == 'L' || k == 'd' || k == 'T') { _aw_u(o, v.num, 8); }
+    $elif (k == 'D') { o.push(((v.num >&s 32) & 0xFF) as uint8); _aw_u(o, v.num & 0xFFFFFFFF, 4); }
+    $elif (k == 'S' || k == 'x') { _aw_longstr(o, &v.s); }
+    $elif (k == 'A') {
+        $var: $list[uint8] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < v.items.len() as uint64) { $if (!_aw_value(&mut b, &v.items[i])) { $ret false; } i <- i + 1; }
+        _aw_u(o, b.len() as uint64, 4);
+        _aw_app(o, &b);
+    }
+    $elif (k == 'F') { $ret _aw_table_body(o, v); }
+    $elif (k == 'V') { }
+    $else { $ret false; }
+    $ret true;
+}
+$fn: _aw_table_body(o: &mut $list[uint8], v: &AmqpValue) -> bool {
+    $var: $list[uint8] b <- [];
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64) {
+        $if (!_aw_shortstr(&mut b, &v.keys[i])) { $ret false; }
+        $if (!_aw_value(&mut b, &v.items[i])) { $ret false; }
+        i <- i + 1;
+    }
+    _aw_u(o, b.len() as uint64, 4);
+    _aw_app(o, &b);
+    $ret true;
+}
+$fn: _aw_frame(type: uint64, channel: uint64, payload: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push(type as uint8);
+    _aw_u(&mut o, channel, 2);
+    _aw_u(&mut o, payload.len() as uint64, 4);
+    _aw_app(&mut o, payload);
+    o.push(0xCE);
+    $ret o;
+}
+$fn: amqp_protocol_header() -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push('A'); o.push('M'); o.push('Q'); o.push('P'); o.push(0); o.push(0); o.push(9); o.push(1);
+    $ret o;
+}
+$fn: amqp_heartbeat() -> $list[uint8] { $var: $list[uint8] e <- []; $ret _aw_frame(8, 0, &e); }
+$fn: amqp_body_frame(channel: uint64, data: &$list[uint8]) -> $list[uint8] { $ret _aw_frame(3, channel, data); }
+# the method frame; an empty list when the schema does not know the method or the arguments do not match it
+$fn: amqp_method_frame(channel: uint64, class_id: uint64, method_id: uint64, args: &$list[AmqpValue]) -> $list[uint8] {
+    $var: str sch <- amqp_schema(class_id, method_id);
+    $if (sch.len == 0) { $ret []; }
+    $var: $list[uint8] p <- [];
+    _aw_u(&mut p, class_id, 2);
+    _aw_u(&mut p, method_id, 2);
+    $var: uint64 ai <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 nbits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < sch.len) {
+        $var: uint8 t <- sch[i];
+        $if (t == '-') { i <- i + 1; $continue; }
+        $if (t == 'b') {
+            $if (ai >= args.len() as uint64) { $ret []; }
+            $if (args[ai].num != 0) { bits <- bits | (1 <&s nbits); }
+            nbits <- nbits + 1;
+            ai <- ai + 1;
+            $if (nbits == 8) { p.push(bits as uint8); bits <- 0; nbits <- 0; }
+            i <- i + 1;
+            $continue;
+        }
+        $if (nbits > 0) { p.push(bits as uint8); bits <- 0; nbits <- 0; }
+        $if (ai >= args.len() as uint64) { $ret []; }
+        $if (t == 'o') { _aw_u(&mut p, args[ai].num, 1); }
+        $elif (t == 's') { _aw_u(&mut p, args[ai].num, 2); }
+        $elif (t == 'l') { _aw_u(&mut p, args[ai].num, 4); }
+        $elif (t == 'q') { _aw_u(&mut p, args[ai].num, 8); }
+        $elif (t == 'S') { $if (!_aw_shortstr(&mut p, &args[ai].s)) { $ret []; } }
+        $elif (t == 'L') { _aw_longstr(&mut p, &args[ai].s); }
+        $elif (t == 'T') { $if (!_aw_table_body(&mut p, &args[ai])) { $ret []; } }
+        ai <- ai + 1;
+        i <- i + 1;
+    }
+    $if (nbits > 0) { p.push(bits as uint8); }
+    $if (ai != args.len() as uint64) { $ret []; }
+    $ret _aw_frame(1, channel, &p);
+}
+$fn: amqp_header_frame(channel: uint64, class_id: uint64, body_size: uint64, props: &AmqpProps) -> $list[uint8] {
+    $var: $list[uint8] p <- [];
+    _aw_u(&mut p, class_id, 2);
+    _aw_u(&mut p, 0, 2);
+    _aw_u(&mut p, body_size, 8);
+    $var: uint64 flags <- 0;
+    $var: $list[uint8] b <- [];
+    $var: uint64 i <- 0;
+    $while (i < 14) {
+        $if (props.has[i]) {
+            flags <- flags | (1 <&s (15 - i));
+            $var: uint64 k <- props.vals[i].kind;
+            $if (i == 2) { $if (!_aw_table_body(&mut b, &props.vals[i])) { $ret []; } }
+            $elif (i == 3 || i == 4) { _aw_u(&mut b, props.vals[i].num, 1); }
+            $elif (i == 9) { _aw_u(&mut b, props.vals[i].num, 8); }
+            $else { $if (!_aw_shortstr(&mut b, &props.vals[i].s)) { $ret []; } }
+        }
+        i <- i + 1;
+    }
+    _aw_u(&mut p, flags, 2);
+    _aw_app(&mut p, &b);
+    $ret _aw_frame(2, channel, &p);
+}
+
+# ---------------------------------------------------------------- reading
+$struct: _AmCur {
+    uint64 pos;
+    uint64 end;
+    bool ok;
+}
+$fn: _ar_u(d: &$list[uint8], c: &mut _AmCur, n: uint64) -> uint64 {
+    $if (!c.ok || c.pos + n > c.end) { c.ok <- false; $ret 0; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- (v <&s 8) | (d[c.pos + i] as uint64); i <- i + 1; }
+    c.pos <- c.pos + n;
+    $ret v;
+}
+$fn: _ar_take(d: &$list[uint8], c: &mut _AmCur, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (!c.ok || c.pos + n > c.end) { c.ok <- false; $ret o; }
+    $var: uint64 i <- 0;
+    $while (i < n) { o.push(d[c.pos + i]); i <- i + 1; }
+    c.pos <- c.pos + n;
+    $ret o;
+}
+$fn: _ar_shortstr(d: &$list[uint8], c: &mut _AmCur) -> $list[uint8] {
+    $var: uint64 n <- _ar_u(d, c, 1);
+    $ret _ar_take(d, c, n);
+}
+$fn: _ar_longstr(d: &$list[uint8], c: &mut _AmCur) -> $list[uint8] {
+    $var: uint64 n <- _ar_u(d, c, 4);
+    $ret _ar_take(d, c, n);
+}
+$fn: _ar_value(d: &$list[uint8], c: &mut _AmCur, depth: uint64) -> AmqpValue {
+    $var: AmqpValue v <- amqp_value('V');
+    $if (depth > 64) { c.ok <- false; $ret v; }
+    $var: uint64 k <- _ar_u(d, c, 1);
+    v.kind <- k;
+    $if (k == 't' || k == 'b' || k == 'B') { v.num <- _ar_u(d, c, 1); }
+    $elif (k == 's' || k == 'u') { v.num <- _ar_u(d, c, 2); }
+    $elif (k == 'I' || k == 'i' || k == 'f') { v.num <- _ar_u(d, c, 4); }
+    $elif (k == 'l' || k == 'L' || k == 'd' || k == 'T') { v.num <- _ar_u(d, c, 8); }
+    $elif (k == 'D') { $var: uint64 sc <- _ar_u(d, c, 1); v.num <- (sc <&s 32) | _ar_u(d, c, 4); }
+    $elif (k == 'S' || k == 'x') { v.s <- _ar_longstr(d, c); }
+    $elif (k == 'A') {
+        $var: uint64 n <- _ar_u(d, c, 4);
+        $if (!c.ok || c.pos + n > c.end) { c.ok <- false; $ret v; }
+        $var: uint64 save <- c.end;
+        c.end <- c.pos + n;
+        $while (c.ok && c.pos < c.end) { v.items.push(_ar_value(d, c, depth + 1)); }
+        c.end <- save;
+    }
+    $elif (k == 'F') { _ar_table_body(d, c, &mut v, depth); }
+    $elif (k == 'V') { }
+    $else { c.ok <- false; }
+    $ret v;
+}
+$fn: _ar_table_body(d: &$list[uint8], c: &mut _AmCur, v: &mut AmqpValue, depth: uint64) -> void {
+    $var: uint64 n <- _ar_u(d, c, 4);
+    $if (!c.ok || c.pos + n > c.end) { c.ok <- false; $ret; }
+    $var: uint64 save <- c.end;
+    c.end <- c.pos + n;
+    $while (c.ok && c.pos < c.end) {
+        v.keys.push(_ar_shortstr(d, c));
+        v.items.push(_ar_value(d, c, depth + 1));
+    }
+    c.end <- save;
+}
+# one frame at d[at ..]
+$fn: amqp_frame_read(d: &$list[uint8], at: uint64) -> AmqpFrame {
+    $var: AmqpFrame f <- AmqpFrame { status: 1, size: 0, type: 0, channel: 0, class_id: 0, method_id: 0, args: $list[AmqpValue]::new(), body_size: 0, props: amqp_props_new(), body: [] };
+    $var: uint64 n <- d.len() as uint64;
+    $if (at + 7 > n) { $ret f; }
+    $var: _AmCur h <- _AmCur { pos: at, end: n, ok: true };
+    f.type <- _ar_u(d, &mut h, 1);
+    f.channel <- _ar_u(d, &mut h, 2);
+    $var: uint64 len <- _ar_u(d, &mut h, 4);
+    $if (at + 7 + len + 1 > n) { $ret f; }
+    f.status <- 2;
+    f.size <- 7 + len + 1;
+    $if (d[at + 7 + len] != 0xCE) { $ret f; }
+    $var: _AmCur c <- _AmCur { pos: at + 7, end: at + 7 + len, ok: true };
+    $if (f.type == 8) { $if (len != 0 || f.channel != 0) { $ret f; } }
+    $elif (f.type == 3) { f.body <- _ar_take(d, &mut c, len); }
+    $elif (f.type == 1) {
+        f.class_id <- _ar_u(d, &mut c, 2);
+        f.method_id <- _ar_u(d, &mut c, 2);
+        $var: str sch <- amqp_schema(f.class_id, f.method_id);
+        $if (sch.len == 0) { $ret f; }
+        $var: uint64 bits <- 0;
+        $var: uint64 nbits <- 0;
+        $var: uint64 i <- 0;
+        $while (i < sch.len && c.ok) {
+            $var: uint8 t <- sch[i];
+            $if (t == '-') { i <- i + 1; $continue; }
+            $if (t == 'b') {
+                $if (nbits == 0) { bits <- _ar_u(d, &mut c, 1); }
+                f.args.push(amqp_num('t', (bits >&s nbits) & 1));
+                nbits <- nbits + 1;
+                $if (nbits == 8) { nbits <- 0; }
+                i <- i + 1;
+                $continue;
+            }
+            nbits <- 0;
+            $if (t == 'o') { f.args.push(amqp_num('B', _ar_u(d, &mut c, 1))); }
+            $elif (t == 's') { f.args.push(amqp_num('u', _ar_u(d, &mut c, 2))); }
+            $elif (t == 'l') { f.args.push(amqp_num('i', _ar_u(d, &mut c, 4))); }
+            $elif (t == 'q') { f.args.push(amqp_num('L', _ar_u(d, &mut c, 8))); }
+            $elif (t == 'S') { $var: AmqpValue v <- amqp_value('S'); v.s <- _ar_shortstr(d, &mut c); f.args.push(v); }
+            $elif (t == 'L') { $var: AmqpValue v <- amqp_value('S'); v.s <- _ar_longstr(d, &mut c); f.args.push(v); }
+            $else { $var: AmqpValue v <- amqp_value('F'); _ar_table_body(d, &mut c, &mut v, 0); f.args.push(v); }
+            i <- i + 1;
+        }
+    } $elif (f.type == 2) {
+        f.class_id <- _ar_u(d, &mut c, 2);
+        _ar_u(d, &mut c, 2);
+        f.body_size <- _ar_u(d, &mut c, 8);
+        $var: uint64 flags <- _ar_u(d, &mut c, 2);
+        $if ((flags & 1) != 0) { $ret f; }
+        $var: uint64 i <- 0;
+        $while (i < 14 && c.ok) {
+            $if ((flags & (1 <&s (15 - i))) != 0) {
+                f.props.has[i] <- true;
+                $var: AmqpValue v <- amqp_value('S');
+                $if (i == 2) { v.kind <- 'F'; _ar_table_body(d, &mut c, &mut v, 0); }
+                $elif (i == 3 || i == 4) { v.kind <- 'B'; v.num <- _ar_u(d, &mut c, 1); }
+                $elif (i == 9) { v.kind <- 'T'; v.num <- _ar_u(d, &mut c, 8); }
+                $else { v.s <- _ar_shortstr(d, &mut c); }
+                f.props.vals[i] <- v;
+            }
+            i <- i + 1;
+        }
+    } $else { $ret f; }
+    $if (!c.ok || c.pos != c.end) { $ret f; }
+    f.status <- 0;
+    $ret f;
+}
+$export: $all;

@@ -1,0 +1,391 @@
+$lang: 6;
+# mqtt_wire.vtra : MQTT 3.1.1 and 5.0 control packets. mqtt_encode writes any of the 15 packet types, mqtt_decode reads one from a
+# byte stream (reporting when more bytes are needed), with the v5 property sets (one list entry per property occurrence, in wire order).
+
+$const: uint64 MQTT_CONNECT <- 1;
+$const: uint64 MQTT_CONNACK <- 2;
+$const: uint64 MQTT_PUBLISH <- 3;
+$const: uint64 MQTT_PUBACK <- 4;
+$const: uint64 MQTT_PUBREC <- 5;
+$const: uint64 MQTT_PUBREL <- 6;
+$const: uint64 MQTT_PUBCOMP <- 7;
+$const: uint64 MQTT_SUBSCRIBE <- 8;
+$const: uint64 MQTT_SUBACK <- 9;
+$const: uint64 MQTT_UNSUBSCRIBE <- 10;
+$const: uint64 MQTT_UNSUBACK <- 11;
+$const: uint64 MQTT_PINGREQ <- 12;
+$const: uint64 MQTT_PINGRESP <- 13;
+$const: uint64 MQTT_DISCONNECT <- 14;
+$const: uint64 MQTT_AUTH <- 15;
+
+# a v5 property: id selects the value kind (byte, two/four byte integer, variable integer, string, binary, string pair)
+$struct: MqttProp {
+    uint64 id;
+    uint64 num;
+    $list[uint8] str;           # string or binary value, or the name of a user property
+    $list[uint8] str2;          # the value of a user property
+}
+$struct: MqttFilter {
+    $list[uint8] path;
+    uint64 options;             # v3.1.1: the requested QoS; v5: QoS bits 0-1, no local 2, retain as published 3, retain handling 4-5
+}
+$struct: MqttPacket {
+    uint64 type;
+    uint64 version;             # 4 for 3.1.1, 5 for 5.0
+    bool dup;
+    uint64 qos;
+    bool retain;
+    uint64 packet_id;
+    $list[uint8] protocol_name;
+    uint64 protocol_level;
+    bool clean;
+    uint64 keep_alive;
+    $list[uint8] client_id;
+    bool has_will;
+    $list[uint8] will_topic;
+    $list[uint8] will_payload;
+    uint64 will_qos;
+    bool will_retain;
+    $list[MqttProp] will_props;
+    bool has_username;
+    $list[uint8] username;
+    bool has_password;
+    $list[uint8] password;
+    bool session_present;
+    uint64 code;                # CONNACK return code or reason, acknowledgement and DISCONNECT/AUTH reason
+    $list[uint8] topic;
+    $list[uint8] payload;
+    $list[MqttFilter] filters;
+    $list[uint64] codes;        # SUBACK return codes, UNSUBACK reasons
+    $list[MqttProp] props;
+    bool has_props;             # an explicit (possibly empty) property block on an acknowledgement, DISCONNECT or AUTH
+}
+$struct: MqttDecoded {
+    uint64 status;              # 0 ok, 1 more bytes needed, 2 malformed
+    uint64 size;                # bytes the packet took
+    MqttPacket packet;
+}
+
+$fn: mqtt_packet(type: uint64, version: uint64) -> MqttPacket {
+    $ret MqttPacket { type: type, version: version, dup: false, qos: 0, retain: false, packet_id: 0, protocol_name: [], protocol_level: version, clean: false, keep_alive: 0,
+        client_id: [], has_will: false, will_topic: [], will_payload: [], will_qos: 0, will_retain: false, will_props: $list[MqttProp]::new(), has_username: false, username: [],
+        has_password: false, password: [], session_present: false, code: 0, topic: [], payload: [], filters: $list[MqttFilter]::new(), codes: [], props: $list[MqttProp]::new(), has_props: false };
+}
+$fn: mqtt_text(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: mqtt_prop_text(id: uint64, s: str) -> MqttProp { $ret MqttProp { id: id, num: 0, str: mqtt_text(s), str2: [] }; }
+$fn: mqtt_prop_num(id: uint64, n: uint64) -> MqttProp { $ret MqttProp { id: id, num: n, str: [], str2: [] }; }
+
+# value kind of a property id: 1 byte, 2 two byte integer, 3 four byte integer, 4 variable integer, 5 string, 6 binary, 7 string pair, 0 unknown
+$fn: mqtt_prop_kind(id: uint64) -> uint64 {
+    $if (id == 0x01 || id == 0x17 || id == 0x19 || id == 0x24 || id == 0x25 || id == 0x28 || id == 0x29 || id == 0x2A) { $ret 1; }
+    $if (id == 0x13 || id == 0x21 || id == 0x22 || id == 0x23) { $ret 2; }
+    $if (id == 0x02 || id == 0x11 || id == 0x18 || id == 0x27) { $ret 3; }
+    $if (id == 0x0B) { $ret 4; }
+    $if (id == 0x03 || id == 0x08 || id == 0x12 || id == 0x15 || id == 0x1A || id == 0x1C || id == 0x1F) { $ret 5; }
+    $if (id == 0x09 || id == 0x16) { $ret 6; }
+    $if (id == 0x26) { $ret 7; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- writing
+$fn: _mw_varint(o: &mut $list[uint8], v: uint64) -> void {
+    $var: uint64 x <- v;
+    $while (true) {
+        $var: uint64 b <- x & 0x7F;
+        x <- x >&s 7;
+        $if (x > 0) { o.push((b | 0x80) as uint8); } $else { o.push(b as uint8); $break; }
+    }
+}
+$fn: _mw_u16(o: &mut $list[uint8], v: uint64) -> void { o.push(((v >&s 8) & 0xFF) as uint8); o.push((v & 0xFF) as uint8); }
+$fn: _mw_u32(o: &mut $list[uint8], v: uint64) -> void { _mw_u16(o, (v >&s 16) & 0xFFFF); _mw_u16(o, v & 0xFFFF); }
+$fn: _mw_app(o: &mut $list[uint8], a: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; }
+}
+$fn: _mw_str(o: &mut $list[uint8], s: &$list[uint8]) -> void { _mw_u16(o, s.len() as uint64); _mw_app(o, s); }
+$fn: _mw_props(o: &mut $list[uint8], p: &$list[MqttProp]) -> void {
+    $var: $list[uint8] b <- [];
+    $var: uint64 i <- 0;
+    $while (i < p.len() as uint64) {
+        _mw_varint(&mut b, p[i].id);
+        $var: uint64 k <- mqtt_prop_kind(p[i].id);
+        $if (k == 1) { b.push(p[i].num as uint8); }
+        $elif (k == 2) { _mw_u16(&mut b, p[i].num); }
+        $elif (k == 3) { _mw_u32(&mut b, p[i].num); }
+        $elif (k == 4) { _mw_varint(&mut b, p[i].num); }
+        $elif (k == 5 || k == 6) { _mw_str(&mut b, &p[i].str); }
+        $elif (k == 7) { _mw_str(&mut b, &p[i].str); _mw_str(&mut b, &p[i].str2); }
+        i <- i + 1;
+    }
+    _mw_varint(o, b.len() as uint64);
+    _mw_app(o, &b);
+}
+$fn: _mw_props_ok(p: &$list[MqttProp]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < p.len() as uint64) { $if (mqtt_prop_kind(p[i].id) == 0) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the packet's bytes; an empty list when the packet cannot be encoded (unknown type, a property id that is not defined, too large)
+$fn: mqtt_encode(p: &MqttPacket) -> $list[uint8] {
+    $if (!_mw_props_ok(&p.props) || !_mw_props_ok(&p.will_props)) { $ret []; }
+    $var: $list[uint8] body <- [];
+    $var: uint64 flags <- 0;
+    $var: bool v5 <- p.version == 5;
+    $var: uint64 t <- p.type;
+    $if (t == 1) {
+        _mw_str(&mut body, &p.protocol_name);
+        body.push(p.protocol_level as uint8);
+        $var: uint64 cf <- 0;
+        $if (p.clean) { cf <- cf | 2; }
+        $if (p.has_will) { cf <- cf | 4 | ((p.will_qos & 3) <&s 3); $if (p.will_retain) { cf <- cf | 0x20; } }
+        $if (p.has_password) { cf <- cf | 0x40; }
+        $if (p.has_username) { cf <- cf | 0x80; }
+        body.push(cf as uint8);
+        _mw_u16(&mut body, p.keep_alive);
+        $if (v5) { _mw_props(&mut body, &p.props); }
+        _mw_str(&mut body, &p.client_id);
+        $if (p.has_will) {
+            $if (v5) { _mw_props(&mut body, &p.will_props); }
+            _mw_str(&mut body, &p.will_topic);
+            _mw_str(&mut body, &p.will_payload);
+        }
+        $if (p.has_username) { _mw_str(&mut body, &p.username); }
+        $if (p.has_password) { _mw_str(&mut body, &p.password); }
+    } $elif (t == 2) {
+        $if (p.session_present) { body.push(1); } $else { body.push(0); }
+        body.push(p.code as uint8);
+        $if (v5) { _mw_props(&mut body, &p.props); }
+    } $elif (t == 3) {
+        $if (p.dup) { flags <- flags | 8; }
+        flags <- flags | ((p.qos & 3) <&s 1);
+        $if (p.retain) { flags <- flags | 1; }
+        _mw_str(&mut body, &p.topic);
+        $if (p.qos > 0) { _mw_u16(&mut body, p.packet_id); }
+        $if (v5) { _mw_props(&mut body, &p.props); }
+        _mw_app(&mut body, &p.payload);
+    } $elif (t >= 4 && t <= 7) {
+        $if (t == 6) { flags <- 2; }
+        _mw_u16(&mut body, p.packet_id);
+        $if (v5 && (p.code != 0 || p.props.len() > 0 || p.has_props)) {
+            body.push(p.code as uint8);
+            $if (p.props.len() > 0 || p.has_props) { _mw_props(&mut body, &p.props); }
+        }
+    } $elif (t == 8) {
+        flags <- 2;
+        _mw_u16(&mut body, p.packet_id);
+        $if (v5) { _mw_props(&mut body, &p.props); }
+        $var: uint64 i <- 0;
+        $while (i < p.filters.len() as uint64) { _mw_str(&mut body, &p.filters[i].path); body.push(p.filters[i].options as uint8); i <- i + 1; }
+    } $elif (t == 9 || t == 11) {
+        _mw_u16(&mut body, p.packet_id);
+        $if (v5) { _mw_props(&mut body, &p.props); }
+        $if (t == 9 || v5) {
+            $var: uint64 i <- 0;
+            $while (i < p.codes.len() as uint64) { body.push(p.codes[i] as uint8); i <- i + 1; }
+        }
+    } $elif (t == 10) {
+        flags <- 2;
+        _mw_u16(&mut body, p.packet_id);
+        $if (v5) { _mw_props(&mut body, &p.props); }
+        $var: uint64 i <- 0;
+        $while (i < p.filters.len() as uint64) { _mw_str(&mut body, &p.filters[i].path); i <- i + 1; }
+    } $elif (t == 12 || t == 13) {
+    } $elif (t == 14) {
+        $if (v5 && (p.code != 0 || p.props.len() > 0 || p.has_props)) {
+            body.push(p.code as uint8);
+            $if (p.props.len() > 0 || p.has_props) { _mw_props(&mut body, &p.props); }
+        }
+    } $elif (t == 15) {
+        $if (p.code != 0 || p.props.len() > 0 || p.has_props) {
+            body.push(p.code as uint8);
+            _mw_props(&mut body, &p.props);
+        }
+    } $else { $ret []; }
+    $if (body.len() > 268435455) { $ret []; }
+    $var: $list[uint8] o <- [];
+    o.push(((t <&s 4) | flags) as uint8);
+    _mw_varint(&mut o, body.len() as uint64);
+    _mw_app(&mut o, &body);
+    $ret o;
+}
+
+# ---------------------------------------------------------------- reading
+$struct: _MqCur {
+    uint64 pos;
+    uint64 end;
+    bool ok;
+}
+$fn: _mr_u(d: &$list[uint8], c: &mut _MqCur, n: uint64) -> uint64 {
+    $if (!c.ok || c.pos + n > c.end) { c.ok <- false; $ret 0; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- (v <&s 8) | (d[c.pos + i] as uint64); i <- i + 1; }
+    c.pos <- c.pos + n;
+    $ret v;
+}
+$fn: _mr_take(d: &$list[uint8], c: &mut _MqCur, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (!c.ok || c.pos + n > c.end) { c.ok <- false; $ret o; }
+    $var: uint64 i <- 0;
+    $while (i < n) { o.push(d[c.pos + i]); i <- i + 1; }
+    c.pos <- c.pos + n;
+    $ret o;
+}
+$fn: _mr_str(d: &$list[uint8], c: &mut _MqCur) -> $list[uint8] {
+    $var: uint64 n <- _mr_u(d, c, 2);
+    $ret _mr_take(d, c, n);
+}
+$fn: _mr_varint(d: &$list[uint8], c: &mut _MqCur) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $var: uint64 n <- 0;
+    $while (c.ok) {
+        $var: uint64 b <- _mr_u(d, c, 1);
+        $if (!c.ok) { $break; }
+        v <- v | ((b & 0x7F) <&s shift);
+        n <- n + 1;
+        $if (b < 0x80) { $break; }
+        shift <- shift + 7;
+        $if (n >= 4) { c.ok <- false; $break; }
+    }
+    $ret v;
+}
+$fn: _mr_props(d: &$list[uint8], c: &mut _MqCur) -> $list[MqttProp] {
+    $var: $list[MqttProp] out <- [];
+    $var: uint64 n <- _mr_varint(d, c);
+    $if (!c.ok || c.pos + n > c.end) { c.ok <- false; $ret out; }
+    $var: uint64 stop <- c.pos + n;
+    $var: uint64 save <- c.end;
+    c.end <- stop;
+    $while (c.ok && c.pos < stop) {
+        $var: MqttProp p <- MqttProp { id: _mr_varint(d, c), num: 0, str: [], str2: [] };
+        $var: uint64 k <- mqtt_prop_kind(p.id);
+        $if (k == 1) { p.num <- _mr_u(d, c, 1); }
+        $elif (k == 2) { p.num <- _mr_u(d, c, 2); }
+        $elif (k == 3) { p.num <- _mr_u(d, c, 4); }
+        $elif (k == 4) { p.num <- _mr_varint(d, c); }
+        $elif (k == 5 || k == 6) { p.str <- _mr_str(d, c); }
+        $elif (k == 7) { p.str <- _mr_str(d, c); p.str2 <- _mr_str(d, c); }
+        $else { c.ok <- false; }
+        out.push(p);
+    }
+    c.end <- save;
+    $ret out;
+}
+# reads one packet at d[at ..] for the given protocol version (4 or 5)
+$fn: mqtt_decode(d: &$list[uint8], at: uint64, version: uint64) -> MqttDecoded {
+    $var: MqttDecoded r <- MqttDecoded { status: 1, size: 0, packet: mqtt_packet(0, version) };
+    $var: uint64 n <- d.len() as uint64;
+    $if (at >= n) { $ret r; }
+    $var: uint64 first <- d[at] as uint64;
+    $var: uint64 t <- first >&s 4;
+    $var: uint64 flags <- first & 15;
+    # remaining length: up to four bytes
+    $var: uint64 rl <- 0;
+    $var: uint64 shift <- 0;
+    $var: uint64 p <- at + 1;
+    $var: uint64 k <- 0;
+    $while (true) {
+        $if (p >= n) { $ret r; }
+        $var: uint64 b <- d[p] as uint64;
+        p <- p + 1;
+        rl <- rl | ((b & 0x7F) <&s shift);
+        k <- k + 1;
+        $if (b < 0x80) { $break; }
+        shift <- shift + 7;
+        $if (k >= 4) { r.status <- 2; $ret r; }
+    }
+    $if (p + rl > n) { $ret r; }
+    r.status <- 2;
+    r.size <- p + rl - at;
+    $var: MqttPacket pk <- mqtt_packet(t, version);
+    $var: bool v5 <- version == 5;
+    $var: _MqCur c <- _MqCur { pos: p, end: p + rl, ok: true };
+    $if (t == 0 || t > 15) { r.size <- 0; $ret r; }
+    # fixed header flags
+    $if (t == 3) {
+        pk.dup <- (flags & 8) != 0;
+        pk.qos <- (flags >&s 1) & 3;
+        pk.retain <- (flags & 1) != 0;
+        $if (pk.qos == 3) { $ret r; }
+    } $elif (t == 6 || t == 8 || t == 10) { $if (flags != 2) { $ret r; } }
+    $else { $if (flags != 0) { $ret r; } }
+    $if (t == 1) {
+        pk.protocol_name <- _mr_str(d, &mut c);
+        pk.protocol_level <- _mr_u(d, &mut c, 1);
+        $var: uint64 cf <- _mr_u(d, &mut c, 1);
+        $if ((cf & 1) != 0) { $ret r; }
+        pk.clean <- (cf & 2) != 0;
+        pk.keep_alive <- _mr_u(d, &mut c, 2);
+        $if (v5) { pk.props <- _mr_props(d, &mut c); }
+        pk.client_id <- _mr_str(d, &mut c);
+        $if ((cf & 4) != 0) {
+            pk.has_will <- true;
+            pk.will_qos <- (cf >&s 3) & 3;
+            pk.will_retain <- (cf & 0x20) != 0;
+            $if (pk.will_qos == 3) { $ret r; }
+            $if (v5) { pk.will_props <- _mr_props(d, &mut c); }
+            pk.will_topic <- _mr_str(d, &mut c);
+            pk.will_payload <- _mr_str(d, &mut c);
+        } $elif ((cf & 0x38) != 0) { $ret r; }
+        $if ((cf & 0x80) != 0) { pk.has_username <- true; pk.username <- _mr_str(d, &mut c); }
+        $if ((cf & 0x40) != 0) { pk.has_password <- true; pk.password <- _mr_str(d, &mut c); }
+    } $elif (t == 2) {
+        $var: uint64 af <- _mr_u(d, &mut c, 1);
+        $if ((af & 0xFE) != 0) { $ret r; }
+        pk.session_present <- af == 1;
+        pk.code <- _mr_u(d, &mut c, 1);
+        $if (v5) { pk.props <- _mr_props(d, &mut c); }
+    } $elif (t == 3) {
+        pk.topic <- _mr_str(d, &mut c);
+        $if (pk.qos > 0) { pk.packet_id <- _mr_u(d, &mut c, 2); }
+        $if (v5) { pk.props <- _mr_props(d, &mut c); }
+        pk.payload <- _mr_take(d, &mut c, c.end - c.pos);
+    } $elif (t >= 4 && t <= 7) {
+        pk.packet_id <- _mr_u(d, &mut c, 2);
+        $if (v5 && c.pos < c.end) {
+            pk.code <- _mr_u(d, &mut c, 1);
+            $if (c.pos < c.end) { pk.props <- _mr_props(d, &mut c); pk.has_props <- true; }
+        }
+    } $elif (t == 8) {
+        pk.packet_id <- _mr_u(d, &mut c, 2);
+        $if (v5) { pk.props <- _mr_props(d, &mut c); }
+        $while (c.ok && c.pos < c.end) {
+            $var: MqttFilter f <- MqttFilter { path: _mr_str(d, &mut c), options: _mr_u(d, &mut c, 1) };
+            pk.filters.push(f);
+        }
+        $if (pk.filters.len() == 0) { $ret r; }
+    } $elif (t == 9 || t == 11) {
+        pk.packet_id <- _mr_u(d, &mut c, 2);
+        $if (v5) { pk.props <- _mr_props(d, &mut c); }
+        $if (t == 9 || v5) { $while (c.ok && c.pos < c.end) { pk.codes.push(_mr_u(d, &mut c, 1)); } }
+    } $elif (t == 10) {
+        pk.packet_id <- _mr_u(d, &mut c, 2);
+        $if (v5) { pk.props <- _mr_props(d, &mut c); }
+        $while (c.ok && c.pos < c.end) { pk.filters.push(MqttFilter { path: _mr_str(d, &mut c), options: 0 }); }
+        $if (pk.filters.len() == 0) { $ret r; }
+    } $elif (t == 12 || t == 13) {
+        $if (rl != 0) { $ret r; }
+    } $elif (t == 14) {
+        $if (v5 && c.pos < c.end) {
+            pk.code <- _mr_u(d, &mut c, 1);
+            $if (c.pos < c.end) { pk.props <- _mr_props(d, &mut c); pk.has_props <- true; }
+        }
+    } $else {
+        $if (!v5) { $ret r; }
+        $if (c.pos < c.end) {
+            pk.code <- _mr_u(d, &mut c, 1);
+            $if (c.pos < c.end) { pk.props <- _mr_props(d, &mut c); pk.has_props <- true; }
+        }
+    }
+    $if (!c.ok || c.pos != c.end) { $ret r; }
+    r.status <- 0;
+    r.packet <- pk;
+    $ret r;
+}
+$export: $all;
