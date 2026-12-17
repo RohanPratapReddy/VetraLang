@@ -21,33 +21,33 @@ $const: uint64 OS_SERVICE_ENABLE <- 4;
 $const: uint64 OS_SERVICE_DISABLE <- 5;
 $const: uint64 OS_SERVICE_IS_ACTIVE <- 6;
 
-$fn:"os_set_host_name"(str name) -> int64 { $ret $sys_call(170, name.ptr, name.len); }
-$fn:"os_set_domain_name"(str name) -> int64 { $ret $sys_call(171, name.ptr, name.len); }
+$fn:"os_set_host_name"(str name) -> int64 { $ret $host_sethostname(name.ptr, name.len); }
+$fn:"os_set_domain_name"(str name) -> int64 { $ret $host_setdomainname(name.ptr, name.len); }
 
 $fn:"os_set_clock_ns"(uint64 unix_ns) -> int64 {
     $var: Arr[uint64:2] ts;
     ts[0] <- unix_ns // 1000000000; ts[1] <- unix_ns % 1000000000;
-    $ret $sys_call(227, 0, &ts[0]);
+    $ret $host_clock_settime(0, &ts[0]);
 }
 
 $fn:"os_reboot"(uint64 action) -> int64 {
     $if (action != OS_REBOOT_RESTART && action != OS_REBOOT_HALT && action != OS_REBOOT_POWER_OFF) { $ret -22; }
-    $sys_call(162);
-    $ret $sys_call(169, 0xFEE1DEAD, 672274793, action, 0);
+    $host_sync();
+    $ret $host_reboot(0xFEE1DEAD, 672274793, action, 0);
 }
 
 $fn:"os_swap_on"(str path, uint64 flags) -> int64 {
     $var: Arr[uint8:4096] p;
     $var: int64 r <- io_cstr(p[0:4096], path);
     $if (r < 0) { $ret r; }
-    $ret $sys_call(167, &p[0], flags);
+    $ret $host_swapon(&p[0], flags);
 }
 
 $fn:"os_swap_off"(str path) -> int64 {
     $var: Arr[uint8:4096] p;
     $var: int64 r <- io_cstr(p[0:4096], path);
     $if (r < 0) { $ret r; }
-    $ret $sys_call(168, &p[0]);
+    $ret $host_swapoff(&p[0]);
 }
 
 $fn:"os_module_load"(str path, str parameters) -> int64 {
@@ -57,7 +57,7 @@ $fn:"os_module_load"(str path, str parameters) -> int64 {
     $if (r < 0) { $ret r; }
     fd <- io_open(path, IO_O_RDONLY | IO_O_CLOEXEC, 0);
     $if (fd < 0) { $ret fd; }
-    r <- $sys_call(313, fd, &args[0], 0);
+    r <- $host_finit_module(fd, &args[0], 0);
     io_close(fd);
     $ret r;
 }
@@ -66,7 +66,7 @@ $fn:"os_module_remove"(str name, uint64 flags) -> int64 {
     $var: Arr[uint8:128] p;
     $var: int64 r <- io_cstr(p[0:128], name);
     $if (r < 0) { $ret r; }
-    $ret $sys_call(176, &p[0], flags);
+    $ret $host_delete_module(&p[0], flags);
 }
 
 $fn:"os_module_list"(&[uint8] out, &uint64 n) -> int64 {
@@ -110,14 +110,14 @@ $fn:"os_service_control"(uint64 action, str unit) -> int64 {
     io_cstr(name[0:256], unit);
     argv[0] <- (&program[0]) as uint64; argv[1] <- (&verb[0]) as uint64; argv[2] <- (&dashes[0]) as uint64; argv[3] <- (&name[0]) as uint64; argv[4] <- 0;
     envp[0] <- 0;
-    pid <- $sys_call(57);
+    pid <- $host_fork();
     $if (pid < 0) { $ret pid; }
     $if (pid == 0) {
-        $sys_call(59, &program[0], &argv[0], &envp[0]);
-        $sys_call(231, 127);
+        $host_execve(&program[0], &argv[0], &envp[0]);
+        $host_exit_group(127);
     }
     $loop {
-        r <- $sys_call(61, pid, &status, 0, 0);
+        r <- $host_wait4(pid, &status, 0, 0);
         $if (r != IO_E_INTR) { $break; }
     }
     $if (r < 0) { $ret r; }

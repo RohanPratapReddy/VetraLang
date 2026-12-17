@@ -16,7 +16,7 @@ $fn:"os_memory_info"(&MemoryInfo m) -> int64 {
     $var: uint64 unit <- 0;
     $var: int64 r <- 0;
     $while (i < 16) { raw[i] <- 0; i += 1; }
-    r <- $sys_call(99, &raw[0]);
+    r <- $host_sysinfo(&raw[0]);
     $if (r < 0) { $ret r; }
     # struct sysinfo: uptime, loads[3], totalram, freeram, sharedram, bufferram, totalswap, freeswap, procs (16 bit), totalhigh, freehigh, mem_unit (32 bit)
     unit <- raw[13] & 0xFFFFFFFF;
@@ -29,10 +29,10 @@ $fn:"os_memory_info"(&MemoryInfo m) -> int64 {
 }
 
 $fn:"os_supplementary_groups"(&[uint32] out) -> int64 {
-    $var: int64 count <- $sys_call(115, 0, 0);
+    $var: int64 count <- $host_getgroups(0, 0);
     $if (count <= 0) { $ret count; }
     $if (count as uint64 > out.len) { $ret -22; }
-    $ret $sys_call(115, out.len, out.ptr);
+    $ret $host_getgroups(out.len, out.ptr);
 }
 
 # kind: 7 a user session, 8 an ended session, 2 boot time
@@ -71,7 +71,7 @@ $fn:"os_capabilities_get"(int64 pid, &CapabilitySets s) -> int64 {
     $var: Arr[uint32:6] data;
     $var: int64 r <- 0;
     head[0] <- 0x20080522; head[1] <- pid as uint32;
-    r <- $sys_call(125, &head[0], &data[0]);
+    r <- $host_capget(&head[0], &data[0]);
     $if (r < 0) { $ret r; }
     s.effective <- (data[0] as uint64) | ((data[3] as uint64) <&s 32);
     s.permitted <- (data[1] as uint64) | ((data[4] as uint64) <&s 32);
@@ -86,7 +86,7 @@ $fn:"os_capabilities_set"(&CapabilitySets s) -> int64 {
     data[0] <- (s.effective & 0xFFFFFFFF) as uint32; data[3] <- (s.effective >&s 32) as uint32;
     data[1] <- (s.permitted & 0xFFFFFFFF) as uint32; data[4] <- (s.permitted >&s 32) as uint32;
     data[2] <- (s.inheritable & 0xFFFFFFFF) as uint32; data[5] <- (s.inheritable >&s 32) as uint32;
-    $ret $sys_call(126, &head[0], &data[0]);
+    $ret $host_capset(&head[0], &data[0]);
 }
 
 $const: uint64 OS_FILTER_NUMBERS <- 200;
@@ -122,8 +122,8 @@ $fn:"os_syscall_filter"(&[uint64] numbers, bool deny_listed, uint64 refusal_errn
     }
     code[n] <- os_filter_word(0x06, 0, 0, other);
     n += 1;
-    r <- $sys_call(157, 38, 1, 0, 0, 0);
+    r <- $host_prctl(38, 1, 0, 0, 0);
     $if (r < 0) { $ret r; }
     program[0] <- n; program[1] <- (&code[0]) as uint64;
-    $ret $sys_call(317, 1, 0, &program[0]);
+    $ret $host_seccomp(1, 0, &program[0]);
 }

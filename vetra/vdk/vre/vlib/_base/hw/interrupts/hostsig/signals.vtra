@@ -56,7 +56,7 @@ $fn:"host_signal_disposition"(uint64 sig, uint64 disp, &uint64 old) -> int64 {
     $var: int64 r <- 0; $var: Arr[uint64:4] act; $var: Arr[uint64:4] prev;
     $if (disp > 1 || sig == 0 || sig > 64 || sig == 9 || sig == 19) { $ret ERR_INTR_ARGUMENT_INVALID; }
     act[0] <- disp; act[1] <- 0; act[2] <- 0; act[3] <- 0;
-    r <- $sys_call(13, sig, &act[0], &prev[0], 8);
+    r <- $host_rt_sigaction(sig, &act[0], &prev[0], 8);
     $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }
     *old <- prev[0];
     $ret 0;

@@ -515,7 +515,7 @@ $fn:"log_listen_config"(uint64 ipv4, uint64 port, &int64 fd) -> int64 {
     a[4] <- ((ipv4 // 16777216) % 256) as uint8; a[5] <- ((ipv4 // 65536) % 256) as uint8; a[6] <- ((ipv4 // 256) % 256) as uint8; a[7] <- (ipv4 % 256) as uint8;
     $var: Arr[uint32:1] one;
     one[0] <- 1;
-    $sys_call(54, s, 1, 2, &one[0], 4);
+    $host_setsockopt(s, 1, 2, &one[0], 4);
     $if (os_sys_bind(s, &a[0], 16) < 0) { os_sys_close(s); $ret LOG_E_TRANSPORT; }
     $if (os_sys_listen(s, 4) < 0) { os_sys_close(s); $ret LOG_E_TRANSPORT; }
     *fd <- s;

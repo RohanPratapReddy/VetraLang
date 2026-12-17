@@ -362,7 +362,7 @@ $fn: sh_resolve_exec(c: &Ctx, st: &ShState, name: str) -> str {
         $ret "";
     }
     $if (name.contains("/")) {
-        $if ($sys_call(21, h_cstr(name), 1) == 0) {
+        $if ($host_access(h_cstr(name), 1) == 0) {
             $ret name;
         }
         $ret "";
@@ -375,7 +375,7 @@ $fn: sh_resolve_exec(c: &Ctx, st: &ShState, name: str) -> str {
     $var: uint64 i <- 0;
     $while (i < dirs.len()) {
         $var: str cand <- h_join(dirs[i], name);
-        $if ($sys_call(21, h_cstr(cand), 1) == 0) {
+        $if ($host_access(h_cstr(cand), 1) == 0) {
             $ret cand;
         }
         i <- i + 1;
@@ -598,7 +598,7 @@ $fn: sh_run_argv(c: &mut Ctx, st: &mut ShState, argv: &$list[str]) -> int64 {
             k <- k + 1;
         }
         store_i64(environment + env.len() * 8, 0);
-        $sys_call(59, h_cstr(exe), block as ptr, environment);
+        $host_execve(h_cstr(exe), block as ptr, environment);
         $sys_exit(127);
     }
     $ret h_wait(child);
@@ -712,7 +712,7 @@ $fn: sh_builtin_xargs(c: &mut Ctx, st: &mut ShState, args: &$list[str]) -> int64
 # capture stdout of a command string for #(...) and `...`
 $fn: sh_eval_capture(c: &mut Ctx, st: &mut ShState, cmd: str) -> str {
     $var: int64 pbuf <- $sys_mmap(4096);
-    $if ($sys_call(22, pbuf as ptr) != 0) {
+    $if ($host_pipe(pbuf as ptr) != 0) {
         $sys_munmap(pbuf as ptr, 4096);
         $ret "";
     }
@@ -722,7 +722,7 @@ $fn: sh_eval_capture(c: &mut Ctx, st: &mut ShState, cmd: str) -> str {
     $var: int64 child <- h_fork();
     $if (child == 0) {
         $sys_close(rfd);
-        $sys_call(33, wfd, 1);
+        $host_dup2(wfd, 1);
         $sys_close(wfd);
         $var: int64 rc <- sh_eval_line(c, st, cmd);
         $sys_exit(rc);
@@ -883,18 +883,18 @@ $fn: sh_apply_redirs(st: &ShState, redir_ops: &$list[str], redir_tgts: &$list[st
         $if (op.length == 4 && op.byte_at(1) == 62 && op.byte_at(2) == 38) {
             $var: int64 dst_fd <- (op.byte_at(0) - 48) as int64;
             $var: int64 src_fd <- (op.byte_at(3) - 48) as int64;
-            $sys_call(33, src_fd, dst_fd);
+            $host_dup2(src_fd, dst_fd);
             $continue;
         }
         $if (op == "<<<") {
             $var: int64 pbuf <- $sys_mmap(4096);
-            $if ($sys_call(22, pbuf as ptr) == 0) {
+            $if ($host_pipe(pbuf as ptr) == 0) {
                 $var: int64 pr <- load_u32(pbuf as ptr) as int64;
                 $var: int64 pw <- load_u32((pbuf as ptr) + 4) as int64;
                 $var: str line_in <- tgt + "\n";
                 h_write_fd(pw, line_in.data, line_in.length);
                 $sys_close(pw);
-                $sys_call(33, pr, 0);
+                $host_dup2(pr, 0);
                 $sys_close(pr);
             }
             $sys_munmap(pbuf as ptr, 4096);
@@ -905,7 +905,7 @@ $fn: sh_apply_redirs(st: &ShState, redir_ops: &$list[str], redir_tgts: &$list[st
             $if (op.length == 2) { tfd <- (op.byte_at(0) - 48) as int64; }
             $var: int64 f <- open_stream_target(tgt, true);
             $if (f < 0) { $sys_exit(1); }
-            $sys_call(33, f, tfd);
+            $host_dup2(f, tfd);
             $sys_close(f);
             $continue;
         }
@@ -915,7 +915,7 @@ $fn: sh_apply_redirs(st: &ShState, redir_ops: &$list[str], redir_tgts: &$list[st
             # O_RDWR | O_CREAT | O_NOFOLLOW = 2 | 64 | 131072 = 131138
             $var: int64 f <- $sys_open(h_cstr(tgt), 131138, 420);
             $if (f < 0) { $sys_exit(1); }
-            $sys_call(33, f, tfd);
+            $host_dup2(f, tfd);
             $sys_close(f);
             $continue;
         }
@@ -942,13 +942,13 @@ $fn: sh_apply_redirs(st: &ShState, redir_ops: &$list[str], redir_tgts: &$list[st
             $sys_exit(1);
         }
         $if (op == ">" || op == ">>" || op == ">|") {
-            $sys_call(33, f, 1);
+            $host_dup2(f, 1);
         } $elif (op == "&>" || op == "&>>") {
-            $sys_call(33, f, 1);
-            $sys_call(33, f, 2);
+            $host_dup2(f, 1);
+            $host_dup2(f, 2);
         } $elif (sh_is_fd_digit(op.byte_at(0))) {
             $var: int64 tfd <- (op.byte_at(0) - 48) as int64;
-            $sys_call(33, f, tfd);
+            $host_dup2(f, tfd);
         }
         $sys_close(f);
     }
@@ -1000,13 +1000,13 @@ $fn: sh_exec_simple(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint64
         $if (toks.quotes[i] == 0 && w.starts_with(">(") && w.ends_with(")")) {
             $var: str inner <- w.slice(2, w.length - 1);
             $var: int64 pbuf <- $sys_mmap(4096);
-            $if ($sys_call(22, pbuf as ptr) == 0) {
+            $if ($host_pipe(pbuf as ptr) == 0) {
                 $var: int64 rfd <- load_u32(pbuf as ptr) as int64;
                 $var: int64 wfd <- load_u32((pbuf as ptr) + 4) as int64;
                 $var: int64 pchild <- h_fork();
                 $if (pchild == 0) {
                     $sys_close(wfd);
-                    $sys_call(33, rfd, 0);
+                    $host_dup2(rfd, 0);
                     $sys_close(rfd);
                     $sys_exit(sh_eval_line(c, st, inner));
                 }
@@ -1063,7 +1063,7 @@ $fn: sh_exec_simple(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint64
             } $else {
                 dir <- session_get(c, "HOME");
             }
-            $if (dir.length == 0 || $sys_call(80, h_cstr(dir)) != 0) {
+            $if (dir.length == 0 || $host_chdir(h_cstr(dir)) != 0) {
                 $ret fail(c, "ERR_CLI_CWD_INVALID", "cd: " + dir + ": cannot enter directory");
             }
             $ret ST_OK;
@@ -1085,13 +1085,13 @@ $fn: sh_exec_simple(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint64
     $var: int64 child <- h_fork();
     $if (child == 0) {
         $if (in_fd >= 0) {
-            $sys_call(33, in_fd, 0);
+            $host_dup2(in_fd, 0);
             $sys_close(in_fd);
         }
         $if (out_fd >= 0) {
-            $sys_call(33, out_fd, 1);
+            $host_dup2(out_fd, 1);
             $if (err_to_out) {
-                $sys_call(33, out_fd, 2);
+                $host_dup2(out_fd, 2);
             }
             $sys_close(out_fd);
         }
@@ -1126,7 +1126,7 @@ $fn: sh_exec_simple(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint64
         $if (argv[0] == "cd") {
             $var: str dir <- "";
             $if (argv.len() >= 2) { dir <- argv[1]; }
-            $if (dir.length == 0 || $sys_call(80, h_cstr(dir)) != 0) { $sys_exit(2); }
+            $if (dir.length == 0 || $host_chdir(h_cstr(dir)) != 0) { $sys_exit(2); }
             $sys_exit(0);
         }
         $var: $list[str] exec_argv <- [];
@@ -1164,7 +1164,7 @@ $fn: sh_exec_simple(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint64
             k <- k + 1;
         }
         store_i64(environment + env.len() * 8, 0);
-        $sys_call(59, h_cstr(exe), block as ptr, environment);
+        $host_execve(h_cstr(exe), block as ptr, environment);
         $sys_exit(127);
     }
     $if (in_fd >= 0) { $sys_close(in_fd); }
@@ -1285,7 +1285,7 @@ $fn: sh_exec_pipeline(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint
             $var: int64 cur_write <- 0 - 1;
             $if (k + 1 < s_from.len()) {
                 $var: int64 pbuf <- $sys_mmap(4096);
-                $if ($sys_call(22, pbuf as ptr) == 0) {
+                $if ($host_pipe(pbuf as ptr) == 0) {
                     next_read <- load_u32(pbuf as ptr) as int64;
                     cur_write <- load_u32((pbuf as ptr) + 4) as int64;
                 }

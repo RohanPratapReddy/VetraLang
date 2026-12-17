@@ -130,10 +130,10 @@ $fn:"PeerCredentialValidator_get_peer_identity"(int64 socket_fd, &PeerIdentity o
     out.supplementary_count <- 0;
     $if (r < 0) { $ret r; }
     ipc_put_u32(len[0:4], 0, 4);
-    r <- $sys_call(55, socket_fd, 1, 77, &word[0], &len[0]);
+    r <- $host_getsockopt(socket_fd, 1, 77, &word[0], &len[0]);
     $if (r == 0) { out.pidfd <- ipc_get_u32(word[0:4], 0) as int64; }
     ipc_put_u32(len[0:4], 0, 256);
-    r <- $sys_call(55, socket_fd, 1, 31, &out.security_label[0], &len[0]);
+    r <- $host_getsockopt(socket_fd, 1, 31, &out.security_label[0], &len[0]);
     $if (r == 0) {
         n <- ipc_get_u32(len[0:4], 0);
         $if (n > 256) { n <- 256; }

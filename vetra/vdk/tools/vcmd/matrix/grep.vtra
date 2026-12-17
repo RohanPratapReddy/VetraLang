@@ -89,7 +89,7 @@ $fn: grep_is_binary(data: &$list[uint8]) -> bool {
 $fn: grep_stat_follow(path: str) -> int64 {
     $var: int64 buf <- $sys_mmap(4096);
     # newfstatat with flags=0 (follow symlinks)
-    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 0);
+    $var: int64 r <- $host_newfstatat(0 - 100, h_cstr(path), buf as ptr, 0);
     $var: int64 kind <- H_MISSING;
     $if (r == 0) {
         $var: uint64 mode <- load_u32((buf as ptr) + 24) as uint64;

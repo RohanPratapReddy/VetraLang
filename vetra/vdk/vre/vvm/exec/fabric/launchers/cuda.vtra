@@ -51,7 +51,7 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
         pbc <- scratch;
     }
     # the PTX goes to an anonymous file that pbc opens by its name in /proc
-    $var: int64 out <- $sys_call(319, "ptx", 0);
+    $var: int64 out <- $host_memfd_create("ptx", 0);
     $if (out < 0) { say_err("cuda: no memory file for the PTX\n"); $ret 91; }
     $var: ptr outname <- scratch + 4000;
     $var: int64 at <- 0;
@@ -61,19 +61,19 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr args <- scratch + 4200;
     store_i64(args, pbc as int64); store_i64(args + 8, "--target=nvptx64" as int64); store_i64(args + 16, container as int64);
     store_i64(args + 24, "-o" as int64); store_i64(args + 32, outname as int64); store_i64(args + 40, 0);
-    $var: int64 pid <- $sys_call(57);
-    $if (pid == 0) { $sys_call(59, pbc, args, envp); $sys_exit(91); }
+    $var: int64 pid <- $host_fork();
+    $if (pid == 0) { $host_execve(pbc, args, envp); $sys_exit(91); }
     $if (pid < 0) { say_err("cuda: pbc cannot be started\n"); $ret 91; }
     $var: ptr status <- scratch + 4400;
-    $if ($sys_call(61, pid, status, 0, 0) != pid) { say_err("cuda: pbc did not end\n"); $ret 91; }
+    $if ($host_wait4(pid, status, 0, 0) != pid) { say_err("cuda: pbc did not end\n"); $ret 91; }
     $var: int64 st <- load_i64(status) & 0xFFFFFFFF;
     $if ((st & 127) != 0 || ((st >&s 8) & 255) == 91) { say_err("cuda: pbc cannot be run\n"); $ret 91; }
     $if (((st >&s 8) & 255) != 0) { say_err("cuda: the container cannot be turned into PTX\n"); $ret 90; }
-    $var: int64 size <- $sys_call(8, out, 0, 2);
+    $var: int64 size <- $host_lseek(out, 0, 2);
     $if (size <= 0) { say_err("cuda: pbc wrote no PTX\n"); $ret 90; }
     $var: ptr ptx <- $sys_mmap(size + 1) as ptr;
     $var: int64 got <- 0;
-    $sys_call(8, out, 0, 0);
+    $host_lseek(out, 0, 0);
     $while (got < size) { $var: int64 r <- $sys_read(out, ptx + got, size - got); $if (r <= 0) { $break; } got <- got + r; }
     $if (got != size) { say_err("cuda: the PTX cannot be read\n"); $ret 90; }
     store_u8(ptx + size, 0);

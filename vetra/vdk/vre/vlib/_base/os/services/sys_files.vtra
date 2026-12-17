@@ -177,14 +177,14 @@ $fn:"os_sys_getxattr"(&[uint8] path0, &[uint8] name0, &[uint8] value) -> int64 {
 $fn:"os_sys_setxattr"(&[uint8] path0, &[uint8] name0, &[uint8] value, uint64 flags) -> int64 { $ret $sys_call(OS_NR_SETXATTR, path0.ptr, name0.ptr, value.ptr, value.len, flags); }
 $fn:"os_sys_tcgetpgrp"(int64 fd) -> int64 {
     $var: Arr[uint8:8] b;
-    $var: int64 r <- $sys_call(16, fd, OS_TIOCGPGRP, &b[0]);
+    $var: int64 r <- $host_ioctl(fd, OS_TIOCGPGRP, &b[0]);
     $if (r < 0) { $ret r; }
     $ret os_get_half(b[0:8], 0) as int64;
 }
 $fn:"os_sys_tcsetpgrp"(int64 fd, int64 pgrp) -> int64 {
     $var: Arr[uint8:8] b;
     b[0] <- (pgrp & 0xFF) as uint8; b[1] <- ((pgrp >&s 8) & 0xFF) as uint8; b[2] <- ((pgrp >&s 16) & 0xFF) as uint8; b[3] <- ((pgrp >&s 24) & 0xFF) as uint8;
-    $ret $sys_call(16, fd, OS_TIOCSPGRP, &b[0]);
+    $ret $host_ioctl(fd, OS_TIOCSPGRP, &b[0]);
 }
 $fn:"os_sys_memfd_create"(&[uint8] name0, uint64 flags) -> int64 { $ret $sys_call(OS_NR_MEMFD_CREATE, name0.ptr, flags); }
 $fn:"os_sys_eventfd"(uint64 initial, uint64 flags) -> int64 { $ret $sys_call(OS_NR_EVENTFD_FLAGS, initial, flags); }

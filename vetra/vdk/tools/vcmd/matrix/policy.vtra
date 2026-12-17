@@ -214,7 +214,7 @@ $fn: policy_parse(text: str, p: &mut Policy) -> str {
 # owner, and writable by its owner only.
 $fn: policy_entry(path: str, folder: bool, owner: uint64) -> int64 {
     $var: int64 buf <- $sys_mmap(4096);
-    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256);
+    $var: int64 r <- $host_newfstatat(0 - 100, h_cstr(path), buf as ptr, 256);
     $var: uint64 mode <- 0;
     $var: uint64 uid <- 0;
     $if (r == 0) {
@@ -239,7 +239,7 @@ $fn: policy_entry(path: str, folder: bool, owner: uint64) -> int64 {
 $fn: policy_owner(path: str) -> uint64 {
     $var: int64 buf <- $sys_mmap(4096);
     $var: uint64 uid <- 0;
-    $if ($sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256) == 0) {
+    $if ($host_newfstatat(0 - 100, h_cstr(path), buf as ptr, 256) == 0) {
         uid <- load_u32((buf as ptr) + 28) as uint64;
     }
     $sys_munmap(buf as ptr, 4096);
@@ -258,7 +258,7 @@ $fn: policy_home(beside: str) -> str {
 # false only when the kernel says that nothing is at the path
 $fn: policy_occupied(path: str) -> bool {
     $var: int64 buf <- $sys_mmap(4096);
-    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256);
+    $var: int64 r <- $host_newfstatat(0 - 100, h_cstr(path), buf as ptr, 256);
     $sys_munmap(buf as ptr, 4096);
     # ENOENT, ENOTDIR
     $ret !(r == 0 - 2 || r == 0 - 20);

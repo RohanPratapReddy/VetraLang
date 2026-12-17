@@ -123,7 +123,7 @@ $fn: mc_parse_i64(ptr s) -> int64 {
 $fn: mc_stat_kind(ptr cx, ptr path) -> int64 {
     # 0=missing, 1=file, 2=dir, 3=other
     $var: ptr stbuf <- mc_alloc(cx, 256);
-    $if ($sys_call(262, 0 - 100, path, stbuf, 0) != 0) { $ret 0; }
+    $if ($host_newfstatat(0 - 100, path, stbuf, 0) != 0) { $ret 0; }
     $var: int64 mode <- load_u32(stbuf + 24) as int64;
     $var: int64 ft <- mode & 61440;
     $if (ft == 32768) { $ret 1; }
@@ -237,14 +237,14 @@ $fn: mc_i64_str(ptr cx, int64 v) -> ptr {
 
 $fn: mc_cwd(ptr cx) -> ptr {
     $var: ptr buf <- mc_alloc(cx, 4096);
-    $var: int64 r <- $sys_call(79, buf, 4096);
+    $var: int64 r <- $host_getcwd(buf, 4096);
     $if (r <= 1) { $ret "."; }
     $ret buf;
 }
 
-$fn: mc_pid() -> int64 { $ret $sys_call(39); }
-$fn: mc_exists(ptr path) -> bool { $ret $sys_call(21, path, 0) == 0; }
-$fn: mc_is_exec(ptr path) -> bool { $ret $sys_call(21, path, 1) == 0; }
+$fn: mc_pid() -> int64 { $ret $host_getpid(); }
+$fn: mc_exists(ptr path) -> bool { $ret $host_access(path, 0) == 0; }
+$fn: mc_is_exec(ptr path) -> bool { $ret $host_access(path, 1) == 0; }
 
 $fn: mc_mkdir_p(ptr cx, ptr path) -> bool {
     $var: int64 n <- mc_len(path);
@@ -253,7 +253,7 @@ $fn: mc_mkdir_p(ptr cx, ptr path) -> bool {
     $while (i <= n) {
         $if (i == n || load_u8(path + i) == 47) {
             $var: ptr part <- mc_dup(cx, path, i);
-            $sys_call(83, part, 493); # mkdir 0755 (ignore EEXIST)
+            $host_mkdir(part, 493); # mkdir 0755 (ignore EEXIST)
         }
         i <- i + 1;
     }
@@ -266,7 +266,7 @@ $fn: mc_read_file(ptr cx, ptr path, ptr out_len) -> ptr {
     $if (fd < 0) { mc_wr(out_len, 0, 0); $ret 0 as ptr; }
     $var: ptr stbuf <- mc_alloc(cx, 256);
     $var: int64 sz <- 65536;
-    $if ($sys_call(5, fd, stbuf) == 0) {
+    $if ($host_fstat(fd, stbuf) == 0) {
         $var: int64 fsz <- load_i64(stbuf + 48);
         $if (fsz >= 0) { sz <- fsz; }
     }
@@ -290,12 +290,12 @@ $fn: mc_copy_file(ptr cx, ptr src, ptr dst, int64 mode) -> bool {
     $var: ptr data <- mc_read_file(cx, src, lb);
     $if (data as int64 == 0) { $ret false; }
     $var: int64 n <- mc_rd(lb, 0);
-    $sys_call(87, dst); # unlink existing first (safe if running binary)
+    $host_unlink(dst); # unlink existing first (safe if running binary)
     $var: int64 fd <- $sys_open(dst, 577, mode); # O_WRONLY | O_CREAT | O_TRUNC
     $if (fd < 0) { $ret false; }
     $var: bool ok <- mc_write_all(fd, data, n);
     $sys_close(fd);
-    $if (ok) { $sys_call(90, dst, mode); }
+    $if (ok) { $host_chmod(dst, mode); }
     $ret ok;
 }
 
@@ -318,22 +318,22 @@ $fn: mc_files_equal(ptr cx, ptr a, ptr b) -> bool {
 
 # Spawns prog with NULL-terminated argv array; returns exit code (0..255)
 $fn: mc_spawn(ptr cx, ptr prog, ptr argv) -> int64 {
-    $var: int64 pid <- $sys_call(57); # fork
+    $var: int64 pid <- $host_fork(); # fork
     $if (pid < 0) { $ret 127; }
     $if (pid == 0) {
-        $sys_call(59, prog, argv, mc_rdp(cx, MC_ENVP)); # execve
+        $host_execve(prog, argv, mc_rdp(cx, MC_ENVP)); # execve
         $sys_exit(127);
     }
     $var: ptr stbuf <- mc_alloc(cx, 16);
     mc_wr(stbuf, 0, 0);
-    $sys_call(61, pid, stbuf, 0, 0); # wait4
+    $host_wait4(pid, stbuf, 0, 0); # wait4
     $var: int64 raw <- load_i64(stbuf);
     $ret (raw >&s 8) & 255;
 }
 
 # Replaces current process in-place with prog(argv, envp); returns only on error
 $fn: mc_exec_handoff(ptr cx, ptr prog, ptr argv) -> int64 {
-    $sys_call(59, prog, argv, mc_rdp(cx, MC_ENVP));
+    $host_execve(prog, argv, mc_rdp(cx, MC_ENVP));
     mc_err("[mvc-cmd] execve handoff failed: ");
     mc_err(prog);
     mc_err("\n");

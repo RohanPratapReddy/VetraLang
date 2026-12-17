@@ -64,7 +64,7 @@ $fn:"Poll_unregister"(&Poll p, int64 fd) -> int64 {
 
 # Poll_poll(&p, timeout_ms) : the number of records with returned events; a negative timeout waits forever
 $fn:"Poll_poll"(&Poll p, int64 timeout_ms) -> int64 {
-    $ret $sys_call(7, p.records.ptr, p.count, timeout_ms);
+    $ret $host_poll(p.records.ptr, p.count, timeout_ms);
 }
 
 $fn:"Poll_fd_at"(&Poll p, uint64 i) -> int64 { $ret io_load_u32(p.records, i * 8) as int64; }
@@ -77,7 +77,7 @@ $fn:"poll_one"(int64 fd, uint64 events, int64 timeout_ms) -> int64 {
     io_store_u32(rec[0:8], 0, fd as uint64);
     io_store_u16(rec[0:8], 4, events);
     io_store_u16(rec[0:8], 6, 0);
-    $var: int64 r <- $sys_call(7, rec.ptr, 1, timeout_ms);
+    $var: int64 r <- $host_poll(rec.ptr, 1, timeout_ms);
     $if (r <= 0) { $ret r; }
     $ret io_load_u16(rec[0:8], 6) as int64;
 }
@@ -115,11 +115,11 @@ $fn:"select"(uint64 nfds, &[uint8] readable, &[uint8] writable, &[uint8] excepti
     $var: Arr[uint8:16] tv;
     $if (nfds > FD_SETSIZE || readable.len < 128 || writable.len < 128 || exceptional.len < 128) { $ret IO_E_INVAL; }
     $if (timeout_ns < 0) {
-        $ret $sys_call(23, nfds, readable.ptr, writable.ptr, exceptional.ptr, 0);
+        $ret $host_select(nfds, readable.ptr, writable.ptr, exceptional.ptr, 0);
     }
     io_store_u64(tv[0:16], 0, (timeout_ns as uint64) // 1000000000);
     io_store_u64(tv[0:16], 8, ((timeout_ns as uint64) % 1000000000) // 1000);
-    $ret $sys_call(23, nfds, readable.ptr, writable.ptr, exceptional.ptr, tv.ptr);
+    $ret $host_select(nfds, readable.ptr, writable.ptr, exceptional.ptr, tv.ptr);
 }
 
 # ---- epoll -----------------------------------------------------------------------------------------------------
@@ -132,7 +132,7 @@ $const: uint64 EPOLL_OP_MOD <- 3;
 $struct:Epoll { int64 epfd; uint64 open; }
 
 $fn:"Epoll_new"(&Epoll e) -> int64 {
-    $var: int64 fd <- $sys_call(291, EPOLL_CLOEXEC);
+    $var: int64 fd <- $host_epoll_create1(EPOLL_CLOEXEC);
     $if (fd < 0) { e.open <- 0; $ret fd; }
     e.epfd <- fd;
     e.open <- 1;
@@ -152,7 +152,7 @@ $fn:"Epoll_control"(&Epoll e, uint64 op, int64 fd, uint64 events, uint64 data) -
     $if (e.open == 0) { $ret IO_E_BADF; }
     io_store_u32(rec[0:12], 0, events);
     io_store_u64(rec[0:12], 4, data);
-    $ret $sys_call(233, e.epfd, op, fd, rec.ptr);
+    $ret $host_epoll_ctl(e.epfd, op, fd, rec.ptr);
 }
 
 $fn:"Epoll_register"(&Epoll e, int64 fd, uint64 events, uint64 data) -> int64 { $ret Epoll_control(e, EPOLL_OP_ADD, fd, events, data); }
@@ -163,7 +163,7 @@ $fn:"Epoll_unregister"(&Epoll e, int64 fd) -> int64 { $ret Epoll_control(e, EPOL
 $fn:"Epoll_poll"(&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 {
     $if (e.open == 0) { $ret IO_E_BADF; }
     $if (records.len < EPOLL_RECORD_BYTES) { $ret IO_E_INVAL; }
-    $ret $sys_call(232, e.epfd, records.ptr, records.len // EPOLL_RECORD_BYTES, timeout_ms);
+    $ret $host_epoll_wait(e.epfd, records.ptr, records.len // EPOLL_RECORD_BYTES, timeout_ms);
 }
 
 $fn:"epoll_event_flags"(&[uint8] records, uint64 i) -> uint64 { $ret io_load_u32(records, i * 12); }

@@ -294,7 +294,7 @@ $fn: variant(f: &mut VfFmt, folder: str, cases: &$list[Case], mains: &$list[Case
 
 $fn: working_folder() -> str {
     $var: int64 buf <- $sys_mmap(8192);
-    $if ($sys_call(79, buf as ptr, 8192) <= 0) {
+    $if ($host_getcwd(buf as ptr, 8192) <= 0) {
         $ret ".";
     }
     $ret h_str(buf as ptr);
@@ -656,18 +656,18 @@ $fn: run_in_folder(r: &Run, program: &$list[str], folder: str, stem: str, second
     $var: str work <- stem + ".work";
     $if (r.shared == 0) {
         # mkdir refuses a name that is taken
-        $if ($sys_call(83, h_cstr(work), 448) != 0) {
+        $if ($host_mkdir(h_cstr(work), 448) != 0) {
             $ret false;
         }
-        $if ($sys_call(80, h_cstr(work)) != 0) {
-            $sys_call(84, h_cstr(work));
+        $if ($host_chdir(h_cstr(work)) != 0) {
+            $host_rmdir(h_cstr(work));
             $ret false;
         }
         env.push("TMPDIR=" + work);
     }
     *result <- h_run_env(program, &env, stem + ".log", seconds);
     $if (r.shared == 0) {
-        $if ($sys_call(80, h_cstr(r.start)) != 0 || !h_remove_tree(work, 0)) {
+        $if ($host_chdir(h_cstr(r.start)) != 0 || !h_remove_tree(work, 0)) {
             h_err("vtest: the working folder " + work + " is left behind\n");
         }
     }
@@ -691,10 +691,10 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
     # the program of a test stands in a folder that holds nothing else, so that what a test puts beside its program is its own too
     $var: str own <- stem + ".own";
     $var: str binary <- own + "/test";
-    $if ($sys_call(83, h_cstr(own), 448) != 0 || !h_write_new(stem + ".vtra", text.data, text.len(), 420)) {
+    $if ($host_mkdir(h_cstr(own), 448) != 0 || !h_write_new(stem + ".vtra", text.data, text.len(), 420)) {
         h_err("vtest: cannot write into " + r.scratch + "\n");
         r.broken <- r.broken + 1;
-        $sys_call(84, h_cstr(own));
+        $host_rmdir(h_cstr(own));
         $ret;
     }
     h_unlink(stem + ".build");
@@ -816,7 +816,7 @@ $fn: start_apart(r: &mut Run, f: &mut VfFmt, path: str, one: &Job, serial: uint6
     $if (capture.length > 0) {
         # write only, create, truncate, no link; then in place of the standard output
         $var: int64 fd <- $sys_open(h_cstr(capture + ".out"), 131649, 384);
-        $if (fd < 0 || $sys_call(33, fd, 1) != 1) {
+        $if (fd < 0 || $host_dup2(fd, 1) != 1) {
             $sys_exit(1);
         }
         $sys_close(fd);
@@ -1083,7 +1083,7 @@ $fn: run_file(r: &mut Run, path: str, serial: uint64, page: ptr) -> void {
 # a seed of the host's random numbers, below 2^32
 $fn: chosen_seed() -> uint64 {
     $var: int64 buf <- $sys_mmap(4096);
-    $if ($sys_call(318, buf as ptr, 4, 0) != 4) {
+    $if ($host_getrandom(buf as ptr, 4, 0) != 4) {
         $ret h_now() as uint64;
     }
     $var: uint64 seed <- 0;

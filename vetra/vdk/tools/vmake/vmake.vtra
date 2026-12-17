@@ -90,7 +90,7 @@ $fn: verify(argc: int64, argv: ptr, checker: str) -> str {
         }
     }
     # access(2) with X_OK: the program may be reached through a link
-    $if (program.length == 0 || $sys_call(21, h_cstr(program), 1) != 0) {
+    $if (program.length == 0 || $host_access(h_cstr(program), 1) != 0) {
         $ret "ERR_MK_008: vetra check cannot be run: no vetra program (name it with --checker=); nothing was built";
     }
     $var: $list[str] words <- [program, "check"];
@@ -356,7 +356,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (o.sandbox == 1 && !sb_available()) {
         $ret usage("--sandbox=on: this system does not let a rule be confined; nothing was run");
     }
-    $if (c.folder.length > 0 && $sys_call(80, h_cstr(c.folder)) != 0) {
+    $if (c.folder.length > 0 && $host_chdir(h_cstr(c.folder)) != 0) {
         $ret fail("ERR_CLI_BUILD_FILE_MISSING: cannot enter " + c.folder);
     }
     $var: str fault <- "";

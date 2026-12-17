@@ -388,7 +388,7 @@ $fn: nano_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     # enter raw terminal mode via ioctl TCGETS/TCSETS (syscall 16)
     $var: int64 orig_term <- $sys_mmap(4096);
     $var: int64 raw_term <- $sys_mmap(4096);
-    $var: bool is_tty <- $sys_call(16, 0, NANO_TCGETS, orig_term as ptr) == 0;
+    $var: bool is_tty <- $host_ioctl(0, NANO_TCGETS, orig_term as ptr) == 0;
     $if (!is_tty) {
         $sys_munmap(orig_term as ptr, 4096);
         $sys_munmap(raw_term as ptr, 4096);
@@ -398,11 +398,11 @@ $fn: nano_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     # clear ICANON (2) | ECHO (8) | ISIG (1) | IEXTEN (32768) in c_lflag (offset 12)
     $var: uint32 lflag <- load_u32((raw_term as ptr) + 12);
     store_u32((raw_term as ptr) + 12, lflag & (4294967295 - 32779));
-    $sys_call(16, 0, NANO_TCSETS, raw_term as ptr);
+    $host_ioctl(0, NANO_TCSETS, raw_term as ptr);
     $var: int64 ws <- $sys_mmap(4096);
     $var: uint64 rows <- 24;
     $var: uint64 cols <- 80;
-    $if ($sys_call(16, 1, NANO_TIOCGWINSZ, ws as ptr) == 0) {
+    $if ($host_ioctl(1, NANO_TIOCGWINSZ, ws as ptr) == 0) {
         $var: uint64 r <- (load_u8(ws as ptr) as uint64) | ((load_u8((ws as ptr) + 1) as uint64) * 256);
         $var: uint64 cl <- (load_u8((ws as ptr) + 2) as uint64) | ((load_u8((ws as ptr) + 3) as uint64) * 256);
         $if (r >= 6) { rows <- r; }
@@ -446,7 +446,7 @@ $fn: nano_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             nano_insert_text(&mut buf, h_str_range(&one, 0, 1), view_only);
         }
     }
-    $sys_call(16, 0, NANO_TCSETS, orig_term as ptr);
+    $host_ioctl(0, NANO_TCSETS, orig_term as ptr);
     h_out("\x1b[H\x1b[2J");
     $sys_munmap(orig_term as ptr, 4096);
     $sys_munmap(raw_term as ptr, 4096);

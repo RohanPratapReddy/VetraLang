@@ -50,7 +50,7 @@ $struct:AsyncIoRing {
 }
 
 $fn:"ring_map"(int64 fd, uint64 bytes, uint64 offset) -> int64 {
-    $ret $sys_call(9, 0, bytes, 3, 0x8001, fd, offset);
+    $ret $host_mmap(0, bytes, 3, 0x8001, fd, offset);
 }
 
 $fn:"AsyncIoRing_close"(&AsyncIoRing r) -> int64 {
@@ -71,7 +71,7 @@ $fn:"AsyncIoRing_new"(&AsyncIoRing r, uint64 depth, uint64 flags) -> int64 {
     $if (depth == 0 || depth > 4096) { $ret IO_E_INVAL; }
     $while (i < 120) { params[i] <- 0; i += 1; }
     io_store_u32(params[0:120], 8, flags);
-    $var: int64 fd <- $sys_call(425, depth, params.ptr);
+    $var: int64 fd <- $host_io_uring_setup(depth, params.ptr);
     $if (fd < 0) { $ret fd; }
     r.fd <- fd;
     r.sq_entries <- io_load_u32(params[0:120], 0);
@@ -172,7 +172,7 @@ $fn:"AsyncIoRing_enter"(&AsyncIoRing r, uint64 wait_for) -> int64 {
     $if (r.open == 0) { $ret IO_E_BADF; }
     $var: uint64 flags <- 0;
     $if (wait_for > 0) { flags <- RING_ENTER_GETEVENTS; }
-    $var: int64 n <- $sys_call(426, r.fd, r.pending, wait_for, flags, 0, 0);
+    $var: int64 n <- $host_io_uring_enter(r.fd, r.pending, wait_for, flags, 0, 0);
     $if (n > 0) { r.pending -= n as uint64; }
     $ret n;
 }

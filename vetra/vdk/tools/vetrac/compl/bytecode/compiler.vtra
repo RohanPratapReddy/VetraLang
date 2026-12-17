@@ -7189,6 +7189,8 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__exc_chain_swap__")) { $ret 1404; }
     $if (name_is(p, n, "__hash_value__")) { $ret 1405; }
     $if (name_is(p, n, "$sys_call")) { $ret 1406; }
+    $var: int64 hcn <- host_call_number(p, n);
+    $if (hcn >= 0) { $ret 5000 + hcn; }
     $if (name_is(p, n, "$host_thread_start")) { $ret 1410; }
     $if (name_is(p, n, "$host_thread_exit")) { $ret 1411; }
     $if (name_is(p, n, "$host_wait")) { $ret 1412; }
@@ -7741,6 +7743,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     $if (kind == 1405) { hash_intrinsic(cx, at); $ret; }
     $if (kind == 1406) { raw_syscall(cx, at); $ret; }
     $if (kind >= 1410 && kind <= 1420) { host_operation(cx, at, kind); $ret; }
+    $if (kind >= 5000 && kind < 5600) { host_call(cx, at, kind - 5000); $ret; }
     $if (kind >= 1500 && kind <= 1534) {
         switch_refuse(cx, SW_GPU, at);
         $var: int64 gop <- kind - 1500;

@@ -155,7 +155,7 @@ $fn:"inp_hook_encoded"(str encoding, str errors) -> int64 {
 $fn:"inp_stdout_restore"() {
     $if (inp_saved_stdout >= 0) {
         io_flush_all();
-        $sys_call(33, inp_saved_stdout, 1);
+        $host_dup2(inp_saved_stdout, 1);
         io_close(inp_saved_stdout);
         inp_saved_stdout <- -1;
     }
@@ -243,10 +243,10 @@ $fn:"inp_open_next"() -> int64 {
     $if (inp_inplace) {
         fd <- io_open(name, IO_O_WRONLY | IO_O_CREAT | IO_O_TRUNC | IO_O_CLOEXEC, info.mode & 0xFFF);
         $if (fd < 0) { $ret fd; }
-        $sys_call(91, fd, info.mode & 0xFFF);
+        $host_fchmod(fd, info.mode & 0xFFF);
         io_flush_all();
-        inp_saved_stdout <- $sys_call(32, 1);
-        $sys_call(33, fd, 1);
+        inp_saved_stdout <- $host_dup(1);
+        $host_dup2(fd, 1);
         io_close(fd);
     }
     $ret 0;

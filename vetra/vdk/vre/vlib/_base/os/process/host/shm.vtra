@@ -13,8 +13,8 @@ $const: uint64 PROC_SHM_VERSION <- 1;
 $const: uint64 PROC_SHM_HEADER <- 192;
 $struct: HostShm { int64 fd; uint64 elem; uint64 cap; uint64 generation; bool open; Arr[uint8:240] path; }
 
-$fn:"proc_host_pread"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $sys_call(17, fd, buf.ptr, buf.len, off); }
-$fn:"proc_host_pwrite"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $sys_call(18, fd, buf.ptr, buf.len, off); }
+$fn:"proc_host_pread"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $host_pread64(fd, buf.ptr, buf.len, off); }
+$fn:"proc_host_pwrite"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $host_pwrite64(fd, buf.ptr, buf.len, off); }
 $fn:"proc_host_get_word_at"(int64 fd, uint64 off, &uint64 v) -> int64 {
     $var: Arr[uint8:8] b;
     $var: int64 r <- proc_host_pread(fd, b[0:8], off);

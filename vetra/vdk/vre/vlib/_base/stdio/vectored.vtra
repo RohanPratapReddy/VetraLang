@@ -26,14 +26,14 @@ $fn:"IoVector_push_mut"(&IoVector v, &[uint8] slice) -> int64 {
     $ret 0;
 }
 
-$fn:"io_read_vectored"(int64 fd, &IoVector v) -> int64 { $ret $sys_call(19, fd, v.records.ptr, v.count); }
-$fn:"io_write_vectored"(int64 fd, &IoVector v) -> int64 { $ret $sys_call(20, fd, v.records.ptr, v.count); }
-$fn:"io_read_vectored_at"(int64 fd, &IoVector v, uint64 offset) -> int64 { $ret $sys_call(295, fd, v.records.ptr, v.count, offset, 0); }
-$fn:"io_write_vectored_at"(int64 fd, &IoVector v, uint64 offset) -> int64 { $ret $sys_call(296, fd, v.records.ptr, v.count, offset, 0); }
+$fn:"io_read_vectored"(int64 fd, &IoVector v) -> int64 { $ret $host_readv(fd, v.records.ptr, v.count); }
+$fn:"io_write_vectored"(int64 fd, &IoVector v) -> int64 { $ret $host_writev(fd, v.records.ptr, v.count); }
+$fn:"io_read_vectored_at"(int64 fd, &IoVector v, uint64 offset) -> int64 { $ret $host_preadv(fd, v.records.ptr, v.count, offset, 0); }
+$fn:"io_write_vectored_at"(int64 fd, &IoVector v, uint64 offset) -> int64 { $ret $host_pwritev(fd, v.records.ptr, v.count, offset, 0); }
 
-$fn:"io_dup"(int64 fd) -> int64 { $ret $sys_call(32, fd); }
-$fn:"io_dup_onto"(int64 fd, int64 target) -> int64 { $ret $sys_call(33, fd, target); }
-$fn:"io_fcntl"(int64 fd, uint64 command, uint64 argument) -> int64 { $ret $sys_call(72, fd, command, argument); }
+$fn:"io_dup"(int64 fd) -> int64 { $ret $host_dup(fd); }
+$fn:"io_dup_onto"(int64 fd, int64 target) -> int64 { $ret $host_dup2(fd, target); }
+$fn:"io_fcntl"(int64 fd, uint64 command, uint64 argument) -> int64 { $ret $host_fcntl(fd, command, argument); }
 
 $fn:"io_set_nonblocking"(int64 fd, bool enable) -> int64 {
     $var: int64 flags <- io_fcntl(fd, 3, 0);
@@ -65,10 +65,10 @@ $fn:"io_memory_file"(str name) -> int64 {
     $var: Arr[uint8:250] frame;
     $var: int64 r <- io_cstr(frame[0:250], name);
     $if (r != 0) { $ret r; }
-    $ret $sys_call(319, frame.ptr, 1);
+    $ret $host_memfd_create(frame.ptr, 1);
 }
 
 # moves bytes from a file descriptor to another inside the kernel (sendfile)
-$fn:"io_send_file"(int64 out_fd, int64 in_fd, uint64 count) -> int64 { $ret $sys_call(40, out_fd, in_fd, 0, count); }
+$fn:"io_send_file"(int64 out_fd, int64 in_fd, uint64 count) -> int64 { $ret $host_sendfile(out_fd, in_fd, 0, count); }
 
 $export: $all;

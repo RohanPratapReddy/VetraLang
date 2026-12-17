@@ -143,7 +143,7 @@ $fn:"time_native_gettime"(ptr ctx, uint64 clock, &uint64 secs, &uint64 nanos) ->
     $if (!(clock <= 7 || clock == 11)) { $ret TIME_E_CLOCK_UNAVAILABLE; }
     ts[0] <- 0;
     ts[1] <- 0;
-    r <- $sys_call(228, clock, &ts[0]);
+    r <- $host_clock_gettime(clock, &ts[0]);
     $if (r < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
     *secs <- ts[0];
     *nanos <- ts[1];
@@ -160,7 +160,7 @@ $fn:"time_native_sleep"(ptr ctx, uint64 secs, uint64 nanos) -> int64 {
     $loop {
         rem[0] <- 0;
         rem[1] <- 0;
-        r <- $sys_call(230, 1, 0, &req[0], &rem[0]);
+        r <- $host_clock_nanosleep(1, 0, &req[0], &rem[0]);
         $if (r == 0) { $break; }
         $if (r != -4) { $ret TIME_E_CLOCK_UNAVAILABLE; }
         req[0] <- rem[0];
@@ -193,7 +193,7 @@ $fn:"time_clock_resolution_ns"(uint64 clock, &uint64 ns) -> int64 {
     $if (!(clock <= 7 || clock == 11)) { $ret TIME_E_CLOCK_UNAVAILABLE; }
     ts[0] <- 0;
     ts[1] <- 0;
-    r <- $sys_call(229, clock, &ts[0]);
+    r <- $host_clock_getres(clock, &ts[0]);
     $if (r < 0) { $ret TIME_E_CLOCK_UNAVAILABLE; }
     *ns <- ts[0] * 1000000000 + ts[1];
     $ret 0;
@@ -412,7 +412,7 @@ $fn:"Deadline_min"(&Deadline a, &Deadline b) -> Deadline {
 
 # sleeping ----------------------------------------------------------------------------------------------------------------------------------------
 
-$fn:"time_yield_now"() { $sys_call(24); $ret; }
+$fn:"time_yield_now"() { $host_sched_yield(); $ret; }
 
 $fn:"time_sleep"(&TimeBackend b, &TimeDuration d) -> int64 {
     $if (TimeDuration_is_zero(d)) { time_yield_now(); $ret 0; }

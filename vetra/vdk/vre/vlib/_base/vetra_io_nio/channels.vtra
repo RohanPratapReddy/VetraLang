@@ -44,8 +44,8 @@ $fn:"FileChannel_truncate"(&FileChannel c, uint64 size) -> int64 { $ret File_set
 
 $fn:"FileChannel_force"(&FileChannel c, bool metadata) -> int64 {
     $if (c.file.open == 0) { $ret IO_E_BADF; }
-    $if (metadata) { $ret $sys_call(74, c.file.fd); }
-    $ret $sys_call(75, c.file.fd);
+    $if (metadata) { $ret $host_fsync(c.file.fd); }
+    $ret $host_fdatasync(c.file.fd);
 }
 
 $fn:"FileChannel_transfer_to"(&FileChannel c, int64 target_fd, uint64 count) -> int64 {

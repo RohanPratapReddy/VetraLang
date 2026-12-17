@@ -233,7 +233,7 @@ $fn: tv_sleep_ms(ms: int64) -> void {
     $var: int64 ts <- $sys_mmap(4096);
     store_i64(ts as ptr, ms // 1000);
     store_i64((ts as ptr) + 8, (ms % 1000) * 1000000);
-    $sys_call(35, ts as ptr, 0);
+    $host_nanosleep(ts as ptr, 0);
     $sys_munmap(ts as ptr, 4096);
 }
 
@@ -414,7 +414,7 @@ $fn: head_tail_command(c: &mut Ctx, args: &$list[str], is_tail: bool) -> int64 {
         $var: str target <- files[0];
         $var: int64 unchanged <- 0;
         $loop {
-            $if (watch_pid > 0 && $sys_call(62, watch_pid, 0) != 0) {
+            $if (watch_pid > 0 && $host_kill(watch_pid, 0) != 0) {
                 $break;
             }
             tv_sleep_ms(sleep_ms);

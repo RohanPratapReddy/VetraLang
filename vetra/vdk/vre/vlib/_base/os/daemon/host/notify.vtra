@@ -63,7 +63,7 @@ $fn:"daemon_host_send"(&HostNotifier n, &[uint8] payload, &[int64] fds, uint64 c
         $while (i < count) { proc_host_put_u32(ctl[0:1056], 16 + i * 4, fds[i] as uint64); i += 1; }
         proc_host_put_u64(hdr[0:64], 32, (&ctl[0]) as uint64); proc_host_put_u64(hdr[0:64], 40, (clen + 7) & 0xFFFFFFFFFFFFFFF8);
     }
-    $loop { r <- $sys_call(46, n.fd, &hdr[0], 0x4000); $if (r == 0 - 4) { $continue; } $break; }
+    $loop { r <- $host_sendmsg(n.fd, &hdr[0], 0x4000); $if (r == 0 - 4) { $continue; } $break; }
     $if (r < 0) { $ret 0 - ERR_DAEMON_NOTIFY_SEND_FAILED; }
     $ret 1;
 }

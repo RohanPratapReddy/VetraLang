@@ -6,7 +6,7 @@ $import: ./session::*;
 
 $fn: own_exe() -> str {
     $var: int64 buf <- $sys_mmap(8192);
-    $var: int64 n <- $sys_call(89, h_cstr("/proc/self/exe"), buf as ptr, 4096);
+    $var: int64 n <- $host_readlink(h_cstr("/proc/self/exe"), buf as ptr, 4096);
     $if (n <= 0 || n >= 4096) {
         $ret "";
     }
@@ -23,7 +23,7 @@ $fn: own_folder() -> str {
 }
 $fn: current_folder() -> str {
     $var: int64 buf <- $sys_mmap(8192);
-    $var: int64 n <- $sys_call(79, buf as ptr, 4096);
+    $var: int64 n <- $host_getcwd(buf as ptr, 4096);
     $if (n <= 1) {
         $ret "";
     }
@@ -98,18 +98,18 @@ $fn: spawn(c: &Ctx, args: &$list[str], quiet_output: bool) -> int64 {
     }
     store_i64(environment + env.len() * 8, 0);
     $var: ptr program <- h_cstr(args[0]);
-    $var: int64 own <- $sys_call(39);
+    $var: int64 own <- $host_getpid();
     $var: int64 child <- h_fork();
     $if (child == 0) {
         # prctl PR_SET_PDEATHSIG, SIGTERM; kept across execve. vtral may have died before the request was made
-        $sys_call(157, 1, 15, 0, 0, 0);
-        $if ($sys_call(110) != own) {
+        $host_prctl(1, 15, 0, 0, 0);
+        $if ($host_getppid() != own) {
             $sys_exit(143);
         }
         $if (quiet_output) {
-            $sys_call(33, 2, 1);
+            $host_dup2(2, 1);
         }
-        $sys_call(59, program, block as ptr, environment);
+        $host_execve(program, block as ptr, environment);
         $sys_exit(127);
     }
     $ret h_wait(child);
@@ -183,7 +183,7 @@ $fn: spawn_with_streams(c: &mut Ctx, args: &$list[str], quiet_output: bool) -> i
         $if (tgt.length > 0) {
             $var: str vname <- stream_var_name(c, tgt);
             $if (vname.length > 0) {
-                $if ($sys_call(22, pbuf as ptr) == 0) {
+                $if ($host_pipe(pbuf as ptr) == 0) {
                     $var: int64 rfd <- load_u32(pbuf as ptr) as int64;
                     $var: int64 wfd <- load_u32((pbuf as ptr) + 4) as int64;
                     $if (i == 0) {
@@ -209,15 +209,15 @@ $fn: spawn_with_streams(c: &mut Ctx, args: &$list[str], quiet_output: bool) -> i
         i <- i + 1;
     }
     $sys_munmap(pbuf as ptr, 4096);
-    $var: int64 own <- $sys_call(39);
+    $var: int64 own <- $host_getpid();
     $var: int64 child <- h_fork();
     $if (child == 0) {
-        $sys_call(157, 1, 15, 0, 0, 0);
-        $if ($sys_call(110) != own) {
+        $host_prctl(1, 15, 0, 0, 0);
+        $if ($host_getppid() != own) {
             $sys_exit(143);
         }
         $if (quiet_output && child_fds[1] < 0) {
-            $sys_call(33, 2, 1);
+            $host_dup2(2, 1);
         }
         $var: uint64 k <- 0;
         $while (k < 8) {
@@ -226,13 +226,13 @@ $fn: spawn_with_streams(c: &mut Ctx, args: &$list[str], quiet_output: bool) -> i
             }
             $if (child_fds[k] >= 0) {
                 $if (child_fds[k] != k as int64) {
-                    $sys_call(33, child_fds[k], k as int64);
+                    $host_dup2(child_fds[k], k as int64);
                     $sys_close(child_fds[k]);
                 }
             }
             k <- k + 1;
         }
-        $sys_call(59, program, block as ptr, environment);
+        $host_execve(program, block as ptr, environment);
         $sys_exit(127);
     }
     # parent closes child ends and drains any variable-capture pipes

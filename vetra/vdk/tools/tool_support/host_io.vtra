@@ -121,7 +121,7 @@ $fn: h_environment(argc: int64, argv: ptr) -> $list[str] {
 # the folder of the running program; "" when the system does not tell it
 $fn: h_program_folder() -> str {
     $var: Arr[uint8:4096] path;
-    $var: int64 got <- $sys_call(89, h_cstr("/proc/self/exe"), &path[0], 4096);
+    $var: int64 got <- $host_readlink(h_cstr("/proc/self/exe"), &path[0], 4096);
     $if (got < 1 || got >= 4096) {
         $ret "";
     }
@@ -229,7 +229,7 @@ $fn: h_parent(path: str) -> str {
 # the absolute path of the working folder; "" when the system does not give it
 $fn: h_working_folder() -> str {
     $var: Arr[uint8:4096] path;
-    $var: int64 got <- $sys_call(79, &path[0], 4096);
+    $var: int64 got <- $host_getcwd(&path[0], 4096);
     $if (got < 2) {
         $ret "";
     }
@@ -247,7 +247,7 @@ $fn: h_stat_raw(path: str, follow: bool) -> HostStat {
     $var: int64 buf <- $sys_mmap(4096);
     $var: int64 flags <- 256;
     $if (follow) { flags <- 0; }
-    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, flags);
+    $var: int64 r <- $host_newfstatat(0 - 100, h_cstr(path), buf as ptr, flags);
     $var: HostStat st <- HostStat { kind: H_MISSING, size: 0, mode: 0, dev: 0, ino: 0, nlink: 0, uid: 0, gid: 0, blocks: 0, atime: 0, mtime: 0, ctime: 0 };
     $if (r == 0) {
         st.dev <- load_i64(buf as ptr) as uint64;
@@ -276,10 +276,10 @@ $fn: h_stat_raw(path: str, follow: bool) -> HostStat {
     $ret st;
 }
 $fn: h_access(path: str, mode: int64) -> bool {
-    $ret $sys_call(21, h_cstr(path), mode) == 0;
+    $ret $host_access(h_cstr(path), mode) == 0;
 }
 $fn: h_rmdir(path: str) -> bool {
-    $ret $sys_call(84, h_cstr(path)) == 0;
+    $ret $host_rmdir(h_cstr(path)) == 0;
 }
 # what is at a path, without following a symbolic link
 $fn: h_stat(path: str) -> HostStat {
@@ -300,7 +300,7 @@ $fn: h_strip_trailing_slash(path: str) -> str {
 $fn: h_readlink(path: str, out: &mut str) -> int64 {
     $var: str p <- h_strip_trailing_slash(path);
     $var: int64 buf <- $sys_mmap(4096);
-    $var: int64 r <- $sys_call(89, h_cstr(p), buf as ptr, 4095);
+    $var: int64 r <- $host_readlink(h_cstr(p), buf as ptr, 4095);
     $if (r < 0) {
         $sys_munmap(buf as ptr, 4096);
         $ret r;
@@ -312,20 +312,20 @@ $fn: h_readlink(path: str, out: &mut str) -> int64 {
 }
 $fn: h_symlink(target: str, link_path: str) -> int64 {
     $var: str lp <- h_strip_trailing_slash(link_path);
-    $ret $sys_call(88, h_cstr(target), h_cstr(lp));
+    $ret $host_symlink(h_cstr(target), h_cstr(lp));
 }
 $fn: h_hardlink(target: str, link_path: str) -> int64 {
     $var: str lp <- h_strip_trailing_slash(link_path);
-    $ret $sys_call(86, h_cstr(target), h_cstr(lp));
+    $ret $host_link(h_cstr(target), h_cstr(lp));
 }
 $fn: h_symlink_atomic(target: str, link_path: str) -> int64 {
     $var: str lp <- h_strip_trailing_slash(link_path);
-    $var: str tmp <- lp + ".lnk." + str_from_i64($sys_call(39)) + "." + str_from_i64($sys_time(0));
-    $var: int64 r <- $sys_call(88, h_cstr(target), h_cstr(tmp));
+    $var: str tmp <- lp + ".lnk." + str_from_i64($host_getpid()) + "." + str_from_i64($sys_time(0));
+    $var: int64 r <- $host_symlink(h_cstr(target), h_cstr(tmp));
     $if (r != 0) { $ret r; }
-    $var: int64 rn <- $sys_call(82, h_cstr(tmp), h_cstr(lp));
+    $var: int64 rn <- $host_rename(h_cstr(tmp), h_cstr(lp));
     $if (rn != 0) {
-        $sys_call(87, h_cstr(tmp));
+        $host_unlink(h_cstr(tmp));
         $ret rn;
     }
     $ret 0;
@@ -489,7 +489,7 @@ $fn: h_list_dir_follow(path: str, limit: uint64, names: &mut $list[str]) -> bool
     $var: int64 buf <- $sys_mmap(32768);
     $var: bool ok <- true;
     $loop {
-        $var: int64 n <- $sys_call(217, fd, buf as ptr, 32768);
+        $var: int64 n <- $host_getdents64(fd, buf as ptr, 32768);
         $if (n <= 0) { ok <- n == 0; $break; }
         $var: int64 at <- 0;
         $while (at < n) {
@@ -555,25 +555,25 @@ $fn: h_write_new(path: str, p: ptr, n: uint64, mode: int64) -> bool {
         $ret false;
     }
     $var: bool ok <- h_write_fd(fd, p, n);
-    $if ($sys_call(74, fd) != 0) {
+    $if ($host_fsync(fd) != 0) {
         ok <- false;
     }
     $sys_close(fd);
     $ret ok;
 }
 $fn: h_unlink(path: str) -> bool {
-    $ret $sys_call(87, h_cstr(path)) == 0;
+    $ret $host_unlink(h_cstr(path)) == 0;
 }
 $fn: h_rename(from: str, to: str) -> bool {
-    $ret $sys_call(82, h_cstr(from), h_cstr(to)) == 0;
+    $ret $host_rename(h_cstr(from), h_cstr(to)) == 0;
 }
 # renames only when nothing is at the new name
 $fn: h_rename_new(from: str, to: str) -> bool {
-    $ret $sys_call(316, 0 - 100, h_cstr(from), 0 - 100, h_cstr(to), 1) == 0;
+    $ret $host_renameat2(0 - 100, h_cstr(from), 0 - 100, h_cstr(to), 1) == 0;
 }
 # replaces a file through a new temporary file beside it, so a reader sees the old or the new bytes
 $fn: h_write_atomic(path: str, data: &$list[uint8], mode: int64) -> bool {
-    $var: str tmp <- path + ".pending." + str_from_i64($sys_call(39));
+    $var: str tmp <- path + ".pending." + str_from_i64($host_getpid());
     $if (!h_write_new(tmp, data.data, data.len(), mode)) {
         $ret false;
     }
@@ -584,7 +584,7 @@ $fn: h_write_atomic(path: str, data: &$list[uint8], mode: int64) -> bool {
     $ret true;
 }
 $fn: h_mkdir_new(path: str) -> bool {
-    $ret $sys_call(83, h_cstr(path), 493) == 0;
+    $ret $host_mkdir(h_cstr(path), 493) == 0;
 }
 # makes every missing directory of a path; false when a part exists and is no directory
 $fn: h_mkdir_all(path: str) -> bool {
@@ -617,7 +617,7 @@ $fn: h_list_dir(path: str, limit: uint64, names: &mut $list[str]) -> bool {
     $var: int64 buf <- $sys_mmap(32768);
     $var: bool ok <- true;
     $loop {
-        $var: int64 n <- $sys_call(217, fd, buf as ptr, 32768);
+        $var: int64 n <- $host_getdents64(fd, buf as ptr, 32768);
         $if (n <= 0) {
             ok <- n == 0;
             $break;
@@ -665,31 +665,31 @@ $fn: h_remove_tree(path: str, depth: int64) -> bool {
         }
         i <- i + 1;
     }
-    $ret $sys_call(84, h_cstr(path)) == 0;
+    $ret $host_rmdir(h_cstr(path)) == 0;
 }
 $fn: h_pid() -> int64 {
-    $ret $sys_call(39);
+    $ret $host_getpid();
 }
 
 # ---- work in a child process ---------------------------------------------------------------------------
 # The tools that walk many sources do each one in a child, so that the memory of one source is returned before the next is read.
 # h_shared_page: 4096 bytes that parent and child both see; h_fork: 0 in the child; h_wait: the exit status, 128+signal, or -1
 $fn: h_shared_page() -> ptr {
-    $var: int64 at <- $sys_call(9, 0, 4096, 3, 33, 0 - 1, 0);
+    $var: int64 at <- $host_mmap(0, 4096, 3, 33, 0 - 1, 0);
     $if (at <= 0) {
         $sys_exit(70);
     }
     $ret at as ptr;
 }
 $fn: h_fork() -> int64 {
-    $ret $sys_call(57);
+    $ret $host_fork();
 }
 $fn: h_wait(child: int64) -> int64 {
     $if (child < 0) {
         $ret 0 - 1;
     }
     $var: int64 word <- $sys_mmap(4096);
-    $var: int64 got <- $sys_call(61, child, word as ptr, 0, 0);
+    $var: int64 got <- $host_wait4(child, word as ptr, 0, 0);
     $var: int64 status <- load_u32(word as ptr) as int64;
     $sys_munmap(word as ptr, 4096);
     $if (got != child) {
@@ -704,7 +704,7 @@ $fn: h_wait(child: int64) -> int64 {
 # whichever child ends first: its pid, with the exit status or 128 + the signal in code; -1 when there is no child
 $fn: h_wait_any(code: &mut int64) -> int64 {
     $var: int64 word <- $sys_mmap(4096);
-    $var: int64 got <- $sys_call(61, 0 - 1, word as ptr, 0, 0);
+    $var: int64 got <- $host_wait4(0 - 1, word as ptr, 0, 0);
     $var: int64 status <- load_u32(word as ptr) as int64;
     $sys_munmap(word as ptr, 4096);
     $if (got <= 0) {
@@ -720,7 +720,7 @@ $fn: h_wait_any(code: &mut int64) -> int64 {
 # the processors this process may run on, at least 1
 $fn: h_processors() -> uint64 {
     $var: int64 mask <- $sys_mmap(4096);
-    $var: int64 got <- $sys_call(204, 0, 512, mask as ptr);
+    $var: int64 got <- $host_sched_getaffinity(0, 512, mask as ptr);
     $var: uint64 count <- 0;
     $var: uint64 i <- 0;
     $while (got > 0 && i < got as uint64) {
@@ -769,16 +769,16 @@ $fn: h_run_env(args: &$list[str], env: &$list[str], capture: str, seconds: int64
             $ret 0 - 1;
         }
     }
-    $var: int64 child <- $sys_call(57);
+    $var: int64 child <- $host_fork();
     $if (child == 0) {
         $if (fd >= 0) {
-            $sys_call(33, fd, 1);
-            $sys_call(33, fd, 2);
+            $host_dup2(fd, 1);
+            $host_dup2(fd, 2);
         }
         $if (seconds > 0) {
-            $sys_call(37, seconds);
+            $host_alarm(seconds);
         }
-        $sys_call(59, program, block as ptr, environment);
+        $host_execve(program, block as ptr, environment);
         $sys_exit(127);
     }
     $if (fd >= 0) {

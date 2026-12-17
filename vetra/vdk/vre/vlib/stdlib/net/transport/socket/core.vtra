@@ -129,7 +129,7 @@ $fn:"net_socket_set_option"(&NetSocket s, uint64 level, uint64 option, uint64 va
     $var: Arr[uint8:4] v;
     $if (s.state == NET_SOCK_CLOSED) { $ret ERR_NET_NOT_CONNECTED; }
     v[0] <- (value & 255) as uint8; v[1] <- ((value >&s 8) & 255) as uint8; v[2] <- ((value >&s 16) & 255) as uint8; v[3] <- ((value >&s 24) & 255) as uint8;
-    $if ($sys_call(54, s.fd, level, option, &v[0], 4) < 0) { $ret ERR_NET_SOCKET_OPTION; }
+    $if ($host_setsockopt(s.fd, level, option, &v[0], 4) < 0) { $ret ERR_NET_SOCKET_OPTION; }
     $ret 0;
 }
 
@@ -166,7 +166,7 @@ $fn:"net_socket_connect_timeout"(&NetSocket s, uint64 family, &[uint8] addr, uin
         $if (r != 0) { os_sys_set_blocking(s.fd, true); $ret r; }
         $if (rev == 0) { os_sys_set_blocking(s.fd, true); $ret ERR_NET_TIMED_OUT; }
         eb[0] <- 0; eb[1] <- 0; eb[2] <- 0; eb[3] <- 0; ln[0] <- 4; ln[1] <- 0; ln[2] <- 0; ln[3] <- 0;
-        r <- $sys_call(55, s.fd, 1, 4, &eb[0], &ln[0]);
+        r <- $host_getsockopt(s.fd, 1, 4, &eb[0], &ln[0]);
         $if (r < 0) { os_sys_set_blocking(s.fd, true); $ret net_socket_status(r); }
         $if (eb[0] != 0) { os_sys_set_blocking(s.fd, true); $ret net_socket_status(0 - (eb[0] as int64)); }
         r <- 0;
@@ -205,7 +205,7 @@ $fn:"net_socket_local_port"(&NetSocket s, &uint64 port) -> int64 {
     $if (s.state == NET_SOCK_CLOSED) { $ret ERR_NET_NOT_CONNECTED; }
     $if (s.family == AF_UNIX) { *port <- 0; $ret 0; }
     ln[0] <- 110; ln[1] <- 0; ln[2] <- 0; ln[3] <- 0;
-    r <- $sys_call(51, s.fd, &sa[0], &ln[0]);
+    r <- $host_getsockname(s.fd, &sa[0], &ln[0]);
     $if (r < 0) { $ret net_socket_status(r); }
     *port <- ((sa[2] as uint64) <&s 8) | (sa[3] as uint64);
     $ret 0;
@@ -224,7 +224,7 @@ $fn:"net_socket_listen"(&NetSocket s, uint64 backlog) -> int64 {
 $fn:"net_socket_accept"(&NetSocket s, &NetSocket peer) -> int64 {
     $var: int64 r <- 0;
     $if (s.state != NET_SOCK_LISTENING) { $ret ERR_NET_INVALID_ARGUMENT; }
-    $loop { r <- $sys_call(288, s.fd, 0, 0, NET_SOCK_CLOEXEC_FLAG); $if (r == 0 - 4) { $continue; } $break; }
+    $loop { r <- $host_accept4(s.fd, 0, 0, NET_SOCK_CLOEXEC_FLAG); $if (r == 0 - 4) { $continue; } $break; }
     $if (r < 0) { $ret net_socket_status(r); }
     peer.family <- s.family; peer.kind <- s.kind; peer.state <- NET_SOCK_CONNECTED; peer.port <- s.port; peer.fd <- r;
     $ret 0;
@@ -234,7 +234,7 @@ $fn:"net_socket_send"(&NetSocket s, &[uint8] data, &uint64 sent) -> int64 {
     $var: int64 r <- 0;
     *sent <- 0;
     $if (s.state != NET_SOCK_CONNECTED) { $ret ERR_NET_NOT_CONNECTED; }
-    $loop { r <- $sys_call(44, s.fd, data.ptr, data.len(), NET_MSG_NOSIGNAL_FLAG, 0, 0); $if (r == 0 - 4) { $continue; } $break; }
+    $loop { r <- $host_sendto(s.fd, data.ptr, data.len(), NET_MSG_NOSIGNAL_FLAG, 0, 0); $if (r == 0 - 4) { $continue; } $break; }
     $if (r < 0) { $ret net_socket_status(r); }
     *sent <- r as uint64;
     $ret 0;
@@ -264,7 +264,7 @@ $fn:"net_socket_recv"(&NetSocket s, &[uint8] buf, &uint64 got) -> int64 {
     $var: int64 r <- 0;
     *got <- 0;
     $if (s.state != NET_SOCK_CONNECTED && s.state != NET_SOCK_SHUT) { $ret ERR_NET_NOT_CONNECTED; }
-    $loop { r <- $sys_call(45, s.fd, buf.ptr, buf.len(), 0, 0, 0); $if (r == 0 - 4) { $continue; } $break; }
+    $loop { r <- $host_recvfrom(s.fd, buf.ptr, buf.len(), 0, 0, 0); $if (r == 0 - 4) { $continue; } $break; }
     $if (r < 0) { $ret net_socket_status(r); }
     *got <- r as uint64;
     $ret 0;

@@ -53,7 +53,7 @@ $unsafe $fn: rp_start_of(int64 pid) -> int64 {
 }
 $unsafe $fn: rp_now() -> int64 {
     $var: Arr[int64:2] ts;
-    $sys_call(228, 0, (&ts) as ptr);
+    $host_clock_gettime(0, (&ts) as ptr);
     $ret ts[0];
 }
 $unsafe $fn: rp_path(ptr dst, ptr kind, int64 a, ptr tail) -> void {
@@ -90,7 +90,7 @@ $unsafe $fn: rp_write_host() -> void {
     $var: Arr[uint8:640] fin;
     rp_path((&tmp) as ptr, "host.", rp_host, ".new");
     rp_path((&fin) as ptr, "host.", rp_host, "");
-    $if (rp_put((&tmp) as ptr, text, at)) { $sys_call(82, (&tmp) as ptr, (&fin) as ptr); }
+    $if (rp_put((&tmp) as ptr, text, at)) { $host_rename((&tmp) as ptr, (&fin) as ptr); }
     $sys_munmap(text, 8192);
 }
 $unsafe $fn: rp_mkdirs(ptr dir) -> void {
@@ -101,11 +101,11 @@ $unsafe $fn: rp_mkdirs(ptr dir) -> void {
             $var: int64 k <- 0;
             $while (k < i) { part[k] <- load_u8(dir + k); k <- k + 1; }
             part[i] <- 0;
-            $sys_call(83, (&part) as ptr, 493);
+            $host_mkdir((&part) as ptr, 493);
         }
         i <- i + 1;
     }
-    $sys_call(83, dir, 493);
+    $host_mkdir(dir, 493);
 }
 # starts the books of this host in dir; false when the folder cannot be made (the host then runs without them)
 $unsafe $fn: rp_start(ptr dir, int64 pid) -> bool {
@@ -150,9 +150,9 @@ $unsafe $fn: rp_clean_exit() -> void {
     rp_event("exit", 0, 0);
     $var: Arr[uint8:640] a;
     rp_path((&a) as ptr, "host.", rp_host, "");
-    $sys_call(87, (&a) as ptr);
+    $host_unlink((&a) as ptr);
     rp_path((&a) as ptr, "journal.", rp_host, "");
-    $sys_call(87, (&a) as ptr);
+    $host_unlink((&a) as ptr);
     $sys_close(rp_journal_fd);
     rp_on <- 0;
 }
@@ -230,8 +230,8 @@ $unsafe $fn: rp_bury(int64 pid, ptr hostfile, int64 hn) -> int64 {
                 seen <- seen + 1;
                 $if (wp > 0 && rp_alive(wp, ws)) {
                     # the whole group: the worker and the jobs it started
-                    $sys_call(62, 0 - wp, 9);
-                    $sys_call(62, wp, 9);
+                    $host_kill(0 - wp, 9);
+                    $host_kill(wp, 9);
                     killed <- killed + 1;
                     report <- rp_cat(rep, report, "worker "); report <- rp_cat_num(rep, report, w); report <- rp_cat(rep, report, " pid ");
                     report <- rp_cat_num(rep, report, wp); report <- rp_cat(rep, report, " device "); report <- rp_cat_num(rep, report, wd);
@@ -290,10 +290,10 @@ $unsafe $fn: rp_bury(int64 pid, ptr hostfile, int64 hn) -> int64 {
     $sys_write(1, (&num) as ptr, nn);
     $sys_write(1, "\n", 1);
     rp_path((&jp) as ptr, "journal.", pid, "");
-    $sys_call(87, (&jp) as ptr);
+    $host_unlink((&jp) as ptr);
     $var: Arr[uint8:640] hf;
     rp_path((&hf) as ptr, "host.", pid, "");
-    $sys_call(87, (&hf) as ptr);
+    $host_unlink((&hf) as ptr);
     $sys_munmap(text, 65536); $sys_munmap(jt, 131072); $sys_munmap(rep, 16384); $sys_munmap(submitted, 8192); $sys_munmap(placed, 8192);
     $ret killed;
 }
@@ -316,7 +316,7 @@ $unsafe $fn: rp_prune() -> void {
             $var: int64 at <- rp_cat((&p) as ptr, 0, (&rp_dir) as ptr);
             at <- rp_cat((&p) as ptr, at, "/");
             rp_cat((&p) as ptr, at, name);
-            $sys_call(87, (&p) as ptr);
+            $host_unlink((&p) as ptr);
             reports <- reports - 1;
         }
         k <- k + 1;

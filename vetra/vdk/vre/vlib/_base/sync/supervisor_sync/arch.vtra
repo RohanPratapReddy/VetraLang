@@ -55,7 +55,7 @@ $fn:"ipi_doorbell_write"(uint64 cpu) -> int64 {
     $if (cpu >= DOORBELL_CPUS) { $ret SSYNC_E_TARGET_OFFLINE; }
     w <- ipi_doorbell_word(cpu);
     atomic_fetch_add_u32(w, 1);
-    $if ($sys_call(202, w, 129, 1, 0, 0, 0) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    $if ($host_futex(w, 129, 1, 0, 0, 0) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
     $ret SSYNC_OK;
 }
 # the number of rings so far
@@ -70,8 +70,8 @@ $fn:"ipi_doorbell_wait"(uint64 cpu, uint64 seen, uint64 timeout_ns, &uint64 now)
     $if (cpu >= DOORBELL_CPUS) { $ret SSYNC_E_TARGET_OFFLINE; }
     ts[0] <- timeout_ns // 1000000000;
     ts[1] <- timeout_ns % 1000000000;
-    $if (timeout_ns == 0) { r <- $sys_call(202, ipi_doorbell_word(cpu), 128, seen, 0, 0, 0); }
-    $else { r <- $sys_call(202, ipi_doorbell_word(cpu), 128, seen, &ts[0], 0, 0); }
+    $if (timeout_ns == 0) { r <- $host_futex(ipi_doorbell_word(cpu), 128, seen, 0, 0, 0); }
+    $else { r <- $host_futex(ipi_doorbell_word(cpu), 128, seen, &ts[0], 0, 0); }
     *now <- atomic_load_u32(ipi_doorbell_word(cpu));
     $if (r == -110) { $ret SSYNC_E_BOUND; }
     $ret SSYNC_OK;
@@ -100,15 +100,15 @@ $fn:"tlb_page_protection"(uint64 address) -> int64 {
     $var: Arr[uint8:16] p;
     p[0] <- 47; p[1] <- 112; p[2] <- 114; p[3] <- 111; p[4] <- 99; p[5] <- 47; p[6] <- 115; p[7] <- 101; p[8] <- 108; p[9] <- 102; p[10] <- 47; p[11] <- 109; p[12] <- 97; p[13] <- 112; p[14] <- 115;
     p[15] <- 0;
-    fd <- $sys_call(2, &p[0], 0, 0);
+    fd <- $sys_open(&p[0], 0, 0);
     $if (fd < 0) { $ret -1; }
     $loop {
-        n <- $sys_call(0, fd, &maps_buf[got], 262144 - got);
+        n <- $sys_read(fd, &maps_buf[got], 262144 - got);
         $if (n <= 0) { $break; }
         got <- got + (n as uint64);
         $if (got >= 262144) { $break; }
     }
-    $sys_call(3, fd);
+    $sys_close(fd);
     i <- 0;
     $while (i < got) {
         lo <- 0;
@@ -136,9 +136,9 @@ $fn:"tlb_invalidate_local"(uint64 address) -> int64 {
     prot <- tlb_page_protection(address);
     $if (prot < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
     p <- prot as uint64;
-    $if ($sys_call(10, page, 4096, p | 3) < 0) {
-        $if ($sys_call(10, page, 4096, p | 1) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    $if ($sys_mprotect(page, 4096, p | 3) < 0) {
+        $if ($sys_mprotect(page, 4096, p | 1) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
     }
-    $if ($sys_call(10, page, 4096, p) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    $if ($sys_mprotect(page, 4096, p) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
     $ret SSYNC_OK;
 }

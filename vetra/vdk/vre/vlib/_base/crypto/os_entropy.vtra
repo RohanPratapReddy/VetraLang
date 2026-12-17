@@ -12,7 +12,7 @@ $fn:"crypto_os_random"(&mut [uint8] dst) -> int64 {
     $while (got < dst.len()) {
         want <- dst.len() - got;
         $if (want > 0x1000000) { want <- 0x1000000; }
-        n <- $sys_call(318, (&mut dst[got]) as ptr, want, 0);
+        n <- $host_getrandom((&mut dst[got]) as ptr, want, 0);
         $if (n == 0 - 4) { $continue; }
         $if (n <= 0) {
             $while (i < got) { dst[i] <- 0; i += 1; }

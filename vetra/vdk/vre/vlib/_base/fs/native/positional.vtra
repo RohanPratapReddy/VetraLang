@@ -60,7 +60,7 @@ $fn:"File_set_len"(&IoFile f, uint64 len) -> int64 {
 $fn:"File_advise"(&IoFile f, uint64 offset, uint64 len, uint64 advice) -> int64 {
     $if (f.open == 0) { $ret IO_E_BADF; }
     $if (advice > 5) { $ret IO_E_INVAL; }
-    $ret $sys_call(221, f.fd, offset, len, advice);
+    $ret $host_fadvise64(f.fd, offset, len, advice);
 }
 
 # fallocate; keep_size leaves the reported length unchanged
@@ -68,12 +68,12 @@ $fn:"File_allocate"(&IoFile f, uint64 offset, uint64 len, bool keep_size) -> int
     $var: uint64 mode <- 0;
     $if (f.open == 0) { $ret IO_E_BADF; }
     $if (keep_size) { mode <- 1; }
-    $ret $sys_call(285, f.fd, mode, offset, len);
+    $ret $host_fallocate(f.fd, mode, offset, len);
 }
 
 $fn:"File_sync_range"(&IoFile f, uint64 offset, uint64 len) -> int64 {
     $if (f.open == 0) { $ret IO_E_BADF; }
-    $ret $sys_call(277, f.fd, offset, len, 7);
+    $ret $host_sync_file_range(f.fd, offset, len, 7);
 }
 
 # byte range lock owned by the open file description (F_OFD_SETLK 37, F_OFD_SETLKW 38); len zero locks to the end of the file
@@ -92,7 +92,7 @@ $fn:"File_lock_range"(&IoFile f, uint64 kind, uint64 start, uint64 len, bool wai
         i += 1;
     }
     $if (wait) { cmd <- 38; }
-    $ret $sys_call(72, f.fd, cmd, rec.ptr);
+    $ret $host_fcntl(f.fd, cmd, rec.ptr);
 }
 
 $struct:FileLock { IoFile file; uint64 held; }
@@ -105,7 +105,7 @@ $fn:"FileLock_acquire"(&FileLock l, str path, bool exclusive, bool wait) -> int6
     $if (r != 0) { $ret r; }
     $if (exclusive) { op <- 2; }
     $if (!wait) { op <- op | 4; }
-    r <- $sys_call(73, l.file.fd, op);
+    r <- $host_flock(l.file.fd, op);
     $if (r != 0) { IoFile_close(&l.file); $ret r; }
     l.held <- 1;
     $ret 0;
@@ -114,7 +114,7 @@ $fn:"FileLock_acquire"(&FileLock l, str path, bool exclusive, bool wait) -> int6
 $fn:"FileLock_release"(&FileLock l) -> int64 {
     $if (l.held == 0) { $ret IO_E_BADF; }
     l.held <- 0;
-    $sys_call(73, l.file.fd, 8);
+    $host_flock(l.file.fd, 8);
     $ret IoFile_close(&l.file);
 }
 

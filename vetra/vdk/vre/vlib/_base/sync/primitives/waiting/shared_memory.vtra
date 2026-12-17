@@ -15,7 +15,7 @@ $struct:ProcessMutex { uint32 state; uint32 owner; }
 
 $fn:"ProcessMutex_init"(&ProcessMutex m) { m.state <- 0; m.owner <- 0; $ret; }
 
-$fn:"ProcessMutex_claim"(&ProcessMutex m) { atomic_exchange_u32((((m as uint64) + 4) as ptr as &uint8), $sys_call(39) as uint64); $ret; }
+$fn:"ProcessMutex_claim"(&ProcessMutex m) { atomic_exchange_u32((((m as uint64) + 4) as ptr as &uint8), $host_getpid() as uint64); $ret; }
 
 $fn:"ProcessMutex_try_lock"(&ProcessMutex m) -> bool {
     $if (atomic_compare_exchange_u32(m as &uint8, 0, 1) != 0) { $ret false; }
@@ -31,10 +31,10 @@ $fn:"ProcessMutex_lock"(&ProcessMutex m, uint64 timeout_ns) -> int64 {
     $while (atomic_exchange_u32(m as &uint8, 2) != 0) {
         $if (sync_expired(deadline)) { $ret SYNC_E_WAIT_TIMEOUT; }
         left <- sync_remaining_ns(deadline);
-        $if (left == 0) { $sys_call(202, m as &uint8, SHARED_WAIT, 2, 0, 0, 0); }
+        $if (left == 0) { $host_futex(m as &uint8, SHARED_WAIT, 2, 0, 0, 0); }
         $else {
             ts[0] <- left // 1000000000; ts[1] <- left % 1000000000;
-            $sys_call(202, m as &uint8, SHARED_WAIT, 2, &ts[0], 0, 0);
+            $host_futex(m as &uint8, SHARED_WAIT, 2, &ts[0], 0, 0);
         }
     }
     ProcessMutex_claim(m);
@@ -43,11 +43,11 @@ $fn:"ProcessMutex_lock"(&ProcessMutex m, uint64 timeout_ns) -> int64 {
 
 $fn:"ProcessMutex_unlock"(&ProcessMutex m) -> int64 {
     $var: uint64 old <- 0;
-    $if (atomic_load_u32((((m as uint64) + 4) as ptr as &uint8)) != $sys_call(39) as uint64) { $ret SYNC_E_NOT_OWNED; }
+    $if (atomic_load_u32((((m as uint64) + 4) as ptr as &uint8)) != $host_getpid() as uint64) { $ret SYNC_E_NOT_OWNED; }
     atomic_exchange_u32((((m as uint64) + 4) as ptr as &uint8), 0);
     old <- atomic_exchange_u32(m as &uint8, 0);
     $if (old == 0) { $ret SYNC_E_NOT_OWNED; }
-    $if (old == 2) { $sys_call(202, m as &uint8, SHARED_WAKE, 1, 0, 0, 0); }
+    $if (old == 2) { $host_futex(m as &uint8, SHARED_WAKE, 1, 0, 0, 0); }
     $ret SYNC_OK;
 }
 
@@ -55,12 +55,12 @@ $fn:"ProcessMutex_owner_alive"(&ProcessMutex m) -> bool {
     $var: uint64 pid <- atomic_load_u32((((m as uint64) + 4) as ptr as &uint8));
     $if (pid == 0) { $ret true; }
     # signal 0 only asks whether the process exists: -3 is "no such process"
-    $ret $sys_call(62, pid, 0) != -3;
+    $ret $host_kill(pid, 0) != -3;
 }
 
 $fn:"ProcessMutex_recover"(&ProcessMutex m) -> int64 {
     $var: uint64 pid <- atomic_load_u32((((m as uint64) + 4) as ptr as &uint8));
     $if (pid == 0 || ProcessMutex_owner_alive(m)) { $ret SYNC_E_NOT_OWNED; }
-    $if (atomic_compare_exchange_u32((((m as uint64) + 4) as ptr as &uint8), pid, $sys_call(39) as uint64) != pid) { $ret SYNC_E_NOT_OWNED; }
+    $if (atomic_compare_exchange_u32((((m as uint64) + 4) as ptr as &uint8), pid, $host_getpid() as uint64) != pid) { $ret SYNC_E_NOT_OWNED; }
     $ret SYNC_E_POISONED;
 }

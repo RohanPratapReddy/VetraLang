@@ -64,7 +64,7 @@ $fn: var_full_stat(path: str, follow: bool) -> VarStat {
     $var: int64 buf <- $sys_mmap(4096);
     $var: int64 flags <- 256; # AT_SYMLINK_NOFOLLOW
     $if (follow) { flags <- 0; }
-    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, flags);
+    $var: int64 r <- $host_newfstatat(0 - 100, h_cstr(path), buf as ptr, flags);
     $var: VarStat st <- VarStat { kind: H_MISSING, size: 0, mode: 0, dev: 0, mtime: 0 };
     $if (r == 0) {
         st.dev <- load_i64(buf as ptr) as uint64;
@@ -82,7 +82,7 @@ $fn: var_full_stat(path: str, follow: bool) -> VarStat {
 
 $fn: var_find_prog(c: &Ctx, name: str) -> str {
     $if (name.contains("/")) {
-        $if ($sys_call(21, h_cstr(name), 1) == 0) { $ret name; }
+        $if ($host_access(h_cstr(name), 1) == 0) { $ret name; }
         $ret "";
     }
     $var: str p <- session_get(c, "PATH");
@@ -91,7 +91,7 @@ $fn: var_find_prog(c: &Ctx, name: str) -> str {
     $var: uint64 i <- 0;
     $while (i < dirs.len()) {
         $var: str cand <- h_join(dirs[i], name);
-        $if ($sys_call(21, h_cstr(cand), 1) == 0) { $ret cand; }
+        $if ($host_access(h_cstr(cand), 1) == 0) { $ret cand; }
         i <- i + 1;
     }
     $ret "";
@@ -131,10 +131,10 @@ $fn: var_filter_bytes(c: &Ctx, prog_name: str, decompress: bool, input: &$list[u
     $if (decompress) { argv.push("-d"); }
     argv.push("-c");
     $var: int64 pbuf <- $sys_mmap(4096);
-    $if ($sys_call(22, pbuf as ptr) != 0) { $sys_munmap(pbuf as ptr, 4096); $ret false; }
+    $if ($host_pipe(pbuf as ptr) != 0) { $sys_munmap(pbuf as ptr, 4096); $ret false; }
     $var: int64 in_r <- load_u32(pbuf as ptr) as int64;
     $var: int64 in_w <- load_u32((pbuf as ptr) + 4) as int64;
-    $if ($sys_call(22, pbuf as ptr) != 0) {
+    $if ($host_pipe(pbuf as ptr) != 0) {
         $sys_close(in_r); $sys_close(in_w);
         $sys_munmap(pbuf as ptr, 4096);
         $ret false;
@@ -146,8 +146,8 @@ $fn: var_filter_bytes(c: &Ctx, prog_name: str, decompress: bool, input: &$list[u
     $if (child == 0) {
         $sys_close(in_w);
         $sys_close(out_r);
-        $sys_call(33, in_r, 0);
-        $sys_call(33, out_w, 1);
+        $host_dup2(in_r, 0);
+        $host_dup2(out_w, 1);
         $sys_close(in_r);
         $sys_close(out_w);
         $var: $list[str] env <- child_environment(c);
@@ -165,7 +165,7 @@ $fn: var_filter_bytes(c: &Ctx, prog_name: str, decompress: bool, input: &$list[u
             k <- k + 1;
         }
         store_i64(environment + env.len() * 8, 0);
-        $sys_call(59, h_cstr(exe), block as ptr, environment);
+        $host_execve(h_cstr(exe), block as ptr, environment);
         $sys_exit(127);
     }
     $sys_close(in_r);

@@ -57,7 +57,7 @@ $fn:"tty_put_word"(&[uint8] t, uint64 at, uint64 v) {
 # tty_get_attr(fd, &[uint8] t) -> int64 : the 36 bytes of the terminal's termios (TCGETS); IO_E_NOTTY off a terminal
 $fn:"tty_get_attr"(int64 fd, &[uint8] t) -> int64 {
     $if (t.len < 36) { $ret IO_E_INVAL; }
-    $ret $sys_call(16, fd, TTY_TCGETS, t.ptr);
+    $ret $host_ioctl(fd, TTY_TCGETS, t.ptr);
 }
 
 # tty_set_attr(fd, action, &[uint8] t) -> int64 : action 0 now (TCSETS), 1 after the output drained (TCSETSW), 2 drained and input flushed (TCSETSF)
@@ -66,7 +66,7 @@ $fn:"tty_set_attr"(int64 fd, uint64 action, &[uint8] t) -> int64 {
     $if (t.len < 36 || action > 2) { $ret IO_E_INVAL; }
     $if (action == 1) { req <- TTY_TCSETSW; }
     $if (action == 2) { req <- TTY_TCSETSF; }
-    $ret $sys_call(16, fd, req, t.ptr);
+    $ret $host_ioctl(fd, req, t.ptr);
 }
 
 # cfmakeraw: the exact flag changes of the C library

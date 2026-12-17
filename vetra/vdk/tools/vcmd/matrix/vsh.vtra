@@ -340,7 +340,7 @@ $fn: vsh_run_stmt(c: &mut Ctx, st: &mut ShState, cmd: str, heredoc: str, hq: uin
         }
     }
     $var: int64 pbuf <- $sys_mmap(4096);
-    $if ($sys_call(22, pbuf as ptr) != 0) {
+    $if ($host_pipe(pbuf as ptr) != 0) {
         $sys_munmap(pbuf as ptr, 4096);
         $ret ST_FAILURE;
     }
@@ -350,7 +350,7 @@ $fn: vsh_run_stmt(c: &mut Ctx, st: &mut ShState, cmd: str, heredoc: str, hq: uin
     $var: int64 child <- h_fork();
     $if (child == 0) {
         $sys_close(wfd);
-        $sys_call(33, rfd, 0);
+        $host_dup2(rfd, 0);
         $sys_close(rfd);
         $sys_exit(sh_eval_line(c, st, cmd));
     }

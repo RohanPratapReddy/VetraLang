@@ -23,7 +23,7 @@ $const: int64 BD_CHILD <- 17;
 # milliseconds of a clock that only runs forward
 $fn: bd_now() -> uint64 {
     $var: int64 buf <- $sys_mmap(4096);
-    $sys_call(228, 1, buf as ptr);
+    $host_clock_gettime(1, buf as ptr);
     $var: uint64 now <- load_i64(buf as ptr) as uint64 * 1000 + load_i64((buf as ptr) + 8) as uint64 // 1000000;
     $sys_munmap(buf as ptr, 4096);
     $ret now;
@@ -32,14 +32,14 @@ $fn: bd_pause() -> void {
     $var: int64 buf <- $sys_mmap(4096);
     store_i64(buf as ptr, 0);
     store_i64((buf as ptr) + 8, 5000000);
-    $sys_call(35, buf as ptr, 0);
+    $host_nanosleep(buf as ptr, 0);
     $sys_munmap(buf as ptr, 4096);
 }
 # whether a child has ended (child -1: any of them); the pid in who, the exit status, or 128 + the signal, in code. who is -1 with no child
 $fn: bd_ended(child: int64, who: &mut int64, code: &mut int64) -> bool {
     $var: int64 word <- $sys_mmap(4096);
     # WNOHANG
-    $var: int64 got <- $sys_call(61, child, word as ptr, 1, 0);
+    $var: int64 got <- $host_wait4(child, word as ptr, 1, 0);
     $var: int64 status <- load_u32(word as ptr) as int64;
     $sys_munmap(word as ptr, 4096);
     $if (got == 0) {
@@ -65,7 +65,7 @@ $fn: bd_heeded() -> uint64 {
     $var: uint64 set <- 0;
     $var: uint64 i <- 0;
     $while (i < 4) {
-        $sys_call(13, numbers[i], 0, old as ptr, 8);
+        $host_rt_sigaction(numbers[i], 0, old as ptr, 8);
         # a handler of one is SIG_IGN
         $if (load_i64(old as ptr) != 1) {
             set <- set + bits[i];
@@ -82,24 +82,24 @@ $fn: bd_hold(set: uint64) -> ptr {
     store_i64(page, set as int64);
     store_i64(page + 16, 0);
     store_i64(page + 24, 5000000);
-    $sys_call(14, 0, page, page + 8, 8);
+    $host_rt_sigprocmask(0, page, page + 8, 8);
     $ret page;
 }
 # the mask of before is back; a signal that waits is delivered now
 $fn: bd_release(page: ptr) -> void {
-    $sys_call(14, 2, page + 8, 0, 8);
+    $host_rt_sigprocmask(2, page + 8, 0, 8);
     $sys_munmap(page, 4096);
 }
 # waits five milliseconds for a signal of the set: its number, or 0 when none that ends a build arrived
 $fn: bd_signal(page: ptr) -> int64 {
-    $var: int64 got <- $sys_call(128, page, 0, page + 16, 8);
+    $var: int64 got <- $host_rt_sigtimedwait(page, 0, page + 16, 8);
     $if (got <= 0 || got == BD_CHILD) {
         $ret 0;
     }
     $ret got;
 }
 $fn: bd_raise(signal: int64) -> void {
-    $sys_call(62, h_pid(), signal);
+    $host_kill(h_pid(), signal);
 }
 
 # the parent of a process as /proc tells it, or -1
@@ -176,7 +176,7 @@ $fn: bd_end_tree() -> void {
     bd_descendants(h_pid(), &mut found);
     $var: uint64 i <- 0;
     $while (i < found.len()) {
-        $sys_call(62, found[i], 15);
+        $host_kill(found[i], 15);
         i <- i + 1;
     }
     $var: uint64 last <- bd_now() + BD_GRACE;
@@ -191,7 +191,7 @@ $fn: bd_end_tree() -> void {
         $if (bd_now() >= last) {
             i <- 0;
             $while (i < left.len()) {
-                $sys_call(62, left[i], 9);
+                $host_kill(left[i], 9);
                 i <- i + 1;
             }
             killed <- killed + 1;
@@ -203,8 +203,8 @@ $fn: bd_end_tree() -> void {
 # this process is told with SIGTERM when its parent dies; it ends at once when that has happened already
 $fn: bd_bind(parent: int64) -> void {
     # PR_SET_PDEATHSIG
-    $sys_call(157, 1, 15, 0, 0, 0);
-    $if ($sys_call(110) != parent) {
+    $host_prctl(1, 15, 0, 0, 0);
+    $if ($host_getppid() != parent) {
         $sys_exit(143);
     }
 }
@@ -213,18 +213,18 @@ $fn: bd_bind(parent: int64) -> void {
 $fn: bd_guard(program: ptr, block: ptr, environment: ptr, confine: bool, page: ptr, parent: int64) -> void {
     # termination is how the waiting process speaks to the guard, whether or not the build ignores it
     store_i64(page + 32, 16384);
-    $sys_call(14, 0, page + 32, 0, 8);
+    $host_rt_sigprocmask(0, page + 32, 0, 8);
     store_i64(page, (load_i64(page) as uint64 | 16384) as int64);
     bd_bind(parent);
     # PR_SET_CHILD_SUBREAPER
-    $sys_call(157, 36, 1, 0, 0, 0);
+    $host_prctl(36, 1, 0, 0, 0);
     $var: int64 child <- h_fork();
     $if (child == 0) {
-        $sys_call(14, 2, page + 8, 0, 8);
+        $host_rt_sigprocmask(2, page + 8, 0, 8);
         $if (confine && !sb_enter()) {
             $sys_exit(126);
         }
-        $sys_call(59, program, block, environment);
+        $host_execve(program, block, environment);
         $sys_exit(127);
     }
     $if (child < 0) {
@@ -283,7 +283,7 @@ $fn: bd_run(args: &$list[str], env: &$list[str], confine: bool, deadline: uint64
     $loop {
         $var: int64 got <- bd_signal(page);
         $if (got > 0) {
-            $sys_call(62, guard, got);
+            $host_kill(guard, got);
             h_wait(guard);
             # delivered as soon as the mask of before is back, which ends this process
             bd_raise(got);
@@ -295,7 +295,7 @@ $fn: bd_run(args: &$list[str], env: &$list[str], confine: bool, deadline: uint64
             $break;
         }
         $if (deadline > 0 && bd_now() >= deadline) {
-            $sys_call(62, guard, 15);
+            $host_kill(guard, 15);
             h_wait(guard);
             code <- BD_LATE;
             $break;

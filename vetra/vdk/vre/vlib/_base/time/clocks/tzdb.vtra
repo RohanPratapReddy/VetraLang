@@ -374,7 +374,7 @@ $fn:"tzdb_load"(str name, &uint64 slot) -> int64 {
     $var: str prefix <- "/usr/share/zoneinfo/";
     *slot <- 0;
     $if (!tzd_name_ok(name)) { $ret TIME_E_TZ_UNKNOWN; }
-    $while (atomic_compare_exchange_u64(&tzd_lock[0], 0, 1) != 0) { $sys_call(24); }
+    $while (atomic_compare_exchange_u64(&tzd_lock[0], 0, 1) != 0) { $host_sched_yield(); }
     at <- tzd_slot_of(name);
     $if (at >= 0) { *slot <- at as uint64; atomic_store_u64(&tzd_lock[0], 0); $ret 0; }
     s <- 0;

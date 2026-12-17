@@ -99,7 +99,7 @@ $fn:"os_sys_lockf"(int64 fd, uint64 cmd, int64 len) -> int64 {
     os_put_word(fl[0:32], 16, len);
     $if (cmd == 1) { op <- 7; }
     $if (cmd == 3) { op <- 5; }
-    r <- $sys_call(72, fd, op, &fl[0]);
+    r <- $host_fcntl(fd, op, &fl[0]);
     $if (cmd == 3) {
         $if (r < 0) { $ret r; }
         $if (fl[0] == 2) { $ret 0; }
@@ -219,7 +219,7 @@ $fn:"os_sys_sysconf"(int64 name) -> int64 {
     }
     $if (name == 85 || name == 86) {
         $while (i < 14) { si[i] <- 0; i += 1; }
-        r <- $sys_call(99, &si[0]);
+        r <- $host_sysinfo(&si[0]);
         $if (r < 0) { $ret r; }
         # struct sysinfo: uptime, loads x3, totalram, freeram, ... mem_unit (32 bit, at byte 104)
         $var: uint64 unit <- (si[13] >&s 32) & 0xFFFFFFFF;

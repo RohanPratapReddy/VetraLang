@@ -34,7 +34,7 @@ $fn:"tls_stream_flush"(&TlsConn c, int64 fd, int64 timeout_ms) -> int64 {
         tls_conn_drain(c, chunk[0:4096], &n);
         at <- 0;
         $while (at < n) {
-            r <- $sys_call(44, fd, &chunk[at], n - at, 16384, 0, 0);
+            r <- $host_sendto(fd, &chunk[at], n - at, 16384, 0, 0);
             $if (r == 0 - 4) { $continue; }
             $if (r == 0 - 11) {
                 r <- tls_fd_wait(fd, 4, timeout_ms);
@@ -59,7 +59,7 @@ $fn:"tls_stream_pull"(&TlsConn c, int64 fd, int64 timeout_ms) -> int64 {
     $var: uint64 room <- TLS_INBUF - c.inlen;
     $if (room == 0) { $ret 0; }
     $if (room > 4096) { room <- 4096; }
-    $loop { r <- $sys_call(45, fd, &buf[0], room, 0, 0, 0); $if (r == 0 - 4) { $continue; } $break; }
+    $loop { r <- $host_recvfrom(fd, &buf[0], room, 0, 0, 0); $if (r == 0 - 4) { $continue; } $break; }
     $if (r == 0 - 11) { $ret 0; }
     $if (r < 0) { $ret ERR_SSL_SYSCALL_ERROR; }
     $if (r == 0) { $ret ERR_SSL_UNEXPECTED_EOF; }

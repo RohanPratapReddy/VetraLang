@@ -29,8 +29,8 @@ $fn:"fs_get_xattr"(str path, str name, &[uint8] value, bool follow) -> int64 {
     $var: Arr[uint8:256] na;
     $var: int64 r <- fs_two_paths(path, name, fa[0:4096], na[0:256]);
     $if (r != 0) { $ret r; }
-    $if (!follow) { $ret $sys_call(192, fa.ptr, na.ptr, value.ptr, value.len); }
-    $ret $sys_call(191, fa.ptr, na.ptr, value.ptr, value.len);
+    $if (!follow) { $ret $host_lgetxattr(fa.ptr, na.ptr, value.ptr, value.len); }
+    $ret $host_getxattr(fa.ptr, na.ptr, value.ptr, value.len);
 }
 
 $fn:"fs_set_xattr"(str path, str name, str value, uint64 flags, bool follow) -> int64 {
@@ -38,8 +38,8 @@ $fn:"fs_set_xattr"(str path, str name, str value, uint64 flags, bool follow) -> 
     $var: Arr[uint8:256] na;
     $var: int64 r <- fs_two_paths(path, name, fa[0:4096], na[0:256]);
     $if (r != 0) { $ret r; }
-    $if (!follow) { $ret $sys_call(189, fa.ptr, na.ptr, value.ptr, value.len, flags); }
-    $ret $sys_call(188, fa.ptr, na.ptr, value.ptr, value.len, flags);
+    $if (!follow) { $ret $host_lsetxattr(fa.ptr, na.ptr, value.ptr, value.len, flags); }
+    $ret $host_setxattr(fa.ptr, na.ptr, value.ptr, value.len, flags);
 }
 
 # the names, each followed by a zero byte
@@ -47,8 +47,8 @@ $fn:"fs_list_xattr"(str path, &[uint8] names, bool follow) -> int64 {
     $var: Arr[uint8:4096] fa;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    $if (!follow) { $ret $sys_call(195, fa.ptr, names.ptr, names.len); }
-    $ret $sys_call(194, fa.ptr, names.ptr, names.len);
+    $if (!follow) { $ret $host_llistxattr(fa.ptr, names.ptr, names.len); }
+    $ret $host_listxattr(fa.ptr, names.ptr, names.len);
 }
 
 $fn:"fs_remove_xattr"(str path, str name, bool follow) -> int64 {
@@ -56,8 +56,8 @@ $fn:"fs_remove_xattr"(str path, str name, bool follow) -> int64 {
     $var: Arr[uint8:256] na;
     $var: int64 r <- fs_two_paths(path, name, fa[0:4096], na[0:256]);
     $if (r != 0) { $ret r; }
-    $if (!follow) { $ret $sys_call(198, fa.ptr, na.ptr); }
-    $ret $sys_call(197, fa.ptr, na.ptr);
+    $if (!follow) { $ret $host_lremovexattr(fa.ptr, na.ptr); }
+    $ret $host_removexattr(fa.ptr, na.ptr);
 }
 
 $fn:"fs_stat_of"(str path, bool follow, &FsStat st) -> int64 {

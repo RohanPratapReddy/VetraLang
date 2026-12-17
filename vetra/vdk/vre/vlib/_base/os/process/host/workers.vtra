@@ -20,7 +20,7 @@ $struct:ProcessChannel { int64 fd; }
 
 $fn:"proc_channel_pair"(&ProcessChannel a, &ProcessChannel b) -> int64 {
     $var: Arr[int32:2] fds;
-    $var: int64 r <- $sys_call(53, 1, 5 | 0x80000, 0, &fds[0]);
+    $var: int64 r <- $host_socketpair(1, 5 | 0x80000, 0, &fds[0]);
     a.fd <- -1; b.fd <- -1;
     $if (r < 0) { $ret r; }
     a.fd <- fds[0] as int64; b.fd <- fds[1] as int64;
@@ -31,7 +31,7 @@ $fn:"ProcessChannel_send"(&ProcessChannel c, &[uint8] message) -> int64 {
     $var: int64 r <- 0;
     $if (message.len == 0) { $ret -22; }
     $loop {
-        r <- $sys_call(44, c.fd, message.ptr, message.len, 0x4000, 0, 0);
+        r <- $host_sendto(c.fd, message.ptr, message.len, 0x4000, 0, 0);
         $if (r != -4) { $break; }
     }
     $if (r < 0) { $ret r; }
@@ -43,18 +43,18 @@ $fn:"ProcessChannel_receive"(&ProcessChannel c, &[uint8] out) -> int64 {
     $if (out.len == 0) { $ret -22; }
     $loop {
         # the truncating form reports the real length of the message
-        r <- $sys_call(45, c.fd, out.ptr, out.len, 0x20, 0, 0);
+        r <- $host_recvfrom(c.fd, out.ptr, out.len, 0x20, 0, 0);
         $if (r != -4) { $break; }
     }
     $if (r > 0 && r as uint64 > out.len) { $ret -90; }
     $ret r;
 }
 
-$fn:"ProcessChannel_close"(&ProcessChannel c) { $if (c.fd >= 0) { $sys_call(3, c.fd); c.fd <- -1; } $ret; }
+$fn:"ProcessChannel_close"(&ProcessChannel c) { $if (c.fd >= 0) { $sys_close(c.fd); c.fd <- -1; } $ret; }
 
 $fn:"proc_reap"(int64 pid, &int64 status) -> int64 {
     $var: int64 r <- 0;
-    $loop { r <- $sys_call(61, pid, status, 0, 0); $if (r != -4) { $break; } }
+    $loop { r <- $host_wait4(pid, status, 0, 0); $if (r != -4) { $break; } }
     $ret r;
 }
 
@@ -74,7 +74,7 @@ $fn:"proc_pool_loop"(&ProcessChannel c, $fn(uint64) -> int64 job) {
         message[1] <- result as uint64;
         $if (ProcessChannel_send(c, $slice((&message[0]) as ptr, 16)) != 0) { $break; }
     }
-    $sys_call(231, 0);
+    $host_exit_group(0);
     $ret;
 }
 
@@ -107,7 +107,7 @@ $fn:"ProcessPool_start"(&ProcessPool p, uint64 workers, $fn(uint64) -> int64 job
         $if (r < 0) { ProcessPool_stop(p); $ret r; }
         # a failure stays reported by the parent's later flushes
         io_flush_all();
-        pid <- $sys_call(57);
+        pid <- $host_fork();
         $if (pid < 0) { ProcessChannel_close(&mine); ProcessChannel_close(&theirs); ProcessPool_stop(p); $ret pid; }
         $if (pid == 0) {
             # a worker keeps no end of another worker's channel, so closing one ends exactly that worker
@@ -159,7 +159,7 @@ $fn:"ProcessPool_collect"(&ProcessPool p, &uint64 ticket, &int64 result, int64 t
         i += 1;
     }
     $if (n == 0) { $ret 0; }
-    $loop { r <- $sys_call(7, &polls[0], n, timeout_ms); $if (r != -4) { $break; } }
+    $loop { r <- $host_poll(&polls[0], n, timeout_ms); $if (r != -4) { $break; } }
     $if (r < 0) { $ret r; }
     $if (r == 0) { $ret -110; }
     i <- 0;
@@ -196,12 +196,12 @@ $fn:"proc_fork_server_loop"(&ProcessChannel c, $fn(uint64) -> int64 entry) {
         r <- ProcessChannel_receive(c, $slice((&request[0]) as ptr, 16));
         $if (r != 16) { $break; }
         $if (request[0] == 1) {
-            pid <- $sys_call(57);
+            pid <- $host_fork();
             $if (pid == 0) {
                 ProcessChannel_close(c);
                 status <- entry(request[1]);
                 $if (io_flush_all() < 0) { status <- 120; }
-                $sys_call(231, status & 255);
+                $host_exit_group(status & 255);
             }
             reply[0] <- pid;
         } $else {
@@ -211,7 +211,7 @@ $fn:"proc_fork_server_loop"(&ProcessChannel c, $fn(uint64) -> int64 entry) {
         }
         $if (ProcessChannel_send(c, $slice((&reply[0]) as ptr, 8)) != 0) { $break; }
     }
-    $sys_call(231, 0);
+    $host_exit_group(0);
     $ret;
 }
 
@@ -223,7 +223,7 @@ $fn:"ForkServer_start"(&ForkServer s, $fn(uint64) -> int64 entry) -> int64 {
     s.pid <- 0; s.channel.fd <- -1;
     $if (r < 0) { $ret r; }
     io_flush_all();
-    pid <- $sys_call(57);
+    pid <- $host_fork();
     $if (pid < 0) { ProcessChannel_close(&mine); ProcessChannel_close(&theirs); $ret pid; }
     $if (pid == 0) { ProcessChannel_close(&mine); proc_fork_server_loop(&theirs, entry); }
     ProcessChannel_close(&theirs);

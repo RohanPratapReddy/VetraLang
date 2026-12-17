@@ -15,7 +15,7 @@ $const: uint64 LEASE_TTL_END <- 0x8000000000000000;
 $fn:"lease_clock_ns"() -> uint64 {
     $var: Arr[uint64:2] ts;
     ts[0] <- 0; ts[1] <- 0;
-    $if ($sys_call(228, 1, &ts[0]) < 0) { $ret 0; }
+    $if ($host_clock_gettime(1, &ts[0]) < 0) { $ret 0; }
     $ret ts[0] * 1000000000 + ts[1];
 }
 $fn:"lease_init"(&uint8 l) -> int64 {
@@ -32,7 +32,7 @@ $fn:"lease_held_at"(&uint8 l, uint64 now) -> bool {
 }
 $fn:"lease_changed"(&uint8 l) {
     atomic_fetch_add_u32(atomic_at(l, 32), 1);
-    $sys_call(202, atomic_at(l, 32),129, 2147483647, 0, 0, 0);
+    $host_futex(atomic_at(l, 32), 129, 2147483647, 0, 0, 0);
     $ret;
 }
 # lease_acquire(l, owner, ttl_ns, now, &token): owner 0 is ERR_SSYNC_LEASE_LOST, ttl 0 is ERR_SSYNC_BOUND_EXCEEDED. The call wins when the lease is free, expired (steal) or already
@@ -144,7 +144,7 @@ $fn:"lease_wait_free"(&uint8 l, uint64 timeout_ns) -> int64 {
         $if (until == 0) { until <- 1; }
         ts[0] <- until // 1000000000;
         ts[1] <- until % 1000000000;
-        $sys_call(202, atomic_at(l, 32),128, seen, &ts[0], 0, 0);
+        $host_futex(atomic_at(l, 32), 128, seen, &ts[0], 0, 0);
         tries <- tries + 1;
     }
     $ret SSYNC_E_BOUND;

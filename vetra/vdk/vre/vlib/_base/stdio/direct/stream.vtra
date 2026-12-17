@@ -226,7 +226,7 @@ $fn:"IoFile_close"(&IoFile f) -> int64 {
 # the size of the regular file at path from fstat(2) (st_mode at 24, st_size at 48 of the 144 byte struct stat); IO_E_ISDIR for a directory, IO_E_INVAL for any other kind of file
 $fn:"io_fd_size"(int64 fd, &uint64 size) -> int64 {
     $var: Arr[uint8:144] st;
-    $var: int64 r <- $sys_call(5, fd, st.ptr);
+    $var: int64 r <- $host_fstat(fd, st.ptr);
     $var: uint64 mode <- 0;
     $var: uint64 i <- 8;
     *size <- 0;
@@ -261,7 +261,7 @@ $fn:"IoFile_stream_len"(&IoFile f, &uint64 len) -> int64 {
 $fn:"IoFile_stream_position"(&IoFile f) -> uint64 {
     $var: int64 r <- 0;
     $if (f.open == 0) { $ret f.pos; }
-    r <- $sys_call(8, f.fd, 0, 1);
+    r <- $host_lseek(f.fd, 0, 1);
     $if (r < 0) { $ret f.pos; }
     $ret r as uint64;
 }
@@ -272,7 +272,7 @@ $fn:"IoFile_seek"(&IoFile f, int64 off, uint64 whence, &uint64 out) -> int64 {
     $var: int64 r <- 0;
     $if (f.open == 0) { $ret IO_E_BADF; }
     $if (whence > 2) { $ret IO_E_INVAL; }
-    r <- $sys_call(8, f.fd, off, whence);
+    r <- $host_lseek(f.fd, off, whence);
     $if (r < 0) { $ret r; }
     f.pos <- r as uint64;
     f.ahead <- 0;
@@ -288,7 +288,7 @@ $fn:"IoFile_rewind"(&IoFile f) -> int64 {
 # IoFile_set_len: ftruncate(2) to len bytes (a longer length reads as zero bytes); the position is not moved. IoFile_truncate_zero: length 0 and the position at 0
 $fn:"IoFile_set_len"(&IoFile f, uint64 len) -> int64 {
     $if (f.open == 0) { $ret IO_E_BADF; }
-    $ret $sys_call(77, f.fd, len);
+    $ret $host_ftruncate(f.fd, len);
 }
 
 $fn:"IoFile_truncate_zero"(&IoFile f) -> int64 {
@@ -302,13 +302,13 @@ $fn:"IoFile_truncate_zero"(&IoFile f) -> int64 {
 $fn:"IoFile_read_at"(&IoFile f, uint64 offset, &[uint8] dst) -> int64 {
     $if (f.open == 0) { $ret IO_E_BADF; }
     $if (dst.len == 0) { $ret 0; }
-    $ret $sys_call(17, f.fd, dst.ptr, dst.len, offset);
+    $ret $host_pread64(f.fd, dst.ptr, dst.len, offset);
 }
 
 $fn:"IoFile_write_at"(&IoFile f, uint64 offset, str data) -> int64 {
     $if (f.open == 0) { $ret IO_E_BADF; }
     $if (data.len == 0) { $ret 0; }
-    $ret $sys_call(18, f.fd, data.ptr, data.len, offset);
+    $ret $host_pwrite64(f.fd, data.ptr, data.len, offset);
 }
 
 $fn:"io_file_read_hook"(ptr ctx, &[uint8] dst) -> int64 {

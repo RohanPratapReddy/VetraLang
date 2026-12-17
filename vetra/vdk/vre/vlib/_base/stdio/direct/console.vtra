@@ -116,7 +116,7 @@ $fn:"io_exit_flush"() {
 
 # true when the hook is in place; false only when the hook table is full
 $fn:"io_exit_arm"() -> bool {
-    $var: uint64 me <- $sys_call(39) as uint64;
+    $var: uint64 me <- $host_getpid() as uint64;
     $if (io_exit_owner != me) {
         $if (!at_exit(io_exit_flush)) { $ret false; }
         io_exit_owner <- me;
@@ -261,13 +261,13 @@ $const: uint64 IO_IOCTL_TCGETS <- 0x5401;
 $const: uint64 IO_IOCTL_TIOCGWINSZ <- 0x5413;
 $fn:"io_is_tty"(int64 fd) -> bool {
     $var: Arr[uint8:64] t;
-    $ret $sys_call(16, fd, IO_IOCTL_TCGETS, t.ptr) == 0;
+    $ret $host_ioctl(fd, IO_IOCTL_TCGETS, t.ptr) == 0;
 }
 
 # io_terminal_size_fd(fd, &cols, &rows): the window size of a terminal descriptor (struct winsize: rows, cols, xpixel, ypixel as four u16); IO_E_NOTTY when fd is not one
 $fn:"io_terminal_size_fd"(int64 fd, &uint64 cols, &uint64 rows) -> int64 {
     $var: Arr[uint8:8] w;
-    $var: int64 r <- $sys_call(16, fd, IO_IOCTL_TIOCGWINSZ, w.ptr);
+    $var: int64 r <- $host_ioctl(fd, IO_IOCTL_TIOCGWINSZ, w.ptr);
     *cols <- 0;
     *rows <- 0;
     $if (r < 0) { $ret r; }

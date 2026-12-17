@@ -236,7 +236,7 @@ $fn:"fwio_pwrite_file"(&[uint8] path0, uint64 offset, &[uint8] data) -> int64 {
     $var: int64 fd <- $sys_call(FWIO_NR_OPEN, path0.ptr, 0x80001, 0);
     $var: int64 r <- 0;
     $if (fd < 0) { $ret fwio_errno_status(fd); }
-    r <- $sys_call(18, fd, data.ptr, data.len, offset);
+    r <- $host_pwrite64(fd, data.ptr, data.len, offset);
     $sys_call(FWIO_NR_CLOSE, fd);
     $if (r < 0) { $ret fwio_errno_status(r); }
     $if ((r as uint64) != data.len) { $ret ERR_FW_HOST_IO; }
@@ -246,7 +246,7 @@ $fn:"fwio_pread_file"(&[uint8] path0, uint64 offset, &[uint8] out) -> int64 {
     $var: int64 fd <- $sys_call(FWIO_NR_OPEN, path0.ptr, 0x80000, 0);
     $var: int64 r <- 0;
     $if (fd < 0) { $ret fwio_errno_status(fd); }
-    r <- $sys_call(17, fd, out.ptr, out.len, offset);
+    r <- $host_pread64(fd, out.ptr, out.len, offset);
     $sys_call(FWIO_NR_CLOSE, fd);
     $if (r < 0) { $ret fwio_errno_status(r); }
     $if ((r as uint64) != out.len) { $ret ERR_FW_HOST_IO; }

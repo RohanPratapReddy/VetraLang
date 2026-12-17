@@ -33,16 +33,16 @@ $fn:"platform_slurp"(str path, &[uint8] buf) -> int64 {
     $if (path.len >= 256) { $ret 0 - 36; }
     $while (i < path.len) { p[i] <- path[i]; i += 1; }
     p[i] <- 0;
-    fd <- $sys_call(2, p.ptr, 0x80000, 0);
+    fd <- $sys_open(p.ptr, 0x80000, 0);
     $if (fd < 0) { $ret fd; }
     $loop {
         $if (got >= buf.len) { $break; }
-        n <- $sys_call(0, fd, &buf[got], buf.len - got);
+        n <- $sys_read(fd, &buf[got], buf.len - got);
         $if (n == 0 - 4) { $continue; }
         $if (n <= 0) { $break; }
         got += n as uint64;
     }
-    $sys_call(3, fd);
+    $sys_close(fd);
     $if (n < 0) { $ret n; }
     $ret got as int64;
 }
@@ -50,7 +50,7 @@ $fn:"platform_slurp"(str path, &[uint8] buf) -> int64 {
 $fn:"platform_uts_load"() -> int64 {
     $var: int64 r <- 0;
     $if (plat_uts_valid) { $ret 0; }
-    r <- $sys_call(63, plat_uts.ptr);
+    r <- $host_uname(plat_uts.ptr);
     $if (r < 0) { $ret 0 - ERR_PLATFORM_PROBE_FAILED; }
     plat_uts_valid <- true;
     $ret 0;
@@ -134,7 +134,7 @@ $fn:"platform_processor"(&[uint8] out, bool deep) -> int64 {
 # sched_getaffinity(0, 128, mask): the kernel answers the number of bytes of the mask it filled; the CPU count is the number of set bits
 $fn:"platform_cpu_count"() -> int64 {
     $var: Arr[uint8:128] mask;
-    $var: int64 r <- $sys_call(204, 0, 128, mask.ptr);
+    $var: int64 r <- $host_sched_getaffinity(0, 128, mask.ptr);
     $var: uint64 i <- 0;
     $var: uint64 bits <- 0;
     $var: uint64 b <- 0;

@@ -115,7 +115,7 @@ $fn:"vfio_device_map_region"(&VfioDev v, uint64 index, &MmioWindow w) -> int64 {
     w.base <- a as uint64; w.size <- size; w.mapped <- true; w.removed <- false; w.owned <- true; w.fences <- 0; w.reads <- 0; w.writes <- 0; $ret 0;
 }
 $fn:"vfio_device_irq_eventfd"(&VfioDev v, uint64 irq_index, &int64 efd) -> int64 {
-    $var: int64 fd <- $sys_call(290, 0, 0x80000); $var: Arr[uint8:24] b;
+    $var: int64 fd <- $host_eventfd2(0, 0x80000); $var: Arr[uint8:24] b;
     $if (v.device < 0) { $ret ERR_DRIVER_DEVICE_REMOVED; }
     $if (fd < 0) { $ret ERR_DRIVER_IRQ_REGISTER_FAILED; }
     vfio_irq_set_encode(irq_index, 0, 1, fd, b[0:24]);

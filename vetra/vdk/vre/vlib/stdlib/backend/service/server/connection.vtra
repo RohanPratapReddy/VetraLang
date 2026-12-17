@@ -60,7 +60,7 @@ $fn:"bke_peer_ip"(&NetSocket c) -> uint64 {
     $var: uint64 k <- 0;
     $while (k < 32) { sa[k] <- 0; k += 1; }
     ln[0] <- 32; ln[1] <- 0; ln[2] <- 0; ln[3] <- 0;
-    $if ($sys_call(51, c.fd, &sa[0], &ln[0]) < 0) { $ret 0; }
+    $if ($host_getsockname(c.fd, &sa[0], &ln[0]) < 0) { $ret 0; }
     $if (sa[0] != 2) { $ret 0; }
     $ret ((sa[4] as uint64) <&s 24) | ((sa[5] as uint64) <&s 16) | ((sa[6] as uint64) <&s 8) | (sa[7] as uint64);
 }

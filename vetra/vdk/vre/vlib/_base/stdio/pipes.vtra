@@ -18,7 +18,7 @@ $fn:"pipe_with_flags"(&PipePair p, uint64 flags) -> int64 {
     $var: Arr[uint8:8] fds;
     p.reader.open <- 0;
     p.writer.open <- 0;
-    $var: int64 r <- $sys_call(293, fds.ptr, flags);
+    $var: int64 r <- $host_pipe2(fds.ptr, flags);
     $if (r < 0) { $ret r; }
     p.reader.fd <- io_load_u32(fds[0:8], 0) as int64;
     p.writer.fd <- io_load_u32(fds[0:8], 4) as int64;
@@ -62,26 +62,26 @@ $fn:"PipeWriter_close"(&PipeWriter w) -> int64 {
 # a pipe is not seekable
 $fn:"pipe_reader_seek"(&PipeReader r, int64 offset, uint64 whence) -> int64 {
     $if (r.open == 0) { $ret IO_E_BADF; }
-    $ret $sys_call(8, r.fd, offset, whence);
+    $ret $host_lseek(r.fd, offset, whence);
 }
 
 # capacity of the kernel buffer (fcntl F_GETPIPE_SZ and F_SETPIPE_SZ)
 $fn:"pipe_capacity"(int64 fd) -> int64 {
-    $ret $sys_call(72, fd, 1032, 0);
+    $ret $host_fcntl(fd, 1032, 0);
 }
 
 $fn:"pipe_set_capacity"(int64 fd, uint64 bytes) -> int64 {
-    $ret $sys_call(72, fd, 1031, bytes);
+    $ret $host_fcntl(fd, 1031, bytes);
 }
 
 # moves up to count bytes between two descriptors without a user space copy; at least one of them is a pipe (splice)
 $fn:"pipe_splice"(int64 fd_in, int64 fd_out, uint64 count, uint64 flags) -> int64 {
-    $ret $sys_call(275, fd_in, 0, fd_out, 0, count, flags);
+    $ret $host_splice(fd_in, 0, fd_out, 0, count, flags);
 }
 
 # duplicates up to count bytes of one pipe into another without consuming them (tee)
 $fn:"pipe_tee"(int64 fd_in, int64 fd_out, uint64 count, uint64 flags) -> int64 {
-    $ret $sys_call(276, fd_in, fd_out, count, flags);
+    $ret $host_tee(fd_in, fd_out, count, flags);
 }
 
 $export: $all;

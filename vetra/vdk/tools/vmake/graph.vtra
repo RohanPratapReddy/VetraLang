@@ -958,7 +958,7 @@ $fn: gr_changed(path: str) -> uint64 {
     $var: int64 buf <- $sys_mmap(4096);
     # lstat: st_ctime at byte 104, its nanoseconds at 112
     $var: uint64 when <- 0;
-    $if ($sys_call(6, h_cstr(path), buf as ptr) == 0) {
+    $if ($host_lstat(h_cstr(path), buf as ptr) == 0) {
         when <- load_i64((buf as ptr) + 104) as uint64 * 1000000000 + load_i64((buf as ptr) + 112) as uint64;
     }
     $sys_munmap(buf as ptr, 4096);
@@ -976,7 +976,7 @@ $fn: gr_pause(nanoseconds: int64) -> void {
     $var: int64 buf <- $sys_mmap(4096);
     store_i64(buf as ptr, 0);
     store_i64((buf as ptr) + 8, nanoseconds);
-    $sys_call(35, buf as ptr, 0);
+    $host_nanosleep(buf as ptr, 0);
     $sys_munmap(buf as ptr, 4096);
 }
 # a time that is later than every change made before this call: stamps are taken until the clock of the file system has moved on, so
@@ -1935,7 +1935,7 @@ $fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str],
             # the signal goes to the workers, which end their commands; then this process ends by it
             $var: uint64 s <- 0;
             $while (s < running.len()) {
-                $sys_call(62, running[s].pid, caught);
+                $host_kill(running[s].pid, caught);
                 s <- s + 1;
             }
             s <- 0;

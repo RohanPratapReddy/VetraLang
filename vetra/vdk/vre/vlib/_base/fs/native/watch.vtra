@@ -34,7 +34,7 @@ $struct:FsEvent { int64 watch_id; uint64 mask; uint64 cookie; str name; }
 $fn:"FsWatcher_new"(&FsWatcher w, bool nonblocking) -> int64 {
     $var: uint64 flags <- 0x80000;
     $if (nonblocking) { flags <- flags | 0x800; }
-    $var: int64 fd <- $sys_call(294, flags);
+    $var: int64 fd <- $host_inotify_init1(flags);
     w.at <- 0;
     w.filled <- 0;
     $if (fd < 0) { w.open <- 0; $ret fd; }
@@ -49,12 +49,12 @@ $fn:"FsWatcher_watch"(&FsWatcher w, str path, uint64 mask) -> int64 {
     $if (w.open == 0) { $ret IO_E_BADF; }
     $var: int64 st <- io_cstr(frame[0:4096], path);
     $if (st != 0) { $ret st; }
-    $ret $sys_call(254, w.fd, frame.ptr, mask);
+    $ret $host_inotify_add_watch(w.fd, frame.ptr, mask);
 }
 
 $fn:"FsWatcher_unwatch"(&FsWatcher w, int64 watch_id) -> int64 {
     $if (w.open == 0) { $ret IO_E_BADF; }
-    $ret $sys_call(255, w.fd, watch_id);
+    $ret $host_inotify_rm_watch(w.fd, watch_id);
 }
 
 $fn:"fs_watch_word"(&[uint8] b, uint64 at) -> uint64 {

@@ -55,7 +55,7 @@ $fn:"char_device_node_create"(str path, uint64 major, uint64 minor, uint64 mode)
     $var: Arr[uint8:256] p; $var: int64 n <- driver_host_cpath(path, p[0:256]); $var: uint64 dev <- 0; $var: int64 r <- 0;
     $if (n < 0 || major > 4095 || minor > 1048575) { $ret ERR_DRIVER_INVALID_OFFSET; }
     dev <- (major <&s 8) | (minor & 255) | ((minor & 0xFFFFFF00) <&s 12);
-    r <- $sys_call(133, p.ptr, 0x2000 | (mode & 0xFFF), dev);
+    r <- $host_mknod(p.ptr, 0x2000 | (mode & 0xFFF), dev);
     $if (r == 0 - 17) { $ret ERR_DRIVER_ALREADY_BOUND; }
     $if (r < 0) { $ret ERR_DRIVER_NOT_SUPPORTED; }
     $ret 0;
@@ -63,6 +63,6 @@ $fn:"char_device_node_create"(str path, uint64 major, uint64 minor, uint64 mode)
 $fn:"char_device_node_remove"(str path) -> int64 {
     $var: Arr[uint8:256] p; $var: int64 n <- driver_host_cpath(path, p[0:256]);
     $if (n < 0) { $ret ERR_DRIVER_INVALID_OFFSET; }
-    $if ($sys_call(87, p.ptr) < 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
+    $if ($host_unlink(p.ptr) < 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
     $ret 0;
 }

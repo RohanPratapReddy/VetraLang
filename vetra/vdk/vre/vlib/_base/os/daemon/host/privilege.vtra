@@ -47,12 +47,12 @@ $fn:"daemon_host_caps_raise"(uint64 mask) -> int64 {
     $var: uint64 lo <- mask & 0xFFFFFFFF;
     $var: uint64 hi <- (mask >&s 32) & 0xFFFFFFFF;
     proc_host_put_u32(hdr[0:8], 0, 0x20080522); proc_host_put_u32(hdr[0:8], 4, 0);
-    r <- $sys_call(125, &hdr[0], &d[0]);
+    r <- $host_capget(&hdr[0], &d[0]);
     $if (r < 0) { $ret r; }
     proc_host_put_u32(d[0:24], 0, lo); proc_host_put_u32(d[0:24], 4, lo); proc_host_put_u32(d[0:24], 8, lo);
     proc_host_put_u32(d[0:24], 12, hi); proc_host_put_u32(d[0:24], 16, hi); proc_host_put_u32(d[0:24], 20, hi);
     proc_host_put_u32(hdr[0:8], 4, 0);
-    $ret $sys_call(126, &hdr[0], &d[0]);
+    $ret $host_capset(&hdr[0], &d[0]);
 }
 $fn:"signal_bus_dispatcher_ext_drop_privileges_with_policy"(&HostPrivPolicy p) -> int64 {
     $var: Arr[uint8:128] gb;
@@ -77,7 +77,7 @@ $fn:"signal_bus_dispatcher_ext_drop_privileges_with_policy"(&HostPrivPolicy p) -
     r <- proc_sys_setuid(p.uid);
     $if (r < 0) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; }
     # verify: ids are the target's, and root cannot be regained
-    r <- $sys_call(118, &ids[0], &ids[4], &ids[8]);
+    r <- $host_getresuid(&ids[0], &ids[4], &ids[8]);
     $if (r < 0 || proc_host_get_u32(ids[0:12], 0) != p.uid || proc_host_get_u32(ids[0:12], 4) != p.uid || proc_host_get_u32(ids[0:12], 8) != p.uid) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; }
     $if (p.uid != 0 && proc_sys_setuid(0) >= 0) { $ret 0 - ERR_DAEMON_PRIVILEGE_DROP_FAILED; }
     $if (p.keep_caps != 0) {

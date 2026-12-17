@@ -463,11 +463,11 @@ $fn: find_resolve_bin(c: &Ctx, name: str) -> str {
 $fn: find_run_cmd(c: &Ctx, argv: &$list[str], workdir: str) -> int64 {
     $if (argv.len() == 0) { $ret 1; }
     $var: str prog <- find_resolve_bin(c, argv[0]);
-    $var: int64 pid <- $sys_call(57); # fork
+    $var: int64 pid <- $host_fork(); # fork
     $if (pid < 0) { $ret 1; }
     $if (pid == 0) {
         $if (workdir.length > 0) {
-            $if ($sys_call(80, h_cstr(workdir)) != 0) { $sys_exit(127); }
+            $if ($host_chdir(h_cstr(workdir)) != 0) { $sys_exit(127); }
         }
         $var: int64 abuf <- $sys_mmap(8192);
         $var: uint64 i <- 0;
@@ -483,12 +483,12 @@ $fn: find_run_cmd(c: &Ctx, argv: &$list[str], workdir: str) -> int64 {
             ei <- ei + 1;
         }
         store_i64((ebuf as ptr) + (ei * 8) as int64, 0);
-        $sys_call(59, h_cstr(prog), abuf as ptr, ebuf as ptr);
+        $host_execve(h_cstr(prog), abuf as ptr, ebuf as ptr);
         $sys_exit(127);
     }
     $var: int64 stbuf <- $sys_mmap(64);
     store_i64(stbuf as ptr, 0);
-    $sys_call(61, pid, stbuf as ptr, 0, 0);
+    $host_wait4(pid, stbuf as ptr, 0, 0);
     $var: int64 raw_st <- load_u32(stbuf as ptr) as int64;
     $sys_munmap(stbuf as ptr, 64);
     $ret (raw_st >&s 8) & 255;

@@ -56,7 +56,7 @@ $fn:"ffi_read_file"(str path, &uint64 mem, &uint64 len) -> int64 {
     $if (!ffi_cstring(path)) { $ret 0 - 14700; }
     fd <- $sys_open((&ffi_path_buf[0]) as ptr, 0, 0);
     $if (fd < 0) { $ret 0 - 14700; }
-    $if ($sys_call(5, fd, &ffi_stat_buf[0]) < 0) { $sys_close(fd); $ret 0 - 14700; }
+    $if ($host_fstat(fd, &ffi_stat_buf[0]) < 0) { $sys_close(fd); $ret 0 - 14700; }
     size <- load_i64((((&ffi_stat_buf[0]) as uint64) + 48) as ptr);
     $if (size <= 0 || size > 0x10000000) { $sys_close(fd); $ret 0 - 14701; }
     m <- $sys_mmap(((size as uint64) + 4095) // 4096 * 4096);
@@ -84,7 +84,7 @@ $fn:"ffi_exists"(&[uint8] path) -> bool {
     $if (path.len == 0 || path.len > 4095) { $ret false; }
     $while (i < path.len) { ffi_path_buf[i] <- path[i]; i += 1; }
     ffi_path_buf[path.len] <- 0;
-    $ret $sys_call(21, &ffi_path_buf[0], 0) == 0;
+    $ret $host_access(&ffi_path_buf[0], 0) == 0;
 }
 
 $buf[uint8:4352] ffi_cand_buf;

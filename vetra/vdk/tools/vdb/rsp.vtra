@@ -50,7 +50,7 @@ $fn: db_put_address(host: str, block: ptr) -> bool {
 # raw bytes on a serial line: no echo, no line editing, no translation
 $fn: db_raw_line(fd: int64) -> bool {
     $var: ptr t <- $sys_mmap(4096) as ptr;
-    $if ($sys_call(16, fd, 21505, t) < 0) {
+    $if ($host_ioctl(fd, 21505, t) < 0) {
         $ret false;
     }
     # the input, output, control and local mode words are the first four
@@ -58,7 +58,7 @@ $fn: db_raw_line(fd: int64) -> bool {
     store_i32(t + 4, 0);
     store_i32(t + 8, 7346);
     store_i32(t + 12, 0);
-    $ret $sys_call(16, fd, 21506, t) >= 0;
+    $ret $host_ioctl(fd, 21506, t) >= 0;
 }
 
 # "host:port" or the path of a serial device
@@ -83,8 +83,8 @@ $fn: db_link_open(l: &mut DbLink, place: str) -> bool {
     store_u8(block, 2);
     store_u8(block + 2, (port >&s 8) as uint8);
     store_u8(block + 3, (port & 255) as uint8);
-    l.fd <- $sys_call(41, 2, 1, 0);
-    $if (l.fd < 0 || $sys_call(42, l.fd, block, 16) < 0) {
+    l.fd <- $host_socket(2, 1, 0);
+    $if (l.fd < 0 || $host_connect(l.fd, block, 16) < 0) {
         $ret false;
     }
     l.open <- true;
@@ -117,7 +117,7 @@ $fn: db_wait_either(l: &mut DbLink, typed: &mut bool) -> bool {
     store_i32(p + 4, 1);
     store_i32(p + 8, 0);
     store_i32(p + 12, 1);
-    $var: int64 n <- $sys_call(7, p, 2, 0 - 1);
+    $var: int64 n <- $host_poll(p, 2, 0 - 1);
     $var: bool line <- (load_u32(p + 4) >&s 16) != 0;
     *typed <- (load_u32(p + 12) >&s 16) != 0;
     $sys_munmap(p, 4096);

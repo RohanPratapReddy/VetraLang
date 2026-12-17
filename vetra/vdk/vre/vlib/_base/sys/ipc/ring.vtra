@@ -105,7 +105,7 @@ $fn:"ShmRing_create"(&ShmRingConfig cfg, &ShmRing r) -> int64 {
     fd <- os_sys_memfd_create(name[0:250], flags);
     $if (fd < 0) { $ret IPC_E_NOT_SUPPORTED; }
     r.memfd <- fd;
-    $if (os_sys_ftruncate(fd, total) < 0 || $sys_call(72, fd, 1033, 7) < 0) { ShmRing_close(r); $ret IPC_E_SHM_SEAL_FAILED; }
+    $if (os_sys_ftruncate(fd, total) < 0 || $host_fcntl(fd, 1033, 7) < 0) { ShmRing_close(r); $ret IPC_E_SHM_SEAL_FAILED; }
     st <- ipc_ring_map(r, fd, total, cfg.huge_pages);
     $if (st < 0) { ShmRing_close(r); $ret st; }
     r.doorbell <- os_sys_eventfd(0, 0x80800);
@@ -125,14 +125,14 @@ $fn:"ShmRing_create"(&ShmRingConfig cfg, &ShmRing r) -> int64 {
 # attaches to a ring received from a peer. The memfd must be sealed against shrinking and growing, else a peer could fault this mapping. Both descriptors are owned
 # by the ring on success and stay with the caller on failure.
 $fn:"ShmRing_attach"(int64 memfd, int64 doorbell, &ShmRing r) -> int64 {
-    $var: int64 seals <- $sys_call(72, memfd, 1034, 0);
+    $var: int64 seals <- $host_fcntl(memfd, 1034, 0);
     $var: int64 total <- 0;
     $var: uint64 cap <- 0;
     $var: uint64 align <- 0;
     $var: int64 st <- 0;
     ipc_ring_clear(r);
     $if (seals < 0 || ((seals as uint64) & 6) != 6) { $ret IPC_E_SHM_SEAL_FAILED; }
-    total <- $sys_call(8, memfd, 0, 2);
+    total <- $host_lseek(memfd, 0, 2);
     $if (total < (IPC_RING_PAGE + IPC_RING_MIN) as int64) { $ret IPC_E_INVALID_CONFIG; }
     st <- ipc_ring_map(r, memfd, total as uint64, false);
     $if (st < 0) { $ret st; }

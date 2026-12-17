@@ -13,15 +13,15 @@ $fn:"errs_end_hook"($fn() run) -> bool {
 }
 
 $fn:"errs_process_id"() -> uint64 {
-    $ret $sys_call(39) as uint64;
+    $ret $host_getpid() as uint64;
 }
 
 $fn:"errs_thread_id"() -> uint64 {
-    $ret $sys_call(186) as uint64;
+    $ret $host_gettid() as uint64;
 }
 
 $fn:"errs_end_process"(int64 status) {
-    $sys_call(231, status);
+    $host_exit_group(status);
     $ret;
 }
 
@@ -32,7 +32,7 @@ $fn:"errs_registry_lock"(&uint64 word) {
     $loop {
         seen <- atomic_load_u64(at);
         $if (seen != me && atomic_compare_exchange_u64(at, seen, me) == seen) { $break; }
-        $sys_call(24);
+        $host_sched_yield();
     }
     $ret;
 }

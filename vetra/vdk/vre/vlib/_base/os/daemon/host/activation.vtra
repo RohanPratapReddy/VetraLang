@@ -19,7 +19,7 @@ $fn:"daemon_host_sockopt"(int64 fd, uint64 level, uint64 name) -> int64 {
     $var: Arr[uint8:4] l;
     $var: int64 r <- 0;
     proc_host_put_u32(v[0:8], 0, 0); proc_host_put_u32(l[0:4], 0, 4);
-    r <- $sys_call(55, fd, level, name, &v[0], &l[0]);
+    r <- $host_getsockopt(fd, level, name, &v[0], &l[0]);
     $if (r < 0) { $ret r; }
     $ret proc_host_get_u32(v[0:8], 0) as int64;
 }
@@ -55,7 +55,7 @@ $fn:"is_socket_unix"(int64 fd, uint64 kind, &[uint8] path) -> int64 {
     $if (m != 1) { $ret m; }
     $if (path.len == 0) { $ret 1; }
     proc_host_put_u32(l[0:4], 0, 110);
-    $if ($sys_call(51, fd, &sa[0], &l[0]) < 0) { $ret 0; }
+    $if ($host_getsockname(fd, &sa[0], &l[0]) < 0) { $ret 0; }
     alen <- proc_host_get_u32(l[0:4], 0);
     $if (alen <= 2) { $ret 0; }
     $if (path[0] == 64) {
@@ -81,7 +81,7 @@ $fn:"is_socket_inet"(int64 fd, uint64 kind, uint64 port) -> int64 {
     $if (port > 65535) { $ret 0 - ERR_DAEMON_INVALID_CONFIG; }
     $if (port == 0) { $ret 1; }
     proc_host_put_u32(l[0:4], 0, 32);
-    $if ($sys_call(51, fd, &sa[0], &l[0]) < 0) { $ret 0; }
+    $if ($host_getsockname(fd, &sa[0], &l[0]) < 0) { $ret 0; }
     $if ((((sa[2] as uint64) <&s 8) | (sa[3] as uint64)) == port) { $ret 1; }
     $ret 0;
 }

@@ -43,7 +43,7 @@ $fn:"io_page_size"() -> uint64 { $ret 4096; }
 # the size of the regular file of fd from fstat (st_mode at 24, st_size at 48 of the 144 byte struct stat); IO_E_ISDIR for a directory, IO_E_INVAL for other non regular files
 $fn:"mmap_fd_size"(int64 fd, &uint64 size) -> int64 {
     $var: Arr[uint8:144] st;
-    $var: int64 r <- $sys_call(5, fd, st.ptr);
+    $var: int64 r <- $host_fstat(fd, st.ptr);
     $var: uint64 mode <- 0;
     $var: uint64 i <- 0;
     *size <- 0;
@@ -62,7 +62,7 @@ $fn:"MmapRegion_data"(&MmapRegion m) -> &[uint8] { $ret m.data[0:m.len]; }
 $fn:"MmapRegion_anonymous"(&MmapRegion m, uint64 length) -> int64 {
     $var: int64 addr <- 0;
     $if (length == 0) { $ret IO_E_INVAL; }
-    addr <- $sys_call(9, 0, length, MMAP_PROT_READ | MMAP_PROT_WRITE, MMAP_SHARED | MMAP_ANONYMOUS, 0 - 1, 0);
+    addr <- $host_mmap(0, length, MMAP_PROT_READ | MMAP_PROT_WRITE, MMAP_SHARED | MMAP_ANONYMOUS, 0 - 1, 0);
     $if (addr < 0 && addr > 0 - 4096) { $ret addr; }
     m.data <- $slice(addr as ptr as &uint8, length);
     m.len <- length;
@@ -96,7 +96,7 @@ $fn:"MmapRegion_map_file"(&MmapRegion m, str path, MmapAccess access, uint64 len
     want <- length;
     $if (want == 0) { want <- size; }
     $if (want == 0 || want > size) { io_close(fd); $ret IO_E_INVAL; }
-    addr <- $sys_call(9, 0, want, prot, flags, fd, 0);
+    addr <- $host_mmap(0, want, prot, flags, fd, 0);
     $if (addr < 0 && addr > 0 - 4096) { io_close(fd); $ret addr; }
     m.data <- $slice(addr as ptr as &uint8, want);
     m.len <- want;
@@ -146,7 +146,7 @@ $fn:"MmapRegion_flush"(&MmapRegion m, uint64 offset, uint64 size) -> int64 {
     $if (n == 0) { $ret 0; }
     $if (m.access != 2) { $ret 0; }
     $if (offset % 4096 != 0) { $ret IO_E_INVAL; }
-    $ret $sys_call(26, (m.data.ptr as uint64) + offset, n, MMAP_MS_SYNC);
+    $ret $host_msync((m.data.ptr as uint64) + offset, n, MMAP_MS_SYNC);
 }
 
 $fn:"MmapRegion_resize"(&MmapRegion m, uint64 newsize) -> int64 {
@@ -156,10 +156,10 @@ $fn:"MmapRegion_resize"(&MmapRegion m, uint64 newsize) -> int64 {
     $if (m.access != 2) { $ret IO_E_PERM; }
     $if (newsize == 0) { $ret IO_E_INVAL; }
     $if (m.fd >= 0) {
-        st <- $sys_call(77, m.fd, newsize);
+        st <- $host_ftruncate(m.fd, newsize);
         $if (st < 0) { $ret st; }
     }
-    addr <- $sys_call(25, m.data.ptr, m.len, newsize, MMAP_MREMAP_MAYMOVE);
+    addr <- $host_mremap(m.data.ptr, m.len, newsize, MMAP_MREMAP_MAYMOVE);
     $if (addr < 0 && addr > 0 - 4096) { $ret addr; }
     m.data <- $slice(addr as ptr as &uint8, newsize);
     m.len <- newsize;

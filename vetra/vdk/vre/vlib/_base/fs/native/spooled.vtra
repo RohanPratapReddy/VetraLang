@@ -19,7 +19,7 @@ $fn:"spooled_write_at"(int64 fd, uint64 at, str data) -> int64 {
     $var: uint64 done <- 0;
     $var: int64 n <- 0;
     $while (done < data.len) {
-        n <- $sys_call(18, fd, data.ptr + done, data.len - done, at + done);
+        n <- $host_pwrite64(fd, data.ptr + done, data.len - done, at + done);
         $if (n == IO_E_INTR) { $continue; }
         $if (n <= 0) { $if (n == 0) { $ret IO_E_NOSPC; } $ret n; }
         done += n as uint64;
@@ -71,7 +71,7 @@ $fn:"SpooledFile_read"(&SpooledFile s, &[uint8] dst) -> int64 {
         $while (i < want) { dst[i] <- s.memory[s.pos + i]; i += 1; }
         n <- want as int64;
     } $else {
-        n <- $sys_call(17, s.fd, dst.ptr, want, s.pos);
+        n <- $host_pread64(s.fd, dst.ptr, want, s.pos);
     }
     $if (n > 0) { s.pos += n as uint64; }
     $ret n;

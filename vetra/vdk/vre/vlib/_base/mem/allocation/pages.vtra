@@ -21,24 +21,24 @@ $const: uint64 PAGES_FLUSH_ASYNC <- 1;
 $const: uint64 PAGES_FLUSH_INVALIDATE <- 2;
 $const: uint64 PAGES_FLUSH_SYNC <- 4;
 
-$fn:"pages_lock"(uint64 at, uint64 len) -> int64 { $ret $sys_call(149, at, len); }
-$fn:"pages_unlock"(uint64 at, uint64 len) -> int64 { $ret $sys_call(150, at, len); }
+$fn:"pages_lock"(uint64 at, uint64 len) -> int64 { $ret $host_mlock(at, len); }
+$fn:"pages_unlock"(uint64 at, uint64 len) -> int64 { $ret $host_munlock(at, len); }
 $fn:"pages_lock_all"(bool current, bool future) -> int64 {
     $var: uint64 flags <- 0;
     $if (current) { flags <- flags | 1; }
     $if (future) { flags <- flags | 2; }
-    $ret $sys_call(151, flags);
+    $ret $host_mlockall(flags);
 }
-$fn:"pages_unlock_all"() -> int64 { $ret $sys_call(152); }
-$fn:"pages_advise"(uint64 at, uint64 len, uint64 advice) -> int64 { $ret $sys_call(28, at, len, advice); }
-$fn:"pages_flush"(uint64 at, uint64 len, uint64 mode) -> int64 { $ret $sys_call(26, at, len, mode); }
+$fn:"pages_unlock_all"() -> int64 { $ret $host_munlockall(); }
+$fn:"pages_advise"(uint64 at, uint64 len, uint64 advice) -> int64 { $ret $host_madvise(at, len, advice); }
+$fn:"pages_flush"(uint64 at, uint64 len, uint64 mode) -> int64 { $ret $host_msync(at, len, mode); }
 $fn:"pages_residency"(uint64 at, uint64 len, &[uint8] vector) -> int64 {
     $if ((len + 4095) // 4096 > vector.len) { $ret -22; }
-    $ret $sys_call(27, at, len, vector.ptr);
+    $ret $host_mincore(at, len, vector.ptr);
 }
 $fn:"pages_map_huge"(uint64 len, uint64 page_shift) -> int64 {
     $if (page_shift != 21 && page_shift != 30) { $ret -22; }
     # private, anonymous, huge pages, with the size class in the bits from 26 up
-    $ret $sys_call(9, 0, len, 3, 0x40022 | (page_shift <&s 26), -1, 0);
+    $ret $host_mmap(0, len, 3, 0x40022 | (page_shift <&s 26), -1, 0);
 }
 $fn:"pages_unmap"(uint64 at, uint64 len) -> int64 { $ret $sys_munmap((at) as ptr, len); }

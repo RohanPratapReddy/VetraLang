@@ -11,7 +11,7 @@ $import: ../../stdio/direct/raw;
 # fs_current_dir(out, &n) : getcwd; n excludes the terminating zero
 $fn:"fs_current_dir"(&[uint8] out, &uint64 n) -> int64 {
     *n <- 0;
-    $var: int64 r <- $sys_call(79, out.ptr, out.len);
+    $var: int64 r <- $host_getcwd(out.ptr, out.len);
     $if (r <= 0) { $ret r; }
     *n <- (r as uint64) - 1;
     $ret 0;
@@ -24,7 +24,7 @@ $fn:"fs_read_link_at"(str path, &[uint8] out, &uint64 n) -> int64 {
     *n <- 0;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    r <- $sys_call(89, fa.ptr, out.ptr, out.len);
+    r <- $host_readlink(fa.ptr, out.ptr, out.len);
     $if (r < 0) { $ret r; }
     $if ((r as uint64) >= out.len) { $ret IO_E_NAMETOOLONG; }
     *n <- r as uint64;
@@ -40,7 +40,7 @@ $fn:"fs_touch"(str path) -> int64 {
     $var: Arr[uint8:4096] fa;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    r <- $sys_call(280, 0 - 100, fa.ptr, 0, 0);
+    r <- $host_utimensat(0 - 100, fa.ptr, 0, 0);
     $if (r != IO_E_NOENT) { $ret r; }
     $var: int64 fd <- io_open(path, IO_O_WRONLY | IO_O_CREAT | IO_O_CLOEXEC, 0x1B6);
     $if (fd < 0) { $ret fd; }
@@ -52,7 +52,7 @@ $fn:"fs_rename_flags"(str from, str to, uint64 flags) -> int64 {
     $var: Arr[uint8:4096] fb;
     $var: int64 r <- fs_two_paths(from, to, fa[0:4096], fb[0:4096]);
     $if (r != 0) { $ret r; }
-    $ret $sys_call(316, 0 - 100, fa.ptr, 0 - 100, fb.ptr, flags);
+    $ret $host_renameat2(0 - 100, fa.ptr, 0 - 100, fb.ptr, flags);
 }
 
 $fn:"fs_rename_noreplace"(str from, str to) -> int64 { $ret fs_rename_flags(from, to, 1); }
@@ -66,7 +66,7 @@ $fn:"fs_copy_range"(int64 src, int64 dst, uint64 count, &uint64 copied) -> int64
     $while (*copied < count) {
         $var: uint64 want <- count - *copied;
         $if (kernel) {
-            $var: int64 k <- $sys_call(326, src, 0, dst, 0, want, 0);
+            $var: int64 k <- $host_copy_file_range(src, 0, dst, 0, want, 0);
             $if (k > 0) { *copied <- *copied + (k as uint64); $continue; }
             $if (k == 0) { $ret 0; }
             $if (k == IO_E_INTR) { $continue; }
@@ -97,7 +97,7 @@ $fn:"fs_copy_preserve"(str src, str dst) -> int64 {
     $var: int64 out <- io_open(dst, IO_O_WRONLY | IO_O_CREAT | IO_O_TRUNC | IO_O_CLOEXEC, 0x180);
     $if (out < 0) { io_close(in); $ret out; }
     r <- fs_copy_range(in, out, 0x7FFFFFFFFFFF, &copied);
-    $if (r == 0) { r <- $sys_call(91, out, st.mode & 0xFFF); }
+    $if (r == 0) { r <- $host_fchmod(out, st.mode & 0xFFF); }
     $if (r == 0) {
         $var: uint64 i <- 0;
         $while (i < 8) {
@@ -107,7 +107,7 @@ $fn:"fs_copy_preserve"(str src, str dst) -> int64 {
             times[24 + i] <- (((st.mtime_ns % 1000000000) >&s (i * 8)) & 255) as uint8;
             i += 1;
         }
-        r <- $sys_call(280, out, 0, times.ptr, 0);
+        r <- $host_utimensat(out, 0, times.ptr, 0);
     }
     io_close(in);
     $var: int64 c <- io_close(out);
@@ -142,7 +142,7 @@ $fn:"fs_copy_tree"(str src, str dst, uint64 depth_limit) -> int64 {
         $if (r < 0) { $ret r; }
         r <- fs_two_paths(target[0:tn], dst, ta[0:4096], da[0:4096]);
         $if (r != 0) { $ret r; }
-        $ret $sys_call(88, ta.ptr, da.ptr);
+        $ret $host_symlink(ta.ptr, da.ptr);
     }
     $if (kind != 0x4000) { $ret IO_E_INVAL; }
     $if (depth_limit == 0) { $ret IO_E_LOOP; }

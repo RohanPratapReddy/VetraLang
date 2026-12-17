@@ -209,7 +209,7 @@ $fn:"ssl_acceptor_accept"(&SslContext ctx, int64 listener_fd, &TlsConn c, int64 
     $if (ctx.role != TLS_ROLE_SERVER) { $ret ERR_SSL_INVALID_CONTEXT; }
     $if (r == 1) { $ret ERR_TLS_HANDSHAKE_TIMEOUT; }
     $if (r < 0) { $ret ERR_SSL_SYSCALL_ERROR; }
-    fd <- $sys_call(288, listener_fd, 0, 0, 524288);
+    fd <- $host_accept4(listener_fd, 0, 0, 524288);
     $if (fd < 0) { $ret ERR_SSL_SYSCALL_ERROR; }
     r <- ssl_context_wrap_socket(ctx, fd, "", c, timeout_ms);
     $if (r != 0) { os_sys_close(fd); c.fd <- 0 - 1; }

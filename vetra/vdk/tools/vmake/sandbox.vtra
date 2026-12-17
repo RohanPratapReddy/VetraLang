@@ -17,7 +17,7 @@ $fn: sb_put(at: ptr, index: uint64, code: int64, jt: int64, jf: int64, k: int64)
 # it cannot be taken back, and it closes every descriptor above the three standard ones.
 $fn: sb_enter() -> bool {
     # close_range, so that no open connection of the caller is inherited
-    $if ($sys_call(436, 3, 4294967295, 0) != 0) {
+    $if ($host_close_range(3, 4294967295, 0) != 0) {
         $ret false;
     }
     $var: int64 block <- $sys_mmap(4096);
@@ -42,17 +42,17 @@ $fn: sb_enter() -> bool {
     store_i64(prog, 12);
     store_i64(prog + 8, code as int64);
     # PR_SET_NO_NEW_PRIVS, then SECCOMP_SET_MODE_FILTER
-    $if ($sys_call(157, 38, 1, 0, 0, 0) != 0) {
+    $if ($host_prctl(38, 1, 0, 0, 0) != 0) {
         $ret false;
     }
-    $ret $sys_call(317, 1, 0, prog) == 0;
+    $ret $host_seccomp(1, 0, prog) == 0;
 }
 
 # whether a rule can be confined here: a child confines itself and sees a socket refused
 $fn: sb_available() -> bool {
     $var: int64 child <- h_fork();
     $if (child == 0) {
-        $if (sb_enter() && $sys_call(41, 2, 1, 0) == 0 - 1) {
+        $if (sb_enter() && $host_socket(2, 1, 0) == 0 - 1) {
             $sys_exit(0);
         }
         $sys_exit(1);

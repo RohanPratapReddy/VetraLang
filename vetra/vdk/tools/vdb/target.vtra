@@ -95,7 +95,7 @@ $fn: db_stop_of(kind: int64, value: int64, number: uint64) -> DbStop {
 
 # ---- raw access -------------------------------------------------------------------------------------------------------------------------
 $fn: db_ptrace(t: &mut DbTarget, request: int64, address: int64, data: int64) -> int64 {
-    $ret $sys_call(101, request, t.pid, address, data);
+    $ret $host_ptrace(request, t.pid, address, data);
 }
 # the eight bytes at an address; false when the address is not mapped
 $fn: db_peek(t: &mut DbTarget, address: uint64, value: &mut uint64) -> bool {
@@ -328,7 +328,7 @@ $fn: db_gone(t: &mut DbTarget) -> void {
 }
 # waits for the next event of the process
 $fn: db_wait(t: &mut DbTarget) -> DbStop {
-    $if ($sys_call(61, t.pid, t.word, 0, 0) != t.pid) {
+    $if ($host_wait4(t.pid, t.word, 0, 0) != t.pid) {
         db_gone(t);
         $ret db_stop_of(DB_STOP_LOST, 0, 0);
     }
@@ -492,10 +492,10 @@ $fn: db_launch(t: &mut DbTarget, args: &$list[str], env: &$list[str]) -> bool {
     }
     store_i64(environment + env.len() * 8, 0);
     $var: ptr program <- h_cstr(args[0]);
-    $var: int64 child <- $sys_call(57);
+    $var: int64 child <- $host_fork();
     $if (child == 0) {
-        $sys_call(101, DB_TRACEME, 0, 0, 0);
-        $sys_call(59, program, block, environment);
+        $host_ptrace(DB_TRACEME, 0, 0, 0);
+        $host_execve(program, block, environment);
         $sys_exit(127);
     }
     $if (child < 0) {
@@ -548,8 +548,8 @@ $fn: db_kill(t: &mut DbTarget) -> void {
     $if (!t.live) {
         $ret;
     }
-    $sys_call(62, t.pid, 9);
-    $sys_call(61, t.pid, t.word, 0, 0);
+    $host_kill(t.pid, 9);
+    $host_wait4(t.pid, t.word, 0, 0);
     db_gone(t);
 }
 

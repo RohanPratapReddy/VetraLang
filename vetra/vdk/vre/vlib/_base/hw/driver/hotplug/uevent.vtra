@@ -38,12 +38,12 @@ $fn:"hotplug_hash"(&[uint8] s, uint64 len) -> uint64 {
     $ret h;
 }
 $fn:"hotplug_manager_subscribe"(&HotplugSub s, uint64 bus) -> int64 {
-    $var: Arr[uint8:12] sa; $var: int64 fd <- $sys_call(41, 16, 2 | 0x80000, 15); $var: int64 r <- 0; $var: uint64 i <- 0;
+    $var: Arr[uint8:12] sa; $var: int64 fd <- $host_socket(16, 2 | 0x80000, 15); $var: int64 r <- 0; $var: uint64 i <- 0;
     $if (bus > 8) { $ret ERR_DRIVER_INVALID_OFFSET; }
     $if (fd < 0) { $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
     $while (i < 12) { sa[i] <- 0; i += 1; }
     driver_host_put_u16(sa[0:12], 0, 16); driver_host_put_u32(sa[0:12], 8, 1);
-    r <- $sys_call(49, fd, sa.ptr, 12);
+    r <- $host_bind(fd, sa.ptr, 12);
     $if (r < 0) { driver_host_close(fd); $ret ERR_DRIVER_DEVICE_NOT_FOUND; }
     s.fd <- fd; s.bus <- bus; s.npending <- 0; s.events <- 0; $ret 0;
 }
@@ -107,10 +107,10 @@ $fn:"hotplug_manager_next"(&HotplugSub s, uint64 timeout_ms, &HotplugEvent ev) -
     $var: Arr[uint8:2048] msg; $var: int64 r <- 0; $var: Arr[uint8:8] pf; $var: int64 n <- 0; $var: uint64 left <- timeout_ms; $var: str want <- hotplug_bus_subsystem(s.bus);
     $loop {
         driver_host_put_u32(pf[0:8], 0, s.fd as uint64); driver_host_put_u16(pf[0:8], 4, 1); driver_host_put_u16(pf[0:8], 6, 0);
-        r <- $sys_call(7, pf.ptr, 1, left);
+        r <- $host_poll(pf.ptr, 1, left);
         $if (r < 0) { $ret r; }
         $if (r == 0) { $ret 0; }
-        n <- $sys_call(45, s.fd, msg.ptr, 2048, 0, 0, 0);
+        n <- $host_recvfrom(s.fd, msg.ptr, 2048, 0, 0, 0);
         $if (n < 0) { $ret n; }
         $if (hotplug_parse_uevent(msg[0:2048], n as uint64, ev) == 0 && ev.bus == s.bus) {
             hotplug_refine(s, ev); s.events += 1; $ret 1;

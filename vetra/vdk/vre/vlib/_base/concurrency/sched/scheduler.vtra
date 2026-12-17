@@ -101,7 +101,7 @@ $fn:"sched_time_monotonic"() -> int64 {
     $var: Arr[uint64:2] ts;
     ts[0] <- 0;
     ts[1] <- 0;
-    $if ($sys_call(228, 1, &ts[0]) < 0) { $ret 0; }
+    $if ($host_clock_gettime(1, &ts[0]) < 0) { $ret 0; }
     $ret (ts[0] * 1000000000 + ts[1]) as int64;
 }
 
@@ -110,13 +110,13 @@ $fn:"sched_delay_sleep"(int64 ns) -> int64 {
     $var: Arr[uint64:2] req;
     $var: Arr[uint64:2] rem;
     $var: int64 r <- 0;
-    $if (ns <= 0) { $sys_call(24); $ret 0; }
+    $if (ns <= 0) { $host_sched_yield(); $ret 0; }
     req[0] <- (ns as uint64) // 1000000000;
     req[1] <- (ns as uint64) % 1000000000;
     $loop {
         rem[0] <- 0;
         rem[1] <- 0;
-        r <- $sys_call(230, 1, 0, &req[0], &rem[0]);
+        r <- $host_clock_nanosleep(1, 0, &req[0], &rem[0]);
         $if (r == 0) { $ret 0; }
         $if (r != -4) { $ret r; }
         req[0] <- rem[0];

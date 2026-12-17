@@ -19,22 +19,22 @@ $const: uint64 PROC_SCHED_IDLE <- 5;
 $fn:"proc_set_scheduler"(int64 pid, uint64 policy, uint64 priority) -> int64 {
     $var: Arr[uint32:1] param;
     param[0] <- priority as uint32;
-    $ret $sys_call(144, pid, policy, &param[0]);
+    $ret $host_sched_setscheduler(pid, policy, &param[0]);
 }
-$fn:"proc_get_scheduler"(int64 pid) -> int64 { $ret $sys_call(145, pid); }
+$fn:"proc_get_scheduler"(int64 pid) -> int64 { $ret $host_sched_getscheduler(pid); }
 
-$fn:"proc_trace_attach"(int64 pid) -> int64 { $ret $sys_call(101, 16, pid, 0, 0); }
-$fn:"proc_trace_detach"(int64 pid, uint64 signal) -> int64 { $ret $sys_call(101, 17, pid, 0, signal); }
-$fn:"proc_trace_continue"(int64 pid, uint64 signal) -> int64 { $ret $sys_call(101, 7, pid, 0, signal); }
-$fn:"proc_trace_step"(int64 pid, uint64 signal) -> int64 { $ret $sys_call(101, 9, pid, 0, signal); }
+$fn:"proc_trace_attach"(int64 pid) -> int64 { $ret $host_ptrace(16, pid, 0, 0); }
+$fn:"proc_trace_detach"(int64 pid, uint64 signal) -> int64 { $ret $host_ptrace(17, pid, 0, signal); }
+$fn:"proc_trace_continue"(int64 pid, uint64 signal) -> int64 { $ret $host_ptrace(7, pid, 0, signal); }
+$fn:"proc_trace_step"(int64 pid, uint64 signal) -> int64 { $ret $host_ptrace(9, pid, 0, signal); }
 # the raw call stores the word it read at the data address
-$fn:"proc_trace_read_word"(int64 pid, uint64 address, &uint64 value) -> int64 { $ret $sys_call(101, 2, pid, address, value); }
-$fn:"proc_trace_write_word"(int64 pid, uint64 address, uint64 value) -> int64 { $ret $sys_call(101, 5, pid, address, value); }
+$fn:"proc_trace_read_word"(int64 pid, uint64 address, &uint64 value) -> int64 { $ret $host_ptrace(2, pid, address, value); }
+$fn:"proc_trace_write_word"(int64 pid, uint64 address, uint64 value) -> int64 { $ret $host_ptrace(5, pid, address, value); }
 $fn:"proc_trace_registers"(int64 pid, &[uint64] out) -> int64 {
     $if (out.len < 27) { $ret -22; }
-    $ret $sys_call(101, 12, pid, 0, out.ptr);
+    $ret $host_ptrace(12, pid, 0, out.ptr);
 }
-$fn:"proc_trace_wait"(int64 pid, &int64 status) -> int64 { $ret $sys_call(61, pid, status, 0x40000000, 0); }
+$fn:"proc_trace_wait"(int64 pid, &int64 status) -> int64 { $ret $host_wait4(pid, status, 0x40000000, 0); }
 
 $fn:"proc_set_thread_name"(str name) -> int64 {
     $var: Arr[uint8:16] buf;
@@ -42,13 +42,13 @@ $fn:"proc_set_thread_name"(str name) -> int64 {
     $while (i < 16) { buf[i] <- 0; i += 1; }
     i <- 0;
     $while (i < name.len && i < 15) { buf[i] <- name[i]; i += 1; }
-    $ret $sys_call(157, 15, &buf[0], 0, 0, 0);
+    $ret $host_prctl(15, &buf[0], 0, 0, 0);
 }
 
 $fn:"proc_thread_name"(&[uint8] out, &uint64 n) -> int64 {
     $var: Arr[uint8:16] buf;
     $var: uint64 i <- 0;
-    $var: int64 r <- $sys_call(157, 16, &buf[0], 0, 0, 0);
+    $var: int64 r <- $host_prctl(16, &buf[0], 0, 0, 0);
     *n <- 0;
     $if (r < 0) { $ret r; }
     $while (i < 15 && buf[i] != 0) { $if (i >= out.len) { $ret -28; } out[i] <- buf[i]; i += 1; }
@@ -68,10 +68,10 @@ $fn:"proc_list"(&[uint64] pids) -> int64 {
     $var: int64 fd <- 0;
     $var: int64 got <- 0;
     io_cstr(path[0:6], "/proc");
-    fd <- $sys_call(2, &path[0], 0x90000, 0);
+    fd <- $sys_open(&path[0], 0x90000, 0);
     $if (fd < 0) { $ret fd; }
     $loop {
-        got <- $sys_call(217, fd, &raw[0], 4096);
+        got <- $host_getdents64(fd, &raw[0], 4096);
         $if (got <= 0) { $break; }
         at <- 0;
         $while (at + 19 < got as uint64) {
@@ -84,13 +84,13 @@ $fn:"proc_list"(&[uint64] pids) -> int64 {
                 i += 1;
             }
             $if (number) {
-                $if (count >= pids.len) { $sys_call(3, fd); $ret -28; }
+                $if (count >= pids.len) { $sys_close(fd); $ret -28; }
                 pids[count] <- v; count += 1;
             }
             at += reclen;
         }
     }
-    $sys_call(3, fd);
+    $sys_close(fd);
     $if (got < 0) { $ret got; }
     $ret count as int64;
 }
@@ -112,10 +112,10 @@ $fn:"proc_name_of"(uint64 pid, &[uint8] out, &uint64 n) -> int64 {
     i <- 0;
     $while (i < tail.len) { path[w] <- tail[i]; w += 1; i += 1; }
     path[w] <- 0;
-    fd <- $sys_call(2, &path[0], 0x80000, 0);
+    fd <- $sys_open(&path[0], 0x80000, 0);
     $if (fd < 0) { $ret fd; }
-    r <- $sys_call(0, fd, out.ptr, out.len);
-    $sys_call(3, fd);
+    r <- $sys_read(fd, out.ptr, out.len);
+    $sys_close(fd);
     $if (r < 0) { $ret r; }
     $if (r > 0 && out[r as uint64 - 1] == 10) { r <- r - 1; }
     *n <- r as uint64;
