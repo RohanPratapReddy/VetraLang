@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
 V0_DIR="$DIR/../../../v_0_0_0/x86_64/LINUX"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\"
 TMPDIR_V="${TMPDIR:-/root/.tmp}"; mkdir -p "$TMPDIR_V"
 
 cleanup() {

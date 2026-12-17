@@ -3,7 +3,7 @@
 # parser of a word, the VBF writer and reader), the ARM64 word bodies of the first stage, the ARM64 sequences of v0.0.1 and the back end here.
 # The pieces are cut at lines of the x86-64 source; a piece that has moved stops the build.
 set -eu
-D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 X=$D/../../x86_64/LINUX/vetrac2.vtra
 OUT=${1:?usage: assemble.sh output}
 # lines from the one that matches $1 up to, without, the next one that matches $2

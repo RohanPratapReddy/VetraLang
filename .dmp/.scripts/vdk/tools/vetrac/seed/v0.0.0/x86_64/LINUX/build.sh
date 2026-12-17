@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')"
+DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
 T="${TMPDIR:-/root/.tmp}"
 mkdir -p "$T"
 NEG="$T/vetra_neg_seed_$$"

@@ -9,7 +9,7 @@
 # Environment: COMPL_SOURCE=DIR takes the compiler sources from DIR instead of vetrac/compl; VETRA_FRONT_SKIP="vre mvc" leaves optional
 # helpers out.
 set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 [ $# -ge 3 ] || { echo "usage: build_front.sh <compl binary> <output> <work directory> [extra unit]" >&2; exit 2; }
 compl_bin=$1
 out=$2
@@ -92,7 +92,7 @@ cp -- "$libexec/vetra_core" "$libexec/pbc"
 # the wrapper that runs compl and then pbc (the front starts it for every compile)
 cp -- "$here/../vetrac/compile_native.sh" "$libexec/compile_native"
 chmod +x -- "$libexec/compile_native"
-sh "$(printf '%s' "$tools/tool_support/build_tools.sh" | sed 's|/vetra/|/.dmp/.scripts/|')" "$compl_bin" "$libexec"
+sh "$(printf '%s' "$tools/tool_support/build_tools.sh" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')" "$compl_bin" "$libexec"
 
 # optional helpers: when one cannot be built the command that needs it refuses; the build says so
 optional() {
@@ -109,11 +109,11 @@ optional() {
         echo "build_front.sh: $name was NOT built (log: $work/$name.log)" >&2
     fi
 }
-optional pbc_full env TMPDIR="$work" COMPL_SOURCE="$compl_src" sh "$(printf '%s' "$tools/vetrac/pbc/build_pbc.sh" | sed 's|/vetra/|/.dmp/.scripts/|')" "$libexec/pbc_full" "$compl_bin" "$libexec/pbc"
+optional pbc_full env TMPDIR="$work" COMPL_SOURCE="$compl_src" sh "$(printf '%s' "$tools/vetrac/pbc/build_pbc.sh" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')" "$libexec/pbc_full" "$compl_bin" "$libexec/pbc"
 [ ! -x "$libexec/pbc_full" ] || mv -f -- "$libexec/pbc_full" "$libexec/pbc"
 optional vre native "$tools/../vre/operation/launcher/program.vtra" -o "$libexec/vre"
 optional vetra_key native --profile=release "$tools/vetrac/seal/program.vtra" -o "$libexec/vetra_key"
-optional mvc env MVC_STAGE=first TMPDIR="$work" sh "$(printf '%s' "$tools/vetrac/mvc/build_mvc.sh" | sed 's|/vetra/|/.dmp/.scripts/|')" "$libexec/mvc" "$compl_bin"
+optional mvc env MVC_STAGE=first TMPDIR="$work" sh "$(printf '%s' "$tools/vetrac/mvc/build_mvc.sh" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')" "$libexec/mvc" "$compl_bin"
 # the test framework of mvc is written for mvc: mvc writes the container and pbc makes the program
 [ ! -x "$libexec/mvc" ] || optional mvc_testing sh -c '"$1/mvc" build "$2" -o "$3/mvc_testing.vbf" && COMPL="$1/compl" sh "$1/compile_native" --from-vbf "$3/mvc_testing.vbf" -o "$1/mvc_testing"' sh "$libexec" "$tools/mvc_testing/main.vtra" "$work"
 

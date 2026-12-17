@@ -8,14 +8,14 @@ case "$(uname -s)" in
         exit 1
         ;;
 esac
-DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')"
+DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
 V0_DIR="$DIR/../../../v_0_0_0/x86_64/WINDOWS"
 V1_DIR="$DIR/../../../v_0_0_1/x86_64/WINDOWS"
 T="${TMPDIR:-/tmp}"
 mkdir -p "$T"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\" "$DIR/vetrac2.vtra"
-sh \"$(printf '%s' \"$V1_DIR/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\" "$T/vetrac1_windows.vtra"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$DIR/vetrac2.vtra"
+sh \"$(printf '%s' \"$V1_DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$T/vetrac1_windows.vtra"
 cleanup() { rm -f seed0.obj seed0.exe seed_v000.exe vetrac_v001.exe vetrac_v002_s1.exe vetrac_v002_s2.exe vetrac_v002_s3.exe smoke2_direct.exe smoke2_from_vbf.exe smoke2_from_dcvbf.exe smoke2.vbf smoke2.dcvbf "$T/vetrac1_windows.vtra"; }
 trap cleanup EXIT
 if [ ! -f "$V0_DIR/seed.s" ] || [ ! -f "$V0_DIR/stage1.vtra" ]; then

@@ -4,14 +4,14 @@ if [ "$(uname -s)" != "FreeBSD" ] || [ "$(uname -m)" != "amd64" -a "$(uname -m)"
     echo "Refusing to run FreeBSD x86_64 v0.0.2 bootstrap on $(uname -s)/$(uname -m)" >&2
     exit 1
 fi
-DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')"
+DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
 V0_DIR="$DIR/../../../v_0_0_0/x86_64/FREEBSD"
 V1_DIR="$DIR/../../../v_0_0_1/x86_64/FREEBSD"
 T="${TMPDIR:-/tmp}"
 mkdir -p "$T"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\" "$DIR/vetrac2.vtra"
-sh \"$(printf '%s' \"$V1_DIR/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\" "$T/vetrac1_freebsd.vtra"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$DIR/vetrac2.vtra"
+sh \"$(printf '%s' \"$V1_DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$T/vetrac1_freebsd.vtra"
 cleanup() { rm -f seed0.o seed0 seed_v000 vetrac_v001 vetrac_v002_s1 vetrac_v002_s2 vetrac_v002_s3 smoke2_direct smoke2_from_vbf smoke2_from_dcvbf smoke2.vbf smoke2.dcvbf "$T/vetrac1_freebsd.vtra"; }
 trap cleanup EXIT
 as --64 "$V0_DIR/seed.s" -o seed0.o

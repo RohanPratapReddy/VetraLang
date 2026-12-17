@@ -4,12 +4,12 @@ if [ "$(uname -s)" != "OpenBSD" ] || [ "$(uname -m)" != "amd64" -a "$(uname -m)"
     echo "Refusing to run OpenBSD x86_64 v0.0.1 bootstrap on $(uname -s)/$(uname -m)" >&2
     exit 1
 fi
-DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')"
+DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
 V0_DIR="$DIR/../../../v_0_0_0/x86_64/OPENBSD"
 T="${TMPDIR:-/tmp}"
 mkdir -p "$T"
 cd "$DIR"
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\" "$T/vetrac1_openbsd.vtra"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$T/vetrac1_openbsd.vtra"
 cleanup() { rm -f seed0.o seed0 seed_v000 vetrac_v001_s1 vetrac_v001_s2 vetrac_v001_s3 smoke1 smoke1.vbf smoke1_direct smoke1_from_vbf "$T/vetrac1_openbsd.vtra"; }
 trap cleanup EXIT
 as --64 "$V0_DIR/seed.s" -o seed0.o

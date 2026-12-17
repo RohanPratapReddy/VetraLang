@@ -10,13 +10,13 @@ if [ -z "$BOOT" ] || [ ! -x "$BOOT" ]; then
     echo "Usage: $0 <path-to-bootstrap-compiler>" >&2
     exit 1
 fi
-DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')"
+DIR="$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')"
 X="$DIR/../../x86_64/LINUX"
 T="${TMPDIR:-/tmp}"
 W="$T/vetra_seed1_aarch64_macos_$$"
 mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\" "$W/vetrac1.vtra"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$W/vetrac1.vtra"
 "$BOOT" "$W/vetrac1.vtra" -o "$W/s1"
 "$W/s1" "$W/vetrac1.vtra" -o "$W/s2"
 "$W/s2" "$W/vetrac1.vtra" -o "$W/s3"

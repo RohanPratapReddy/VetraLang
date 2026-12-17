@@ -1,7 +1,7 @@
 #!/bin/sh
 # Joins shared x86_64/LINUX v0.0.1 front end + aarch64/LINUX A64 emitter with FREEBSD AArch64 OS/ELF overrides into vetrac1.vtra.
 set -eu
-D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 X=$D/../../x86_64/LINUX
 AL=$D/../LINUX
 OUT=${1:?usage: assemble.sh output}

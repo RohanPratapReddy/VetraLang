@@ -1,7 +1,7 @@
 #!/bin/sh
 # Joins shared x86_64/LINUX parts with NETBSD-specific elf/direct/emitter overrides into stage1.vtra.
 set -eu
-D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 L=$D/../LINUX
 OUT=${1:-$D/stage1.vtra}
 : > "$OUT.new"

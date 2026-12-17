@@ -7,7 +7,7 @@
 # Scratch goes under TMPDIR (default /root/.tmp).
 set -eu
 SCRIPTS=$(cd "$(dirname "$0")" && pwd)
-HERE=$(printf '%s\n' "$SCRIPTS" | sed 's|/\.dmp/\.scripts/|/vetra/|')
+HERE=$(printf '%s\n' "$SCRIPTS" | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 LIBRARY_DIR=${VETRA_LIBRARY_DIR:-$(cd "$HERE/../library" && pwd)}
 PBC_SRC=$HERE
 SRC=$(cd "${COMPL_SOURCE:-$HERE/../compl}" && pwd)

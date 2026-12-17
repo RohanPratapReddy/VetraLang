@@ -2,7 +2,7 @@
 # Builds the machine (vvm) with the main compiler (compl) instead of the first-stage chain: vvm/build_compl.sh <compl> [output]
 # The sources are the same parts as build.sh (x86_64, compiled tier); compl reads them in the first-stage dialect (--seed-dialect) with wrapping arithmetic.
 set -eu
-HERE=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+HERE=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 COMPL=${1:?compiler}
 OUT=${2:-$HERE/vvm}
 W=${TMPDIR:-/root/.tmp}/vvm_compl_build_$$

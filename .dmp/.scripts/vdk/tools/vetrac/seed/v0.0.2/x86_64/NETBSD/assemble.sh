@@ -1,7 +1,7 @@
 #!/bin/sh
 # Joins shared x86_64/LINUX/vetrac2.vtra front end with NETBSD OS/ELF backend overrides into vetrac2.vtra.
 set -eu
-D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+D=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 X=$D/../LINUX/vetrac2.vtra
 OUT=${1:-$D/vetrac2.vtra}
 {

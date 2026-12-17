@@ -6,7 +6,7 @@
 #     stage1 stage1.vtra --target=riscv64 -o first
 set -eu
 
-DIR=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+DIR=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 ONE=$DIR/../../../v_0_0_0/x86_64/LINUX
 X=$DIR/../../x86_64/LINUX
 T=${TMPDIR:-/root/.tmp}
@@ -23,7 +23,7 @@ mkdir -p "$W"
 trap 'rm -rf "$W"' EXIT
 
 # 1. v0.0.0: the assembler seed and the first stage (or the one given), then the first stage rebuilds itself
-sh \"$(printf '%s' \"$ONE/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\" "$W/stage1.vtra"
+sh \"$(printf '%s' \"$ONE/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$W/stage1.vtra"
 if [ -z "$FIRST" ]; then
     as -march=rv64im -mno-relax -I "$ZERO" "$ZERO/seed.s" -o "$W/seed.o"
     ld --no-relax "$W/seed.o" -o "$W/seed"
@@ -35,7 +35,7 @@ fi
 cmp "$W/stage2" "$W/stage3" || { echo "FAIL: the first stage has no fixpoint"; exit 1; }
 
 # 2. v0.0.1 built by the first stage, then by itself twice
-sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/|/.dmp/.scripts/|')\" "$W/vetrac1.vtra"
+sh \"$(printf '%s' \"$DIR/assemble.sh\" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')\" "$W/vetrac1.vtra"
 "$W/stage3" "$W/vetrac1.vtra" --target=riscv64 -o "$W/s1"
 "$W/s1" "$W/vetrac1.vtra" -o "$W/s2"
 "$W/s2" "$W/vetrac1.vtra" -o "$W/s3"

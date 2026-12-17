@@ -3,7 +3,7 @@
 # The reader, the verifier and the lowering of the compiler are used as a library: the compiler sources come from the folder of the
 # prelude (default: vdk/tools/vetrac/compl of this tree). Use a compiler that was built from the same sources.
 set -eu
-HERE=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+HERE=$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 COMPL=${1:?compiler}
 OUT=${2:-$HERE/container_run}
 SRC=${3:-$HERE/../../../../tools/vetrac/compl}

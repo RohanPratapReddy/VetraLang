@@ -4,7 +4,7 @@ set -eu
 [ $# -eq 2 ] || { echo "usage: build_tools.sh <compiler> <output folder>" >&2; exit 2; }
 compiler=$1
 out=$2
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 mkdir -p -- "$out"
 # compl writes a container and pbc, which stands beside it, makes the program
 native=$root/vetrac/compile_native.sh

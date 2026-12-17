@@ -8,7 +8,7 @@
 # Environment: MVC_STAGE=first stops after the first mvc; MVC_UNIT=FILE keeps a copy of the concatenated unit; MVC_LIBRARY_ROOT=DIR is the
 # library folder written into the binary (default: the library folder of the toolchain, vetrac/library); TMPDIR is the scratch folder (default /root/.tmp).
 set -eu
-HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')
 if [ $# -lt 1 ]; then
     echo "usage: sh build_mvc.sh <output> [compiler]" >&2
     exit 2
@@ -57,7 +57,7 @@ if [ -n "${MVC_UNIT:-}" ]; then
 fi
 if [ -z "$CC" ]; then
     CC=$WORK/compl
-    TMPDIR=$WORK sh "$(printf '%s' "$HERE/../../vcmd/build_compl.sh" | sed 's|/vetra/|/.dmp/.scripts/|')" "$CC"
+    TMPDIR=$WORK sh "$(printf '%s' "$HERE/../../vcmd/build_compl.sh" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')" "$CC"
 fi
 # compl writes the container and pbc, which stands beside it, makes the program (compile_native.sh); the unit is read in the relaxed dialect of the
 # seed, as the first stage always was

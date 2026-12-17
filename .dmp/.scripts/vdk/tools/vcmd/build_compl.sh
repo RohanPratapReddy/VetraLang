@@ -6,7 +6,7 @@
 # itself once more to prove the fixpoint. The toolchain (assembler seed -> first stage -> second -> decoupled compiler) is built once per source
 # state and cached under $TMPDIR (default /root/.tmp).
 set -eu
-HERE=$(cd "$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/|/vetra/|')/../vetrac/compl" && pwd)
+HERE=$(cd "$(cd "$(dirname "$0")" && pwd | sed 's|/\.dmp/\.scripts/vdk/|/vetra/vdk/|')/../vetrac/compl" && pwd)
 SEEDS=$HERE/../seed
 OUT=${1:-$HERE/compl}
 # the sources and their order are in vpi.vtra (the facade of the package): lines "$module: path;  # both|boot|full"
@@ -19,7 +19,7 @@ TC=$TMP/compl_toolchain_$KEY
 if [ -z "${COMPL_BOOT:-}" ] && [ ! -x "$TC/dec" ]; then
   W=$TC.$$; mkdir -p "$W"
   ( cd "$W" && as --64 "$FIRST/seed.s" -o seed.o && ld seed.o -o seed && ./seed "$FIRST/stage1.vtra" -o stage_a \
-    && sh "$(printf '%s' "$(cd "$SEEDS" && pwd)/v_0_0_1/x86_64/LINUX/assemble.sh" | sed 's|/vetra/|/.dmp/.scripts/|')" "$W/second.vtra" && ./stage_a second.vtra -o second \
+    && sh "$(printf '%s' "$(cd "$SEEDS" && pwd)/v_0_0_1/x86_64/LINUX/assemble.sh" | sed 's|/vetra/vdk/|/.dmp/.scripts/vdk/|')" "$W/second.vtra" && ./stage_a second.vtra -o second \
     && ./second "$SRC2" -o dec_a && ./dec_a "$SRC2" -o dec ) >/dev/null
   rm -rf "$TC"; mv "$W" "$TC"
 fi
