@@ -1,0 +1,174 @@
+$lang: 6;
+# Kubernetes request paths, list options, watch events, lists, Status errors, ExecCredential and kubeconfig resolution: hand built
+# fixtures following the API conventions (core group under /api, others under /apis, namespaced and subresource paths, url.Values
+# encoding of ListOptions with sorted keys). No client-go is available on the machine, so these are checked against the documented
+# formats only.
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/kube_api;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/json_tree;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/oci_registry;
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: num(n: uint64) -> void {
+    $var: uint64 v <- n;
+    $var: $list[uint8] dg <- [];
+    $if (v == 0) { dg.push('0'); }
+    $while (v > 0) { dg.push(('0' as uint8) + (v % 10) as uint8); v <- v // 10; }
+    $var: uint64 k <- dg.len();
+    $while (k > 0) { k <- k - 1; $var: uint8 c <- dg[k]; $sys_call(1, 1, (&c) as &uint8, 1); }
+}
+$fn: hexval(c: uint8) -> uint8 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $ret c - 'a' + 10;
+}
+$fn: unhex(h: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < h.len) { out.push(hexval(h[i]) * 16 + hexval(h[i + 1])); i <- i + 2; }
+    $ret out;
+}
+$fn: nums(h: str) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 v <- 0;
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < h.len) {
+        $if (h[i] == ' ') { $if (any) { out.push(v); } v <- 0; any <- false; }
+        $else { v <- v * 10 + (h[i] - '0') as uint64; any <- true; }
+        i <- i + 1;
+    }
+    $if (any) { out.push(v); }
+    $ret out;
+}
+$fn: add(o: &mut $list[uint64], v: uint64) -> void { o.push(v); }
+$fn: addbytes(o: &mut $list[uint64], b: &$list[uint8]) -> void {
+    add(o, b.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { add(o, b[i] as uint64); i <- i + 1; }
+}
+$fn: cmp(what: str, n: uint64, got: &$list[uint8], want: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < got.len() as uint64 && i < want.len() as uint64 && got[i] == want[i]) { i <- i + 1; }
+    $if (got.len() != want.len() || i < got.len() as uint64) {
+        bad <- bad + 1;
+        say(what); say(" "); num(n); say(" differs at "); num(i); say(" of "); num(got.len()); say(" vs "); num(want.len()); say("\n");
+    }
+}
+$fn: chkp(n: uint64, g: $list[uint8], v: $list[uint8], ns: $list[uint8], r: $list[uint8], name: $list[uint8], sub: $list[uint8], want: $list[uint8]) -> void {
+    $var: $list[uint8] got <- kube_resource_path(&g, &v, &ns, &r, &name, &sub);
+    cmp("path", n, &got, &want);
+}
+$fn: main() -> int64 {
+    chkp(0, unhex(""), unhex("7631"), unhex("64656661756c74"), unhex("706f6473"), unhex(""), unhex(""), unhex("2f6170692f76312f6e616d657370616365732f64656661756c742f706f6473"));
+    chkp(1, unhex(""), unhex("7631"), unhex("64656661756c74"), unhex("706f6473"), unhex("7765622d31"), unhex("6c6f67"), unhex("2f6170692f76312f6e616d657370616365732f64656661756c742f706f64732f7765622d312f6c6f67"));
+    chkp(2, unhex("61707073"), unhex("7631"), unhex("6e73"), unhex("6465706c6f796d656e7473"), unhex("776562"), unhex("7363616c65"), unhex("2f617069732f617070732f76312f6e616d657370616365732f6e732f6465706c6f796d656e74732f7765622f7363616c65"));
+    chkp(3, unhex(""), unhex("7631"), unhex(""), unhex("6e6f646573"), unhex("6e31"), unhex(""), unhex("2f6170692f76312f6e6f6465732f6e31"));
+    chkp(4, unhex(""), unhex("7631"), unhex(""), unhex("6e616d65737061636573"), unhex("6b7562652d73797374656d"), unhex(""), unhex("2f6170692f76312f6e616d657370616365732f6b7562652d73797374656d"));
+    chkp(5, unhex("6578616d706c652e636f6d"), unhex("7631616c70686131"), unhex("78"), unhex("77696467657473"), unhex(""), unhex(""), unhex("2f617069732f6578616d706c652e636f6d2f7631616c706861312f6e616d657370616365732f782f77696467657473"));
+    chkp(6, unhex(""), unhex("7631"), unhex("64656661756c74"), unhex("636f6e6669676d617073"), unhex("6120622f63"), unhex(""), unhex("2f6170692f76312f6e616d657370616365732f64656661756c742f636f6e6669676d6170732f612532306225324663"));
+    chkp(7, unhex(""), unhex("7631"), unhex("64656661756c74"), unhex("706f6473"), unhex("613a624063"), unhex(""), unhex("2f6170692f76312f6e616d657370616365732f64656661756c742f706f64732f613a624063"));
+    chkp(8, unhex(""), unhex("7631"), unhex(""), unhex("706f6473"), unhex(""), unhex(""), unhex("2f6170692f76312f706f6473"));
+    chkp(9, unhex("726261632e617574686f72697a6174696f6e2e6b38732e696f"), unhex("7631"), unhex(""), unhex("636c7573746572726f6c6573"), unhex("61646d696e"), unhex(""), unhex("2f617069732f726261632e617574686f72697a6174696f6e2e6b38732e696f2f76312f636c7573746572726f6c65732f61646d696e"));
+    chkp(10, unhex(""), unhex("7631"), unhex("64656661756c74"), unhex("706f6473"), unhex("70"), unhex("65786563"), unhex("2f6170692f76312f6e616d657370616365732f64656661756c742f706f64732f702f65786563"));
+    $var: KubeListOptions o <- kube_list_options();
+    $var: $list[uint8] got <- kube_list_query(&o);
+    $if (got.len() != 0) { bad <- bad + 1; say("empty options\n"); }
+    o.label_selector <- unhex("6170703d7765622c7469657220696e2028612c6229");
+    o.field_selector <- unhex("7374617475732e70686173653d52756e6e696e67");
+    o.watch <- true;
+    o.allow_watch_bookmarks <- true;
+    o.resource_version <- unhex("313233");
+    o.limit <- 500;
+    o.continue_token <- unhex("616263");
+    o.timeout_seconds <- 30;
+    got <- kube_list_query(&o);
+    $var: $list[uint8] want <- unhex("616c6c6f775761746368426f6f6b6d61726b733d7472756526636f6e74696e75653d616263266669656c6453656c6563746f723d7374617475732e706861736525334452756e6e696e67266c6162656c53656c6563746f723d617070253344776562253243746965722b696e2b2532386125324362253239266c696d69743d353030267265736f7572636556657273696f6e3d3132332674696d656f75745365636f6e64733d33302677617463683d74727565");
+    cmp("query", 0, &got, &want);
+    o.send_initial_events_set <- true;
+    got <- kube_list_query(&o);
+    want <- unhex("616c6c6f775761746368426f6f6b6d61726b733d7472756526636f6e74696e75653d616263266669656c6453656c6563746f723d7374617475732e706861736525334452756e6e696e67266c6162656c53656c6563746f723d617070253344776562253243746965722b696e2b2532386125324362253239266c696d69743d353030267265736f7572636556657273696f6e3d3132332673656e64496e697469616c4576656e74733d66616c73652674696d656f75745365636f6e64733d33302677617463683d74727565");
+    cmp("query with sendInitialEvents", 0, &got, &want);
+    # in-cluster server
+    $var: $list[uint8] h4 <- unhex("31302e39362e302e31");
+    $var: $list[uint8] h6 <- unhex("666430303a3a31");
+    $var: $list[uint8] port <- unhex("343433");
+    got <- kube_incluster_server(&h4, &port);
+    want <- unhex("68747470733a2f2f31302e39362e302e313a343433");
+    cmp("in-cluster v4", 0, &got, &want);
+    got <- kube_incluster_server(&h6, &port);
+    want <- unhex("68747470733a2f2f5b666430303a3a315d3a343433");
+    cmp("in-cluster v6", 0, &got, &want);
+    # watch event
+    $var: $list[uint8] e1 <- unhex("7b2274797065223a224144444544222c226f626a656374223a7b226b696e64223a22506f64222c2261706956657273696f6e223a227631222c226d65746164617461223a7b226e616d65223a2261222c227265736f7572636556657273696f6e223a223130227d7d7d");
+    $var: KubeWatchEvent we <- kube_watch_event_parse(&e1);
+    $if (!we.ok) { bad <- bad + 1; say("watch event\n"); }
+    $else {
+        want <- unhex("4144444544");
+        cmp("event type", 0, &we.type, &want);
+        $var: int64 md <- jv_find(&we.object, "metadata");
+        $if (md < 0 || jv_find(&we.object.items[md as uint64], "resourceVersion") < 0) { bad <- bad + 1; say("event object\n"); }
+    }
+    $var: $list[uint8] e2 <- unhex("7b2274797065223a2257484154222c226f626a656374223a7b7d7d");
+    $if (kube_watch_event_parse(&e2).ok) { bad <- bad + 1; say("bad event type accepted\n"); }
+    $var: $list[uint8] e3 <- unhex("7b2274797065223a224144444544227d");
+    $if (kube_watch_event_parse(&e3).ok) { bad <- bad + 1; say("event without object accepted\n"); }
+    # list
+    $var: $list[uint8] lb <- unhex("7b226b696e64223a22506f644c697374222c2261706956657273696f6e223a227631222c226d65746164617461223a7b227265736f7572636556657273696f6e223a223132333435222c22636f6e74696e7565223a22454e434f444544222c2272656d61696e696e674974656d436f756e74223a34327d2c226974656d73223a5b7b226d65746164617461223a7b226e616d65223a2261227d7d2c7b226d65746164617461223a7b226e616d65223a2262227d7d5d7d");
+    $var: KubeList kl <- kube_list_parse(&lb);
+    $if (!kl.ok || kl.count != 2 || kl.remaining != 42) { bad <- bad + 1; say("list\n"); }
+    want <- unhex("3132333435"); cmp("rv", 0, &kl.resource_version, &want);
+    want <- unhex("454e434f444544"); cmp("continue", 0, &kl.continue_token, &want);
+    want <- unhex("506f644c697374"); cmp("list kind", 0, &kl.kind, &want);
+    # status
+    $var: $list[uint8] sb <- unhex("7b226b696e64223a22537461747573222c2261706956657273696f6e223a227631222c226d65746164617461223a7b7d2c22737461747573223a224661696c757265222c226d657373616765223a22706f6473205c22785c22206e6f7420666f756e64222c22726561736f6e223a224e6f74466f756e64222c2264657461696c73223a7b226e616d65223a2278222c226b696e64223a22706f6473227d2c22636f6465223a3430347d");
+    $var: KubeStatus st <- kube_status_parse(&sb);
+    $if (!st.ok || st.code != 404) { bad <- bad + 1; say("status\n"); }
+    want <- unhex("4e6f74466f756e64"); cmp("reason", 0, &st.reason, &want);
+    want <- unhex("706f647320227822206e6f7420666f756e64"); cmp("message", 0, &st.message, &want);
+    want <- unhex("78"); cmp("details name", 0, &st.name, &want);
+    $if (kube_status_parse(&lb).ok) { bad <- bad + 1; say("list taken for a status\n"); }
+    # exec credential
+    $var: $list[uint8] eb <- unhex("7b2261706956657273696f6e223a22636c69656e742e61757468656e7469636174696f6e2e6b38732e696f2f7631222c226b696e64223a224578656343726564656e7469616c222c22737461747573223a7b2265787069726174696f6e54696d657374616d70223a22323033302d30312d30325430333a30343a30355a222c22746f6b656e223a22746f6b227d7d");
+    $var: KubeExecCredential ex <- kube_exec_credential_parse(&eb);
+    $if (!ex.ok) { bad <- bad + 1; say("exec credential\n"); }
+    want <- unhex("746f6b"); cmp("token", 0, &ex.token, &want);
+    want <- unhex("323033302d30312d30325430333a30343a30355a"); cmp("expiry", 0, &ex.expiration, &want);
+    $if (kube_exec_credential_parse(&sb).ok) { bad <- bad + 1; say("status taken for a credential\n"); }
+    # kubeconfig
+    $var: $list[uint8] kf <- unhex("7b2261706956657273696f6e223a20227631222c20226b696e64223a2022436f6e666967222c202263757272656e742d636f6e74657874223a202270726f64222c2022636c757374657273223a205b7b226e616d65223a2022646576222c2022636c7573746572223a207b22736572766572223a202268747470733a2f2f6465762e6578616d706c653a36343433222c2022696e7365637572652d736b69702d746c732d766572696679223a20747275657d7d2c207b226e616d65223a202270726f642d63222c2022636c7573746572223a207b22736572766572223a202268747470733a2f2f31302e302e302e313a36343433222c202263657274696669636174652d617574686f726974792d64617461223a20224c5330744c5331435255644a5469424452564a5553555a4a51304655525330744c533074436b314a5355494b4c5330744c533146546b51675130565356456c4753554e42564555744c5330744c516f3d222c2022746c732d7365727665722d6e616d65223a20226b38732e70726f64222c202270726f78792d75726c223a2022687474703a2f2f70726f78793a33313238227d7d5d2c20227573657273223a205b7b226e616d65223a202261646d696e222c202275736572223a207b22746f6b656e223a2022733363723374227d7d2c207b226e616d65223a20226261736963222c202275736572223a207b22757365726e616d65223a202275222c202270617373776f7264223a2022702077227d7d2c207b226e616d65223a202263657274222c202275736572223a207b22636c69656e742d63657274696669636174652d64617461223a20224c5330744c5331435255644a5469424452564a5553555a4a51304655525330744c533074436b314a5355494b4c5330744c533146546b51675130565356456c4753554e42564555744c5330744c516f3d222c2022636c69656e742d6b65792d64617461223a20225330565a227d7d2c207b226e616d65223a20226578222c202275736572223a207b2265786563223a207b2261706956657273696f6e223a2022636c69656e742e61757468656e7469636174696f6e2e6b38732e696f2f7631222c2022636f6d6d616e64223a2022617773222c202261726773223a205b22656b73222c20226765742d746f6b656e222c20222d2d636c75737465722d6e616d65222c202263225d7d7d7d5d2c2022636f6e7465787473223a205b7b226e616d65223a202270726f64222c2022636f6e74657874223a207b22636c7573746572223a202270726f642d63222c202275736572223a202261646d696e222c20226e616d657370616365223a202261707073227d7d2c207b226e616d65223a2022646576222c2022636f6e74657874223a207b22636c7573746572223a2022646576222c202275736572223a20226261736963227d7d2c207b226e616d65223a20226332222c2022636f6e74657874223a207b22636c7573746572223a2022646576222c202275736572223a202263657274227d7d2c207b226e616d65223a20226333222c2022636f6e74657874223a207b22636c7573746572223a202270726f642d63222c202275736572223a20226578227d7d2c207b226e616d65223a202262616431222c2022636f6e74657874223a207b22636c7573746572223a20226e6f7065222c202275736572223a202261646d696e227d7d2c207b226e616d65223a202262616432222c2022636f6e74657874223a207b22636c7573746572223a2022646576222c202275736572223a20226e6f7065227d7d2c207b226e616d65223a202262616433222c2022636f6e74657874223a207b2275736572223a202261646d696e227d7d5d7d");
+    $var: $list[uint8] none <- [];
+    $var: KubeConn c <- kube_config_resolve(&kf, &none);
+    $if (!c.ok) { bad <- bad + 1; say("kubeconfig current\n"); }
+    want <- unhex("68747470733a2f2f31302e302e302e313a36343433"); cmp("server", 0, &c.server, &want);
+    want <- unhex("61707073"); cmp("namespace", 0, &c.namespace, &want);
+    want <- unhex("6b38732e70726f64"); cmp("tls name", 0, &c.tls_server_name, &want);
+    want <- unhex("687474703a2f2f70726f78793a33313238"); cmp("proxy", 0, &c.proxy_url, &want);
+    want <- unhex("2d2d2d2d2d424547494e2043455254494649434154452d2d2d2d2d0a4d4949420a2d2d2d2d2d454e442043455254494649434154452d2d2d2d2d0a"); cmp("ca", 0, &c.ca_data, &want);
+    got <- kube_auth_header(&c);
+    want <- unhex("42656172657220733363723374"); cmp("bearer", 0, &got, &want);
+    $var: $list[uint8] dev <- unhex("646576");
+    c <- kube_config_resolve(&kf, &dev);
+    $if (!c.ok || !c.insecure) { bad <- bad + 1; say("kubeconfig dev\n"); }
+    got <- kube_auth_header(&c);
+    want <- unhex("426173696320645470774948633d"); cmp("basic", 0, &got, &want);
+    $var: $list[uint8] c2 <- unhex("6332");
+    c <- kube_config_resolve(&kf, &c2);
+    $if (!c.ok) { bad <- bad + 1; say("kubeconfig cert\n"); }
+    want <- unhex("4b4559"); cmp("key", 0, &c.key_data, &want);
+    $var: $list[uint8] c3 <- unhex("6333");
+    c <- kube_config_resolve(&kf, &c3);
+    $if (!c.ok || c.exec_args.len() != 4) { bad <- bad + 1; say("kubeconfig exec\n"); }
+    want <- unhex("617773"); cmp("exec command", 0, &c.exec_command, &want);
+    want <- unhex("63"); cmp("exec arg", 0, &c.exec_args[3], &want);
+    $var: $list[uint8] b1 <- unhex("62616431");
+    $if (kube_config_resolve(&kf, &b1).ok) { bad <- bad + 1; say("missing cluster accepted\n"); }
+    $var: $list[uint8] b2 <- unhex("62616432");
+    $if (kube_config_resolve(&kf, &b2).ok) { bad <- bad + 1; say("missing user accepted\n"); }
+    $var: $list[uint8] b3 <- unhex("62616433");
+    $if (kube_config_resolve(&kf, &b3).ok) { bad <- bad + 1; say("context without cluster accepted\n"); }
+    $var: $list[uint8] b4 <- unhex("6e6f73756368");
+    $if (kube_config_resolve(&kf, &b4).ok) { bad <- bad + 1; say("unknown context accepted\n"); }
+    $var: $list[uint8] junk <- unhex("5b312c325d");
+    $if (kube_config_resolve(&junk, &none).ok) { bad <- bad + 1; say("junk accepted\n"); }
+    $if (bad > 0) { $ret 1; }
+    $ret 0;
+}

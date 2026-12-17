@@ -1,0 +1,167 @@
+$lang: 6;
+# Kubernetes label selectors: the grammar of the documentation (equality, set based, existence, > and <), canonical text with requirements
+# sorted by key and set values sorted, rejection of malformed selectors and invalid keys and values, and matching semantics (notin and !=
+# match a missing label; > and < need an integer label value). Verified against the documented behaviour only.
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/kube_api;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/json_tree;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/oci_registry;
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: num(n: uint64) -> void {
+    $var: uint64 v <- n;
+    $var: $list[uint8] dg <- [];
+    $if (v == 0) { dg.push('0'); }
+    $while (v > 0) { dg.push(('0' as uint8) + (v % 10) as uint8); v <- v // 10; }
+    $var: uint64 k <- dg.len();
+    $while (k > 0) { k <- k - 1; $var: uint8 c <- dg[k]; $sys_call(1, 1, (&c) as &uint8, 1); }
+}
+$fn: hexval(c: uint8) -> uint8 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $ret c - 'a' + 10;
+}
+$fn: unhex(h: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < h.len) { out.push(hexval(h[i]) * 16 + hexval(h[i + 1])); i <- i + 2; }
+    $ret out;
+}
+$fn: nums(h: str) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 v <- 0;
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < h.len) {
+        $if (h[i] == ' ') { $if (any) { out.push(v); } v <- 0; any <- false; }
+        $else { v <- v * 10 + (h[i] - '0') as uint64; any <- true; }
+        i <- i + 1;
+    }
+    $if (any) { out.push(v); }
+    $ret out;
+}
+$fn: add(o: &mut $list[uint64], v: uint64) -> void { o.push(v); }
+$fn: addbytes(o: &mut $list[uint64], b: &$list[uint8]) -> void {
+    add(o, b.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { add(o, b[i] as uint64); i <- i + 1; }
+}
+$fn: cmp(what: str, n: uint64, got: &$list[uint8], want: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < got.len() as uint64 && i < want.len() as uint64 && got[i] == want[i]) { i <- i + 1; }
+    $if (got.len() != want.len() || i < got.len() as uint64) {
+        bad <- bad + 1;
+        say(what); say(" "); num(n); say(" differs at "); num(i); say(" of "); num(got.len()); say(" vs "); num(want.len()); say("\n");
+    }
+}
+$fn: chks(n: uint64, src: $list[uint8], canon: $list[uint8], valid: bool) -> void {
+    $var: KubeSelector s <- kube_selector_parse(&src);
+    $if (s.ok != valid) { bad <- bad + 1; say("validity "); num(n); say("\n"); $ret; }
+    $if (!valid) { $ret; }
+    $var: $list[uint8] got <- kube_selector_string(&s);
+    cmp("string", n, &got, &canon);
+    $var: KubeSelector s2 <- kube_selector_parse(&got);
+    $if (!s2.ok) { bad <- bad + 1; say("reparse "); num(n); say("\n"); $ret; }
+    $var: $list[uint8] again <- kube_selector_string(&s2);
+    cmp("string again", n, &again, &canon);
+}
+$fn: chkm(n: uint64, src: $list[uint8], want: bool) -> void {
+    $var: $list[$list[uint8]] keys <- $list[$list[uint8]]::new();
+    $var: $list[$list[uint8]] vals <- $list[$list[uint8]]::new();
+    keys.push(unhex("656e7669726f6e6d656e74")); vals.push(unhex("70726f64756374696f6e"));
+    keys.push(unhex("74696572")); vals.push(unhex("66726f6e74656e64"));
+    keys.push(unhex("617070")); vals.push(unhex("776562"));
+    keys.push(unhex("78")); vals.push(unhex("37"));
+    keys.push(unhex("79")); vals.push(unhex("616263"));
+    keys.push(unhex("656d707479")); vals.push(unhex(""));
+    $var: KubeSelector s <- kube_selector_parse(&src);
+    $if (!s.ok) { bad <- bad + 1; say("match parse "); num(n); say("\n"); $ret; }
+    $if (kube_selector_matches(&s, &keys, &vals) != want) { bad <- bad + 1; say("match "); num(n); say("\n"); }
+}
+$fn: main() -> int64 {
+    chks(0, unhex("656e7669726f6e6d656e743d70726f64756374696f6e2c746965723d66726f6e74656e64"), unhex("656e7669726f6e6d656e743d70726f64756374696f6e2c746965723d66726f6e74656e64"), true);
+    chks(1, unhex("746965723d66726f6e74656e642c656e7669726f6e6d656e743d70726f64756374696f6e"), unhex("656e7669726f6e6d656e743d70726f64756374696f6e2c746965723d66726f6e74656e64"), true);
+    chks(2, unhex("656e7669726f6e6d656e7420696e202870726f64756374696f6e2c20716129"), unhex("656e7669726f6e6d656e7420696e202870726f64756374696f6e2c716129"), true);
+    chks(3, unhex("74696572206e6f74696e202866726f6e74656e642c206261636b656e6429"), unhex("74696572206e6f74696e20286261636b656e642c66726f6e74656e6429"), true);
+    chks(4, unhex("706172746974696f6e"), unhex("706172746974696f6e"), true);
+    chks(5, unhex("21706172746974696f6e"), unhex("21706172746974696f6e"), true);
+    chks(6, unhex("656e7669726f6e6d656e74213d7161"), unhex("656e7669726f6e6d656e74213d7161"), true);
+    chks(7, unhex("613d3d62"), unhex("613d3d62"), true);
+    chks(8, unhex("783e35"), unhex("783e35"), true);
+    chks(9, unhex("783c2d33"), unhex("783c2d33"), true);
+    chks(10, unhex("6120696e20287a2c622c7a2c6129"), unhex("6120696e2028612c622c7a29"), true);
+    chks(11, unhex("61203d2062202c206320213d2064"), unhex("613d622c63213d64"), true);
+    chks(12, unhex("613d"), unhex("613d"), true);
+    chks(13, unhex("6578616d706c652e636f6d2f726f6c653d6462"), unhex("6578616d706c652e636f6d2f726f6c653d6462"), true);
+    chks(14, unhex(""), unhex(""), true);
+    chks(15, unhex("2020"), unhex(""), true);
+    chks(16, unhex("6120696e202829"), unhex("6120696e202829"), true);
+    chks(17, unhex("6170702e6b756265726e657465732e696f2f6e616d65206e6f74696e20287829"), unhex("6170702e6b756265726e657465732e696f2f6e616d65206e6f74696e20287829"), true);
+    chks(18, unhex("21612c62"), unhex("21612c62"), true);
+    chks(19, unhex("622c61"), unhex("612c62"), true);
+    chks(20, unhex("633d312c613d322c623d33"), unhex("613d322c623d332c633d31"), true);
+    chks(21, unhex("612c61"), unhex("612c61"), true);
+    chks(22, unhex("6b38732e696f2f615f622e632d643d765f312e322d33"), unhex("6b38732e696f2f615f622e632d643d765f312e322d33"), true);
+    chks(23, unhex("3d76"), unhex(""), false);
+    chks(24, unhex("6120696e202862"), unhex(""), false);
+    chks(25, unhex("6120696e2062"), unhex(""), false);
+    chks(26, unhex("612062"), unhex(""), false);
+    chks(27, unhex("613d3d623d3d63"), unhex(""), false);
+    chks(28, unhex("21613d62"), unhex(""), false);
+    chks(29, unhex("612162"), unhex(""), false);
+    chks(30, unhex("613d622063"), unhex(""), false);
+    chks(31, unhex("612c"), unhex(""), false);
+    chks(32, unhex("2c61"), unhex(""), false);
+    chks(33, unhex("6120696e2028622c29"), unhex("6120696e20282c6229"), true);
+    chks(34, unhex("6120696e20282c6229"), unhex("6120696e20282c6229"), true);
+    chks(35, unhex("613e62"), unhex(""), false);
+    chks(36, unhex("613c312e35"), unhex(""), false);
+    chks(37, unhex("787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878783d61"), unhex(""), false);
+    chks(38, unhex("613d76767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676767676"), unhex(""), false);
+    chks(39, unhex("2d613d62"), unhex(""), false);
+    chks(40, unhex("613d2d62"), unhex(""), false);
+    chks(41, unhex("6120623d63"), unhex(""), false);
+    chks(42, unhex("4578616d706c652e636f6d2f613d62"), unhex(""), false);
+    chks(43, unhex("612f622f633d64"), unhex(""), false);
+    chks(44, unhex("2f613d62"), unhex(""), false);
+    chks(45, unhex("61206e6f74696e"), unhex(""), false);
+    chks(46, unhex("61203d3d"), unhex("613d3d"), true);
+    chks(47, unhex("21"), unhex(""), false);
+    chks(48, unhex("696e20286129"), unhex(""), false);
+    chks(49, unhex("6120696e202862292063"), unhex(""), false);
+    chks(50, unhex("613d622c2c633d64"), unhex(""), false);
+    chks(51, unhex("286129"), unhex(""), false);
+    chks(52, unhex("613d286229"), unhex(""), false);
+    chks(53, unhex("61213d"), unhex("61213d"), true);
+    chkm(0, unhex("656e7669726f6e6d656e743d70726f64756374696f6e"), true);
+    chkm(1, unhex("656e7669726f6e6d656e743d7161"), false);
+    chkm(2, unhex("656e7669726f6e6d656e74213d7161"), true);
+    chkm(3, unhex("656e7669726f6e6d656e74213d70726f64756374696f6e"), false);
+    chkm(4, unhex("6d697373696e67213d78"), true);
+    chkm(5, unhex("6d697373696e673d78"), false);
+    chkm(6, unhex("7469657220696e202866726f6e74656e642c6261636b656e6429"), true);
+    chkm(7, unhex("7469657220696e20286261636b656e6429"), false);
+    chkm(8, unhex("74696572206e6f74696e20286261636b656e6429"), true);
+    chkm(9, unhex("74696572206e6f74696e202866726f6e74656e6429"), false);
+    chkm(10, unhex("6d697373696e67206e6f74696e20286129"), true);
+    chkm(11, unhex("6d697373696e6720696e20286129"), false);
+    chkm(12, unhex("706172746974696f6e"), false);
+    chkm(13, unhex("617070"), true);
+    chkm(14, unhex("21617070"), false);
+    chkm(15, unhex("21706172746974696f6e"), true);
+    chkm(16, unhex("783e35"), true);
+    chkm(17, unhex("783e37"), false);
+    chkm(18, unhex("783c38"), true);
+    chkm(19, unhex("783c37"), false);
+    chkm(20, unhex("793e31"), false);
+    chkm(21, unhex("6d697373696e673e31"), false);
+    chkm(22, unhex("656d7074793d"), true);
+    chkm(23, unhex("656d707479"), true);
+    chkm(24, unhex("6170703d7765622c746965723d66726f6e74656e64"), true);
+    chkm(25, unhex("6170703d7765622c746965723d6261636b656e64"), false);
+    chkm(26, unhex(""), true);
+    chkm(27, unhex("783e2d31"), true);
+    chkm(28, unhex("793c313030"), false);
+    $var: $list[uint8] k1 <- unhex("6578616d706c652e636f6d2f6e616d65");
+    $if (!kube_label_key_valid(&k1)) { bad <- bad + 1; say("key\n"); }
+    $if (bad > 0) { $ret 1; }
+    $ret 0;
+}

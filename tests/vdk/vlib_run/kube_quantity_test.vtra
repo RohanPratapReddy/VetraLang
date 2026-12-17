@@ -1,0 +1,162 @@
+$lang: 6;
+# Kubernetes resource quantities: canonical text, integer and milli values (rounded away from zero), invalid inputs and comparison.
+# The expectations are the behaviour documented for k8s.io/apimachinery resource.Quantity: units n u m "" k M G T P E, Ki..Ei and
+# decimal exponents; the format of the input is kept (decimal SI, binary SI, decimal exponent); a binary quantity that is not a whole
+# number is written in decimal SI; fractions finer than a nano round up. Verified against these documented cases only: no
+# apimachinery implementation is available on the machine to compare with.
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/kube_api;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/json_tree;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/oci_registry;
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: num(n: uint64) -> void {
+    $var: uint64 v <- n;
+    $var: $list[uint8] dg <- [];
+    $if (v == 0) { dg.push('0'); }
+    $while (v > 0) { dg.push(('0' as uint8) + (v % 10) as uint8); v <- v // 10; }
+    $var: uint64 k <- dg.len();
+    $while (k > 0) { k <- k - 1; $var: uint8 c <- dg[k]; $sys_call(1, 1, (&c) as &uint8, 1); }
+}
+$fn: hexval(c: uint8) -> uint8 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $ret c - 'a' + 10;
+}
+$fn: unhex(h: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < h.len) { out.push(hexval(h[i]) * 16 + hexval(h[i + 1])); i <- i + 2; }
+    $ret out;
+}
+$fn: nums(h: str) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 v <- 0;
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < h.len) {
+        $if (h[i] == ' ') { $if (any) { out.push(v); } v <- 0; any <- false; }
+        $else { v <- v * 10 + (h[i] - '0') as uint64; any <- true; }
+        i <- i + 1;
+    }
+    $if (any) { out.push(v); }
+    $ret out;
+}
+$fn: add(o: &mut $list[uint64], v: uint64) -> void { o.push(v); }
+$fn: addbytes(o: &mut $list[uint64], b: &$list[uint8]) -> void {
+    add(o, b.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { add(o, b[i] as uint64); i <- i + 1; }
+}
+$fn: cmp(what: str, n: uint64, got: &$list[uint8], want: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < got.len() as uint64 && i < want.len() as uint64 && got[i] == want[i]) { i <- i + 1; }
+    $if (got.len() != want.len() || i < got.len() as uint64) {
+        bad <- bad + 1;
+        say(what); say(" "); num(n); say(" differs at "); num(i); say(" of "); num(got.len()); say(" vs "); num(want.len()); say("\n");
+    }
+}
+$fn: chkq(n: uint64, src: $list[uint8], canon: $list[uint8], valid: bool, value: int64, has_value: bool, milli: int64, has_milli: bool) -> void {
+    $var: KubeQuantity q <- kube_quantity_parse(&src);
+    $if (q.ok != valid) { bad <- bad + 1; say("validity "); num(n); say("\n"); $ret; }
+    $if (!valid) { $ret; }
+    $var: $list[uint8] got <- kube_quantity_string(&q);
+    cmp("string", n, &got, &canon);
+    $if (has_value) {
+        $var: KubeInt v <- kube_quantity_value(&q);
+        $if (!v.ok || v.value != value) { bad <- bad + 1; say("value "); num(n); say("\n"); }
+    }
+    $if (has_milli) {
+        $var: KubeInt m <- kube_quantity_milli(&q);
+        $if (!m.ok || m.value != milli) { bad <- bad + 1; say("milli "); num(n); say("\n"); }
+    }
+    # the canonical text parses back to the same quantity
+    $var: KubeQuantity q2 <- kube_quantity_parse(&got);
+    $if (!q2.ok || kube_quantity_cmp(&q, &q2) != 0) { bad <- bad + 1; say("round trip "); num(n); say("\n"); }
+}
+$fn: chkc(n: uint64, a: $list[uint8], b: $list[uint8], want: int64) -> void {
+    $var: KubeQuantity x <- kube_quantity_parse(&a);
+    $var: KubeQuantity y <- kube_quantity_parse(&b);
+    $if (!x.ok || !y.ok || kube_quantity_cmp(&x, &y) != want) { bad <- bad + 1; say("compare "); num(n); say("\n"); }
+}
+$fn: main() -> int64 {
+    chkq(0, unhex("30"), unhex("30"), true, 0, true, 0, true);
+    chkq(1, unhex("3130306d"), unhex("3130306d"), true, 1, true, 100, true);
+    chkq(2, unhex("313030306d"), unhex("31"), true, 1, true, 1000, true);
+    chkq(3, unhex("313530306d"), unhex("313530306d"), true, 2, true, 1500, true);
+    chkq(4, unhex("302e31"), unhex("3130306d"), true, 1, true, 100, true);
+    chkq(5, unhex("312e35"), unhex("313530306d"), true, 2, true, 1500, true);
+    chkq(6, unhex("31"), unhex("31"), true, 1, true, 1000, true);
+    chkq(7, unhex("31303030"), unhex("316b"), true, 1000, true, 1000000, true);
+    chkq(8, unhex("313238393734383438"), unhex("313238393734383438"), true, 128974848, true, 128974848000, true);
+    chkq(9, unhex("3132396536"), unhex("3132396536"), true, 129000000, true, 129000000000, true);
+    chkq(10, unhex("3132394d"), unhex("3132394d"), true, 129000000, true, 129000000000, true);
+    chkq(11, unhex("3132334d69"), unhex("3132334d69"), true, 128974848, true, 128974848000, true);
+    chkq(12, unhex("313032344d69"), unhex("314769"), true, 1073741824, true, 1073741824000, true);
+    chkq(13, unhex("312e354769"), unhex("313533364d69"), true, 1610612736, true, 1610612736000, true);
+    chkq(14, unhex("302e354b69"), unhex("353132"), true, 512, true, 512000, true);
+    chkq(15, unhex("314b69"), unhex("314b69"), true, 1024, true, 1024000, true);
+    chkq(16, unhex("312e314b69"), unhex("313132363430306d"), true, 1127, true, 1126400, true);
+    chkq(17, unhex("2d31"), unhex("2d31"), true, -1, true, -1000, true);
+    chkq(18, unhex("2d3530306d"), unhex("2d3530306d"), true, -1, true, -500, true);
+    chkq(19, unhex("2b31"), unhex("31"), true, 1, true, 1000, true);
+    chkq(20, unhex("316e"), unhex("316e"), true, 1, true, 1, true);
+    chkq(21, unhex("302e30303030303030303031"), unhex("316e"), true, 1, true, 1, true);
+    chkq(22, unhex("3175"), unhex("3175"), true, 1, true, 1, true);
+    chkq(23, unhex("312e356b"), unhex("31353030"), true, 1500, true, 1500000, true);
+    chkq(24, unhex("326533"), unhex("326533"), true, 2000, true, 2000000, true);
+    chkq(25, unhex("3132652d33"), unhex("3132652d33"), true, 1, true, 12, true);
+    chkq(26, unhex("314533"), unhex("316533"), true, 1000, true, 1000000, true);
+    chkq(27, unhex("3145"), unhex("3145"), true, 1000000000000000000, true, 0, false);
+    chkq(28, unhex("314569"), unhex("314569"), true, 1152921504606846976, true, 0, false);
+    chkq(29, unhex("3150"), unhex("3150"), true, 1000000000000000, true, 0, false);
+    chkq(30, unhex("315469"), unhex("315469"), true, 1099511627776, true, 1099511627776000, true);
+    chkq(31, unhex("344769"), unhex("344769"), true, 4294967296, true, 4294967296000, true);
+    chkq(32, unhex("312e30"), unhex("31"), true, 1, true, 1000, true);
+    chkq(33, unhex("3030303132"), unhex("3132"), true, 12, true, 12000, true);
+    chkq(34, unhex("2e35"), unhex("3530306d"), true, 1, true, 500, true);
+    chkq(35, unhex("352e"), unhex("35"), true, 5, true, 5000, true);
+    chkq(36, unhex("316530"), unhex("31"), true, 1, true, 1000, true);
+    chkq(37, unhex("313030652d33"), unhex("313030652d33"), true, 1, true, 100, true);
+    chkq(38, unhex("302e303031"), unhex("316d"), true, 1, true, 1, true);
+    chkq(39, unhex("302e30303035"), unhex("35303075"), true, 1, true, 1, true);
+    chkq(40, unhex("336b"), unhex("336b"), true, 3000, true, 3000000, true);
+    chkq(41, unhex("31303030303030"), unhex("314d"), true, 1000000, true, 1000000000, true);
+    chkq(42, unhex("31353030303030303030"), unhex("313530304d"), true, 1500000000, true, 0, false);
+    chkq(43, unhex("3247"), unhex("3247"), true, 2000000000, true, 0, false);
+    chkq(44, unhex("313530304d69"), unhex("313530304d69"), true, 1572864000, true, 0, false);
+    chkq(45, unhex("313032354d69"), unhex("313032354d69"), true, 1074790400, true, 0, false);
+    chkq(46, unhex("31653231"), unhex("31653231"), true, 0, false, 0, false);
+    chkq(47, unhex("393939393939393939393939393939393939"), unhex("393939393939393939393939393939393939"), true, 999999999999999999, true, 0, false);
+    chkq(48, unhex("616263"), unhex(""), false, 0, true, 0, true);
+    chkq(49, unhex(""), unhex(""), false, 0, true, 0, true);
+    chkq(50, unhex("2e"), unhex(""), false, 0, true, 0, true);
+    chkq(51, unhex("312e322e33"), unhex(""), false, 0, true, 0, true);
+    chkq(52, unhex("31204769"), unhex(""), false, 0, true, 0, true);
+    chkq(53, unhex("316769"), unhex(""), false, 0, true, 0, true);
+    chkq(54, unhex("314b"), unhex(""), false, 0, true, 0, true);
+    chkq(55, unhex("3165"), unhex(""), false, 0, true, 0, true);
+    chkq(56, unhex("31656533"), unhex(""), false, 0, true, 0, true);
+    chkq(57, unhex("2d2d31"), unhex(""), false, 0, true, 0, true);
+    chkq(58, unhex("314d6931"), unhex(""), false, 0, true, 0, true);
+    chkq(59, unhex("316d31"), unhex(""), false, 0, true, 0, true);
+    chkq(60, unhex("6533"), unhex(""), false, 0, true, 0, true);
+    chkq(61, unhex("316b69"), unhex(""), false, 0, true, 0, true);
+    chkq(62, unhex("314762"), unhex(""), false, 0, true, 0, true);
+    chkq(63, unhex("30783130"), unhex(""), false, 0, true, 0, true);
+    chkq(64, unhex("315f303030"), unhex(""), false, 0, true, 0, true);
+    chkc(0, unhex("31"), unhex("313030306d"), 0);
+    chkc(1, unhex("314769"), unhex("3147"), 1);
+    chkc(2, unhex("2d31"), unhex("31"), -1);
+    chkc(3, unhex("3130306d"), unhex("302e31"), 0);
+    chkc(4, unhex("31"), unhex("32"), -1);
+    chkc(5, unhex("32"), unhex("31"), 1);
+    chkc(6, unhex("2d32"), unhex("2d31"), -1);
+    chkc(7, unhex("30"), unhex("30"), 0);
+    chkc(8, unhex("30"), unhex("316e"), -1);
+    chkc(9, unhex("316533"), unhex("316b"), 0);
+    chkc(10, unhex("314b69"), unhex("31303030"), 1);
+    chkc(11, unhex("314d69"), unhex("314d"), 1);
+    chkc(12, unhex("2d314b69"), unhex("2d31303030"), -1);
+    chkc(13, unhex("31653231"), unhex("3145"), 1);
+    $if (bad > 0) { $ret 1; }
+    $ret 0;
+}

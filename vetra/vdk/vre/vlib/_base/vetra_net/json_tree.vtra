@@ -288,4 +288,53 @@ $fn: jv_write_into(o: &mut $list[uint8], v: &JVal) -> void {
     }
 }
 $fn: jv_write(v: &JVal) -> $list[uint8] { $var: $list[uint8] o <- []; jv_write_into(&mut o, v); $ret o; }
+
+# a deep copy
+$fn: jv_clone(v: &JVal) -> JVal {
+    $var: JVal c <- jv_new(v.kind);
+    c.b <- v.b;
+    $var: uint64 i <- 0;
+    $while (i < v.text.len() as uint64) { c.text.push(v.text[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < v.items.len() as uint64) { c.items.push(jv_clone(&v.items[i])); i <- i + 1; }
+    i <- 0;
+    $while (i < v.keys.len() as uint64) {
+        $var: $list[uint8] k <- [];
+        $var: uint64 j <- 0;
+        $while (j < v.keys[i].len() as uint64) { k.push(v.keys[i][j]); j <- j + 1; }
+        c.keys.push(k);
+        i <- i + 1;
+    }
+    $ret c;
+}
+$fn: _jv_same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# structural equality: objects ignore member order, numbers compare by their literal text
+$fn: jv_equal(a: &JVal, b: &JVal) -> bool {
+    $if (a.kind != b.kind) { $ret false; }
+    $if (a.kind == 0) { $ret true; }
+    $if (a.kind == 1) { $ret a.b == b.b; }
+    $if (a.kind == 2 || a.kind == 3) { $ret _jv_same(&a.text, &b.text); }
+    $if (a.items.len() != b.items.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $if (a.kind == 4) {
+        $while (i < a.items.len() as uint64) { $if (!jv_equal(&a.items[i], &b.items[i])) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $while (i < a.items.len() as uint64) {
+        $var: uint64 j <- 0;
+        $var: bool found <- false;
+        $while (j < b.items.len() as uint64) {
+            $if (_jv_same(&a.keys[i], &b.keys[j]) && jv_equal(&a.items[i], &b.items[j])) { found <- true; $break; }
+            j <- j + 1;
+        }
+        $if (!found) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
 $export: $all;

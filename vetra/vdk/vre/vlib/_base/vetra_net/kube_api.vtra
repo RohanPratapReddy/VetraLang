@@ -1,0 +1,1066 @@
+$lang: 6;
+# kube_api.vtra : the client side of the Kubernetes API, over the JSON value tree of json_tree.
+#   Resource quantities ("100m", "1.5Gi", "129e6"): parsing with ceiling to nano precision, canonical text in the format kept from
+#     the input (decimal SI, binary SI or decimal exponent), integer and milli values, comparison.
+#   Label selectors (equality, set based, existence, > and <): parse, canonical text, matching against a label set.
+#   Request paths and list options (core group under /api, others under /apis; namespaces, names and subresources escaped).
+#   Watch events, lists (continue token, resource version), Status errors, ExecCredential, and kubeconfig resolution.
+#   RFC 7386 JSON merge patch and RFC 6902 JSON patch (add remove replace move copy test, JSON pointers) over a value tree.
+$import: ./json_tree;
+$import: ./oci_registry;
+
+$fn: _kb_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _kb_app(o: &mut $list[uint8], a: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; }
+}
+$fn: _kb_apps(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _kb_same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _kb_sub(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- a;
+    $while (i < b) { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _kb_isdig(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+$fn: _kb_alnum(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'); }
+$fn: _kb_lc(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); }
+
+# ---------------------------------------------------------------- quantities
+$const: uint64 KB_DECIMAL_SI <- 0;
+$const: uint64 KB_BINARY_SI <- 1;
+$const: uint64 KB_DECIMAL_EXP <- 2;
+# value = sign * mantissa * 10^scale; the mantissa has no trailing zeros except when it is zero
+$struct: KubeQuantity {
+    bool ok;
+    bool neg;
+    uint64 mantissa;
+    int64 scale;
+    uint64 format;
+}
+$fn: kube_quantity_zero() -> KubeQuantity { $ret KubeQuantity { ok: true, neg: false, mantissa: 0, scale: 0, format: 0 }; }
+$fn: _kb_normalize(q: &mut KubeQuantity) -> void {
+    $if (q.mantissa == 0) { q.scale <- 0; q.neg <- false; $ret; }
+    $while (q.mantissa % 10 == 0) { q.mantissa <- q.mantissa / 10; q.scale <- q.scale + 1; }
+}
+# mantissa * m, false on overflow
+$fn: _kb_mul(q: &mut KubeQuantity, m: uint64) -> bool {
+    $if (q.mantissa > 18446744073709551615 / m) { $ret false; }
+    q.mantissa <- q.mantissa * m;
+    $ret true;
+}
+$fn: kube_quantity_parse(s: &$list[uint8]) -> KubeQuantity {
+    $var: KubeQuantity q <- KubeQuantity { ok: false, neg: false, mantissa: 0, scale: 0, format: 0 };
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 i <- 0;
+    $if (n == 0) { $ret q; }
+    $if (s[0] == '+' || s[0] == '-') { q.neg <- s[0] == '-'; i <- 1; }
+    $var: uint64 ds <- i;
+    $var: uint64 mant <- 0;
+    $var: int64 scale <- 0;
+    $var: bool seen_dot <- false;
+    $var: bool any <- false;
+    $var: bool round_up <- false;
+    $var: uint64 frac_digits <- 0;
+    $while (i < n && (_kb_isdig(s[i]) || s[i] == '.')) {
+        $if (s[i] == '.') {
+            $if (seen_dot) { $ret q; }
+            seen_dot <- true;
+        } $else {
+            any <- true;
+            $if (seen_dot) { frac_digits <- frac_digits + 1; }
+            $var: uint64 d <- (s[i] - '0') as uint64;
+            $if (seen_dot && frac_digits > 9) { $if (d != 0) { round_up <- true; } }
+            $else {
+                $if (mant > 1844674407370955161 || (mant == 1844674407370955161 && d > 5)) { $ret q; }
+                mant <- mant * 10 + d;
+                $if (seen_dot) { scale <- scale - 1; }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (!any) { $ret q; }
+    $if (round_up) {
+        $if (mant == 18446744073709551615) { $ret q; }
+        mant <- mant + 1;
+    }
+    q.mantissa <- mant;
+    q.scale <- scale;
+    # suffix
+    $var: uint64 rest <- n - i;
+    $var: uint64 pw <- 0;
+    $if (rest == 0) { q.format <- 0; }
+    $elif (rest == 1 && s[i] == 'n') { q.scale <- q.scale - 9; }
+    $elif (rest == 1 && s[i] == 'u') { q.scale <- q.scale - 6; }
+    $elif (rest == 1 && s[i] == 'm') { q.scale <- q.scale - 3; }
+    $elif (rest == 1 && s[i] == 'k') { q.scale <- q.scale + 3; }
+    $elif (rest == 1 && s[i] == 'M') { q.scale <- q.scale + 6; }
+    $elif (rest == 1 && s[i] == 'G') { q.scale <- q.scale + 9; }
+    $elif (rest == 1 && s[i] == 'T') { q.scale <- q.scale + 12; }
+    $elif (rest == 1 && s[i] == 'P') { q.scale <- q.scale + 15; }
+    $elif (rest == 1 && s[i] == 'E') { q.scale <- q.scale + 18; }
+    $elif (rest == 2 && s[i + 1] == 'i' && (s[i] == 'K' || s[i] == 'M' || s[i] == 'G' || s[i] == 'T' || s[i] == 'P' || s[i] == 'E')) {
+        q.format <- 1;
+        $if (s[i] == 'K') { pw <- 1; } $elif (s[i] == 'M') { pw <- 2; } $elif (s[i] == 'G') { pw <- 3; }
+        $elif (s[i] == 'T') { pw <- 4; } $elif (s[i] == 'P') { pw <- 5; } $else { pw <- 6; }
+        $var: uint64 k <- 0;
+        $while (k < pw) { $if (!_kb_mul(&mut q, 1024)) { q.ok <- false; $ret q; } k <- k + 1; }
+    }
+    $elif (s[i] == 'e' || s[i] == 'E') {
+        q.format <- 2;
+        $var: uint64 j <- i + 1;
+        $var: bool eneg <- false;
+        $if (j < n && (s[j] == '+' || s[j] == '-')) { eneg <- s[j] == '-'; j <- j + 1; }
+        $if (j >= n) { $ret q; }
+        $var: int64 ex <- 0;
+        $while (j < n) {
+            $if (!_kb_isdig(s[j])) { $ret q; }
+            ex <- ex * 10 + (s[j] - '0') as int64;
+            $if (ex > 1000) { $ret q; }
+            j <- j + 1;
+        }
+        $if (eneg) { q.scale <- q.scale - ex; } $else { q.scale <- q.scale + ex; }
+    }
+    $else { $ret q; }
+    $if (q.scale < 0 - 9) {
+        # more precision than a nano: round away from zero to the nano
+        $var: int64 drop <- (0 - 9) - q.scale;
+        $var: bool lost <- false;
+        $while (drop > 0 && q.mantissa > 0) {
+            $if (q.mantissa % 10 != 0) { lost <- true; }
+            q.mantissa <- q.mantissa / 10;
+            drop <- drop - 1;
+        }
+        $if (lost) { q.mantissa <- q.mantissa + 1; }
+        q.scale <- 0 - 9;
+    }
+    _kb_normalize(&mut q);
+    $if (q.scale > 100) { $ret q; }
+    q.ok <- true;
+    $ret q;
+}
+$fn: _kb_utoa(o: &mut $list[uint8], v: uint64) -> void {
+    $if (v == 0) { o.push('0'); $ret; }
+    $var: $list[uint8] t <- [];
+    $var: uint64 m <- v;
+    $while (m > 0) { t.push(('0' + (m % 10)) as uint8); m <- m / 10; }
+    $var: uint64 i <- t.len() as uint64;
+    $while (i > 0) { o.push(t[i - 1]); i <- i - 1; }
+}
+$fn: _kb_itoa(o: &mut $list[uint8], v: int64) -> void {
+    $if (v < 0) { o.push('-'); _kb_utoa(o, (0 - v) as uint64); } $else { _kb_utoa(o, v as uint64); }
+}
+$fn: _kb_dec_suffix(e: int64) -> str {
+    $if (e == 0 - 9) { $ret "n"; } $if (e == 0 - 6) { $ret "u"; } $if (e == 0 - 3) { $ret "m"; } $if (e == 0) { $ret ""; }
+    $if (e == 3) { $ret "k"; } $if (e == 6) { $ret "M"; } $if (e == 9) { $ret "G"; } $if (e == 12) { $ret "T"; }
+    $if (e == 15) { $ret "P"; } $if (e == 18) { $ret "E"; }
+    $ret "?";
+}
+# the canonical text of a quantity, in the format it was parsed in (a binary quantity that is not a whole number is written in decimal SI)
+$fn: kube_quantity_string(q: &KubeQuantity) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (q.mantissa == 0) { o.push('0'); $ret o; }
+    $if (q.neg) { o.push('-'); }
+    $var: uint64 m <- q.mantissa;
+    $var: int64 sc <- q.scale;
+    $if (q.format == 1 && sc >= 0) {
+        # expand to an integer, then take the largest power of 1024 that divides it
+        $var: bool fits <- true;
+        $while (sc > 0) { $if (m > 1844674407370955161) { fits <- false; $break; } m <- m * 10; sc <- sc - 1; }
+        $if (fits) {
+            $var: uint64 k <- 0;
+            $while (k < 6 && m % 1024 == 0) { m <- m / 1024; k <- k + 1; }
+            _kb_utoa(&mut o, m);
+            $if (k == 1) { _kb_apps(&mut o, "Ki"); } $elif (k == 2) { _kb_apps(&mut o, "Mi"); } $elif (k == 3) { _kb_apps(&mut o, "Gi"); }
+            $elif (k == 4) { _kb_apps(&mut o, "Ti"); } $elif (k == 5) { _kb_apps(&mut o, "Pi"); } $elif (k == 6) { _kb_apps(&mut o, "Ei"); }
+            $ret o;
+        }
+        m <- q.mantissa;
+        sc <- q.scale;
+    }
+    # decimal: the exponent is a multiple of 3 and the mantissa absorbs the rest
+    $while (sc % 3 != 0) {
+        $if (m > 1844674407370955161) { $break; }
+        m <- m * 10;
+        sc <- sc - 1;
+    }
+    $if (q.format == 2) {
+        _kb_utoa(&mut o, m);
+        $if (sc != 0) { o.push('e'); _kb_itoa(&mut o, sc); }
+        $ret o;
+    }
+    $if (sc >= 0 - 9 && sc <= 18 && sc % 3 == 0) {
+        _kb_utoa(&mut o, m);
+        _kb_apps(&mut o, _kb_dec_suffix(sc));
+        $ret o;
+    }
+    _kb_utoa(&mut o, m);
+    o.push('e');
+    _kb_itoa(&mut o, sc);
+    $ret o;
+}
+$struct: KubeInt { bool ok; int64 value; }
+# the value times 10^digits rounded up (away from zero for negative values: toward positive infinity like Quantity.MilliValue is not
+# used; the API rounds up the magnitude), as an integer; ok is false when it does not fit an int64
+$fn: _kb_scaled(q: &KubeQuantity, digits: int64) -> KubeInt {
+    $var: KubeInt r <- KubeInt { ok: false, value: 0 };
+    $var: uint64 m <- q.mantissa;
+    $var: int64 sc <- q.scale + digits;
+    $if (m == 0) { r.ok <- true; $ret r; }
+    $while (sc > 0) { $if (m > 922337203685477580) { $ret r; } m <- m * 10; sc <- sc - 1; }
+    $var: bool lost <- false;
+    $while (sc < 0) { $if (m % 10 != 0) { lost <- true; } m <- m / 10; sc <- sc + 1; }
+    $if (lost) { m <- m + 1; }
+    $if (m > 9223372036854775807) { $ret r; }
+    r.ok <- true;
+    $if (q.neg) { r.value <- 0 - (m as int64); } $else { r.value <- m as int64; }
+    $ret r;
+}
+$fn: kube_quantity_value(q: &KubeQuantity) -> KubeInt { $ret _kb_scaled(q, 0); }
+$fn: kube_quantity_milli(q: &KubeQuantity) -> KubeInt { $ret _kb_scaled(q, 3); }
+# -1, 0, 1
+$fn: kube_quantity_cmp(a: &KubeQuantity, b: &KubeQuantity) -> int64 {
+    $var: int64 sa <- 0;
+    $var: int64 sb <- 0;
+    $if (a.mantissa != 0) { sa <- 1; $if (a.neg) { sa <- 0 - 1; } }
+    $if (b.mantissa != 0) { sb <- 1; $if (b.neg) { sb <- 0 - 1; } }
+    $if (sa != sb) { $if (sa < sb) { $ret 0 - 1; } $ret 1; }
+    $if (sa == 0) { $ret 0; }
+    # same sign: align to the smaller scale
+    $var: uint64 ma <- a.mantissa;
+    $var: uint64 mb <- b.mantissa;
+    $var: int64 xa <- a.scale;
+    $var: int64 xb <- b.scale;
+    $var: int64 r <- 0;
+    $while (xa > xb && r == 0) { $if (ma > 1844674407370955161) { r <- 1; } $else { ma <- ma * 10; xa <- xa - 1; } }
+    $while (xb > xa && r == 0) { $if (mb > 1844674407370955161) { r <- 0 - 1; } $else { mb <- mb * 10; xb <- xb - 1; } }
+    $if (r == 0) { $if (ma > mb) { r <- 1; } $elif (ma < mb) { r <- 0 - 1; } }
+    $if (sa < 0) { r <- 0 - r; }
+    $ret r;
+}
+
+# ---------------------------------------------------------------- label selectors
+$const: uint64 KB_OP_IN <- 1;
+$const: uint64 KB_OP_NOTIN <- 2;
+$const: uint64 KB_OP_EQ <- 3;
+$const: uint64 KB_OP_DEQ <- 4;
+$const: uint64 KB_OP_NEQ <- 5;
+$const: uint64 KB_OP_EXISTS <- 6;
+$const: uint64 KB_OP_NOTEXISTS <- 7;
+$const: uint64 KB_OP_GT <- 8;
+$const: uint64 KB_OP_LT <- 9;
+$struct: KubeReq {
+    $list[uint8] key;
+    uint64 op;
+    $list[$list[uint8]] values;      # sorted and without duplicates for in / notin
+}
+$struct: KubeSelector {
+    bool ok;
+    $list[KubeReq] reqs;
+    $list[uint64] order;             # indexes of reqs sorted by key (stable): the canonical order
+}
+$fn: _kb_label_value_ok(v: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $if (b - a > 63) { $ret false; }
+    $if (a == b) { $ret true; }
+    $if (!_kb_alnum(v[a]) || !_kb_alnum(v[b - 1])) { $ret false; }
+    $var: uint64 i <- a;
+    $while (i < b) { $if (!_kb_alnum(v[i]) && v[i] != '-' && v[i] != '_' && v[i] != '.') { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: kube_label_value_valid(v: &$list[uint8]) -> bool { $ret _kb_label_value_ok(v, 0, v.len() as uint64); }
+# a qualified name: optional DNS subdomain prefix and "/", then a name of 1 to 63 characters
+$fn: kube_label_key_valid(k: &$list[uint8]) -> bool {
+    $var: uint64 n <- k.len() as uint64;
+    $var: uint64 a <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 slash <- 0 - 1;
+    $while (i < n) { $if (k[i] == '/') { $if (slash >= 0) { $ret false; } slash <- i as int64; } i <- i + 1; }
+    $if (slash >= 0) {
+        $var: uint64 p <- slash as uint64;
+        $if (p == 0 || p > 253) { $ret false; }
+        $var: uint64 start <- 0;
+        i <- 0;
+        $while (i <= p) {
+            $if (i == p || k[i] == '.') {
+                $if (i == start || i - start > 63) { $ret false; }
+                $if (!_kb_lc(k[start]) || !_kb_lc(k[i - 1])) { $ret false; }
+                $var: uint64 j <- start;
+                $while (j < i) { $if (!_kb_lc(k[j]) && k[j] != '-') { $ret false; } j <- j + 1; }
+                start <- i + 1;
+            }
+            i <- i + 1;
+        }
+        a <- p + 1;
+    }
+    $if (a >= n || n - a > 63) { $ret false; }
+    $if (!_kb_alnum(k[a]) || !_kb_alnum(k[n - 1])) { $ret false; }
+    i <- a;
+    $while (i < n) { $if (!_kb_alnum(k[i]) && k[i] != '-' && k[i] != '_' && k[i] != '.') { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _kb_special(c: uint8) -> bool { $ret c == '=' || c == '!' || c == '(' || c == ')' || c == ',' || c == '>' || c == '<'; }
+$fn: _kb_ws(c: uint8) -> bool { $ret c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+$fn: _kb_skip_ws(t: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < t.len() as uint64 && _kb_ws(t[i])) { i <- i + 1; }
+    $ret i;
+}
+$fn: _kb_ident_end(t: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < t.len() as uint64 && !_kb_ws(t[i]) && !_kb_special(t[i])) { i <- i + 1; }
+    $ret i;
+}
+$fn: _kb_less(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64 && i < b.len() as uint64) { $if (a[i] != b[i]) { $ret a[i] < b[i]; } i <- i + 1; }
+    $ret a.len() < b.len();
+}
+$fn: _kb_add_value(r: &mut KubeReq, v: $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < r.values.len() as uint64) { $if (_kb_same(&r.values[i], &v)) { $ret; } i <- i + 1; }
+    r.values.push(v);
+}
+$fn: _kb_sort_values(r: &mut KubeReq) -> void {
+    $var: uint64 i <- 1;
+    $while (i < r.values.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && _kb_less(&r.values[j], &r.values[j - 1])) {
+            $var: $list[uint8] t <- r.values[j].clone();
+            r.values[j] <- r.values[j - 1].clone();
+            r.values[j - 1] <- t;
+            j <- j - 1;
+        }
+        i <- i + 1;
+    }
+}
+# the integer value of a decimal text (optional leading minus); ok is false otherwise
+$fn: _kb_int(t: &$list[uint8]) -> KubeInt {
+    $var: KubeInt r <- KubeInt { ok: false, value: 0 };
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (t.len() > 0 && (t[0] == '-' || t[0] == '+')) { neg <- t[0] == '-'; i <- 1; }
+    $if (i >= t.len() as uint64 || t.len() as uint64 - i > 18) { $ret r; }
+    $var: int64 v <- 0;
+    $while (i < t.len() as uint64) { $if (!_kb_isdig(t[i])) { $ret r; } v <- v * 10 + (t[i] - '0') as int64; i <- i + 1; }
+    r.ok <- true;
+    $if (neg) { r.value <- 0 - v; } $else { r.value <- v; }
+    $ret r;
+}
+$fn: kube_selector_parse(s: &$list[uint8]) -> KubeSelector {
+    $var: KubeSelector sel <- KubeSelector { ok: false, reqs: $list[KubeReq]::new(), order: [] };
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 p <- _kb_skip_ws(s, 0);
+    $if (p == n) { sel.ok <- true; $ret sel; }
+    $while (true) {
+        p <- _kb_skip_ws(s, p);
+        $var: KubeReq r <- KubeReq { key: [], op: 0, values: $list[$list[uint8]]::new() };
+        $var: bool notexists <- false;
+        $if (p < n && s[p] == '!') { notexists <- true; p <- _kb_skip_ws(s, p + 1); }
+        $var: uint64 ke <- _kb_ident_end(s, p);
+        $if (ke == p) { $ret sel; }
+        r.key <- _kb_sub(s, p, ke);
+        $if (!kube_label_key_valid(&r.key)) { $ret sel; }
+        p <- _kb_skip_ws(s, ke);
+        $if (p >= n || s[p] == ',') {
+            $if (notexists) { r.op <- 7; } $else { r.op <- 6; }
+        } $elif (notexists) { $ret sel; }
+        $else {
+            $var: bool set_op <- false;
+            $if (s[p] == '=') {
+                $if (p + 1 < n && s[p + 1] == '=') { r.op <- 4; p <- p + 2; } $else { r.op <- 3; p <- p + 1; }
+            } $elif (s[p] == '!') {
+                $if (p + 1 < n && s[p + 1] == '=') { r.op <- 5; p <- p + 2; } $else { $ret sel; }
+            } $elif (s[p] == '>') { r.op <- 8; p <- p + 1; }
+            $elif (s[p] == '<') { r.op <- 9; p <- p + 1; }
+            $else {
+                $var: uint64 oe <- _kb_ident_end(s, p);
+                $var: $list[uint8] word <- _kb_sub(s, p, oe);
+                $if (jv_text_eq(&word, "in")) { r.op <- 1; } $elif (jv_text_eq(&word, "notin")) { r.op <- 2; } $else { $ret sel; }
+                set_op <- true;
+                p <- oe;
+            }
+            p <- _kb_skip_ws(s, p);
+            $if (set_op) {
+                $if (p >= n || s[p] != '(') { $ret sel; }
+                p <- _kb_skip_ws(s, p + 1);
+                $if (p < n && s[p] == ')') { p <- p + 1; }
+                $else {
+                    $while (true) {
+                        p <- _kb_skip_ws(s, p);
+                        $var: uint64 ve <- _kb_ident_end(s, p);
+                        $var: $list[uint8] v <- _kb_sub(s, p, ve);
+                        $if (!kube_label_value_valid(&v)) { $ret sel; }
+                        _kb_add_value(&mut r, v);
+                        p <- _kb_skip_ws(s, ve);
+                        $if (p >= n) { $ret sel; }
+                        $if (s[p] == ',') { p <- p + 1; $continue; }
+                        $if (s[p] == ')') { p <- p + 1; $break; }
+                        $ret sel;
+                    }
+                }
+                _kb_sort_values(&mut r);
+            } $else {
+                $var: uint64 ve <- _kb_ident_end(s, p);
+                $var: $list[uint8] v <- _kb_sub(s, p, ve);
+                $if (r.op >= 8) { $if (!_kb_int(&v).ok) { $ret sel; } }
+                $elif (!kube_label_value_valid(&v)) { $ret sel; }
+                r.values.push(v);
+                p <- ve;
+            }
+        }
+        sel.reqs.push(r);
+        p <- _kb_skip_ws(s, p);
+        $if (p >= n) { $break; }
+        $if (s[p] != ',') { $ret sel; }
+        p <- p + 1;
+    }
+    # canonical order: by key, stable
+    $var: uint64 i <- 0;
+    $while (i < sel.reqs.len() as uint64) { sel.order.push(i); i <- i + 1; }
+    i <- 1;
+    $while (i < sel.order.len() as uint64) {
+        $var: uint64 x <- sel.order[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && _kb_less(&sel.reqs[x].key, &sel.reqs[sel.order[j - 1]].key)) { sel.order[j] <- sel.order[j - 1]; j <- j - 1; }
+        sel.order[j] <- x;
+        i <- i + 1;
+    }
+    sel.ok <- true;
+    $ret sel;
+}
+$fn: kube_selector_string(sel: &KubeSelector) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < sel.order.len() as uint64) {
+        $if (i > 0) { o.push(','); }
+        $var: &KubeReq r <- &sel.reqs[sel.order[i]];
+        $if (r.op == 7) { o.push('!'); }
+        _kb_app(&mut o, &r.key);
+        $if (r.op == 1 || r.op == 2) {
+            $if (r.op == 1) { _kb_apps(&mut o, " in ("); } $else { _kb_apps(&mut o, " notin ("); }
+            $var: uint64 j <- 0;
+            $while (j < r.values.len() as uint64) { $if (j > 0) { o.push(','); } _kb_app(&mut o, &r.values[j]); j <- j + 1; }
+            o.push(')');
+        } $elif (r.op == 3) { o.push('='); _kb_app(&mut o, &r.values[0]); }
+        $elif (r.op == 4) { _kb_apps(&mut o, "=="); _kb_app(&mut o, &r.values[0]); }
+        $elif (r.op == 5) { _kb_apps(&mut o, "!="); _kb_app(&mut o, &r.values[0]); }
+        $elif (r.op == 8) { o.push('>'); _kb_app(&mut o, &r.values[0]); }
+        $elif (r.op == 9) { o.push('<'); _kb_app(&mut o, &r.values[0]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# labels: names in keys, values in vals
+$fn: kube_selector_matches(sel: &KubeSelector, keys: &$list[$list[uint8]], vals: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < sel.reqs.len() as uint64) {
+        $var: &KubeReq r <- &sel.reqs[i];
+        $var: int64 at <- 0 - 1;
+        $var: uint64 k <- 0;
+        $while (k < keys.len() as uint64) { $if (_kb_same(&keys[k], &r.key)) { at <- k as int64; } k <- k + 1; }
+        $var: bool has <- at >= 0;
+        $if (r.op == 6) { $if (!has) { $ret false; } }
+        $elif (r.op == 7) { $if (has) { $ret false; } }
+        $elif (r.op == 3 || r.op == 4) { $if (!has || !_kb_same(&vals[at as uint64], &r.values[0])) { $ret false; } }
+        $elif (r.op == 5) { $if (has && _kb_same(&vals[at as uint64], &r.values[0])) { $ret false; } }
+        $elif (r.op == 1 || r.op == 2) {
+            $var: bool inset <- false;
+            $if (has) {
+                $var: uint64 j <- 0;
+                $while (j < r.values.len() as uint64) { $if (_kb_same(&r.values[j], &vals[at as uint64])) { inset <- true; } j <- j + 1; }
+            }
+            $if (r.op == 1 && !inset) { $ret false; }
+            $if (r.op == 2 && has && inset) { $ret false; }
+        } $else {
+            $if (!has) { $ret false; }
+            $var: KubeInt lv <- _kb_int(&vals[at as uint64]);
+            $var: KubeInt rv <- _kb_int(&r.values[0]);
+            $if (!lv.ok || !rv.ok) { $ret false; }
+            $if (r.op == 8 && !(lv.value > rv.value)) { $ret false; }
+            $if (r.op == 9 && !(lv.value < rv.value)) { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- request paths and options
+# url.PathEscape
+$fn: kube_path_escape(s: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint8 c <- s[i];
+        $if (_kb_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '$' || c == '&' || c == '+' || c == '=' || c == ':' || c == '@') { o.push(c); }
+        $else {
+            o.push('%');
+            $var: uint64 hi <- (c as uint64) >&s 4;
+            $var: uint64 lo <- (c as uint64) & 15;
+            $if (hi < 10) { o.push(('0' + hi) as uint8); } $else { o.push(('A' + (hi - 10)) as uint8); }
+            $if (lo < 10) { o.push(('0' + lo) as uint8); } $else { o.push(('A' + (lo - 10)) as uint8); }
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# /api/v1/namespaces/{ns}/{resource}/{name}/{subresource}; group "" is the core group (under /api), others live under /apis/{group}/{version}.
+# Empty namespace: cluster scoped or all namespaces; empty name: the collection; empty subresource: none.
+$fn: kube_resource_path(group: &$list[uint8], version: &$list[uint8], namespace: &$list[uint8], resource: &$list[uint8], name: &$list[uint8], sub: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (group.len() == 0) { _kb_apps(&mut o, "/api/"); } $else { _kb_apps(&mut o, "/apis/"); _kb_app(&mut o, &kube_path_escape(group)); o.push('/'); }
+    _kb_app(&mut o, &kube_path_escape(version));
+    $if (namespace.len() > 0) { _kb_apps(&mut o, "/namespaces/"); _kb_app(&mut o, &kube_path_escape(namespace)); }
+    $if (resource.len() > 0) { o.push('/'); _kb_app(&mut o, &kube_path_escape(resource)); }
+    $if (name.len() > 0) { o.push('/'); _kb_app(&mut o, &kube_path_escape(name)); }
+    $if (sub.len() > 0) { o.push('/'); _kb_app(&mut o, &kube_path_escape(sub)); }
+    $ret o;
+}
+$struct: KubeListOptions {
+    $list[uint8] label_selector;
+    $list[uint8] field_selector;
+    bool watch;
+    bool allow_watch_bookmarks;
+    $list[uint8] resource_version;
+    $list[uint8] resource_version_match;
+    uint64 limit;
+    $list[uint8] continue_token;
+    uint64 timeout_seconds;
+    bool send_initial_events;
+    bool send_initial_events_set;
+}
+$fn: kube_list_options() -> KubeListOptions {
+    $ret KubeListOptions { label_selector: [], field_selector: [], watch: false, allow_watch_bookmarks: false, resource_version: [], resource_version_match: [], limit: 0, continue_token: [], timeout_seconds: 0, send_initial_events: false, send_initial_events_set: false };
+}
+# the query string (without "?"), keys sorted, as client-go encodes ListOptions; empty options give an empty string
+$fn: kube_list_query(o: &KubeListOptions) -> $list[uint8] {
+    $var: $list[$list[uint8]] k <- $list[$list[uint8]]::new();
+    $var: $list[$list[uint8]] v <- $list[$list[uint8]]::new();
+    $if (o.label_selector.len() > 0) { k.push(_kb_bytes("labelSelector")); v.push(o.label_selector.clone()); }
+    $if (o.field_selector.len() > 0) { k.push(_kb_bytes("fieldSelector")); v.push(o.field_selector.clone()); }
+    $if (o.watch) { k.push(_kb_bytes("watch")); v.push(_kb_bytes("true")); }
+    $if (o.allow_watch_bookmarks) { k.push(_kb_bytes("allowWatchBookmarks")); v.push(_kb_bytes("true")); }
+    $if (o.resource_version.len() > 0) { k.push(_kb_bytes("resourceVersion")); v.push(o.resource_version.clone()); }
+    $if (o.resource_version_match.len() > 0) { k.push(_kb_bytes("resourceVersionMatch")); v.push(o.resource_version_match.clone()); }
+    $if (o.limit > 0) { k.push(_kb_bytes("limit")); $var: $list[uint8] t <- []; _kb_utoa(&mut t, o.limit); v.push(t); }
+    $if (o.continue_token.len() > 0) { k.push(_kb_bytes("continue")); v.push(o.continue_token.clone()); }
+    $if (o.timeout_seconds > 0) { k.push(_kb_bytes("timeoutSeconds")); $var: $list[uint8] t <- []; _kb_utoa(&mut t, o.timeout_seconds); v.push(t); }
+    $if (o.send_initial_events_set) { k.push(_kb_bytes("sendInitialEvents")); $if (o.send_initial_events) { v.push(_kb_bytes("true")); } $else { v.push(_kb_bytes("false")); } }
+    $ret oci_query_encode(&k, &v);
+}
+# the server URL of a pod's service account environment: https://host:port, with an IPv6 literal bracketed
+$fn: kube_incluster_server(host: &$list[uint8], port: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- _kb_bytes("https://");
+    $var: bool colon <- false;
+    $var: uint64 i <- 0;
+    $while (i < host.len() as uint64) { $if (host[i] == ':') { colon <- true; } i <- i + 1; }
+    $if (colon) { o.push('['); _kb_app(&mut o, host); o.push(']'); } $else { _kb_app(&mut o, host); }
+    $if (port.len() > 0) { o.push(':'); _kb_app(&mut o, port); }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- responses
+$struct: KubeWatchEvent {
+    bool ok;
+    $list[uint8] type;           # ADDED, MODIFIED, DELETED, BOOKMARK or ERROR
+    JVal object;
+}
+$fn: kube_watch_event_parse(line: &$list[uint8]) -> KubeWatchEvent {
+    $var: KubeWatchEvent e <- KubeWatchEvent { ok: false, type: [], object: jv_new(0) };
+    $var: JvResult j <- jv_parse(line);
+    $if (!j.ok || j.root.kind != 5) { $ret e; }
+    $var: int64 t <- jv_find(&j.root, "type");
+    $var: int64 o <- jv_find(&j.root, "object");
+    $if (t < 0 || o < 0 || j.root.items[t as uint64].kind != 3 || j.root.items[o as uint64].kind != 5) { $ret e; }
+    $var: $list[uint8] ty <- j.root.items[t as uint64].text.clone();
+    $if (!jv_text_eq(&ty, "ADDED") && !jv_text_eq(&ty, "MODIFIED") && !jv_text_eq(&ty, "DELETED") && !jv_text_eq(&ty, "BOOKMARK") && !jv_text_eq(&ty, "ERROR")) { $ret e; }
+    e.type <- ty;
+    e.object <- jv_clone(&j.root.items[o as uint64]);
+    e.ok <- true;
+    $ret e;
+}
+$fn: _kb_member_str(v: &JVal, name: str) -> $list[uint8] {
+    $var: int64 i <- jv_find(v, name);
+    $if (i >= 0 && v.items[i as uint64].kind == 3) { $ret v.items[i as uint64].text.clone(); }
+    $ret [];
+}
+$struct: KubeList {
+    bool ok;
+    $list[uint8] kind;
+    $list[uint8] resource_version;
+    $list[uint8] continue_token;
+    uint64 remaining;            # remainingItemCount, 0 when absent
+    uint64 count;                # number of items
+}
+$fn: kube_list_parse(body: &$list[uint8]) -> KubeList {
+    $var: KubeList l <- KubeList { ok: false, kind: [], resource_version: [], continue_token: [], remaining: 0, count: 0 };
+    $var: JvResult j <- jv_parse(body);
+    $if (!j.ok || j.root.kind != 5) { $ret l; }
+    l.kind <- _kb_member_str(&j.root, "kind");
+    $var: int64 m <- jv_find(&j.root, "metadata");
+    $if (m >= 0 && j.root.items[m as uint64].kind == 5) {
+        l.resource_version <- _kb_member_str(&j.root.items[m as uint64], "resourceVersion");
+        l.continue_token <- _kb_member_str(&j.root.items[m as uint64], "continue");
+        $var: int64 r <- jv_find(&j.root.items[m as uint64], "remainingItemCount");
+        $if (r >= 0) { l.remaining <- jv_uint(&j.root.items[m as uint64].items[r as uint64]).value; }
+    }
+    $var: int64 it <- jv_find(&j.root, "items");
+    $if (it >= 0 && j.root.items[it as uint64].kind == 4) { l.count <- j.root.items[it as uint64].items.len() as uint64; }
+    l.ok <- true;
+    $ret l;
+}
+# a Status object (the body of an API error)
+$struct: KubeStatus {
+    bool ok;
+    $list[uint8] status;         # Success or Failure
+    $list[uint8] reason;
+    $list[uint8] message;
+    uint64 code;
+    $list[uint8] kind;           # the details kind
+    $list[uint8] name;
+}
+$fn: kube_status_parse(body: &$list[uint8]) -> KubeStatus {
+    $var: KubeStatus s <- KubeStatus { ok: false, status: [], reason: [], message: [], code: 0, kind: [], name: [] };
+    $var: JvResult j <- jv_parse(body);
+    $if (!j.ok || j.root.kind != 5) { $ret s; }
+    $var: $list[uint8] k <- _kb_member_str(&j.root, "kind");
+    $if (!jv_text_eq(&k, "Status")) { $ret s; }
+    s.status <- _kb_member_str(&j.root, "status");
+    s.reason <- _kb_member_str(&j.root, "reason");
+    s.message <- _kb_member_str(&j.root, "message");
+    $var: int64 c <- jv_find(&j.root, "code");
+    $if (c >= 0) { s.code <- jv_uint(&j.root.items[c as uint64]).value; }
+    $var: int64 d <- jv_find(&j.root, "details");
+    $if (d >= 0 && j.root.items[d as uint64].kind == 5) {
+        s.kind <- _kb_member_str(&j.root.items[d as uint64], "kind");
+        s.name <- _kb_member_str(&j.root.items[d as uint64], "name");
+    }
+    s.ok <- true;
+    $ret s;
+}
+# client.authentication.k8s.io ExecCredential output
+$struct: KubeExecCredential {
+    bool ok;
+    $list[uint8] token;
+    $list[uint8] expiration;
+    $list[uint8] client_certificate_data;
+    $list[uint8] client_key_data;
+}
+$fn: kube_exec_credential_parse(body: &$list[uint8]) -> KubeExecCredential {
+    $var: KubeExecCredential c <- KubeExecCredential { ok: false, token: [], expiration: [], client_certificate_data: [], client_key_data: [] };
+    $var: JvResult j <- jv_parse(body);
+    $if (!j.ok || j.root.kind != 5) { $ret c; }
+    $var: $list[uint8] k <- _kb_member_str(&j.root, "kind");
+    $if (!jv_text_eq(&k, "ExecCredential")) { $ret c; }
+    $var: int64 s <- jv_find(&j.root, "status");
+    $if (s < 0 || j.root.items[s as uint64].kind != 5) { $ret c; }
+    $var: &JVal st <- &j.root.items[s as uint64];
+    c.token <- _kb_member_str(st, "token");
+    c.expiration <- _kb_member_str(st, "expirationTimestamp");
+    c.client_certificate_data <- _kb_member_str(st, "clientCertificateData");
+    c.client_key_data <- _kb_member_str(st, "clientKeyData");
+    $if (c.token.len() == 0 && c.client_certificate_data.len() == 0) { $ret c; }
+    c.ok <- true;
+    $ret c;
+}
+
+# ---------------------------------------------------------------- kubeconfig
+# The resolved connection settings of a context. The file is read as JSON (a YAML kubeconfig is converted by the caller; kubectl can
+# print one with "config view -o json").
+$struct: KubeConn {
+    bool ok;
+    $list[uint8] error;
+    $list[uint8] context;
+    $list[uint8] server;
+    $list[uint8] ca_data;                  # decoded certificate-authority-data (PEM bytes)
+    $list[uint8] ca_file;
+    bool insecure;
+    $list[uint8] tls_server_name;
+    $list[uint8] proxy_url;
+    $list[uint8] token;
+    $list[uint8] token_file;
+    $list[uint8] cert_data;
+    $list[uint8] key_data;
+    $list[uint8] username;
+    $list[uint8] password;
+    $list[uint8] namespace;
+    $list[uint8] exec_command;
+    $list[$list[uint8]] exec_args;
+    $list[uint8] exec_api_version;
+}
+$fn: _kb_named(list: &JVal, name: &$list[uint8], inner: str) -> int64 {
+    $if (list.kind != 4) { $ret 0 - 1; }
+    $var: uint64 i <- 0;
+    $while (i < list.items.len() as uint64) {
+        $var: &JVal e <- &list.items[i];
+        $if (e.kind == 5) {
+            $var: $list[uint8] n <- _kb_member_str(e, "name");
+            $if (_kb_same(&n, name)) {
+                $var: int64 x <- jv_find(e, inner);
+                $if (x >= 0 && e.items[x as uint64].kind == 5) { $ret (i as int64) * 1; }
+                $ret 0 - 2;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: _kb_inner(list: &JVal, idx: int64, inner: str) -> &JVal {
+    $var: &JVal e <- &list.items[idx as uint64];
+    $ret &e.items[jv_find(e, inner) as uint64];
+}
+$fn: _kb_b64(v: &JVal, name: str) -> $list[uint8] {
+    $var: $list[uint8] t <- _kb_member_str(v, name);
+    $var: OciBytes b <- oci_base64_decode(&t);
+    $if (!b.ok) { $ret []; }
+    $ret b.data;
+}
+$fn: kube_config_resolve(file: &$list[uint8], context: &$list[uint8]) -> KubeConn {
+    $var: KubeConn c <- KubeConn { ok: false, error: [], context: [], server: [], ca_data: [], ca_file: [], insecure: false, tls_server_name: [], proxy_url: [], token: [], token_file: [], cert_data: [], key_data: [], username: [], password: [], namespace: [], exec_command: [], exec_args: $list[$list[uint8]]::new(), exec_api_version: [] };
+    $var: JvResult j <- jv_parse(file);
+    $if (!j.ok || j.root.kind != 5) { c.error <- _kb_bytes("not a JSON document"); $ret c; }
+    $var: &JVal root <- &j.root;
+    $var: $list[uint8] ctx <- context.clone();
+    $if (ctx.len() == 0) { ctx <- _kb_member_str(root, "current-context"); }
+    $if (ctx.len() == 0) { c.error <- _kb_bytes("no current-context"); $ret c; }
+    c.context <- ctx.clone();
+    $var: int64 ci <- jv_find(root, "contexts");
+    $if (ci < 0) { c.error <- _kb_bytes("no contexts"); $ret c; }
+    $var: int64 cx <- _kb_named(&root.items[ci as uint64], &ctx, "context");
+    $if (cx < 0) { c.error <- _kb_bytes("context not found"); $ret c; }
+    $var: &JVal cv <- _kb_inner(&root.items[ci as uint64], cx, "context");
+    $var: $list[uint8] cluster <- _kb_member_str(cv, "cluster");
+    $var: $list[uint8] user <- _kb_member_str(cv, "user");
+    c.namespace <- _kb_member_str(cv, "namespace");
+    $var: int64 cli <- jv_find(root, "clusters");
+    $if (cli < 0) { c.error <- _kb_bytes("no clusters"); $ret c; }
+    $var: int64 cn <- _kb_named(&root.items[cli as uint64], &cluster, "cluster");
+    $if (cn < 0) { c.error <- _kb_bytes("cluster not found"); $ret c; }
+    $var: &JVal cl <- _kb_inner(&root.items[cli as uint64], cn, "cluster");
+    c.server <- _kb_member_str(cl, "server");
+    $if (c.server.len() == 0) { c.error <- _kb_bytes("cluster has no server"); $ret c; }
+    c.ca_data <- _kb_b64(cl, "certificate-authority-data");
+    c.ca_file <- _kb_member_str(cl, "certificate-authority");
+    c.tls_server_name <- _kb_member_str(cl, "tls-server-name");
+    c.proxy_url <- _kb_member_str(cl, "proxy-url");
+    $var: int64 ins <- jv_find(cl, "insecure-skip-tls-verify");
+    $if (ins >= 0 && cl.items[ins as uint64].kind == 1) { c.insecure <- cl.items[ins as uint64].b; }
+    $if (user.len() > 0) {
+        $var: int64 ui <- jv_find(root, "users");
+        $if (ui >= 0) {
+            $var: int64 un <- _kb_named(&root.items[ui as uint64], &user, "user");
+            $if (un >= 0) {
+                $var: &JVal u <- _kb_inner(&root.items[ui as uint64], un, "user");
+                c.token <- _kb_member_str(u, "token");
+                c.token_file <- _kb_member_str(u, "tokenFile");
+                c.cert_data <- _kb_b64(u, "client-certificate-data");
+                c.key_data <- _kb_b64(u, "client-key-data");
+                c.username <- _kb_member_str(u, "username");
+                c.password <- _kb_member_str(u, "password");
+                $var: int64 ex <- jv_find(u, "exec");
+                $if (ex >= 0 && u.items[ex as uint64].kind == 5) {
+                    $var: &JVal e <- &u.items[ex as uint64];
+                    c.exec_command <- _kb_member_str(e, "command");
+                    c.exec_api_version <- _kb_member_str(e, "apiVersion");
+                    $var: int64 ar <- jv_find(e, "args");
+                    $if (ar >= 0 && e.items[ar as uint64].kind == 4) {
+                        $var: uint64 k <- 0;
+                        $while (k < e.items[ar as uint64].items.len() as uint64) {
+                            $if (e.items[ar as uint64].items[k].kind == 3) { c.exec_args.push(e.items[ar as uint64].items[k].text.clone()); }
+                            k <- k + 1;
+                        }
+                    }
+                }
+            } $else { c.error <- _kb_bytes("user not found"); $ret c; }
+        }
+    }
+    c.ok <- true;
+    $ret c;
+}
+# the Authorization header value for a resolved connection: a bearer token, else basic credentials; empty when there is none
+$fn: kube_auth_header(c: &KubeConn) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (c.token.len() > 0) { _kb_apps(&mut o, "Bearer "); _kb_app(&mut o, &c.token); $ret o; }
+    $if (c.username.len() > 0) {
+        $var: $list[uint8] up <- c.username.clone();
+        up.push(':');
+        _kb_app(&mut up, &c.password);
+        _kb_apps(&mut o, "Basic ");
+        _kb_app(&mut o, &oci_base64_encode(&up));
+    }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- JSON merge patch (RFC 7386)
+$fn: kube_merge_patch(target: &JVal, patch: &JVal) -> JVal {
+    $if (patch.kind != 5) { $ret jv_clone(patch); }
+    $var: JVal r <- jv_new(5);
+    $if (target.kind == 5) { r <- jv_clone(target); }
+    $var: uint64 i <- 0;
+    $while (i < patch.items.len() as uint64) {
+        $var: uint64 j <- 0;
+        $var: int64 at <- 0 - 1;
+        $while (j < r.keys.len() as uint64) { $if (_kb_same(&r.keys[j], &patch.keys[i])) { at <- j as int64; $break; } j <- j + 1; }
+        $if (patch.items[i].kind == 0) {
+            $if (at >= 0) {
+                $var: JVal n <- jv_new(5);
+                $var: uint64 k <- 0;
+                $while (k < r.keys.len() as uint64) {
+                    $if (k != at as uint64) { n.keys.push(r.keys[k].clone()); n.items.push(jv_clone(&r.items[k])); }
+                    k <- k + 1;
+                }
+                r <- n;
+            }
+        } $else {
+            $if (at >= 0) {
+                $var: JVal merged <- kube_merge_patch(&r.items[at as uint64], &patch.items[i]);
+                r.items[at as uint64] <- merged;
+            } $else {
+                $var: JVal empty <- jv_new(0);
+                r.keys.push(patch.keys[i].clone());
+                r.items.push(kube_merge_patch(&empty, &patch.items[i]));
+            }
+        }
+        i <- i + 1;
+    }
+    $ret r;
+}
+
+# ---------------------------------------------------------------- JSON patch (RFC 6902)
+$struct: KubePatchResult {
+    bool ok;
+    uint64 failed;               # index of the operation that failed
+    JVal doc;
+}
+$struct: _KbPtr { bool ok; $list[$list[uint8]] tokens; }
+$fn: _kb_pointer(p: &$list[uint8]) -> _KbPtr {
+    $var: _KbPtr r <- _KbPtr { ok: false, tokens: $list[$list[uint8]]::new() };
+    $if (p.len() == 0) { r.ok <- true; $ret r; }
+    $if (p[0] != '/') { $ret r; }
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 1;
+    $while (i <= p.len() as uint64) {
+        $if (i == p.len() as uint64 || p[i] == '/') { r.tokens.push(cur.clone()); cur <- []; }
+        $elif (p[i] == '~') {
+            $if (i + 1 >= p.len() as uint64) { $ret r; }
+            $if (p[i + 1] == '0') { cur.push('~'); } $elif (p[i + 1] == '1') { cur.push('/'); } $else { $ret r; }
+            i <- i + 1;
+        } $else { cur.push(p[i]); }
+        i <- i + 1;
+    }
+    r.ok <- true;
+    $ret r;
+}
+# an array index: digits without leading zeros
+$fn: _kb_index(t: &$list[uint8]) -> KubeInt {
+    $var: KubeInt r <- KubeInt { ok: false, value: 0 };
+    $if (t.len() == 0 || t.len() > 15) { $ret r; }
+    $if (t.len() > 1 && t[0] == '0') { $ret r; }
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (!_kb_isdig(t[i])) { $ret r; } v <- v * 10 + (t[i] - '0') as int64; i <- i + 1; }
+    r.ok <- true;
+    r.value <- v;
+    $ret r;
+}
+$struct: _KbVal { bool ok; JVal v; }
+$fn: _kb_get(doc: &JVal, toks: &$list[$list[uint8]], at: uint64) -> _KbVal {
+    $var: _KbVal r <- _KbVal { ok: false, v: jv_new(0) };
+    $if (at == toks.len() as uint64) { r.ok <- true; r.v <- jv_clone(doc); $ret r; }
+    $if (doc.kind == 5) {
+        $var: uint64 i <- 0;
+        $while (i < doc.keys.len() as uint64) { $if (_kb_same(&doc.keys[i], &toks[at])) { $ret _kb_get(&doc.items[i], toks, at + 1); } i <- i + 1; }
+        $ret r;
+    }
+    $if (doc.kind == 4) {
+        $var: KubeInt x <- _kb_index(&toks[at]);
+        $if (x.ok && x.value < doc.items.len() as int64) { $ret _kb_get(&doc.items[x.value as uint64], toks, at + 1); }
+    }
+    $ret r;
+}
+# mode 0 add, 1 replace, 2 remove
+$fn: _kb_apply(doc: &JVal, toks: &$list[$list[uint8]], at: uint64, val: &JVal, mode: uint64) -> _KbVal {
+    $var: _KbVal r <- _KbVal { ok: false, v: jv_new(0) };
+    $if (at == toks.len() as uint64) {
+        $if (mode == 2) { $ret r; }
+        r.ok <- true;
+        r.v <- jv_clone(val);
+        $ret r;
+    }
+    $var: bool last <- at + 1 == toks.len() as uint64;
+    $if (doc.kind == 5) {
+        $var: int64 hit <- 0 - 1;
+        $var: uint64 i <- 0;
+        $while (i < doc.keys.len() as uint64) { $if (_kb_same(&doc.keys[i], &toks[at])) { hit <- i as int64; $break; } i <- i + 1; }
+        $var: JVal o <- jv_new(5);
+        $if (last) {
+            $if (mode != 0 && hit < 0) { $ret r; }
+            i <- 0;
+            $while (i < doc.keys.len() as uint64) {
+                $if (i as int64 == hit) {
+                    $if (mode != 2) { o.keys.push(doc.keys[i].clone()); o.items.push(jv_clone(val)); }
+                } $else { o.keys.push(doc.keys[i].clone()); o.items.push(jv_clone(&doc.items[i])); }
+                i <- i + 1;
+            }
+            $if (hit < 0) { o.keys.push(toks[at].clone()); o.items.push(jv_clone(val)); }
+            r.ok <- true;
+            r.v <- o;
+            $ret r;
+        }
+        $if (hit < 0) { $ret r; }
+        $var: _KbVal sub <- _kb_apply(&doc.items[hit as uint64], toks, at + 1, val, mode);
+        $if (!sub.ok) { $ret r; }
+        i <- 0;
+        $while (i < doc.keys.len() as uint64) {
+            o.keys.push(doc.keys[i].clone());
+            $if (i as int64 == hit) { o.items.push(jv_clone(&sub.v)); } $else { o.items.push(jv_clone(&doc.items[i])); }
+            i <- i + 1;
+        }
+        r.ok <- true;
+        r.v <- o;
+        $ret r;
+    }
+    $if (doc.kind == 4) {
+        $var: JVal o <- jv_new(4);
+        $var: uint64 n <- doc.items.len() as uint64;
+        $var: uint64 idx <- 0;
+        $if (last && mode == 0 && toks[at].len() == 1 && toks[at][0] == '-') { idx <- n; }
+        $else {
+            $var: KubeInt x <- _kb_index(&toks[at]);
+            $if (!x.ok) { $ret r; }
+            idx <- x.value as uint64;
+        }
+        $if (last) {
+            $if (mode == 0) { $if (idx > n) { $ret r; } } $else { $if (idx >= n) { $ret r; } }
+            $var: uint64 i <- 0;
+            $while (i <= n) {
+                $if (i == idx) {
+                    $if (mode == 0) { o.items.push(jv_clone(val)); }
+                    $elif (mode == 1) { o.items.push(jv_clone(val)); i <- i + 1; $continue; }
+                    $else { i <- i + 1; $continue; }
+                }
+                $if (i < n) { o.items.push(jv_clone(&doc.items[i])); }
+                i <- i + 1;
+            }
+            r.ok <- true;
+            r.v <- o;
+            $ret r;
+        }
+        $if (idx >= n) { $ret r; }
+        $var: _KbVal sub <- _kb_apply(&doc.items[idx], toks, at + 1, val, mode);
+        $if (!sub.ok) { $ret r; }
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (i == idx) { o.items.push(jv_clone(&sub.v)); } $else { o.items.push(jv_clone(&doc.items[i])); }
+            i <- i + 1;
+        }
+        r.ok <- true;
+        r.v <- o;
+        $ret r;
+    }
+    $ret r;
+}
+$fn: _kb_num_equal(a: &JVal, b: &JVal) -> bool {
+    $if (a.kind == 2 && b.kind == 2) {
+        $var: KubeQuantity x <- kube_quantity_parse(&a.text);
+        $var: KubeQuantity y <- kube_quantity_parse(&b.text);
+        $if (x.ok && y.ok) { $ret kube_quantity_cmp(&x, &y) == 0; }
+    }
+    $ret jv_equal(a, b);
+}
+$fn: _kb_deep_equal(a: &JVal, b: &JVal) -> bool {
+    $if (a.kind != b.kind) { $ret false; }
+    $if (a.kind == 2) { $ret _kb_num_equal(a, b); }
+    $if (a.kind == 4) {
+        $if (a.items.len() != b.items.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < a.items.len() as uint64) { $if (!_kb_deep_equal(&a.items[i], &b.items[i])) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $if (a.kind == 5) {
+        $if (a.items.len() != b.items.len()) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < a.items.len() as uint64) {
+            $var: int64 k <- 0 - 1;
+            $var: uint64 j <- 0;
+            $while (j < b.keys.len() as uint64) { $if (_kb_same(&a.keys[i], &b.keys[j])) { k <- j as int64; $break; } j <- j + 1; }
+            $if (k < 0 || !_kb_deep_equal(&a.items[i], &b.items[k as uint64])) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $ret jv_equal(a, b);
+}
+$fn: kube_json_patch(doc: &JVal, ops: &JVal) -> KubePatchResult {
+    $var: KubePatchResult r <- KubePatchResult { ok: false, failed: 0, doc: jv_clone(doc) };
+    $if (ops.kind != 4) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < ops.items.len() as uint64) {
+        r.failed <- i;
+        $var: &JVal op <- &ops.items[i];
+        $if (op.kind != 5) { $ret r; }
+        $var: $list[uint8] name <- _kb_member_str(op, "op");
+        $var: int64 pi <- jv_find(op, "path");
+        $if (pi < 0 || op.items[pi as uint64].kind != 3) { $ret r; }
+        $var: _KbPtr path <- _kb_pointer(&op.items[pi as uint64].text);
+        $if (!path.ok) { $ret r; }
+        $var: int64 vi <- jv_find(op, "value");
+        $var: int64 fi <- jv_find(op, "from");
+        $if (jv_text_eq(&name, "add") || jv_text_eq(&name, "replace")) {
+            $if (vi < 0) { $ret r; }
+            $var: uint64 mode <- 0;
+            $if (jv_text_eq(&name, "replace")) { mode <- 1; }
+            $var: _KbVal n <- _kb_apply(&r.doc, &path.tokens, 0, &op.items[vi as uint64], mode);
+            $if (!n.ok) { $ret r; }
+            r.doc <- n.v;
+        } $elif (jv_text_eq(&name, "remove")) {
+            $var: JVal none <- jv_new(0);
+            $var: _KbVal n <- _kb_apply(&r.doc, &path.tokens, 0, &none, 2);
+            $if (!n.ok) { $ret r; }
+            r.doc <- n.v;
+        } $elif (jv_text_eq(&name, "test")) {
+            $if (vi < 0) { $ret r; }
+            $var: _KbVal g <- _kb_get(&r.doc, &path.tokens, 0);
+            $if (!g.ok || !_kb_deep_equal(&g.v, &op.items[vi as uint64])) { $ret r; }
+        } $elif (jv_text_eq(&name, "move") || jv_text_eq(&name, "copy")) {
+            $if (fi < 0 || op.items[fi as uint64].kind != 3) { $ret r; }
+            $var: _KbPtr from <- _kb_pointer(&op.items[fi as uint64].text);
+            $if (!from.ok) { $ret r; }
+            $var: _KbVal g <- _kb_get(&r.doc, &from.tokens, 0);
+            $if (!g.ok) { $ret r; }
+            $var: bool is_move <- jv_text_eq(&name, "move");
+            $if (is_move) {
+                # a location cannot be moved into one of its own children
+                $if (from.tokens.len() < path.tokens.len()) {
+                    $var: bool prefix <- true;
+                    $var: uint64 k <- 0;
+                    $while (k < from.tokens.len() as uint64) { $if (!_kb_same(&from.tokens[k], &path.tokens[k])) { prefix <- false; } k <- k + 1; }
+                    $if (prefix) { $ret r; }
+                }
+                $var: JVal none <- jv_new(0);
+                $var: _KbVal rm <- _kb_apply(&r.doc, &from.tokens, 0, &none, 2);
+                $if (!rm.ok) { $ret r; }
+                r.doc <- rm.v;
+            }
+            $var: _KbVal n <- _kb_apply(&r.doc, &path.tokens, 0, &g.v, 0);
+            $if (!n.ok) { $ret r; }
+            r.doc <- n.v;
+        } $else { $ret r; }
+        i <- i + 1;
+    }
+    r.ok <- true;
+    $ret r;
+}
+$export: $all;
