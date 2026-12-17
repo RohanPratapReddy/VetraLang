@@ -1,0 +1,566 @@
+$lang: 6;
+# webp_lossless.vtra : WebP lossless images (the VP8L format) and the RIFF container around them.
+#   container   RIFF "WEBP" files: the chunk list, the simple lossless layout (one VP8L chunk) and the extended layout (VP8X with its
+#               flags and canvas size, and an image chunk); webp_info says what a file holds
+#   decoder     the whole VP8L bitstream: prefix codes (simple and normal), the meta prefix image, LZ77 backward references with the
+#               120 neighbourhood distance codes, the color cache, and the four transforms (predictor with all 14 modes, cross color,
+#               subtract green, color indexing with pixel bundling). Pixels come back as 32 bit ARGB values.
+# Not covered: lossy WebP (VP8 frames, with or without ALPH), animation (ANMF frames and their blending), and the encoder side.
+$import: ../codec/binary;
+
+$struct: WebpImage { bool ok; uint64 width; uint64 height; bool alpha_used; $list[uint64] argb; }
+$struct: WebpChunk { uint64 tag; uint64 offset; uint64 size; }
+$struct: WebpInfo {
+    bool ok;
+    uint64 kind;            # 0 not a WebP file, 1 simple lossy, 2 simple lossless, 3 extended
+    uint64 width; uint64 height;
+    bool has_alpha_flag; bool has_animation; bool has_icc; bool has_exif; bool has_xmp;
+    bool lossless_image;    # the image chunk is VP8L
+    uint64 image_offset; uint64 image_size;     # of the VP8L data, 0 when there is none
+}
+
+$fn: _wp_u32(d: &$list[uint8], at: uint64) -> uint64 {
+    $if (at + 4 > d.len()) { $ret 0; }
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16) | ((d[at + 3] as uint64) <&s 24);
+}
+$fn: _wp_tag(s: str) -> uint64 {
+    $ret (s[0] as uint64) | ((s[1] as uint64) <&s 8) | ((s[2] as uint64) <&s 16) | ((s[3] as uint64) <&s 24);
+}
+# the chunks after the 12 byte RIFF header; a chunk that does not fit ends the list
+$fn: webp_chunks(d: &$list[uint8]) -> $list[WebpChunk] {
+    $var: $list[WebpChunk] out <- [];
+    $if (d.len() < 12 || _wp_u32(d, 0) != _wp_tag("RIFF") || _wp_u32(d, 8) != _wp_tag("WEBP")) { $ret out; }
+    $var: uint64 end <- 8 + _wp_u32(d, 4);
+    $if (end > d.len()) { end <- d.len(); }
+    $var: uint64 p <- 12;
+    $while (p + 8 <= end) {
+        $var: uint64 sz <- _wp_u32(d, p + 4);
+        $if (p + 8 + sz > end) { $ret out; }
+        out.push(WebpChunk { tag: _wp_u32(d, p), offset: p + 8, size: sz });
+        p <- p + 8 + sz + (sz & 1);
+    }
+    $ret out;
+}
+$fn: webp_info(d: &$list[uint8]) -> WebpInfo {
+    $var: WebpInfo r <- WebpInfo { ok: false, kind: 0, width: 0, height: 0, has_alpha_flag: false, has_animation: false, has_icc: false, has_exif: false, has_xmp: false, lossless_image: false, image_offset: 0, image_size: 0 };
+    $var: $list[WebpChunk] cs <- webp_chunks(d);
+    $if (cs.len() == 0) { $ret r; }
+    $var: uint64 i <- 0;
+    $if (cs[0].tag == _wp_tag("VP8X")) {
+        $if (cs[0].size < 10) { $ret r; }
+        $var: uint64 fl <- d[cs[0].offset] as uint64;
+        r.kind <- 3;
+        r.has_icc <- (fl & 32) != 0;
+        r.has_alpha_flag <- (fl & 16) != 0;
+        r.has_exif <- (fl & 8) != 0;
+        r.has_xmp <- (fl & 4) != 0;
+        r.has_animation <- (fl & 2) != 0;
+        r.width <- 1 + ((d[cs[0].offset + 4] as uint64) | ((d[cs[0].offset + 5] as uint64) <&s 8) | ((d[cs[0].offset + 6] as uint64) <&s 16));
+        r.height <- 1 + ((d[cs[0].offset + 7] as uint64) | ((d[cs[0].offset + 8] as uint64) <&s 8) | ((d[cs[0].offset + 9] as uint64) <&s 16));
+        i <- 1;
+        $while (i < cs.len()) {
+            $if (cs[i].tag == _wp_tag("VP8L") && r.image_size == 0) { r.lossless_image <- true; r.image_offset <- cs[i].offset; r.image_size <- cs[i].size; }
+            i <- i + 1;
+        }
+        r.ok <- true;
+        $ret r;
+    }
+    $if (cs[0].tag == _wp_tag("VP8L")) {
+        r.kind <- 2; r.lossless_image <- true; r.image_offset <- cs[0].offset; r.image_size <- cs[0].size;
+        $if (cs[0].size >= 5 && d[cs[0].offset] == 47) {
+            $var: uint64 v <- _wp_u32(d, cs[0].offset + 1);
+            r.width <- (v & 16383) + 1;
+            r.height <- ((v >&s 14) & 16383) + 1;
+            r.has_alpha_flag <- ((v >&s 28) & 1) != 0;
+            r.ok <- true;
+        }
+        $ret r;
+    }
+    $if (cs[0].tag == _wp_tag("VP8 ")) {
+        r.kind <- 1; r.image_offset <- cs[0].offset; r.image_size <- cs[0].size;
+        $if (cs[0].size >= 10 && d[cs[0].offset + 3] == 157 && d[cs[0].offset + 4] == 1 && d[cs[0].offset + 5] == 42) {
+            r.width <- ((d[cs[0].offset + 6] as uint64) | ((d[cs[0].offset + 7] as uint64) <&s 8)) & 16383;
+            r.height <- ((d[cs[0].offset + 8] as uint64) | ((d[cs[0].offset + 9] as uint64) <&s 8)) & 16383;
+            r.ok <- true;
+        }
+    }
+    $ret r;
+}
+
+# ---------------------------------------------------------------- bits and prefix codes
+$struct: _VpBr { uint64 bit; uint64 end_bit; bool bad; }
+$fn: _vp_read(d: &$list[uint8], br: &mut _VpBr, n: uint64) -> uint64 {
+    $if (n == 0) { $ret 0; }
+    $if (br.bit + n > br.end_bit) { br.bad <- true; br.bit <- br.end_bit; $ret 0; }
+    $var: uint64 v <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 b <- br.bit;
+    $while (got < n) {
+        $var: uint64 byte <- d[b >&s 3] as uint64;
+        $var: uint64 off <- b & 7;
+        $var: uint64 take <- 8 - off;
+        $if (take > n - got) { take <- n - got; }
+        v <- v | (((byte >&s off) & ((1 <&s take) - 1)) <&s got);
+        got <- got + take;
+        b <- b + take;
+    }
+    br.bit <- b;
+    $ret v;
+}
+$struct: _VpCode {
+    $list[uint64] count;    # codes of each length 0..15
+    $list[uint64] sym;      # symbols in canonical order
+    bool single;            # only one symbol: it takes no bits
+    uint64 single_sym;
+    bool ok;
+}
+$fn: _vp_code_new() -> _VpCode { $ret _VpCode { count: [], sym: [], single: false, single_sym: 0, ok: false }; }
+# builds a prefix code from code lengths; false when the lengths do not form a complete code (one symbol alone is allowed)
+$fn: _vp_build(lengths: &$list[uint64], c: &mut _VpCode) -> bool {
+    $var: $list[uint64] cnt <- [];
+    $var: uint64 k <- 0;
+    $while (k < 16) { cnt.push(0); k <- k + 1; }
+    $var: uint64 used <- 0;
+    $var: uint64 last <- 0;
+    k <- 0;
+    $while (k < lengths.len()) {
+        $if (lengths[k] != 0) { cnt[lengths[k]] <- cnt[lengths[k]] + 1; used <- used + 1; last <- k; }
+        k <- k + 1;
+    }
+    $if (used == 0) { $ret false; }
+    c.count <- cnt;
+    c.sym <- [];
+    c.single <- false;
+    $if (used == 1) { c.single <- true; c.single_sym <- last; c.ok <- true; $ret true; }
+    $var: int64 left <- 1;
+    k <- 1;
+    $while (k < 16) {
+        left <- left * 2 - (cnt[k] as int64);
+        $if (left < 0) { $ret false; }
+        k <- k + 1;
+    }
+    $if (left != 0) { $ret false; }
+    k <- 1;
+    $while (k < 16) {
+        $var: uint64 s <- 0;
+        $while (s < lengths.len()) {
+            $if (lengths[s] == k) { c.sym.push(s); }
+            s <- s + 1;
+        }
+        k <- k + 1;
+    }
+    c.ok <- true;
+    $ret true;
+}
+$fn: _vp_sym(d: &$list[uint8], br: &mut _VpBr, c: &_VpCode) -> uint64 {
+    $if (c.single) { $ret c.single_sym; }
+    $var: uint64 code <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 index <- 0;
+    $var: uint64 len <- 1;
+    $while (len < 16) {
+        code <- code | _vp_read(d, br, 1);
+        $if (br.bad) { $ret 0; }
+        $var: uint64 n <- c.count[len];
+        $if (code < first + n) { $ret c.sym[index + code - first]; }
+        index <- index + n;
+        first <- (first + n) <&s 1;
+        code <- code <&s 1;
+        len <- len + 1;
+    }
+    br.bad <- true;
+    $ret 0;
+}
+$fn: _vp_order() -> $list[uint64] { $ret [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]; }
+# one prefix code of the given alphabet size
+$fn: _vp_read_code(d: &$list[uint8], br: &mut _VpBr, alphabet: uint64, c: &mut _VpCode) -> bool {
+    $var: $list[uint64] lengths <- [];
+    $var: uint64 z <- 0;
+    $while (z < alphabet) { lengths.push(0); z <- z + 1; }
+    $if (_vp_read(d, br, 1) == 1) {
+        $var: uint64 n <- _vp_read(d, br, 1) + 1;
+        $var: uint64 wide <- _vp_read(d, br, 1);
+        $var: uint64 s0 <- 0;
+        $if (wide == 0) { s0 <- _vp_read(d, br, 1); } $else { s0 <- _vp_read(d, br, 8); }
+        $if (s0 >= alphabet) { $ret false; }
+        lengths[s0] <- 1;
+        $if (n == 2) {
+            $var: uint64 s1 <- _vp_read(d, br, 8);
+            $if (s1 >= alphabet) { $ret false; }
+            lengths[s1] <- 1;
+        }
+        $if (br.bad) { $ret false; }
+        $ret _vp_build(&lengths, c);
+    }
+    $var: uint64 ncl <- _vp_read(d, br, 4) + 4;
+    $if (ncl > 19) { $ret false; }
+    $var: $list[uint64] order <- _vp_order();
+    $var: $list[uint64] cl <- [];
+    z <- 0;
+    $while (z < 19) { cl.push(0); z <- z + 1; }
+    z <- 0;
+    $while (z < ncl) { cl[order[z]] <- _vp_read(d, br, 3); z <- z + 1; }
+    $if (br.bad) { $ret false; }
+    $var: _VpCode cc <- _vp_code_new();
+    $if (!_vp_build(&cl, &mut cc)) { $ret false; }
+    $var: uint64 max_symbol <- alphabet;
+    $if (_vp_read(d, br, 1) == 1) {
+        $var: uint64 nb <- 2 + 2 * _vp_read(d, br, 3);
+        max_symbol <- 2 + _vp_read(d, br, nb);
+        $if (max_symbol > alphabet) { $ret false; }
+    }
+    $var: uint64 symbol <- 0;
+    $var: uint64 prev <- 8;
+    $while (symbol < alphabet) {
+        $if (max_symbol == 0) { $break; }
+        max_symbol <- max_symbol - 1;
+        $var: uint64 l <- _vp_sym(d, br, &cc);
+        $if (br.bad) { $ret false; }
+        $if (l < 16) {
+            lengths[symbol] <- l;
+            symbol <- symbol + 1;
+            $if (l != 0) { prev <- l; }
+        } $else {
+            $var: uint64 extra <- 2;
+            $var: uint64 base <- 3;
+            $if (l == 17) { extra <- 3; }
+            $if (l == 18) { extra <- 7; base <- 11; }
+            $var: uint64 rep <- _vp_read(d, br, extra) + base;
+            $if (br.bad || symbol + rep > alphabet) { $ret false; }
+            $var: uint64 val <- 0;
+            $if (l == 16) { val <- prev; }
+            $while (rep > 0) { lengths[symbol] <- val; symbol <- symbol + 1; rep <- rep - 1; }
+        }
+    }
+    $ret _vp_build(&lengths, c);
+}
+
+# ---------------------------------------------------------------- the entropy coded image
+$struct: _VpGroup { _VpCode green; _VpCode red; _VpCode blue; _VpCode alpha; _VpCode dist; }
+$fn: _vp_code_map() -> $list[uint64] {
+    $ret [24, 7, 23, 25, 40, 6, 39, 41, 22, 26, 38, 42, 56, 5, 55, 57, 21, 27, 54, 58, 37, 43, 72, 4, 71, 73, 20, 28, 53, 59, 70, 74, 36, 44, 88, 69, 75, 52, 60, 3, 87, 89, 19, 29, 86, 90, 35, 45, 68, 76, 85, 91, 51, 61, 104, 2, 103, 105, 18, 30, 102, 106, 34, 46, 84, 92, 67, 77, 101, 107, 50, 62, 120, 1, 119, 121, 83, 93, 17, 31, 100, 108, 66, 78, 118, 122, 33, 47, 117, 123, 49, 63, 99, 109, 82, 94, 0, 116, 124, 65, 79, 16, 32, 98, 110, 48, 115, 125, 81, 95, 64, 114, 126, 97, 111, 80, 113, 127, 96, 112];
+}
+# a length or distance prefix symbol turned into its value
+$fn: _vp_prefix_value(d: &$list[uint8], br: &mut _VpBr, sym: uint64) -> uint64 {
+    $if (sym < 4) { $ret sym + 1; }
+    $var: uint64 eb <- (sym - 2) >&s 1;
+    $var: uint64 off <- (2 + (sym & 1)) <&s eb;
+    $ret off + _vp_read(d, br, eb) + 1;
+}
+$fn: _vp_hash(argb: uint64, bits: uint64) -> uint64 { $ret (((argb * 506832829) & 4294967295) >&s (32 - bits)); }
+# decodes an image of the given size; level0 is the main image (it may carry a meta prefix image), the others are transform data
+$fn: _vp_image(d: &$list[uint8], br: &mut _VpBr, w: uint64, h: uint64, level0: bool, out: &mut $list[uint64]) -> bool {
+    $var: uint64 cache_bits <- 0;
+    $if (_vp_read(d, br, 1) == 1) {
+        cache_bits <- _vp_read(d, br, 4);
+        $if (cache_bits < 1 || cache_bits > 11) { $ret false; }
+    }
+    $var: uint64 prefix_bits <- 0;
+    $var: uint64 mw <- 1;
+    $var: $list[uint64] meta <- [];
+    $var: uint64 ngroups <- 1;
+    $if (level0 && _vp_read(d, br, 1) == 1) {
+        prefix_bits <- _vp_read(d, br, 3) + 2;
+        mw <- (w + (1 <&s prefix_bits) - 1) >&s prefix_bits;
+        $var: uint64 mh <- (h + (1 <&s prefix_bits) - 1) >&s prefix_bits;
+        $var: $list[uint64] mimg <- [];
+        $if (!_vp_image(d, br, mw, mh, false, &mut mimg)) { $ret false; }
+        $var: uint64 q <- 0;
+        $while (q < mimg.len()) {
+            $var: uint64 gi <- (mimg[q] >&s 8) & 65535;
+            meta.push(gi);
+            $if (gi + 1 > ngroups) { ngroups <- gi + 1; }
+            q <- q + 1;
+        }
+    }
+    $var: uint64 gsize <- 256 + 24;
+    $if (cache_bits > 0) { gsize <- gsize + (1 <&s cache_bits); }
+    $var: $list[_VpGroup] groups <- [];
+    $var: uint64 gi2 <- 0;
+    $while (gi2 < ngroups) {
+        $var: _VpGroup g <- _VpGroup { green: _vp_code_new(), red: _vp_code_new(), blue: _vp_code_new(), alpha: _vp_code_new(), dist: _vp_code_new() };
+        $if (!_vp_read_code(d, br, gsize, &mut g.green)) { $ret false; }
+        $if (!_vp_read_code(d, br, 256, &mut g.red)) { $ret false; }
+        $if (!_vp_read_code(d, br, 256, &mut g.blue)) { $ret false; }
+        $if (!_vp_read_code(d, br, 256, &mut g.alpha)) { $ret false; }
+        $if (!_vp_read_code(d, br, 40, &mut g.dist)) { $ret false; }
+        groups.push(g);
+        gi2 <- gi2 + 1;
+    }
+    $var: uint64 total <- w * h;
+    $var: $list[uint64] cache <- [];
+    $if (cache_bits > 0) {
+        $var: uint64 cs <- 1 <&s cache_bits;
+        $var: uint64 z <- 0;
+        $while (z < cs) { cache.push(0); z <- z + 1; }
+    }
+    $var: $list[uint64] cmap <- _vp_code_map();
+    $var: uint64 pos <- 0;
+    $while (pos < total) {
+        $var: uint64 x <- pos % w;
+        $var: uint64 y <- pos // w;
+        $var: uint64 gidx <- 0;
+        $if (meta.len() > 0) { gidx <- meta[(y >&s prefix_bits) * mw + (x >&s prefix_bits)]; }
+        $var: uint64 s <- _vp_sym(d, br, &groups[gidx].green);
+        $if (br.bad) { $ret false; }
+        $if (s < 256) {
+            $var: uint64 r <- _vp_sym(d, br, &groups[gidx].red);
+            $var: uint64 b <- _vp_sym(d, br, &groups[gidx].blue);
+            $var: uint64 a <- _vp_sym(d, br, &groups[gidx].alpha);
+            $if (br.bad) { $ret false; }
+            $var: uint64 argb <- (a <&s 24) | (r <&s 16) | (s <&s 8) | b;
+            out.push(argb);
+            $if (cache_bits > 0) { cache[_vp_hash(argb, cache_bits)] <- argb; }
+            pos <- pos + 1;
+        } $elif (s < 280) {
+            $var: uint64 len <- _vp_prefix_value(d, br, s - 256);
+            $var: uint64 ds <- _vp_sym(d, br, &groups[gidx].dist);
+            $if (br.bad) { $ret false; }
+            $var: uint64 dc <- _vp_prefix_value(d, br, ds);
+            $if (br.bad) { $ret false; }
+            $var: uint64 dist <- 0;
+            $if (dc > 120) { dist <- dc - 120; }
+            $else {
+                $var: uint64 v <- cmap[dc - 1];
+                $var: int64 dd <- ((v >&s 4) as int64) * (w as int64) + 8 - ((v & 15) as int64);
+                $if (dd < 1) { dd <- 1; }
+                dist <- dd as uint64;
+            }
+            $if (dist > pos || pos + len > total) { $ret false; }
+            $var: uint64 k <- 0;
+            $while (k < len) {
+                $var: uint64 argb2 <- out[pos - dist];
+                out.push(argb2);
+                $if (cache_bits > 0) { cache[_vp_hash(argb2, cache_bits)] <- argb2; }
+                pos <- pos + 1;
+                k <- k + 1;
+            }
+        } $else {
+            $if (cache_bits == 0) { $ret false; }
+            $var: uint64 key <- s - 280;
+            $if (key >= cache.len()) { $ret false; }
+            $var: uint64 argb3 <- cache[key];
+            out.push(argb3);
+            cache[_vp_hash(argb3, cache_bits)] <- argb3;
+            pos <- pos + 1;
+        }
+    }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- inverse transforms
+$struct: _VpTf { uint64 kind; uint64 bits; uint64 xsize; $list[uint64] data; }
+$fn: _vp_add(a: uint64, b: uint64) -> uint64 {
+    $ret ((((a & 4278255360) + (b & 4278255360)) & 4278255360) | (((a & 16711935) + (b & 16711935)) & 16711935));
+}
+$fn: _vp_avg2(a: uint64, b: uint64) -> uint64 { $ret ((((a ^ b) & 4278124286) >&s 1) + (a & b)); }
+$fn: _vp_abs(v: int64) -> int64 { $if (v < 0) { $ret 0 - v; } $ret v; }
+$fn: _vp_clamp(v: int64) -> uint64 { $if (v < 0) { $ret 0; } $if (v > 255) { $ret 255; } $ret v as uint64; }
+$fn: _vp_ch(p: uint64, sh: uint64) -> int64 { $ret ((p >&s sh) & 255) as int64; }
+$fn: _vp_select(l: uint64, t: uint64, tl: uint64) -> uint64 {
+    $var: int64 pl <- 0;
+    $var: int64 pt <- 0;
+    $var: uint64 sh <- 0;
+    $while (sh < 32) {
+        $var: int64 est <- _vp_ch(l, sh) + _vp_ch(t, sh) - _vp_ch(tl, sh);
+        pl <- pl + _vp_abs(est - _vp_ch(l, sh));
+        pt <- pt + _vp_abs(est - _vp_ch(t, sh));
+        sh <- sh + 8;
+    }
+    $if (pl < pt) { $ret l; }
+    $ret t;
+}
+$fn: _vp_clamp_full(a: uint64, b: uint64, c: uint64) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 sh <- 0;
+    $while (sh < 32) {
+        r <- r | (_vp_clamp(_vp_ch(a, sh) + _vp_ch(b, sh) - _vp_ch(c, sh)) <&s sh);
+        sh <- sh + 8;
+    }
+    $ret r;
+}
+$fn: _vp_clamp_half(a: uint64, b: uint64) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 sh <- 0;
+    $while (sh < 32) {
+        $var: int64 diff <- _vp_ch(a, sh) - _vp_ch(b, sh);
+        $var: int64 half <- diff // 2;
+        $if (diff < 0 && diff % 2 != 0) { half <- half + 1; }
+        r <- r | (_vp_clamp(_vp_ch(a, sh) + half) <&s sh);
+        sh <- sh + 8;
+    }
+    $ret r;
+}
+$fn: _vp_predict(mode: uint64, l: uint64, t: uint64, tr: uint64, tl: uint64) -> uint64 {
+    $if (mode == 0) { $ret 4278190080; }
+    $if (mode == 1) { $ret l; }
+    $if (mode == 2) { $ret t; }
+    $if (mode == 3) { $ret tr; }
+    $if (mode == 4) { $ret tl; }
+    $if (mode == 5) { $ret _vp_avg2(_vp_avg2(l, tr), t); }
+    $if (mode == 6) { $ret _vp_avg2(l, tl); }
+    $if (mode == 7) { $ret _vp_avg2(l, t); }
+    $if (mode == 8) { $ret _vp_avg2(tl, t); }
+    $if (mode == 9) { $ret _vp_avg2(t, tr); }
+    $if (mode == 10) { $ret _vp_avg2(_vp_avg2(l, tl), _vp_avg2(t, tr)); }
+    $if (mode == 11) { $ret _vp_select(l, t, tl); }
+    $if (mode == 12) { $ret _vp_clamp_full(l, t, tl); }
+    $if (mode == 13) { $ret _vp_clamp_half(_vp_avg2(l, t), tl); }
+    # modes 14 and 15 behave as mode 0 (libwebp)
+    $ret 4278190080;
+}
+$fn: _vp_inv_predictor(t: &_VpTf, w: uint64, h: uint64, px: &mut $list[uint64]) -> void {
+    $var: uint64 bw <- (w + (1 <&s t.bits) - 1) >&s t.bits;
+    $var: uint64 y <- 0;
+    $while (y < h) {
+        $var: uint64 x <- 0;
+        $while (x < w) {
+            $var: uint64 i <- y * w + x;
+            $var: uint64 pred <- 0;
+            $if (y == 0) {
+                $if (x == 0) { pred <- 4278190080; } $else { pred <- px[i - 1]; }
+            } $elif (x == 0) {
+                pred <- px[i - w];
+            } $else {
+                $var: uint64 mode <- (t.data[(y >&s t.bits) * bw + (x >&s t.bits)] >&s 8) & 15;
+                # the pixel above and to the right; for the rightmost column that is the first pixel of the current row
+                $var: uint64 tr <- px[i - w + 1];
+                pred <- _vp_predict(mode, px[i - 1], px[i - w], tr, px[i - w - 1]);
+            }
+            px[i] <- _vp_add(px[i], pred);
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+}
+$fn: _vp_delta(t: uint64, c: uint64) -> int64 {
+    $var: int64 a <- t as int64;
+    $if (a >= 128) { a <- a - 256; }
+    $var: int64 b <- c as int64;
+    $if (b >= 128) { b <- b - 256; }
+    $ret (a * b) // 32;
+}
+$fn: _vp_inv_cross(t: &_VpTf, w: uint64, h: uint64, px: &mut $list[uint64]) -> void {
+    $var: uint64 bw <- (w + (1 <&s t.bits) - 1) >&s t.bits;
+    $var: uint64 y <- 0;
+    $while (y < h) {
+        $var: uint64 x <- 0;
+        $while (x < w) {
+            $var: uint64 e <- t.data[(y >&s t.bits) * bw + (x >&s t.bits)];
+            $var: uint64 r2b <- (e >&s 16) & 255;
+            $var: uint64 g2b <- (e >&s 8) & 255;
+            $var: uint64 g2r <- e & 255;
+            $var: uint64 p <- px[y * w + x];
+            $var: uint64 a <- (p >&s 24) & 255;
+            $var: uint64 r <- (p >&s 16) & 255;
+            $var: uint64 g <- (p >&s 8) & 255;
+            $var: uint64 b <- p & 255;
+            r <- ((r as int64 + _vp_delta(g2r, g)) & 255) as uint64;
+            b <- ((b as int64 + _vp_delta(g2b, g) + _vp_delta(r2b, r)) & 255) as uint64;
+            px[y * w + x] <- (a <&s 24) | (r <&s 16) | (g <&s 8) | b;
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+}
+$fn: _vp_inv_green(px: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < px.len()) {
+        $var: uint64 p <- px[i];
+        $var: uint64 g <- (p >&s 8) & 255;
+        $var: uint64 r <- (((p >&s 16) & 255) + g) & 255;
+        $var: uint64 b <- ((p & 255) + g) & 255;
+        px[i] <- (p & 4278255360) | (r <&s 16) | b;
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- the whole image
+# decodes the VP8L data at d[at .. at + len)
+$fn: webp_decode_vp8l(d: &$list[uint8], at: uint64, len: uint64) -> WebpImage {
+    $var: WebpImage bad <- WebpImage { ok: false, width: 0, height: 0, alpha_used: false, argb: [] };
+    $if (at + len > d.len() || len < 5 || d[at] != 47) { $ret bad; }
+    $var: _VpBr br <- _VpBr { bit: (at + 1) * 8, end_bit: (at + len) * 8, bad: false };
+    $var: uint64 w <- _vp_read(d, &mut br, 14) + 1;
+    $var: uint64 h <- _vp_read(d, &mut br, 14) + 1;
+    $var: uint64 alpha <- _vp_read(d, &mut br, 1);
+    $var: uint64 ver <- _vp_read(d, &mut br, 3);
+    $if (ver != 0 || w * h > 67108864) { $ret bad; }
+    $var: $list[_VpTf] tfs <- [];
+    $var: uint64 used <- 0;
+    $var: uint64 xsize <- w;
+    $while (_vp_read(d, &mut br, 1) == 1) {
+        $var: uint64 kind <- _vp_read(d, &mut br, 2);
+        $if (br.bad || (used & (1 <&s kind)) != 0) { $ret bad; }
+        used <- used | (1 <&s kind);
+        $var: _VpTf t <- _VpTf { kind: kind, bits: 0, xsize: xsize, data: [] };
+        $if (kind == 0 || kind == 1) {
+            t.bits <- _vp_read(d, &mut br, 3) + 2;
+            $var: uint64 bw <- (xsize + (1 <&s t.bits) - 1) >&s t.bits;
+            $var: uint64 bh <- (h + (1 <&s t.bits) - 1) >&s t.bits;
+            $if (!_vp_image(d, &mut br, bw, bh, false, &mut t.data)) { $ret bad; }
+        } $elif (kind == 3) {
+            $var: uint64 n <- _vp_read(d, &mut br, 8) + 1;
+            $var: $list[uint64] pal <- [];
+            $if (!_vp_image(d, &mut br, n, 1, false, &mut pal)) { $ret bad; }
+            $var: uint64 q <- 1;
+            $while (q < pal.len()) { pal[q] <- _vp_add(pal[q], pal[q - 1]); q <- q + 1; }
+            t.data <- pal;
+            $if (n <= 2) { t.bits <- 3; } $elif (n <= 4) { t.bits <- 2; } $elif (n <= 16) { t.bits <- 1; }
+            xsize <- (xsize + (1 <&s t.bits) - 1) >&s t.bits;
+        }
+        tfs.push(t);
+        $if (tfs.len() > 4) { $ret bad; }
+    }
+    $var: $list[uint64] px <- [];
+    $if (!_vp_image(d, &mut br, xsize, h, true, &mut px)) { $ret bad; }
+    $var: uint64 i <- tfs.len();
+    $while (i > 0) {
+        i <- i - 1;
+        $var: _VpTf t2 <- tfs[i];
+        $if (t2.kind == 0) { _vp_inv_predictor(&t2, t2.xsize, h, &mut px); }
+        $elif (t2.kind == 1) { _vp_inv_cross(&t2, t2.xsize, h, &mut px); }
+        $elif (t2.kind == 2) { _vp_inv_green(&mut px); }
+        $else {
+            $var: $list[uint64] out <- [];
+            $var: uint64 bpp <- 8 >&s t2.bits;
+            $var: uint64 mask <- (1 <&s bpp) - 1;
+            $var: uint64 packed_w <- (t2.xsize + (1 <&s t2.bits) - 1) >&s t2.bits;
+            $var: uint64 y <- 0;
+            $while (y < h) {
+                $var: uint64 x <- 0;
+                $while (x < t2.xsize) {
+                    $var: uint64 p <- px[y * packed_w + (x >&s t2.bits)];
+                    $var: uint64 idx <- (p >&s 8) & 255;
+                    $if (t2.bits > 0) { idx <- ((p >&s 8) >&s (bpp * (x & ((1 <&s t2.bits) - 1)))) & mask; }
+                    $if (idx < t2.data.len()) { out.push(t2.data[idx]); } $else { out.push(0); }
+                    x <- x + 1;
+                }
+                y <- y + 1;
+            }
+            px <- out;
+        }
+    }
+    $ret WebpImage { ok: !br.bad, width: w, height: h, alpha_used: alpha == 1, argb: px };
+}
+# the image of a WebP file with a VP8L image chunk (simple or extended layout)
+$fn: webp_decode(d: &$list[uint8]) -> WebpImage {
+    $var: WebpInfo inf <- webp_info(d);
+    $if (!inf.ok || !inf.lossless_image) { $ret WebpImage { ok: false, width: 0, height: 0, alpha_used: false, argb: [] }; }
+    $ret webp_decode_vp8l(d, inf.image_offset, inf.image_size);
+}
+# the pixels as R, G, B, A bytes, row by row
+$fn: webp_rgba(img: &WebpImage) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < img.argb.len()) {
+        $var: uint64 p <- img.argb[i];
+        o.push(((p >&s 16) & 255) as uint8);
+        o.push(((p >&s 8) & 255) as uint8);
+        o.push((p & 255) as uint8);
+        o.push(((p >&s 24) & 255) as uint8);
+        i <- i + 1;
+    }
+    $ret o;
+}
+$export: $all;
