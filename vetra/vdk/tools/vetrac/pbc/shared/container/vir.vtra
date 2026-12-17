@@ -887,6 +887,24 @@ $fn: vir_simplify(ptr cx) -> void {
     $var: ptr uses <- arena_alloc(cx, nt * 8 + 8);
     $var: int64 t <- 0;
     $while (t <= nt) { wr(rep, t * 8, t); wr(uses, t * 8, 0); t <- t + 1; }
+    # times one and plus or minus zero are copies. uses first holds what each constant temporary is: 1 the constant zero, 2 the constant one
+    $var: int64 c <- 0;
+    $while (c < n) {
+        $var: ptr r <- vir_rec(cx, c);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 d <- rd(r, 16);
+        $if (op == VO_CONST && d >= 1 && d < nt && (rd(r, 40) == 0 || rd(r, 40) == 1)) { wr(uses, d * 8, rd(r, 40) + 1); }
+        $if (op == VO_MUL || op == VO_ADD || op == VO_SUB) {
+            $var: int64 ty <- ty_mach(cx, rd(r, 8));
+            $var: int64 b <- rd(r, 32);
+            $var: int64 want <- 1;
+            $if (op == VO_MUL) { want <- 2; }
+            $if ((ty == T_I64 || ty == T_U64 || ty == T_PTR) && b >= 1 && b < nt && rd(uses, b * 8) == want) { wr(r, 0, VO_COPY); wr(r, 32, 0); wr(r, 40, 0); }
+        }
+        c <- c + 1;
+    }
+    t <- 0;
+    $while (t <= nt) { wr(uses, t * 8, 0); t <- t + 1; }
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr r <- vir_rec(cx, i);

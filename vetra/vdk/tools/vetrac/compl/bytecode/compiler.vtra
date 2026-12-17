@@ -13474,6 +13474,12 @@ $fn: stmt_compound(ptr cx, int64 op, int64 s0) -> void {
 
 # "<lvalue> <- value" where the target was just parsed as an expression with a known location
 $fn: stmt_store(ptr cx, int64 s0) -> void {
+    # naming the place read it, for a use as a value. A plain assignment has no use for that value: the read, still the last instruction, is withdrawn
+    $var: int64 made <- rd(cx, V_COUNT);
+    $if (rd(cx, P_LKIND) == 1 && made > s0) {
+        $var: ptr last <- vir_rec(cx, made - 1);
+        $if (rd(last, 0) == VO_LOAD && rd(last, 16) == rd(cx, P_V) && rd(last, 24) == rd(cx, P_LADDR)) { wr(cx, V_COUNT, made - 1); }
+    }
     $var: int64 s1 <- rd(cx, V_COUNT);
     $var: int64 e1 <- rd(cx, C_OWN_NEV);
     $var: int64 at <- rd(cx, L_START);

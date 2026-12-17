@@ -1,0 +1,75 @@
+$lang: 6;
+# values that trade places, stay live across calls and loops, or are set on one path only
+$fn: mix(int64 a, int64 b) -> int64 { $ret a * 31 + b; }
+$fn: swapped(int64 x, int64 y, int64 turns) -> int64 {
+    $var: int64 a <- x;
+    $var: int64 b <- y;
+    $var: int64 i <- 0;
+    $while (i < turns) {
+        $var: int64 keep <- a;
+        a <- b;
+        b <- keep;
+        i <- i + 1;
+    }
+    $ret a * 1000 + b;
+}
+$fn: crowded(int64 seed) -> int64 {
+    $var: int64 a <- seed + 1;
+    $var: int64 b <- seed + 2;
+    $var: int64 c <- seed + 3;
+    $var: int64 d <- seed + 4;
+    $var: int64 e <- seed + 5;
+    $var: int64 f <- seed + 6;
+    $var: int64 g <- seed + 7;
+    $var: int64 h <- seed + 8;
+    $var: int64 i <- seed + 9;
+    $var: int64 j <- seed + 10;
+    $var: int64 k <- seed + 11;
+    $var: int64 l <- seed + 12;
+    $var: int64 m <- seed + 13;
+    $var: int64 n <- 0;
+    $while (n < 5) {
+        a <- mix(a, m) % 1009;
+        b <- mix(b, a) % 1013;
+        c <- mix(c, b) % 1019;
+        d <- mix(d, c) % 1021;
+        e <- mix(e, d) % 1031;
+        f <- mix(f, e) % 1033;
+        g <- mix(g, f) % 1039;
+        h <- mix(h, g) % 1049;
+        i <- mix(i, h) % 1051;
+        j <- mix(j, i) % 1061;
+        k <- mix(k, j) % 1063;
+        l <- mix(l, k) % 1069;
+        m <- mix(m, l) % 1087;
+        n <- n + 1;
+    }
+    $ret a + b + c + d + e + f + g + h + i + j + k + l + m;
+}
+$fn: one_path(int64 n) -> int64 {
+    $var: int64 total <- 0;
+    $var: int64 last <- 7;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (i % 3 == 0) { last <- i; }
+        total <- total + last;
+        i <- i + 1;
+    }
+    $ret total + last;
+}
+$fn: stored(int64 n) -> int64 {
+    $var: [int64; 16] a <- [0; 16];
+    $var: int64 i <- 0;
+    $while (i < 16) { a[i] <- i * n; i <- i + 1; }
+    a[3] <- a[3] + a[5];
+    $ret a[3] + a[15];
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 bad <- 0;
+    $if (swapped(argc + 1, argc + 2, 7) != 3002) { bad <- bad + 1; }
+    $if (swapped(argc + 1, argc + 2, 8) != 2003) { bad <- bad + 2; }
+    $if (crowded(argc) % 251 != 73) { bad <- bad + 4; }
+    $if (one_path(argc + 10) != 54) { bad <- bad + 8; }
+    $if (stored(argc + 2) != 69) { bad <- bad + 16; }
+    $ret bad;
+}

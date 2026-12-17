@@ -218,12 +218,12 @@ $fn: mov_load(ptr cx, int64 reg, int64 disp) -> void {
         $if (q >= 1 && kt_const(cx, q)) { mov_imm(cx, reg, kt_get(cx, q, 8)); $ret; }
         $if (q >= 1 && kt_get(cx, q, 40) != 0) { mov_load(cx, reg, 0 - 8 * kt_get(cx, q, 40)); $ret; }
     }
-    $if (rd(cx, X_RN) != 0) { $var: int64 k <- ra_find(cx, disp); $if (k >= 0) { mov_rr(cx, reg, ra_reg(k)); $ret; } }
+    $if (rd(cx, X_RN) != 0) { $var: int64 k <- ra_find(cx, disp); $if (k >= 0) { $if (reg != ra_reg(k)) { mov_rr(cx, reg, ra_reg(k)); } $ret; } }
     $if (reg < 8) { ebytes3(cx, 0x48, 0x8B, 0x85 | ((reg & 7) <&s 3)); } $else { ebytes3(cx, 0x4C, 0x8B, 0x85 | ((reg & 7) <&s 3)); }
     e32(cx, disp);
 }
 $fn: mov_store(ptr cx, int64 reg, int64 disp) -> void {
-    $if (rd(cx, X_RN) != 0) { $var: int64 k <- ra_find(cx, disp); $if (k >= 0) { mov_rr(cx, ra_reg(k), reg); $ret; } }
+    $if (rd(cx, X_RN) != 0) { $var: int64 k <- ra_find(cx, disp); $if (k >= 0) { $if (reg != ra_reg(k)) { mov_rr(cx, ra_reg(k), reg); } $ret; } }
     $if (reg < 8) { ebytes3(cx, 0x48, 0x89, 0x85 | ((reg & 7) <&s 3)); } $else { ebytes3(cx, 0x4C, 0x89, 0x85 | ((reg & 7) <&s 3)); }
     e32(cx, disp);
 }
@@ -1102,7 +1102,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     }
     $if (op == VO_LABEL) {
         # the head of a loop starts on a 16-byte boundary
-        $if (rd(cx, X_LBACK) != 0 && imm >= 0 && imm <= rd(cx, V_NLABEL) && rd(rd(cx, X_LBACK) as ptr, imm * 8) == 1) { $while (x_pos(cx) % 16 != 0) { eb(cx, 0x90); } }
+        $if (rd(cx, X_LBACK) != 0 && imm >= 0 && imm <= rd(cx, V_NLABEL) && rd(rd(cx, X_LBACK) as ptr, imm * 8) == 1) { $var: int64 gap <- (32 - x_pos(cx) % 32) % 32; $while (gap > 9) { nop_of(cx, 9); gap <- gap - 9; } $if (gap > 0) { nop_of(cx, gap); } }
         wr(rd(cx, X_LPOS) as ptr, imm * 8, x_pos(cx)); $ret;
     }
     $if (op == VO_JMP) { branch_room(cx, 5); eb(cx, 0xE9); add_jfix(cx, x_pos(cx), imm); e32(cx, 0); $ret; }
@@ -1210,6 +1210,353 @@ $fn: ra_temp_place(ptr cx, int64 ns, int64 t) -> int64 {
     $if (m != 0) { $ret m; }
     $ret ns + t;
 }
+# ---- registers by liveness over the whole function ------------------------------------------------------------------------------------------
+# Every value is followed from where it is made to every place it is used, around loops and branches. Two places that are never live at once may share
+# a register; a copy between two such places is given one register, so that no move is left; the heaviest places are served first.
+$const: int64 RC_NODES <- 768;             # places considered in one function, the heaviest ones
+$const: int64 RC_WORDS <- 1048576;         # words one set of block facts may take
+$fn: bit_has(ptr set, int64 k) -> bool { $ret (rd(set, (k >&s 6) * 8) & (1 <&s (k & 63))) != 0; }
+$fn: bit_set(ptr set, int64 k) -> void { wr(set, (k >&s 6) * 8, rd(set, (k >&s 6) * 8) | (1 <&s (k & 63))); }
+$fn: bit_clear(ptr set, int64 k) -> void { wr(set, (k >&s 6) * 8, rd(set, (k >&s 6) * 8) & ~(1 <&s (k & 63))); }
+$fn: bits_or(ptr to, ptr from, int64 words) -> void {
+    $var: int64 i <- 0;
+    $while (i < words) { wr(to, i * 8, rd(to, i * 8) | rd(from, i * 8)); i <- i + 1; }
+}
+# the node of the place an instruction writes, or -1
+$fn: rc_def(ptr cx, ptr r, ptr node, int64 ns, int64 nt) -> int64 {
+    $var: int64 op <- rd(r, 0);
+    $if (op == VO_STLOC) { $if (rd(r, 40) >= 0 && rd(r, 40) < ns) { $ret rd(node, (rd(r, 40) + 1) * 8) - 1; } $ret 0 - 1; }
+    $var: int64 d <- rd(r, 16);
+    $if (!vop_defines(op) || d < 1 || d >= nt) { $ret 0 - 1; }
+    $if (kt_const(cx, d) || kt_get(cx, d, 32) == 1 || kt_get(cx, d, 40) != 0) { $ret 0 - 1; }
+    $ret rd(node, (ns + d) * 8) - 1;
+}
+# the nodes an instruction reads, into out (at most four); returns how many. A read through a mirror reads the variable. Arguments are read by the
+# instruction that loads them, not where they are recorded.
+$fn: rc_uses(ptr cx, ptr r, ptr node, int64 ns, int64 nt, ptr out) -> int64 {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 count <- 0;
+    $if (op == VO_ARG) { $ret 0; }
+    $if (op == VO_LDLOC) {
+        $var: int64 d <- rd(r, 16);
+        $if (d >= 1 && d < nt && kt_get(cx, d, 40) != 0) { $ret 0; }
+        $if (rd(r, 40) >= 0 && rd(r, 40) < ns && rd(node, (rd(r, 40) + 1) * 8) != 0) { wr(out, 0, rd(node, (rd(r, 40) + 1) * 8) - 1); $ret 1; }
+        $ret 0;
+    }
+    $var: int64 which <- 0;
+    $while (which < 3) {
+        $var: int64 t <- 0;
+        $if (which == 0 && vir_reads_a(op)) { t <- rd(r, 24); }
+        $if (which == 1 && vop_uses_b(op)) { t <- rd(r, 32); }
+        $if (which == 2 && vop_uses_c(op)) { t <- rd(r, 40); }
+        $if (t >= 1 && t < nt) {
+            $var: int64 p <- ra_temp_place(cx, ns, t);
+            $if (p != 0 && rd(node, p * 8) != 0) { wr(out, count * 8, rd(node, p * 8) - 1); count <- count + 1; }
+        }
+        which <- which + 1;
+    }
+    $ret count;
+}
+$fn: rc_find(ptr parent, int64 k) -> int64 {
+    $var: int64 x <- k;
+    $while (rd(parent, x * 8) != x) { x <- rd(parent, x * 8); }
+    $ret x;
+}
+# false when the function is too large for it, and nothing has been decided
+$fn: ra_color(ptr cx, ptr pl, ptr tab, int64 np) -> bool {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 nl <- rd(cx, V_NLABEL);
+    $if (n <= 0) { $ret false; }
+    # the places worth a register
+    $var: int64 least <- 2;
+    $var: int64 total <- RC_NODES + 1;
+    $while (total > RC_NODES) {
+        total <- 0;
+        $var: int64 p <- 1;
+        $while (p < np) { $if (rd(pl, p * 32 + 16) >= least && !(p <= ns && rd(pl, p * 32) == 0)) { total <- total + 1; } p <- p + 1; }
+        $if (total > RC_NODES) { $if (least > 1000000) { $ret false; } least <- least * 2; }
+    }
+    $if (total == 0) { $ret true; }
+    $var: int64 mark <- arena_mark(cx);
+    $var: int64 words <- (total + 63) >&s 6;
+    $var: ptr node <- arena_alloc(cx, (np + 1) * 8);
+    $var: ptr place <- arena_alloc(cx, total * 8);
+    $var: ptr weight <- arena_alloc(cx, total * 8);
+    $var: int64 k <- 0;
+    $while (k <= np) { wr(node, k * 8, 0); k <- k + 1; }
+    k <- 0;
+    $var: int64 p <- 1;
+    $while (p < np) {
+        $if (rd(pl, p * 32 + 16) >= least && !(p <= ns && rd(pl, p * 32) == 0)) { wr(node, p * 8, k + 1); wr(place, k * 8, p); wr(weight, k * 8, rd(pl, p * 32 + 16)); k <- k + 1; }
+        p <- p + 1;
+    }
+    # the blocks
+    $var: ptr leader <- arena_alloc(cx, (n + 2) * 8);
+    $var: ptr block_of <- arena_alloc(cx, (nl + 2) * 8);
+    $var: int64 i <- 0;
+    $while (i <= n) { wr(leader, i * 8, 0); i <- i + 1; }
+    wr(leader, 0, 1);
+    i <- 0;
+    $while (i < n) {
+        $var: int64 op <- rd(vir_rec(cx, i), 0);
+        $if (op == VO_LABEL) { wr(leader, i * 8, 1); }
+        $if (op == VO_JMP || op == VO_BRZ || op == VO_BRNZ || op == VO_RET || op == VO_TRAP || op == VO_THROW) { wr(leader, (i + 1) * 8, 1); }
+        i <- i + 1;
+    }
+    $var: int64 blocks <- 0;
+    i <- 0;
+    $while (i < n) { blocks <- blocks + rd(leader, i * 8); i <- i + 1; }
+    $if (blocks * words > RC_WORDS) { arena_release(cx, mark); $ret false; }
+    $var: ptr first <- arena_alloc(cx, (blocks + 1) * 8);
+    $var: int64 b <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if (rd(leader, i * 8) != 0) { wr(first, b * 8, i); b <- b + 1; }
+        $var: ptr r <- vir_rec(cx, i);
+        $if (rd(r, 0) == VO_LABEL && rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(block_of, rd(r, 40) * 8, b - 1); }
+        i <- i + 1;
+    }
+    wr(first, blocks * 8, n);
+    # arguments are read by the instruction that loads them: a list for each such instruction
+    $var: ptr head <- arena_alloc(cx, (n + 1) * 8);
+    $var: ptr list <- arena_alloc(cx, (n + 1) * 16);
+    $var: int64 listed <- 1;
+    $var: int64 loads <- n - 1;
+    i <- n - 1;
+    $while (i >= 0) {
+        wr(head, i * 8, 0);
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $if (op == VO_CALL || op == VO_CALLI || op == VO_SYSCALL || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK) { loads <- i; }
+        $if (op == VO_ARG && rd(r, 24) >= 1 && rd(r, 24) < nt) {
+            $var: int64 q <- ra_temp_place(cx, ns, rd(r, 24));
+            $if (q != 0 && rd(node, q * 8) != 0) {
+                wr(list, listed * 16, rd(node, q * 8) - 1); wr(list, listed * 16 + 8, rd(head, loads * 8));
+                wr(head, loads * 8, listed);
+                listed <- listed + 1;
+            }
+        }
+        i <- i - 1;
+    }
+    # what each block reads first, and what it writes
+    $var: ptr gen <- arena_alloc(cx, blocks * words * 8);
+    $var: ptr kill <- arena_alloc(cx, blocks * words * 8);
+    $var: ptr into <- arena_alloc(cx, blocks * words * 8);
+    k <- 0;
+    $while (k < blocks * words) { wr(gen, k * 8, 0); wr(kill, k * 8, 0); wr(into, k * 8, 0); k <- k + 1; }
+    $var: ptr reads <- arena_alloc(cx, 32);
+    b <- 0;
+    $while (b < blocks) {
+        $var: ptr g <- gen + b * words * 8;
+        $var: ptr kl <- kill + b * words * 8;
+        i <- rd(first, (b + 1) * 8) - 1;
+        $while (i >= rd(first, b * 8)) {
+            $var: ptr r <- vir_rec(cx, i);
+            $var: int64 d <- rc_def(cx, r, node, ns, nt);
+            $if (d >= 0) { bit_clear(g, d); bit_set(kl, d); }
+            $var: int64 m <- rc_uses(cx, r, node, ns, nt, reads);
+            k <- 0;
+            $while (k < m) { bit_set(g, rd(reads, k * 8)); k <- k + 1; }
+            $var: int64 e <- rd(head, i * 8);
+            $while (e != 0) { bit_set(g, rd(list, e * 16)); e <- rd(list, e * 16 + 8); }
+            i <- i - 1;
+        }
+        b <- b + 1;
+    }
+    # live at the start of a block: what it reads, and what is live after it and not written in it. Repeated until nothing changes.
+    $var: ptr live <- arena_alloc(cx, words * 8);
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        b <- blocks - 1;
+        $while (b >= 0) {
+            rc_live_out(cx, b, first, block_of, into, live, words, blocks);
+            k <- 0;
+            $while (k < words) {
+                $var: int64 v <- rd(gen, (b * words + k) * 8) | (rd(live, k * 8) & ~rd(kill, (b * words + k) * 8));
+                $if (v != rd(into, (b * words + k) * 8)) { wr(into, (b * words + k) * 8, v); changed <- true; }
+                k <- k + 1;
+            }
+            b <- b - 1;
+        }
+    }
+    # which places are live together, which must survive a call, and the copies between places
+    $var: ptr graph <- arena_alloc(cx, total * words * 8);
+    k <- 0;
+    $while (k < total * words) { wr(graph, k * 8, 0); k <- k + 1; }
+    $var: ptr kept <- arena_alloc(cx, total * 8);      # 1: only a register that survives a call
+    k <- 0;
+    $while (k < total) { wr(kept, k * 8, 0); k <- k + 1; }
+    $var: ptr moves <- arena_alloc(cx, (n + 1) * 24);  # destination, source, weight
+    $var: int64 moved <- 0;
+    b <- 0;
+    $while (b < blocks) {
+        rc_live_out(cx, b, first, block_of, into, live, words, blocks);
+        i <- rd(first, (b + 1) * 8) - 1;
+        $while (i >= rd(first, b * 8)) {
+            $var: ptr r <- vir_rec(cx, i);
+            $var: int64 op <- rd(r, 0);
+            $var: int64 d <- rc_def(cx, r, node, ns, nt);
+            $var: int64 m <- rc_uses(cx, r, node, ns, nt, reads);
+            $var: int64 e <- rd(head, i * 8);
+            $var: bool plain <- op == VO_ARG || ra_plain(cx, r);
+            $if (!plain) {
+                k <- 0;
+                $while (k < total) { $if (k != d && bit_has(live, k)) { wr(kept, k * 8, 1); } k <- k + 1; }
+                k <- 0;
+                $while (k < m) { wr(kept, rd(reads, k * 8) * 8, 1); $if (d >= 0 && d != rd(reads, k * 8)) { bit_set(graph + d * words * 8, rd(reads, k * 8)); } k <- k + 1; }
+                $var: int64 x <- e;
+                $while (x != 0) { wr(kept, rd(list, x * 16) * 8, 1); $if (d >= 0 && d != rd(list, x * 16)) { bit_set(graph + d * words * 8, rd(list, x * 16)); } x <- rd(list, x * 16 + 8); }
+            }
+            $if (d >= 0) {
+                $var: bool copy <- (op == VO_COPY || op == VO_STLOC || op == VO_LDLOC) && m == 1;
+                $var: int64 from <- 0 - 1;
+                $if (copy) { from <- rd(reads, 0); }
+                $var: bool was <- from >= 0 && bit_has(live, from);
+                $if (was) { bit_clear(live, from); }
+                bits_or(graph + d * words * 8, live, words);
+                bit_clear(graph + d * words * 8, d);
+                $if (was) { bit_set(live, from); }
+                $if (from >= 0 && from != d) { wr(moves, moved * 24, d); wr(moves, moved * 24 + 8, from); wr(moves, moved * 24 + 16, rd(weight, d * 8)); moved <- moved + 1; }
+                bit_clear(live, d);
+            }
+            k <- 0;
+            $while (k < m) { bit_set(live, rd(reads, k * 8)); k <- k + 1; }
+            $while (e != 0) { bit_set(live, rd(list, e * 16)); e <- rd(list, e * 16 + 8); }
+            i <- i - 1;
+        }
+        b <- b + 1;
+    }
+    # the parameters are all written on entry, from the argument registers: they differ from each other and from what is live there
+    $var: int64 nparam <- rd(cx, X_NPARAM);
+    $var: int64 q <- 0;
+    $while (q < nparam && q < ns) {
+        $var: int64 a <- rd(node, (q + 1) * 8) - 1;
+        $if (a >= 0) {
+            wr(kept, a * 8, 1);
+            bits_or(graph + a * words * 8, into, words);
+            $var: int64 o <- 0;
+            $while (o < nparam && o < ns) { $if (rd(node, (o + 1) * 8) != 0) { bit_set(graph + a * words * 8, rd(node, (o + 1) * 8) - 1); } o <- o + 1; }
+            bit_clear(graph + a * words * 8, a);
+        }
+        q <- q + 1;
+    }
+    # both directions
+    k <- 0;
+    $while (k < total) {
+        $var: int64 o <- 0;
+        $while (o < total) { $if (bit_has(graph + k * words * 8, o)) { bit_set(graph + o * words * 8, k); } o <- o + 1; }
+        k <- k + 1;
+    }
+    # copies between places that are never live together become one place, unless that would make it too hard to give it a register
+    $var: ptr parent <- arena_alloc(cx, total * 8);
+    k <- 0;
+    $while (k < total) { wr(parent, k * 8, k); k <- k + 1; }
+    $var: int64 round <- 0;
+    $while (round < 2) {
+        $var: int64 m <- 0;
+        $while (m < moved) {
+            $var: bool inner <- rd(moves, m * 24 + 16) >= 100;
+            $if (inner == (round == 0)) {
+                $var: int64 x <- rc_find(parent, rd(moves, m * 24));
+                $var: int64 y <- rc_find(parent, rd(moves, m * 24 + 8));
+                $if (x != y && !bit_has(graph + x * words * 8, y)) {
+                    $var: int64 room <- 11;
+                    $if (rd(kept, x * 8) != 0 || rd(kept, y * 8) != 0) { room <- 5; }
+                    $var: int64 busy <- 0;
+                    k <- 0;
+                    $while (k < total && busy < room) {
+                        $if (rd(parent, k * 8) == k && (bit_has(graph + x * words * 8, k) || bit_has(graph + y * words * 8, k))) {
+                            $var: int64 degree <- 0;
+                            $var: int64 o <- 0;
+                            $while (o < total && degree < room) { $if (rd(parent, o * 8) == o && bit_has(graph + k * words * 8, o)) { degree <- degree + 1; } o <- o + 1; }
+                            $if (degree >= room) { busy <- busy + 1; }
+                        }
+                        k <- k + 1;
+                    }
+                    $if (busy < room) {
+                        wr(parent, y * 8, x);
+                        bits_or(graph + x * words * 8, graph + y * words * 8, words);
+                        k <- 0;
+                        $while (k < total) { $if (bit_has(graph + y * words * 8, k)) { bit_set(graph + k * words * 8, x); } k <- k + 1; }
+                        wr(weight, x * 8, rd(weight, x * 8) + rd(weight, y * 8));
+                        $if (rd(kept, y * 8) != 0) { wr(kept, x * 8, 1); }
+                    }
+                }
+            }
+            m <- m + 1;
+        }
+        round <- round + 1;
+    }
+    # the heaviest first
+    $var: ptr color <- arena_alloc(cx, total * 8);      # register number plus one, -1 for memory
+    k <- 0;
+    $while (k < total) { wr(color, k * 8, 0); k <- k + 1; }
+    $var: int64 saved <- 0;
+    $var: bool more <- true;
+    $while (more) {
+        $var: int64 best <- 0 - 1;
+        k <- 0;
+        $while (k < total) {
+            $if (rd(parent, k * 8) == k && rd(color, k * 8) == 0 && (best < 0 || rd(weight, k * 8) > rd(weight, best * 8))) { best <- k; }
+            k <- k + 1;
+        }
+        $if (best < 0) { more <- false; $continue; }
+        $var: int64 taken <- 0;
+        k <- 0;
+        $while (k < total) {
+            $if (bit_has(graph + best * words * 8, k)) {
+                $var: int64 c <- rd(color, rc_find(parent, k) * 8);
+                $if (c > 0) { taken <- taken | (1 <&s (c - 1)); }
+            }
+            k <- k + 1;
+        }
+        $var: int64 pick <- 0 - 1;
+        # the register of a place it is copied from or to, when that one is free
+        $var: int64 m <- 0;
+        $while (m < moved && pick < 0) {
+            $var: int64 x <- rc_find(parent, rd(moves, m * 24));
+            $var: int64 y <- rc_find(parent, rd(moves, m * 24 + 8));
+            $if (y == best) { y <- x; x <- best; }
+            $if (x == best && y != best) {
+                $var: int64 c <- rd(color, y * 8) - 1;
+                $if (c >= 0 && (taken & (1 <&s c)) == 0 && (c < 5 || rd(kept, best * 8) == 0)) { pick <- c; }
+            }
+            m <- m + 1;
+        }
+        $var: int64 step <- 0;
+        $while (step < 11 && pick < 0) {
+            # the registers that need no saving are tried first
+            $var: int64 c <- (step + 5) % 11;
+            $if ((c < 5 || rd(kept, best * 8) == 0) && (taken & (1 <&s c)) == 0) { pick <- c; }
+            step <- step + 1;
+        }
+        $if (pick < 0) { wr(color, best * 8, 0 - 1); }
+        $else { wr(color, best * 8, pick + 1); $if (pick < 5 && pick + 1 > saved) { saved <- pick + 1; } }
+    }
+    k <- 0;
+    $while (k < total) {
+        $var: int64 c <- rd(color, rc_find(parent, k) * 8);
+        $if (c > 0) { wr(tab, rd(place, k * 8) * 8, c); }
+        k <- k + 1;
+    }
+    wr(cx, X_RSAVE, saved);
+    arena_release(cx, mark);
+    $ret true;
+}
+$fn: rc_live_out(ptr cx, int64 b, ptr first, ptr block_of, ptr into, ptr live, int64 words, int64 blocks) -> void {
+    $var: int64 k <- 0;
+    $while (k < words) { wr(live, k * 8, 0); k <- k + 1; }
+    $var: ptr r <- vir_rec(cx, rd(first, (b + 1) * 8) - 1);
+    $var: int64 op <- rd(r, 0);
+    $if (op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) {
+        $if (rd(r, 40) >= 0 && rd(r, 40) <= rd(cx, V_NLABEL)) { bits_or(live, into + rd(block_of, rd(r, 40) * 8) * words * 8, words); }
+    }
+    $if (op != VO_JMP && op != VO_RET && op != VO_TRAP && op != VO_THROW && b + 1 < blocks) { bits_or(live, into + (b + 1) * words * 8, words); }
+}
+
 # A slot whose address is taken, or an aggregate, stays in memory. A function with inline assembly or a landing place keeps none, but saves all five
 # registers: assembly may use them, and a jump to a landing place skips the callees' restores.
 $fn: ra_choose(ptr cx) -> void {
@@ -1243,6 +1590,7 @@ $fn: ra_choose(ptr cx) -> void {
     wr(dirty, 0, 0);
     $var: int64 cut <- 0;
     $var: bool saveall <- false;
+    $var: bool catches <- false;
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr r <- vir_rec(cx, i);
@@ -1252,6 +1600,7 @@ $fn: ra_choose(ptr cx) -> void {
         $if (!ra_plain(cx, r)) { wr(dirty, i * 8 + 8, rd(dirty, i * 8) + 1); }
         $if (op == VO_LABEL) { cut <- cut + 1; $if (rd(r, 40) >= 0 && rd(r, 40) <= nl) { wr(lpos, rd(r, 40) * 8, i); } }
         $if (op == VO_ASM || op == VO_LAND || op == VO_JUMPREC) { saveall <- true; }
+        $if (op == VO_TRY || op == VO_TRYEND || op == VO_CATCH) { catches <- true; }
         $if (op == VO_LEASLOT) {
             $var: int64 q <- rd(r, 40);
             $while (q < rd(r, 40) + rd(r, 32) && q <= ns) { $if (q >= 0) { wr(sbad, q * 8, 1); } q <- q + 1; }
@@ -1333,6 +1682,13 @@ $fn: ra_choose(ptr cx) -> void {
         }
         $if ((op == VO_LDLOC || op == VO_STLOC) && rd(r, 40) >= 0 && rd(r, 40) < ns) { ra_use(pl, rd(r, 40) + 1, i, w); }
         i <- i - 1;
+    }
+    # by liveness over the whole function, except where control can also arrive from a throw
+    $if (!catches) {
+        # a variable whose address is taken stays in memory
+        $var: int64 q <- 0;
+        $while (q < ns) { $if (rd(sbad, q * 8) != 0) { wr(pl, (q + 1) * 32 + 16, 0); } q <- q + 1; }
+        $if (ra_color(cx, pl, tab, np)) { wr(cx, X_RN, np); arena_release(cx, mark); $ret; }
     }
     # ranges that cross a label or a jump cover the loops they touch; then each goes on the list of the instruction it starts at
     $var: int64 p <- np - 1;
