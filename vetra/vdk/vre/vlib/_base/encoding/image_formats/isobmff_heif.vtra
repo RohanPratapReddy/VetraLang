@@ -1,0 +1,520 @@
+$lang: 6;
+# isobmff_heif.vtra : the box structure of HEIF and AVIF files (ISO base media file format, ISO/IEC 14496-12 and 23008-12, AVIF).
+#   boxes        the box tree: 32 bit, 64 bit and to-the-end sizes, uuid boxes
+#   file         ftyp brands; the meta box with hdlr, pitm, iinf (infe versions 0 to 3), iloc (versions 0 to 2, every field width,
+#                construction methods 0 and 1), iprp (ipco and ipma, 7 bit and 15 bit indexes), iref (versions 0 and 1) and idat
+#   items        the bytes of an item (heif_item_data), and for image items: the size (ispe), the size after clean aperture, rotation and
+#                mirror, bit depths (pixi, av1C, hvcC), colour information (colr: nclx values or an ICC profile), alpha, thumbnails,
+#                auxiliary images, metadata items (Exif, XMP, other), grid and overlay descriptions
+# An extent length of 0 reads to the end of the file (or of idat), as ISO 14496-12 says; libheif reads it as empty, so that case is not part of the comparison.
+# Not covered: decoding the pixels of coded images (AV1, HEVC, AVC, JPEG, VVC), uncompressed (unci) pixel data, image sequences (moov tracks),
+# derived items other than grid and overlay, item protection, construction method 2, entity groups.
+$import: ../codec/binary;
+
+$struct: IsoBox { uint64 type; uint64 start; uint64 header; uint64 end; }
+$struct: HeifItem { uint64 id; uint64 type; bool hidden; uint64 protection; $list[uint8] name; $list[uint8] content_type; $list[uint8] content_encoding; $list[uint8] uri_type; }
+$struct: HeifExtent { uint64 index; uint64 offset; uint64 length; }
+$struct: HeifLoc { uint64 item; uint64 method; uint64 data_ref; uint64 base; $list[HeifExtent] extents; }
+$struct: HeifProp { uint64 type; uint64 start; uint64 header; uint64 end; }
+$struct: HeifAssoc { uint64 item; uint64 prop; bool essential; }
+$struct: HeifRef { uint64 type; uint64 from; $list[uint64] to; }
+$struct: HeifFile {
+    bool ok;
+    uint64 major_brand; uint64 minor_version; $list[uint64] compatible;
+    uint64 handler;
+    bool has_primary; uint64 primary;
+    $list[HeifItem] items; $list[HeifLoc] locs; $list[HeifProp] props; $list[HeifAssoc] assoc; $list[HeifRef] refs;
+    bool has_idat; uint64 idat_start; uint64 idat_end;
+}
+$struct: HeifColor { uint64 kind; uint64 primaries; uint64 transfer; uint64 matrix; bool full_range; uint64 icc_start; uint64 icc_end; }
+$struct: HeifImageInfo {
+    bool ok;
+    uint64 item;
+    uint64 ispe_width; uint64 ispe_height;
+    uint64 width; uint64 height;                 # after clean aperture, rotation and mirror
+    uint64 rotation_ccw;                         # degrees, 0 90 180 270
+    $list[uint64] mirror_axes;                   # raw imir values, in order
+    bool cropped;
+    uint64 luma_bits; uint64 chroma_bits;
+    bool has_alpha;
+    $list[uint64] thumbnails; $list[uint64] auxiliary; $list[uint64] metadata;
+    HeifColor color;
+    bool has_color;
+    uint64 codec;                                # type of the item (av01, hvc1, avc1, jpeg, grid, iovl, unci ...)
+    $list[uint64] transforms;                    # property types clap/irot/imir in association order
+    $list[uint64] transform_values;              # with them: 0 for clap, the angle in degrees for irot, the axis for imir
+}
+$struct: HeifGrid { bool ok; uint64 rows; uint64 columns; uint64 width; uint64 height; $list[uint64] tiles; }
+
+$fn: iso_fourcc(s: str) -> uint64 { $ret ((s[0] as uint64) <&s 24) | ((s[1] as uint64) <&s 16) | ((s[2] as uint64) <&s 8) | (s[3] as uint64); }
+$fn: _hf_be(d: &$list[uint8], at: uint64, n: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (at + i >= d.len()) { $ret v <&s (8 * (n - i)); }
+        v <- (v <&s 8) | (d[at + i] as uint64);
+        i <- i + 1;
+    }
+    $ret v;
+}
+# the box list of d[from .. to); a box that does not fit ends the list
+$fn: iso_boxes(d: &$list[uint8], from: uint64, to: uint64) -> $list[IsoBox] {
+    $var: $list[IsoBox] out <- [];
+    $var: uint64 end <- to;
+    $if (end > d.len()) { end <- d.len(); }
+    $var: uint64 p <- from;
+    $while (p + 8 <= end) {
+        $var: uint64 size <- _hf_be(d, p, 4);
+        $var: uint64 type <- _hf_be(d, p + 4, 4);
+        $var: uint64 hdr <- 8;
+        $if (size == 1) {
+            $if (p + 16 > end) { $ret out; }
+            size <- _hf_be(d, p + 8, 8);
+            hdr <- 16;
+        } $elif (size == 0) { size <- end - p; }
+        $if (type == iso_fourcc("uuid")) { hdr <- hdr + 16; }
+        $if (size < hdr || size > end - p) { $ret out; }
+        out.push(IsoBox { type: type, start: p, header: hdr, end: p + size });
+        p <- p + size;
+    }
+    $ret out;
+}
+$struct: _HfCur { uint64 p; }
+# a zero terminated string at cur.p (not past end); cur moves behind the terminator
+$fn: _hf_cstr(d: &$list[uint8], cur: &mut _HfCur, end: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $while (cur.p < end && cur.p < d.len() && d[cur.p] != 0) { o.push(d[cur.p]); cur.p <- cur.p + 1; }
+    $if (cur.p < end) { cur.p <- cur.p + 1; }
+    $ret o;
+}
+$fn: _hf_find(d: &$list[uint8], bs: &$list[IsoBox], type: uint64) -> $list[IsoBox] {
+    $var: $list[IsoBox] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < bs.len()) { $if (bs[i].type == type) { o.push(bs[i]); } i <- i + 1; }
+    $ret o;
+}
+$fn: _hf_item_new(id: uint64) -> HeifItem {
+    $ret HeifItem { id: id, type: 0, hidden: false, protection: 0, name: [], content_type: [], content_encoding: [], uri_type: [] };
+}
+$fn: _hf_infe(d: &$list[uint8], b: &IsoBox) -> HeifItem {
+    $var: uint64 p <- b.start + b.header;
+    $var: uint64 ver <- _hf_be(d, p, 1);
+    $var: uint64 flags <- _hf_be(d, p + 1, 3);
+    p <- p + 4;
+    $var: HeifItem it <- _hf_item_new(0);
+    $var: _HfCur cur <- _HfCur { p: 0 };
+    $if (ver < 2) {
+        it.id <- _hf_be(d, p, 2);
+        it.protection <- _hf_be(d, p + 2, 2);
+        cur.p <- p + 4;
+        it.name <- _hf_cstr(d, &mut cur, b.end);
+        it.content_type <- _hf_cstr(d, &mut cur, b.end);
+        it.content_encoding <- _hf_cstr(d, &mut cur, b.end);
+        $ret it;
+    }
+    $if (ver == 2) { it.id <- _hf_be(d, p, 2); p <- p + 2; } $else { it.id <- _hf_be(d, p, 4); p <- p + 4; }
+    it.protection <- _hf_be(d, p, 2);
+    it.type <- _hf_be(d, p + 2, 4);
+    it.hidden <- (flags & 1) != 0;
+    cur.p <- p + 6;
+    it.name <- _hf_cstr(d, &mut cur, b.end);
+    $if (it.type == iso_fourcc("mime")) {
+        it.content_type <- _hf_cstr(d, &mut cur, b.end);
+        it.content_encoding <- _hf_cstr(d, &mut cur, b.end);
+    } $elif (it.type == iso_fourcc("uri ")) {
+        it.uri_type <- _hf_cstr(d, &mut cur, b.end);
+    }
+    $ret it;
+}
+$fn: _hf_iloc(d: &$list[uint8], b: &IsoBox, f: &mut HeifFile) -> void {
+    $var: uint64 p <- b.start + b.header;
+    $var: uint64 ver <- _hf_be(d, p, 1);
+    p <- p + 4;
+    $var: uint64 osz <- _hf_be(d, p, 1) >&s 4;
+    $var: uint64 lsz <- _hf_be(d, p, 1) & 15;
+    $var: uint64 bsz <- _hf_be(d, p + 1, 1) >&s 4;
+    $var: uint64 isz <- 0;
+    $if (ver >= 1) { isz <- _hf_be(d, p + 1, 1) & 15; }
+    p <- p + 2;
+    $var: uint64 count <- 0;
+    $if (ver < 2) { count <- _hf_be(d, p, 2); p <- p + 2; } $else { count <- _hf_be(d, p, 4); p <- p + 4; }
+    $var: uint64 n <- 0;
+    $while (n < count && p < b.end) {
+        $var: HeifLoc loc <- HeifLoc { item: 0, method: 0, data_ref: 0, base: 0, extents: [] };
+        $if (ver < 2) { loc.item <- _hf_be(d, p, 2); p <- p + 2; } $else { loc.item <- _hf_be(d, p, 4); p <- p + 4; }
+        $if (ver >= 1) { loc.method <- _hf_be(d, p, 2) & 15; p <- p + 2; }
+        loc.data_ref <- _hf_be(d, p, 2);
+        p <- p + 2;
+        loc.base <- _hf_be(d, p, bsz);
+        p <- p + bsz;
+        $var: uint64 ec <- _hf_be(d, p, 2);
+        p <- p + 2;
+        $var: uint64 e <- 0;
+        $while (e < ec && p < b.end) {
+            $var: HeifExtent x <- HeifExtent { index: 0, offset: 0, length: 0 };
+            $if (ver >= 1 && isz > 0) { x.index <- _hf_be(d, p, isz); p <- p + isz; }
+            x.offset <- _hf_be(d, p, osz);
+            p <- p + osz;
+            x.length <- _hf_be(d, p, lsz);
+            p <- p + lsz;
+            loc.extents.push(x);
+            e <- e + 1;
+        }
+        f.locs.push(loc);
+        n <- n + 1;
+    }
+}
+$fn: _hf_iprp(d: &$list[uint8], b: &IsoBox, f: &mut HeifFile) -> void {
+    $var: $list[IsoBox] kids <- iso_boxes(d, b.start + b.header, b.end);
+    $var: uint64 i <- 0;
+    $while (i < kids.len()) {
+        $if (kids[i].type == iso_fourcc("ipco")) {
+            $var: $list[IsoBox] ps <- iso_boxes(d, kids[i].start + kids[i].header, kids[i].end);
+            $var: uint64 q <- 0;
+            $while (q < ps.len()) {
+                f.props.push(HeifProp { type: ps[q].type, start: ps[q].start, header: ps[q].header, end: ps[q].end });
+                q <- q + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < kids.len()) {
+        $if (kids[i].type == iso_fourcc("ipma")) {
+            $var: uint64 p <- kids[i].start + kids[i].header;
+            $var: uint64 ver <- _hf_be(d, p, 1);
+            $var: uint64 flags <- _hf_be(d, p + 1, 3);
+            $var: uint64 cnt <- _hf_be(d, p + 4, 4);
+            p <- p + 8;
+            $var: uint64 n <- 0;
+            $while (n < cnt && p < kids[i].end) {
+                $var: uint64 item <- 0;
+                $if (ver == 0) { item <- _hf_be(d, p, 2); p <- p + 2; } $else { item <- _hf_be(d, p, 4); p <- p + 4; }
+                $var: uint64 ac <- _hf_be(d, p, 1);
+                p <- p + 1;
+                $var: uint64 a <- 0;
+                $while (a < ac && p < kids[i].end) {
+                    $if ((flags & 1) != 0) {
+                        $var: uint64 v <- _hf_be(d, p, 2);
+                        f.assoc.push(HeifAssoc { item: item, prop: v & 32767, essential: (v & 32768) != 0 });
+                        p <- p + 2;
+                    } $else {
+                        $var: uint64 v1 <- _hf_be(d, p, 1);
+                        f.assoc.push(HeifAssoc { item: item, prop: v1 & 127, essential: (v1 & 128) != 0 });
+                        p <- p + 1;
+                    }
+                    a <- a + 1;
+                }
+                n <- n + 1;
+            }
+        }
+        i <- i + 1;
+    }
+}
+$fn: _hf_iref(d: &$list[uint8], b: &IsoBox, f: &mut HeifFile) -> void {
+    $var: uint64 ver <- _hf_be(d, b.start + b.header, 1);
+    $var: $list[IsoBox] rs <- iso_boxes(d, b.start + b.header + 4, b.end);
+    $var: uint64 w <- 2;
+    $if (ver != 0) { w <- 4; }
+    $var: uint64 i <- 0;
+    $while (i < rs.len()) {
+        $var: uint64 p <- rs[i].start + rs[i].header;
+        $var: HeifRef r <- HeifRef { type: rs[i].type, from: _hf_be(d, p, w), to: [] };
+        $var: uint64 cnt <- _hf_be(d, p + w, 2);
+        p <- p + w + 2;
+        $var: uint64 k <- 0;
+        $while (k < cnt && p + w <= rs[i].end) { r.to.push(_hf_be(d, p, w)); p <- p + w; k <- k + 1; }
+        f.refs.push(r);
+        i <- i + 1;
+    }
+}
+# reads the file structure
+$fn: heif_parse(d: &$list[uint8]) -> HeifFile {
+    $var: HeifFile f <- HeifFile { ok: false, major_brand: 0, minor_version: 0, compatible: [], handler: 0, has_primary: false, primary: 0, items: [], locs: [], props: [], assoc: [], refs: [], has_idat: false, idat_start: 0, idat_end: 0 };
+    $var: $list[IsoBox] top <- iso_boxes(d, 0, d.len());
+    $var: $list[IsoBox] ft <- _hf_find(d, &top, iso_fourcc("ftyp"));
+    $if (ft.len() == 0 || ft[0].end - ft[0].start - ft[0].header < 8) { $ret f; }
+    $var: uint64 p <- ft[0].start + ft[0].header;
+    f.major_brand <- _hf_be(d, p, 4);
+    f.minor_version <- _hf_be(d, p + 4, 4);
+    p <- p + 8;
+    $while (p + 4 <= ft[0].end) { f.compatible.push(_hf_be(d, p, 4)); p <- p + 4; }
+    $var: $list[IsoBox] ms <- _hf_find(d, &top, iso_fourcc("meta"));
+    $if (ms.len() == 0) { $ret f; }
+    $var: $list[IsoBox] kids <- iso_boxes(d, ms[0].start + ms[0].header + 4, ms[0].end);
+    $var: uint64 i <- 0;
+    $while (i < kids.len()) {
+        $var: IsoBox k <- kids[i];
+        $if (k.type == iso_fourcc("hdlr")) { f.handler <- _hf_be(d, k.start + k.header + 8, 4); }
+        $elif (k.type == iso_fourcc("pitm")) {
+            $var: uint64 ver <- _hf_be(d, k.start + k.header, 1);
+            f.has_primary <- true;
+            $if (ver == 0) { f.primary <- _hf_be(d, k.start + k.header + 4, 2); } $else { f.primary <- _hf_be(d, k.start + k.header + 4, 4); }
+        }
+        $elif (k.type == iso_fourcc("iinf")) {
+            $var: uint64 ver2 <- _hf_be(d, k.start + k.header, 1);
+            $var: uint64 off <- 6;
+            $if (ver2 != 0) { off <- 8; }
+            $var: $list[IsoBox] ifs <- iso_boxes(d, k.start + k.header + off, k.end);
+            $var: uint64 q <- 0;
+            $while (q < ifs.len()) {
+                $if (ifs[q].type == iso_fourcc("infe")) { f.items.push(_hf_infe(d, &ifs[q])); }
+                q <- q + 1;
+            }
+        }
+        $elif (k.type == iso_fourcc("iloc")) { _hf_iloc(d, &k, &mut f); }
+        $elif (k.type == iso_fourcc("iprp")) { _hf_iprp(d, &k, &mut f); }
+        $elif (k.type == iso_fourcc("iref")) { _hf_iref(d, &k, &mut f); }
+        $elif (k.type == iso_fourcc("idat")) { f.has_idat <- true; f.idat_start <- k.start + k.header; f.idat_end <- k.end; }
+        i <- i + 1;
+    }
+    f.ok <- true;
+    $ret f;
+}
+$fn: heif_item(f: &HeifFile, id: uint64) -> uint64 {
+    # index of the item, or the number of items when there is none
+    $var: uint64 i <- 0;
+    $while (i < f.items.len()) { $if (f.items[i].id == id) { $ret i; } i <- i + 1; }
+    $ret f.items.len();
+}
+$struct: HeifBytes { bool ok; $list[uint8] data; }
+# the bytes of an item (construction method 0: from the file, 1: from idat)
+$fn: heif_item_data(d: &$list[uint8], f: &HeifFile, id: uint64) -> HeifBytes {
+    $var: HeifBytes r <- HeifBytes { ok: false, data: [] };
+    $var: uint64 i <- 0;
+    $while (i < f.locs.len()) {
+        $if (f.locs[i].item == id) {
+            $if (f.locs[i].data_ref != 0 || f.locs[i].method > 1) { $ret r; }
+            $var: uint64 lo <- 0;
+            $var: uint64 hi <- d.len();
+            $if (f.locs[i].method == 1) {
+                $if (!f.has_idat) { $ret r; }
+                lo <- f.idat_start; hi <- f.idat_end;
+            }
+            $var: uint64 e <- 0;
+            $while (e < f.locs[i].extents.len()) {
+                $var: uint64 at <- lo + f.locs[i].base + f.locs[i].extents[e].offset;
+                $var: uint64 len <- f.locs[i].extents[e].length;
+                $if (len == 0) { $if (at > hi) { $ret r; } len <- hi - at; }
+                $if (at > hi || len > hi - at) { $ret r; }
+                $var: uint64 k <- 0;
+                $while (k < len) { r.data.push(d[at + k]); k <- k + 1; }
+                e <- e + 1;
+            }
+            r.ok <- true;
+            $ret r;
+        }
+        i <- i + 1;
+    }
+    $ret r;
+}
+# ---------------------------------------------------------------- properties of an item
+# the properties of an item in association order (indexes into f.props, 0 based)
+$fn: heif_item_props(f: &HeifFile, id: uint64) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.assoc.len()) {
+        $if (f.assoc[i].item == id && f.assoc[i].prop >= 1 && f.assoc[i].prop <= f.props.len()) { o.push(f.assoc[i].prop - 1); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _hf_pp(f: &HeifFile, i: uint64) -> uint64 { $ret f.props[i].start + f.props[i].header; }
+$fn: _hf_round_div(n: uint64, dd: uint64) -> uint64 { $if (dd == 0) { $ret 0; } $ret (2 * n + dd) // (2 * dd); }
+$fn: _hf_rel_item(f: &HeifFile, type: uint64, to: uint64) -> $list[uint64] {
+    # items that point at `to` with a reference of the type, in file order
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.refs.len()) {
+        $if (f.refs[i].type == type) {
+            $var: uint64 k <- 0;
+            $while (k < f.refs[i].to.len()) { $if (f.refs[i].to[k] == to && heif_item(f, f.refs[i].from) < f.items.len()) { o.push(f.refs[i].from); } k <- k + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _hf_is_alpha_aux(d: &$list[uint8], f: &HeifFile, id: uint64) -> bool {
+    $var: $list[uint64] ps <- heif_item_props(f, id);
+    $var: uint64 i <- 0;
+    $while (i < ps.len()) {
+        $if (f.props[ps[i]].type == iso_fourcc("auxC")) {
+            $var: _HfCur cur <- _HfCur { p: _hf_pp(f, ps[i]) + 4 };
+            $var: $list[uint8] t <- _hf_cstr(d, &mut cur, f.props[ps[i]].end);
+            $var: str a1 <- "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha";
+            $var: str a2 <- "urn:mpeg:hevc:2015:auxid:1";
+            $var: bool m1 <- t.len() == a1.len;
+            $var: bool m2 <- t.len() == a2.len;
+            $var: uint64 k <- 0;
+            $while (k < t.len()) {
+                $if (m1) { $if (t[k] != a1[k]) { m1 <- false; } }
+                $if (m2) { $if (t[k] != a2[k]) { m2 <- false; } }
+                k <- k + 1;
+            }
+            $if (m1 || m2) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# description of an image item
+$fn: _hf_image_info_d(d: &$list[uint8], f: &HeifFile, id: uint64, depth: uint64) -> HeifImageInfo {
+    $var: HeifImageInfo r <- HeifImageInfo { ok: false, item: id, ispe_width: 0, ispe_height: 0, width: 0, height: 0, rotation_ccw: 0, mirror_axes: [], cropped: false, luma_bits: 0, chroma_bits: 0, has_alpha: false, thumbnails: [], auxiliary: [], metadata: [], color: HeifColor { kind: 0, primaries: 0, transfer: 0, matrix: 0, full_range: false, icc_start: 0, icc_end: 0 }, has_color: false, codec: 0, transforms: [], transform_values: [] };
+    $var: uint64 ix <- heif_item(f, id);
+    $if (ix >= f.items.len()) { $ret r; }
+    r.codec <- f.items[ix].type;
+    $var: $list[uint64] ps <- heif_item_props(f, id);
+    $var: bool have_ispe <- false;
+    $var: uint64 pixi_luma <- 0;
+    $var: uint64 pixi_chroma <- 0;
+    $var: uint64 codec_bits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < ps.len()) {
+        $var: HeifProp pr <- f.props[ps[i]];
+        $var: uint64 q <- pr.start + pr.header;
+        $if (pr.type == iso_fourcc("ispe") && !have_ispe) {
+            r.ispe_width <- _hf_be(d, q + 4, 4); r.ispe_height <- _hf_be(d, q + 8, 4); have_ispe <- true;
+            r.width <- r.ispe_width; r.height <- r.ispe_height;
+        }
+        i <- i + 1;
+    }
+    $if (!have_ispe) { $ret r; }
+    i <- 0;
+    $while (i < ps.len()) {
+        $var: HeifProp pr <- f.props[ps[i]];
+        $var: uint64 q <- pr.start + pr.header;
+        $if (pr.type == iso_fourcc("clap")) {
+            r.transforms.push(pr.type); r.transform_values.push(0);
+            $var: uint64 cw <- _hf_round_div(_hf_be(d, q, 4), _hf_be(d, q + 4, 4));
+            $var: uint64 ch <- _hf_round_div(_hf_be(d, q + 8, 4), _hf_be(d, q + 12, 4));
+            $if (cw > 0 && ch > 0) { r.width <- cw; r.height <- ch; r.cropped <- true; }
+        } $elif (pr.type == iso_fourcc("irot")) {
+            r.transforms.push(pr.type);
+            $var: uint64 a <- (_hf_be(d, q, 1) & 3) * 90;
+            r.transform_values.push(a);
+            r.rotation_ccw <- (r.rotation_ccw + a) % 360;
+            $if (a == 90 || a == 270) { $var: uint64 t <- r.width; r.width <- r.height; r.height <- t; }
+        } $elif (pr.type == iso_fourcc("imir")) {
+            r.transforms.push(pr.type);
+            r.transform_values.push(_hf_be(d, q, 1) & 1);
+            r.mirror_axes.push(_hf_be(d, q, 1) & 1);
+        } $elif (pr.type == iso_fourcc("pixi")) {
+            $var: uint64 n <- _hf_be(d, q + 4, 1);
+            $if (n >= 1) { pixi_luma <- _hf_be(d, q + 5, 1); pixi_chroma <- pixi_luma; }
+            $if (n >= 2) { pixi_chroma <- _hf_be(d, q + 6, 1); }
+        } $elif (pr.type == iso_fourcc("av1C") && codec_bits == 0) {
+            $var: uint64 b2 <- _hf_be(d, q + 2, 1);
+            codec_bits <- 8;
+            $if ((b2 & 64) != 0) { codec_bits <- 10; }
+            $if ((b2 & 64) != 0 && (b2 & 32) != 0) { codec_bits <- 12; }
+        } $elif (pr.type == iso_fourcc("hvcC") && codec_bits == 0) {
+            r.luma_bits <- (_hf_be(d, q + 17, 1) & 7) + 8;
+            r.chroma_bits <- (_hf_be(d, q + 18, 1) & 7) + 8;
+            codec_bits <- r.luma_bits;
+        } $elif (pr.type == iso_fourcc("colr") && !r.has_color) {
+            $var: uint64 ct <- _hf_be(d, q, 4);
+            r.has_color <- true;
+            r.color.kind <- ct;
+            $if (ct == iso_fourcc("nclx")) {
+                r.color.primaries <- _hf_be(d, q + 4, 2);
+                r.color.transfer <- _hf_be(d, q + 6, 2);
+                r.color.matrix <- _hf_be(d, q + 8, 2);
+                r.color.full_range <- (_hf_be(d, q + 10, 1) & 128) != 0;
+            } $else { r.color.icc_start <- q + 4; r.color.icc_end <- pr.end; }
+        }
+        i <- i + 1;
+    }
+    $if (r.luma_bits == 0) {
+        $if (codec_bits != 0) { r.luma_bits <- codec_bits; r.chroma_bits <- codec_bits; }
+        $else { r.luma_bits <- pixi_luma; r.chroma_bits <- pixi_chroma; }
+    }
+    # a grid or overlay takes bit depth and colour information from its first input image
+    $if ((f.items[ix].type == iso_fourcc("grid") || f.items[ix].type == iso_fourcc("iovl")) && depth < 4 && (r.luma_bits == 0 || !r.has_color)) {
+        $var: uint64 ri <- 0;
+        $while (ri < f.refs.len()) {
+            $if (f.refs[ri].type == iso_fourcc("dimg") && f.refs[ri].from == id && f.refs[ri].to.len() > 0) {
+                $var: HeifImageInfo t <- _hf_image_info_d(d, f, f.refs[ri].to[0], depth + 1);
+                $if (t.ok) {
+                    $if (r.luma_bits == 0) { r.luma_bits <- t.luma_bits; r.chroma_bits <- t.chroma_bits; }
+                    $if (!r.has_color && t.has_color) { r.has_color <- true; r.color <- t.color; }
+                }
+                $break;
+            }
+            ri <- ri + 1;
+        }
+    }
+    r.thumbnails <- _hf_rel_item(f, iso_fourcc("thmb"), id);
+    $var: $list[uint64] aux <- _hf_rel_item(f, iso_fourcc("auxl"), id);
+    $var: uint64 a <- 0;
+    $while (a < aux.len()) {
+        $if (_hf_is_alpha_aux(d, f, aux[a])) { r.has_alpha <- true; }
+        a <- a + 1;
+    }
+    r.auxiliary <- aux;
+    r.metadata <- _hf_rel_item(f, iso_fourcc("cdsc"), id);
+    r.ok <- true;
+    $ret r;
+}
+$fn: heif_image_info(d: &$list[uint8], f: &HeifFile, id: uint64) -> HeifImageInfo { $ret _hf_image_info_d(d, f, id, 0); }
+# the grid description of a 'grid' item
+$fn: heif_grid(d: &$list[uint8], f: &HeifFile, id: uint64) -> HeifGrid {
+    $var: HeifGrid g <- HeifGrid { ok: false, rows: 0, columns: 0, width: 0, height: 0, tiles: [] };
+    $var: HeifBytes b <- heif_item_data(d, f, id);
+    $if (!b.ok || b.data.len() < 8) { $ret g; }
+    $var: uint64 big <- b.data[1] & 1;
+    $var: uint64 need <- 8;
+    $if (big == 1) { need <- 12; }
+    $if (b.data.len() < need) { $ret g; }
+    g.rows <- (b.data[2] as uint64) + 1;
+    g.columns <- (b.data[3] as uint64) + 1;
+    $if (big == 1) { g.width <- _hf_be(&b.data, 4, 4); g.height <- _hf_be(&b.data, 8, 4); }
+    $else { g.width <- _hf_be(&b.data, 4, 2); g.height <- _hf_be(&b.data, 6, 2); }
+    $var: uint64 i <- 0;
+    $while (i < f.refs.len()) {
+        $if (f.refs[i].type == iso_fourcc("dimg") && f.refs[i].from == id) { g.tiles <- f.refs[i].to; }
+        i <- i + 1;
+    }
+    g.ok <- g.tiles.len() == g.rows * g.columns;
+    $ret g;
+}
+# does the file list the brand (as major or compatible)?
+$fn: heif_has_brand(f: &HeifFile, brand: uint64) -> bool {
+    $if (f.major_brand == brand) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < f.compatible.len()) { $if (f.compatible[i] == brand) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# is the item type one of the coded or derived image types?
+$fn: heif_is_image_type(t: uint64) -> bool {
+    $ret t == iso_fourcc("av01") || t == iso_fourcc("hvc1") || t == iso_fourcc("hev1") || t == iso_fourcc("avc1") || t == iso_fourcc("jpeg")
+        || t == iso_fourcc("j2k1") || t == iso_fourcc("vvc1") || t == iso_fourcc("unci") || t == iso_fourcc("grid") || t == iso_fourcc("iovl")
+        || t == iso_fourcc("iden") || t == iso_fourcc("mski");
+}
+# the images a reader presents: image items that are not hidden, thumbnails, auxiliary images or tiles of a derived image
+$fn: heif_top_level(f: &HeifFile) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.items.len()) {
+        $var: uint64 iid <- f.items[i].id;
+        $var: bool skip <- !heif_is_image_type(f.items[i].type) || f.items[i].hidden;
+        $var: uint64 r <- 0;
+        $while (r < f.refs.len() && !skip) {
+            $if (f.refs[r].type == iso_fourcc("thmb") || f.refs[r].type == iso_fourcc("auxl")) { $if (f.refs[r].from == iid) { skip <- true; } }
+            $if (f.refs[r].type == iso_fourcc("dimg")) {
+                $var: uint64 k <- 0;
+                $while (k < f.refs[r].to.len()) { $if (f.refs[r].to[k] == iid) { skip <- true; } k <- k + 1; }
+            }
+            r <- r + 1;
+        }
+        $if (!skip) { o.push(iid); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# is the brand in the list of compatible brands (the major brand does not count unless it is repeated there)?
+$fn: heif_has_compatible(f: &HeifFile, brand: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < f.compatible.len()) { $if (f.compatible[i] == brand) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$export: $all;
