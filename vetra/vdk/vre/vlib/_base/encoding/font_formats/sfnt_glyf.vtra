@@ -274,20 +274,63 @@ $fn: _gl_load(d: &$list[uint8], fc: &SfFace, gid: uint64, depth: uint64, budget:
     }
     $ret true;
 }
-# the length of the vector (x, y) in 16.16, rounded (FreeType uses a CORDIC approximation that can differ by one unit)
-$fn: _gl_hypot(x: int64, y: int64) -> int64 {
+# the length of the vector (x, y) the way FreeType computes it (FT_Vector_Length: a CORDIC with 22 pseudo rotations, the vector scaled
+# up to 30 bits first and the gain taken off at the end). Equal to FreeType's result for every vector (checked up to 2^29).
+$fn: _gl_hypot(x0: int64, y0: int64) -> int64 {
+    $var: int64 x <- x0;
+    $var: int64 y <- y0;
     $var: int64 ax <- x;
     $var: int64 ay <- y;
     $if (ax < 0) { ax <- 0 - ax; }
     $if (ay < 0) { ay <- 0 - ay; }
-    $var: int64 sq <- ax * ax + ay * ay;
-    $var: int64 lo <- 0;
-    $var: int64 hi <- 3037000499;
-    $while (lo < hi) {
-        $var: int64 mid <- (lo + hi + 1) // 2;
-        $if (mid * mid <= sq) { lo <- mid; } $else { hi <- mid - 1; }
+    $if (x == 0) { $ret ay; }
+    $if (y == 0) { $ret ax; }
+    $var: uint64 orv <- (ax as uint64) | (ay as uint64);
+    $var: int64 msb <- 0;
+    $while ((orv >&s ((msb + 1) as uint64)) != 0) { msb <- msb + 1; }
+    $var: int64 shift <- msb;
+    $if (shift <= 29) {
+        shift <- 29 - shift;
+        $var: int64 m <- (1 <&s (shift as uint64)) as int64;
+        x <- x * m;
+        y <- y * m;
+    } $else {
+        shift <- shift - 29;
+        $var: int64 dv <- (1 <&s (shift as uint64)) as int64;
+        x <- x // dv;
+        y <- y // dv;
+        shift <- 0 - shift;
     }
-    $ret lo;
+    # into the sector between minus and plus 45 degrees
+    $if (y > x) {
+        $if (y > 0 - x) { $var: int64 t <- y; y <- 0 - x; x <- t; }
+        $else { x <- 0 - x; y <- 0 - y; }
+    } $else {
+        $if (y < 0 - x) { $var: int64 t2 <- 0 - y; y <- x; x <- t2; }
+    }
+    $var: int64 i <- 1;
+    $var: int64 b <- 1;
+    $while (i < 23) {
+        $var: int64 p <- (1 <&s (i as uint64)) as int64;
+        $if (y > 0) {
+            $var: int64 xt <- x + (y + b) // p;
+            y <- y - (x + b) // p;
+            x <- xt;
+        } $else {
+            $var: int64 xt2 <- x - (y + b) // p;
+            y <- y + (x + b) // p;
+            x <- xt2;
+        }
+        b <- b * 2;
+        i <- i + 1;
+    }
+    $var: bool neg <- x < 0;
+    $if (neg) { x <- 0 - x; }
+    $var: uint64 v <- ((x as uint64) * 3688454934 + 1073741824) >&s 32;
+    $var: int64 r <- v as int64;
+    $if (neg) { r <- 0 - r; }
+    $if (shift > 0) { $ret (r + (1 <&s ((shift - 1) as uint64)) as int64) // ((1 <&s (shift as uint64)) as int64); }
+    $ret r * ((1 <&s ((0 - shift) as uint64)) as int64);
 }
 # The outline of a glyph in font units (ok false when the glyph data is damaged or the font has no glyf table).
 $fn: sf_glyph(d: &$list[uint8], fc: &SfFace, gid: uint64) -> SfGlyph {

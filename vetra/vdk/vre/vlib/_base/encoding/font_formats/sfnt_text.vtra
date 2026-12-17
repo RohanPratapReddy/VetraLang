@@ -1,0 +1,155 @@
+$lang: 6;
+# sfnt_text.vtra : the text side of shaping, done the way HarfBuzz does it before any lookup runs.
+#   clusters    a base and the marks (general category M) after it share one cluster value, the first one
+#   normalize   a character the font has no glyph for is decomposed (canonically) as far as the font has the parts; inside a base and
+#               marks group everything is decomposed that can be, the marks are put in ascending combining class (runs of up to 32),
+#               and a base and a mark are composed again when the font has a glyph for the composite
+# The Unicode data comes from a UnicodeDatabase the caller loaded (records and composition exclusions); nothing is built in.
+# Not done: variation selectors, space fallbacks, the Arabic and Hebrew presentation form composition, script specific mark reordering
+# (Arabic modified combining classes, Indic and Southeast Asian reordering), dotted circles.
+$import: ./sfnt_core;
+$import: ./sfnt_tables;
+$import: ./sfnt_cmap;
+$import: ./sfnt_glyf;
+$import: ./sfnt_layout;
+$import: ../../container/string/character_data/database;
+$import: ../../container/string/character_data/classes;
+$import: ../../container/string/character_data/normalization;
+
+$struct: SfText { $list[uint64] code; $list[uint64] cluster; }
+$struct: _TxPair { bool ok; uint64 a; uint64 b; }
+
+$fn: _tx_is_mark(db: &UnicodeDatabase, c: uint64) -> bool {
+    $match: unicode_category(db, c) {
+        Result[uint64, UnicodeFault]::Ok(cat) => { $ret (cat >&s 8) == ('M' as uint64); },
+        Result[uint64, UnicodeFault]::Err(e) => { $ret false; },
+    }
+}
+$fn: _tx_has(d: &$list[uint8], rec: &SfCmapRec, c: uint64) -> bool { $ret sf_cmap_lookup(d, rec, c) != 0; }
+# one step of canonical decomposition: two parts, or one for a singleton
+$fn: _tx_split(db: &UnicodeDatabase, c: uint64) -> _TxPair {
+    $if (c >= 44032 && c < 44032 + 11172) {
+        $var: uint64 s <- c - 44032;
+        $if (s % 28 != 0) { $ret _TxPair { ok: true, a: c - s % 28, b: 4519 + s % 28 }; }
+        $ret _TxPair { ok: true, a: 4352 + s // 588, b: 4449 + (s % 588) // 28 };
+    }
+    $match: unicode_record(db, c) {
+        Option[CharRecord]::Some(r) => {
+            $if (!r.compatibility && r.decomposition_length == 2) { $ret _TxPair { ok: true, a: db.pool[r.decomposition_at], b: db.pool[r.decomposition_at + 1] }; }
+            $if (!r.compatibility && r.decomposition_length == 1) { $ret _TxPair { ok: true, a: db.pool[r.decomposition_at], b: 0 }; }
+        },
+        Option[CharRecord]::None => { },
+    }
+    $ret _TxPair { ok: false, a: 0, b: 0 };
+}
+$fn: _tx_decompose(d: &$list[uint8], rec: &SfCmapRec, db: &UnicodeDatabase, shortest: bool, ab: uint64, depth: uint64, out: &mut $list[uint64]) -> uint64 {
+    $if (depth > 16) { $ret 0; }
+    $var: _TxPair p <- _tx_split(db, ab);
+    $if (!p.ok) { $ret 0; }
+    $if (p.b != 0 && !_tx_has(d, rec, p.b)) { $ret 0; }
+    $var: bool has_a <- _tx_has(d, rec, p.a);
+    $if (shortest && has_a) {
+        out.push(p.a);
+        $if (p.b != 0) { out.push(p.b); $ret 2; }
+        $ret 1;
+    }
+    $var: uint64 r <- _tx_decompose(d, rec, db, shortest, p.a, depth + 1, out);
+    $if (r > 0) {
+        $if (p.b != 0) { out.push(p.b); $ret r + 1; }
+        $ret r;
+    }
+    $if (has_a) {
+        out.push(p.a);
+        $if (p.b != 0) { out.push(p.b); $ret 2; }
+        $ret 1;
+    }
+    $ret 0;
+}
+$fn: _tx_current(d: &$list[uint8], rec: &SfCmapRec, db: &UnicodeDatabase, shortest: bool, c: uint64, out: &mut $list[uint64]) -> void {
+    $if (shortest && _tx_has(d, rec, c)) { out.push(c); $ret; }
+    $if (_tx_decompose(d, rec, db, shortest, c, 0, out) > 0) { $ret; }
+    out.push(c);
+}
+# the combining class as HarfBuzz sorts by it: the Hebrew fixed position classes 10 to 26 are given values that put the points in
+# the order they are drawn in (sheva, hataf and hiriq vowels, holam, qubuts, dagesh, rafe, shin and sin dots, meteg)
+$fn: _tx_ccc(db: &UnicodeDatabase, c: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $match: unicode_combining_class(db, c) {
+        Result[uint64, UnicodeFault]::Ok(x) => { v <- x; },
+        Result[uint64, UnicodeFault]::Err(e) => { v <- 0; },
+    }
+    $if (v >= 10 && v <= 26) {
+        $var: $list[uint64] m <- [22, 15, 16, 17, 23, 18, 19, 20, 21, 14, 24, 12, 25, 13, 10, 11, 26];
+        $ret m[v - 10];
+    }
+    $ret v;
+}
+$fn: sf_text_prepare(d: &$list[uint8], fc: &SfFace, db: &UnicodeDatabase, text: &$list[uint64]) -> SfText {
+    $var: int64 ui <- sf_cmap_unicode(d, &fc.font);
+    $var: SfCmapRec rec <- SfCmapRec { ok: false, platform: 0, encoding: 0, offset: 0, end: 0, format: 0, length: 0, language: 0 };
+    $if (ui >= 0) { rec <- sf_cmap_record(d, &fc.font, ui as uint64); }
+    $var: SfText r <- SfText { code: [], cluster: [] };
+    $var: uint64 n <- text.len();
+    # decompose, group by group: a base and the marks after it
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- i + 1;
+        $while (j < n && _tx_is_mark(db, text[j])) { j <- j + 1; }
+        $var: $list[uint64] part <- [];
+        $var: uint64 k <- i;
+        $while (k < j) { _tx_current(d, &rec, db, j - i == 1, text[k], &mut part); k <- k + 1; }
+        k <- 0;
+        $while (k < part.len()) { r.code.push(part[k]); r.cluster.push(i); k <- k + 1; }
+        i <- j;
+    }
+    # reorder runs of combining marks
+    i <- 0;
+    $while (i < r.code.len()) {
+        $if (_tx_ccc(db, r.code[i]) == 0) { i <- i + 1; }
+        $else {
+            $var: uint64 e <- i + 1;
+            $while (e < r.code.len() && _tx_ccc(db, r.code[e]) != 0) { e <- e + 1; }
+            $if (e - i <= 32) {
+                $var: uint64 a <- i + 1;
+                $while (a < e) {
+                    $var: uint64 b <- a;
+                    $while (b > i && _tx_ccc(db, r.code[b - 1]) > _tx_ccc(db, r.code[b])) {
+                        $var: uint64 t <- r.code[b]; r.code[b] <- r.code[b - 1]; r.code[b - 1] <- t;
+                        b <- b - 1;
+                    }
+                    a <- a + 1;
+                }
+            }
+            i <- e;
+        }
+    }
+    # compose a base and a mark again when the font has the composite
+    $var: SfText o <- SfText { code: [], cluster: [] };
+    $var: uint64 starter <- 0;
+    i <- 0;
+    $while (i < r.code.len()) {
+        $var: uint64 c <- r.code[i];
+        $var: bool done <- false;
+        $if (o.code.len() > 0 && _tx_is_mark(db, c) && (starter == o.code.len() - 1 || _tx_ccc(db, o.code[o.code.len() - 1]) < _tx_ccc(db, c))) {
+            $match: _norm_pair(db, o.code[starter], c) {
+                Option[uint64]::Some(p) => {
+                    $if (_tx_has(d, &rec, p)) { o.code[starter] <- p; done <- true; }
+                },
+                Option[uint64]::None => { },
+            }
+        }
+        $if (!done) {
+            o.code.push(c);
+            o.cluster.push(r.cluster[i]);
+            $if (_tx_ccc(db, c) == 0) { starter <- o.code.len() - 1; }
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# normalise, then shape
+$fn: sf_shape_text(d: &$list[uint8], fc: &SfFace, ly: &SfLayout, db: &UnicodeDatabase, text: &$list[uint64], script: uint64, lang: uint64, features: &$list[uint64], rtl: bool) -> SfBuf {
+    $var: SfText t <- sf_text_prepare(d, fc, db, text);
+    $ret sf_shape_clusters(d, fc, ly, &t.code, &t.cluster, script, lang, features, rtl);
+}
+$export: $all;
