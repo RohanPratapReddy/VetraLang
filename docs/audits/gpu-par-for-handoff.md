@@ -22,21 +22,19 @@ $par_for: (x in a..b; $pool <- "gpu"; $in <- (p: bytes); $out <- (q: bytes); $in
 ```
 1. compl (`sg_par_gpu`) rewrites the text. For a GPU target (`--target=nvptx64|amdgcn|spirv`, tested with `target_ptx/target_amd/target_spirv`) it appends `$unsafe $fn: par_kernel_<n>(par_lo, par_n, <clause names>)`; item = `par_lo + (ctaid.x * ntid.x + tid.x)`; threads past `par_n` return. For a native build the kernel is **not** written (the native back end refuses GPU operations) and the loop becomes a call of `par_gpu_run` followed by the same loop on `par_range` (cpu threads) for the answers 1 to 3.
 2. `compile_native.sh` then runs compl and pbc again with `--target=nvptx64 --entry=par_kernel_<n>` for each `$pool <- "gpu"` found in the main source and writes `<program>.par_kernel_<n>.ptx` beside the program.
-3. At run time `par_gpu_run` (no foreign symbols, so the program stays buildable for a GPU) finds the PTX file (`/proc/self/exe` + `.par_kernel_<n>.ptx`), finds the launcher (`vetra_par_kernel` in the folder of the program, else `/usr/libexec/vetra/par_kernel`), puts the `$in/$out/$inout` buffers into a `memfd` (each rounded to 8 bytes), forks and runs
-   `par_kernel ptx_file name device lo n k fd total kind_0 word_0 .. kind_k word_k` with the environment of the program, waits, and copies the `$out/$inout` buffers back. `kind` 0 value, 1 read, 2 written, 3 both; `word` is the value or the size in bytes. Device = `VETRA_GPU` (a number, default 0).
-4. `par_kernel` (the only place with the driver; `vlib/_base/hw/gpu/dispatch.vtra`) loads the PTX, allocates and copies, launches blocks of 256 threads (`grid = ceil(n/256)`), `gpu_sync`, copies back, frees.
+3. At run time `par_gpu_run` (`vlib/_base/hw/gpu/par_gpu.vtra`) reads `par_kernel_<n>.ptx` from `VETRA_PTX_DIR` (current folder when unset) with the portable `$sys_open/$sys_read`, and calls the CUDA driver **in the same process** through `vlib/_base/hw/gpu/dispatch.vtra` / `cuda_driver.vtra` (`dlopen` via the target's loader): init, load module, get function, allocate and copy the `$in/$inout` buffers, launch blocks of 256 threads (`grid = ceil(n/256)`), sync, copy `$out/$inout` back, free. Nothing in it names an operating system: the module holds the loader code only under `@cfg(not(any(target_arch = "nvptx64", "amdgcn", "spirv")))` and a stub otherwise, because the GPU back ends refuse programs with foreign symbols and the same source builds the PTX.
 
-Exit codes of the launcher (also the return of `par_gpu_run`): 0 done; 1 no CUDA driver; 2 no device; 3 no PTX file or no launcher (these three: the loop runs on the cpu and a line says so); 4 the driver refused the PTX; 5 no such entry; 6 no device memory; 7 the launch failed (4 to 7: the program stops with status 70 + code); 64 usage.
+Return of `par_gpu_run`: 0 done; 1 no CUDA driver; 2 no device; 3 no PTX file (these three: the loop runs on the cpu and a line says so); 4 the driver refused the PTX; 5 no such entry; 6 no device memory; 7 the launch failed (4 to 7: the program stops with status 70 + code).
 
 ## 3. What was verified, and what was not
 
-Verified on the VPS: compl rewrite and diagnostics; the PTX file is produced and has the five `.param .u64` (lo, n, a, b, k), `%ctaid/%ntid/%tid`, a bounds guard; the program reaches the launcher with the right arguments (`par_kernel_1 0 0 1000 3 3 16000 1 8000 2 8000 0 3` is the expected line for the sample) and the buffers round-trip through the memory file (a stand-in launcher computing on the cpu gives the right sum); no GPU gives the cpu fallback; a failing launcher stops the program with 77. Suites: compl 558 pass / 15 fail (older failures, same set before and after), fabric host 31/31.
+Verified on the VPS: compl rewrite and diagnostics; the PTX file is produced and has the five `.param .u64` (lo, n, a, b, k), `%ctaid/%ntid/%tid`, a bounds guard; no GPU gives the cpu fallback and a line saying so. Suites: compl 558 pass / 15 fail (older failures, same set before and after), fabric host 29/29.
 
-**Never verified**: the PTX text as accepted by `ptxas`/the driver; `gpu_init`, `gpu_load_module`, `gpu_get_kernel`, `gpu_launch` of `dispatch.vtra` against a real libcuda; kernel parameter passing (`table` is an array of pointers to 8-byte words: the driver API `cuLaunchKernel` expects `void** kernelParams` with one pointer per parameter, which is what is built; check against `dispatch.vtra` `gpu_launch`); the `ld`/`st` of device addresses with generic `ld.u64` (generic addressing is expected to work for global pointers, if not use `.global`); any speed.
+**Never verified**: the PTX text as accepted by `ptxas`/the driver; `gpu_init`, `gpu_load_module`, `gpu_get_kernel`, `gpu_launch` of `dispatch.vtra` against a real libcuda, and the new in-process code in `par_gpu.vtra` (device allocations, copies, the parameter table); kernel parameter passing (`table` is an array of pointers to 8-byte words: the driver API `cuLaunchKernel` expects `void** kernelParams` with one pointer per parameter, which is what is built; check against `dispatch.vtra` `gpu_launch`); the `ld`/`st` of device addresses with generic `ld.u64` (generic addressing is expected to work for global pointers, if not use `.global`); any speed.
 
 ## 4. Where it will probably fail, in the order to try
 
-1. **libcuda not found** (`exit 1`): `dispatch.vtra` `dlopen`s `libcuda.so.1`; on a laptop with the NVIDIA driver it is in `/usr/lib/x86_64-linux-gnu`. Under WSL it is `/usr/lib/wsl/lib`. Set `LD_LIBRARY_PATH` or fix the search list. The launcher gets the environment of the program, so `LD_LIBRARY_PATH` set for the program reaches it. If step 02 says "no gpu".
+1. **libcuda not found** (code 1, the program says no gpu): `cuda_driver.vtra` `dlopen`s `libcuda.so.1`, then `libcuda.so`. Add `nvcuda.dll` for Windows and the loader name of other targets there (pbc lowers `dlopen`); under WSL the library is in `/usr/lib/wsl/lib`: set `LD_LIBRARY_PATH`. If step 02 says no gpu although the card works, also check that `par_kernel_1.ptx` is in `VETRA_PTX_DIR` (a missing file gives code 3 and the same message).
 2. **PTX refused (exit 4 -> status 74)**: run `.temp/laptop/procedures/03_ptx_check.sh` (needs `ptxas`) and read the message: it names the line. Likely: `.version`/`.target sm_NN` line too new or too old for the driver (see `ptx_min_ver_for_sm` in `tools/vetrac/pbc/compile/gpu/ptx/code.vtra`); a type mismatch in generic `ld`/`st`; a `.local` depot declared with a size or alignment the driver does not accept; `trap` predicates. The back end is `pbc/compile/gpu/ptx/code.vtra` (about 1500 lines); its tests are in `tests/vdk/tools/gpu_ptx/run_ptx_tests.sh`.
 3. **No entry (75)**: the entry name is `par_kernel_<n>`; pbc `--entry=` decides it. Compare with `grep -n "\.entry" <ptx>`.
 4. **Launch fails (77)**: parameter table or sizes; blocks of 256 are fine on every device; `local` memory use (`__local_depot`) per thread may be large (the PTX keeps every value in a local depot): check its size in the PTX and the stack limit; a kernel with a large depot over many threads can fail to launch for lack of local memory. If so, fix the PTX back end to keep temporaries in registers (also the main speed fix).
@@ -45,7 +43,7 @@ Verified on the VPS: compl rewrite and diagnostics; the PTX file is produced and
 
 ## 5. Speed (after it is correct)
 
-The PTX is naive: every value is stored to and loaded from `__local_depot`, and every add/mul has an overflow check with `trap`. Ordered by gain: (a) register allocation in the PTX back end (keep virtual registers; `ptxas` does not undo local-memory traffic reliably), (b) skip the checks for `$unsafe` kernels or use `add.cc` forms, (c) a one-time copy: the buffers cross the memory file in byte loops twice, so use a mapped copy and `cuMemcpy` on the pinned region, (d) keep a launcher process alive between launches (each loop forks it and reloads the module), (e) 2D/3D grids and shared memory are not exposed by `$par_for`. `05_bench.sh` prints cpu and gpu times for 8 million items.
+The PTX is naive: every value is stored to and loaded from `__local_depot`, and every add/mul has an overflow check with `trap`. Ordered by gain: (a) register allocation in the PTX back end (keep virtual registers; `ptxas` does not undo local-memory traffic reliably), (b) skip the checks for `$unsafe` kernels or use `add.cc` forms, (c) pinned host memory for the copies, (d) keep the context and module between launches (each loop loads the module again), (e) 2D/3D grids and shared memory are not exposed by `$par_for`. `05_bench.sh` prints cpu and gpu times for 8 million items.
 
 ## 6. The other open items from the same list
 
@@ -54,7 +52,7 @@ The PTX is naive: every value is stored to and loaded from `__local_depot`, and 
 - `vbf_exec` is still single-device; the job host places whole jobs on devices.
 - `$vmem` tier 1 ("VRAM") is host memory under that name; there is no address space inside the device. `dev_used` in `kernel_host/main.vtra` is host-side bookkeeping.
 - A `$par_for: (` inside a `#` comment is rewritten by `sugar.vtra`; avoid or fix it (skip comments in `sg_rewrite`).
-- Only the first module's `$pool <- "gpu"` loops get a PTX file (`compile_native.sh` counts them in the main source); two modules with a loop each would both be `par_kernel_1`.
+- Only the first module's `$pool <- "gpu"` loops get a PTX file (`compile_native.sh` counts them in the main source); two modules with a loop each would both be `par_kernel_1`, and two programs built into one `VETRA_PTX_DIR` overwrite each other's PTX (name the kernels by program, or embed the PTX in the program).
 
 ## 7. The 15 older compl failures (same before and after; not caused by this work)
 
@@ -66,3 +64,18 @@ array_bounds_trap, async_words, divzero_trap, err_attr_section, err_internal_mem
 - Compiler build: `sh .dmp/.scripts/vdk/tools/vcmd/build_compl.sh <dir>/compl` (about 5 minutes; yields compl, pbc, pbc_core). Compile: `COMPL=.. PBC=.. sh vetra/vdk/tools/vetrac/compile_native.sh [--privilege=off] src.vtra -o out`.
 - Rules: commit own files by explicit path (`git commit -- <paths>`) and push `staging`; never merge, never `main`, never force push; names inside `vetra/` carry no numbers/phase wording and are snake_case; every test run shows a progress bar; tests are Vetra code or shell under `tests/`; keep scratch out of `/tmp`; do not load kernel modules or run Vetra kernels in ring 0.
 - When the GPU path is correct: add a test that skips when there is no GPU (`nvidia-smi` missing), remove `.temp/`, update `fabric/README.md` ("never run on a GPU") and the memory note.
+
+## 9. Portability (checked 2026-12-17)
+
+The GPU runtime uses no operating-system calls of its own (only the portable `$sys_open/read/write/close/mmap/munmap/exit`, `getenv` and `dlopen` through the C `$extern`). Compiling `$par_for` programs for other targets with pbc shows what is still missing **underneath** it; none of it is in the GPU code, a program with a plain `$par_for` and no GPU fails the same way:
+
+| Target | plain program (`$sys_mmap`, `$sys_write`) | with `$par_for` (thread library) |
+|---|---|---|
+| aarch64-linux | ok | refused: a system call with no translation (thread library: clone/futex numbers differ) |
+| riscv64-linux | ok | same |
+| aarch64-macos | ok | pbc: no routine for the Linux system call number 202 (futex) |
+| x86_64-freebsd, x86_64-netbsd | ok | refused: system call with no translation |
+| x86_64-windows | **pbc segfaults even on the plain program** | segfault |
+| x86_64-openbsd | **pbc segfaults even on the plain program** | segfault |
+
+So the single point that has to change is pbc (and the thread library's use of raw system calls): translate the thread/futex/clone family per target (or give the thread library portable operations that pbc lowers per OS), and fix the Windows and OpenBSD crash. Reproduce with `.temp/laptop/procedures/07_portability.sh`.

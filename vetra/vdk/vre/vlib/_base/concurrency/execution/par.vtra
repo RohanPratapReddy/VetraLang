@@ -79,39 +79,32 @@ $fn: par_range(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> voi
     $ret err;
 }
 
-# the number that the variable key (written with its "=") holds in the environment of this process, or fallback
+# the number that the variable key holds in the environment of this process, or fallback. The environment is read through the C library of the target (getenv), which every
+# target that has an environment answers the same way; for a GPU target there is no environment and the fallback is the answer
+@cfg(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv"))
+$fn: par_env_number(key: ptr, fallback: int64) -> int64 { $ret fallback; }
+
+@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+$extern: "c" {
+    $fn: getenv(name: ptr) -> ptr;
+}
+
+@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
 $fn: par_env_number(key: ptr, fallback: int64) -> int64 {
-    $var: ptr buf <- $sys_mmap(65536) as ptr;
-    $var: int64 fd <- $sys_call(2, "/proc/self/environ", 0, 0);
-    $var: int64 n <- 0;
-    $if (fd >= 0) {
-        $loop { $var: int64 r <- $sys_call(0, fd, buf + n, 65535 - n); $if (r <= 0) { $break; } n <- n + r; }
-        $sys_call(3, fd);
+    $unsafe {
+        $var: ptr text <- getenv(key);
+        $if (text as int64 == 0) { $ret fallback; }
+        $var: int64 v <- 0;
+        $var: int64 d <- 0;
+        $while (load_u8(text + d) >= 48 && load_u8(text + d) <= 57 && d < 15) { v <- v * 10 + (load_u8(text + d) as int64) - 48; d <- d + 1; }
+        $if (d == 0) { $ret fallback; }
+        $ret v;
     }
-    $var: int64 klen <- 0;
-    $while (load_u8(key + klen) != 0) { klen <- klen + 1; }
-    $var: int64 result <- fallback;
-    $var: int64 at <- 0;
-    $while (at < n) {
-        $var: int64 k <- 0;
-        $while (k < klen && at + k < n && load_u8(buf + at + k) == load_u8(key + k)) { k <- k + 1; }
-        $if (k == klen) {
-            $var: int64 v <- 0;
-            $var: int64 d <- 0;
-            $while (at + klen + d < n && load_u8(buf + at + klen + d) >= 48 && load_u8(buf + at + klen + d) <= 57 && d < 15) { v <- v * 10 + (load_u8(buf + at + klen + d) as int64) - 48; d <- d + 1; }
-            $if (d > 0) { result <- v; }
-            $break;
-        }
-        $while (at < n && load_u8(buf + at) != 0) { at <- at + 1; }
-        at <- at + 1;
-    }
-    $sys_munmap(buf, 65536);
-    $ret result;
 }
 
 $fn: par_range_shard(lo: int64, hi: int64, chunk: int64, body: Fn(int64, int64) -> void) -> int64 {
-    $var: int64 shards <- par_env_number(c"VETRA_SHARDS=", 1);
-    $var: int64 shard <- par_env_number(c"VETRA_SHARD=", 0);
+    $var: int64 shards <- par_env_number(c"VETRA_SHARDS", 1);
+    $var: int64 shard <- par_env_number(c"VETRA_SHARD", 0);
     $if (shards < 1 || shard < 0 || shard >= shards) { $ret par_range(lo, hi, chunk, body); }
     $var: int64 n <- hi - lo;
     $if (n <= 0) { $ret 0; }

@@ -1,14 +1,15 @@
 $lang: 6;
-# par_gpu.vtra : the runtime of a "$par_for" whose pool is "gpu" (compl/bytecode/sugar.vtra writes the call). The compiler turns the loop into a kernel function par_kernel_<n>
-# (written for a GPU target only) and a call of par_gpu_run; the build (tools/vetrac/compile_native.sh) makes the PTX of each kernel beside the program, <program>.par_kernel_<n>.ptx.
-# This file holds no foreign symbol, so that the program that imports it can be built for a GPU as well: the device work is done by the launcher par_kernel (vvm/exec/fabric/launchers),
-# a program of its own, which shares the buffers through a memory file.
+# par_gpu.vtra : the runtime of a parallel loop whose pool is "gpu" (compl/bytecode/sugar.vtra writes the call). The compiler turns the loop into a kernel function par_kernel_<n>
+# (written for a GPU target only) and a call of par_gpu_run; the build (tools/vetrac/compile_native.sh) makes the PTX of each kernel, par_kernel_<n>.ptx, in the folder that
+# VETRA_PTX_DIR names when the program is built and when it runs (the build puts them next to the output file when it is not set; at run time the current folder is used when it is not set).
+# Nothing here is specific to an operating system or a processor: the file is read with the portable $sys_open/$sys_read, the memory comes from $sys_mmap, and the driver is called
+# in this process through the dynamic loader of the target (hw/gpu/cuda_driver, which pbc lowers for each target). The loader and the driver are named only for the targets that have
+# them: for a GPU target (nvptx64, amdgcn, spirv) the module holds only a stub, because the GPU back ends refuse a program with foreign symbols and the same source builds the PTX.
 #   par_gpu_run(name, lo, hi, k, kinds, vals, sizes) -> int64
 #       runs the kernel on the item numbers lo .. hi - 1 and returns 0 when it is done. Parameters 0 .. k - 1 follow lo and n, by kinds[j]: 0 a value (vals[j]), 1 a buffer that the kernel
 #       reads (vals[j] is its address and sizes[j] its bytes: copied to the device first), 2 a buffer that it writes (copied back after), 3 both. Returns 1 no CUDA driver, 2 no device,
-#       3 no launcher or no PTX file (these three mean there is no gpu to run on: the loop is then run on the cpu threads), 4 the driver refused the PTX, 5 the PTX has no such
-#       entry, 6 no device memory, 7 the launch failed (errors: the program stops). The device is VETRA_GPU (a number), the first when it is not set. The launcher is
-#        vetra_par_kernel in the folder of the program, else /usr/libexec/vetra/par_kernel.
+#       3 no PTX file (these mean there is no gpu to run on: the loop is then run on the cpu threads), 4 the driver refused the PTX, 5 the PTX has no such entry, 6 no device memory,
+#       7 the launch failed (errors: the program stops with 70 + the code). The device is the first.
 #   par_gpu_note(code) -> void   writes one line about a code on standard error
 
 $unsafe $fn: pg_len(ptr p) -> int64 { $var: int64 n <- 0; $while (load_u8(p + n) != 0) { n <- n + 1; } $ret n; }
@@ -19,9 +20,21 @@ $unsafe $fn: par_gpu_note(int64 code) -> void {
     $if (code == 5) { text <- "par_for: the PTX of the loop has no entry of that name\n"; }
     $if (code == 6) { text <- "par_for: no device memory for the loop\n"; }
     $if (code == 7) { text <- "par_for: the launch of the loop failed\n"; }
-    $sys_call(1, 2, text, pg_len(text));
+    $sys_write(2, text, pg_len(text));
 }
 
+@cfg(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv"))
+$unsafe $fn: par_gpu_run(ptr name, int64 lo, int64 hi, int64 k, ptr kinds, ptr vals, ptr sizes) -> int64 { $ret 3; }
+
+@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+$import: ./dispatch::*;
+
+@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+$extern: "c" {
+    $fn: getenv(name: ptr) -> ptr;
+}
+
+@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
 $unsafe $fn: pg_put(ptr dst, int64 at, ptr text) -> int64 {
     $var: int64 i <- 0;
     $while (load_u8(text + i) != 0) { store_u8(dst + at + i, load_u8(text + i)); i <- i + 1; }
@@ -29,178 +42,91 @@ $unsafe $fn: pg_put(ptr dst, int64 at, ptr text) -> int64 {
     $ret at + i;
 }
 
-# the number as text at dst + at, then one zero byte; the position after the zero
-$unsafe $fn: pg_put_number(ptr dst, int64 at, int64 v) -> int64 {
-    $var: int64 p <- at;
-    $var: int64 rest <- v;
-    $if (rest < 0) { store_u8(dst + p, 45); p <- p + 1; rest <- 0 - rest; }
-    $var: int64 d <- 1;
-    $while (rest // d >= 10) { d <- d * 10; }
-    $while (d > 0) { store_u8(dst + p, (48 + (rest // d) % 10) as uint8); p <- p + 1; d <- d // 10; }
-    store_u8(dst + p, 0);
-    $ret p + 1;
-}
-
-$unsafe $fn: pg_environ_value(ptr key) -> int64 {
-    $var: ptr buf <- $sys_mmap(65536) as ptr;
-    $var: int64 fd <- $sys_call(2, "/proc/self/environ", 0, 0);
+# the PTX of a kernel: the file <folder>/<name>.ptx, the folder being VETRA_PTX_DIR when the loader of the target can tell (see getenv in the C library) and the current folder otherwise
+@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
+$unsafe $fn: pg_read_ptx(ptr name, ptr out_len) -> ptr {
+    $var: ptr path <- $sys_mmap(8192) as ptr;
     $var: int64 n <- 0;
-    $if (fd >= 0) {
-        $loop { $var: int64 r <- $sys_call(0, fd, buf + n, 65535 - n); $if (r <= 0) { $break; } n <- n + r; }
-        $sys_call(3, fd);
+    $var: ptr dir <- getenv(c"VETRA_PTX_DIR");
+    $if (dir as int64 != 0 && pg_len(dir) < 4000) { n <- pg_put(path, 0, dir); n <- pg_put(path, n, "/"); }
+    n <- pg_put(path, n, name);
+    n <- pg_put(path, n, ".ptx");
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $sys_munmap(path, 8192);
+    $if (fd < 0) { $ret 0 as ptr; }
+    $var: int64 cap <- 1048576;
+    $var: ptr text <- $sys_mmap(cap + 1) as ptr;
+    $var: int64 got <- 0;
+    $loop {
+        $var: int64 r <- $sys_read(fd, text + got, cap - got);
+        $if (r <= 0) { $break; }
+        got <- got + r;
     }
-    $var: int64 klen <- pg_len(key);
-    $var: int64 result <- 0 - 1;
-    $var: int64 at <- 0;
-    $while (at < n) {
-        $var: int64 k <- 0;
-        $while (k < klen && at + k < n && load_u8(buf + at + k) == load_u8(key + k)) { k <- k + 1; }
-        $if (k == klen) {
-            $var: int64 v <- 0;
-            $var: int64 d <- 0;
-            $while (at + klen + d < n && load_u8(buf + at + klen + d) >= 48 && load_u8(buf + at + klen + d) <= 57 && d < 9) { v <- v * 10 + (load_u8(buf + at + klen + d) as int64) - 48; d <- d + 1; }
-            $if (d > 0) { result <- v; }
-            $break;
-        }
-        $while (at < n && load_u8(buf + at) != 0) { at <- at + 1; }
-        at <- at + 1;
-    }
-    $sys_munmap(buf, 65536);
-    $ret result;
+    $sys_close(fd);
+    $if (got <= 0 || got >= cap) { $ret 0 as ptr; }
+    store_u8(text + got, 0);
+    store_i64(out_len, got);
+    $ret text;
 }
 
-# the folder of the program with the name after it: out gets "<folder>/<name>", the result is its length; 0 when the path of the program is not known
-$unsafe $fn: pg_beside(ptr out, ptr name) -> int64 {
-    $var: int64 n <- $sys_call(89, "/proc/self/exe", out, 3000);
-    $if (n <= 0) { $ret 0; }
-    $while (n > 0 && load_u8(out + n - 1) != 47) { n <- n - 1; }
-    $ret pg_put(out, n, name);
-}
-
-$unsafe $fn: pg_has(ptr path) -> bool { $ret $sys_call(21, path, 4) == 0; }
-
+@cfg(not(any(target_arch = "nvptx64", target_arch = "amdgcn", target_arch = "spirv")))
 $unsafe $fn: par_gpu_run(ptr name, int64 lo, int64 hi, int64 k, ptr kinds, ptr vals, ptr sizes) -> int64 {
     $if (hi <= lo) { $ret 0; }
     $if (k < 0 || k > 30) { $ret 7; }
-    $var: ptr text <- $sys_mmap(16384) as ptr;
-    # the file of the kernel: <program>.<name>.ptx
-    $var: ptr ptx <- text;
-    $var: int64 n <- $sys_call(89, "/proc/self/exe", ptx, 3000);
-    $if (n <= 0) { $sys_munmap(text, 16384); $ret 3; }
-    n <- pg_put(ptx, n, ".");
-    n <- pg_put(ptx, n, name);
-    n <- pg_put(ptx, n, ".ptx");
-    $if (!pg_has(ptx)) { $sys_munmap(text, 16384); $ret 3; }
-    # the launcher
-    $var: ptr tool <- text + 4096;
-    $var: int64 found <- 0;
-    $if (pg_beside(tool, "vetra_par_kernel") != 0 && pg_has(tool)) { found <- 1; }
-    $if (found == 0) { pg_put(tool, 0, "/usr/libexec/vetra/par_kernel"); $if (pg_has(tool)) { found <- 1; } }
-    $if (found == 0) { $sys_munmap(text, 16384); $ret 3; }
-    # the buffers go into a memory file
-    $var: int64 total <- 0;
+    $var: int64 plen <- 0;
+    $var: ptr ptx <- pg_read_ptx(name, (&plen) as ptr);
+    $if (ptx as int64 == 0) { $ret 3; }
+    $var: GpuContext ctx;
+    $var: int64 r1 <- gpu_init(&mut ctx, 0);
+    $if (r1 != GPU_OK) { $if (r1 == GPU_ERR_NO_DRIVER) { $ret 1; } $ret 2; }
+    $var: GpuModule module;
+    $if (gpu_load_module(&ctx, ptx, plen as uint64, &mut module) != GPU_OK) { gpu_shutdown(&mut ctx); $ret 4; }
+    $var: ptr entry <- 0 as ptr;
+    $if (gpu_get_kernel(&ctx, &module, name, &mut entry) != GPU_OK) { gpu_shutdown(&mut ctx); $ret 5; }
+    $var: fn(ptr, uint64) -> int64 f_alloc <- ctx.drv.fn_cuMemAlloc_v2 as fn(ptr, uint64) -> int64;
+    $var: fn(uint64) -> int64 f_free <- ctx.drv.fn_cuMemFree_v2 as fn(uint64) -> int64;
+    $var: fn(uint64, ptr, uint64) -> int64 f_up <- ctx.drv.fn_cuMemcpyHtoD_v2 as fn(uint64, ptr, uint64) -> int64;
+    $var: fn(ptr, uint64, uint64) -> int64 f_down <- ctx.drv.fn_cuMemcpyDtoH_v2 as fn(ptr, uint64, uint64) -> int64;
+    $var: ptr words <- $sys_mmap(4096) as ptr;
+    $var: ptr table <- words + 1024;
+    $var: ptr dptrs <- words + 2048;
+    store_i64(words, lo); store_i64(words + 8, hi - lo);
     $var: int64 j <- 0;
-    $while (j < k) {
-        $if (load_i64(kinds + j * 8) != 0) { total <- total + (load_i64(sizes + j * 8) + 7) // 8 * 8; }
-        j <- j + 1;
-    }
-    $var: int64 fd <- $sys_call(319, "par_gpu", 0);
-    $if (fd < 0) { $sys_munmap(text, 16384); $ret 6; }
-    $var: ptr shared <- 0 as ptr;
-    $if (total > 0) {
-        $if ($sys_call(77, fd, total) != 0) { $sys_call(3, fd); $sys_munmap(text, 16384); $ret 6; }
-        shared <- $sys_call(9, 0, total, 3, 1, fd, 0) as ptr;
-        $if (shared as int64 < 0 && shared as int64 > 0 - 4096) { $sys_call(3, fd); $sys_munmap(text, 16384); $ret 6; }
-    }
-    $var: int64 at <- 0;
-    j <- 0;
+    $var: int64 status <- 0;
     $while (j < k) {
         $var: int64 kind <- load_i64(kinds + j * 8);
-        $if (kind != 0) {
-            $var: int64 size <- load_i64(sizes + j * 8);
-            $if (kind == 1 || kind == 3) {
-                $var: int64 c <- 0;
-                $while (c < size) { store_u8(shared + at + c, load_u8(load_i64(vals + j * 8) as ptr + c)); c <- c + 1; }
-            }
-            at <- at + (size + 7) // 8 * 8;
+        store_i64(dptrs + j * 8, 0);
+        $if (kind == 0) { store_i64(words + 16 + j * 8, load_i64(vals + j * 8)); }
+        $else {
+            $var: ptr cell <- dptrs + j * 8;
+            $if (f_alloc(cell, load_i64(sizes + j * 8) as uint64) != 0) { status <- 6; $break; }
+            store_i64(words + 16 + j * 8, load_i64(cell));
+            $if ((kind == 1 || kind == 3) && f_up(load_i64(cell) as uint64, load_i64(vals + j * 8) as ptr, load_i64(sizes + j * 8) as uint64) != 0) { status <- 6; $break; }
         }
         j <- j + 1;
     }
-    # the words of the command: launcher, ptx, name, device, lo, n, k, fd, total, then a kind and a word for each parameter
-    $var: ptr args <- text + 8192;
-    $var: ptr strings <- text + 9216;
-    $var: int64 s <- 0;
-    $var: int64 w <- 0;
-    store_i64(args + w * 8, tool as int64); w <- w + 1;
-    store_i64(args + w * 8, ptx as int64); w <- w + 1;
-    store_i64(args + w * 8, (strings + s) as int64); s <- pg_put(strings, s, name) + 1; w <- w + 1;
-    $var: int64 device <- pg_environ_value("VETRA_GPU=");
-    $if (device < 0) { device <- 0; }
-    store_i64(args + w * 8, (strings + s) as int64); s <- pg_put_number(strings, s, device); w <- w + 1;
-    store_i64(args + w * 8, (strings + s) as int64); s <- pg_put_number(strings, s, lo); w <- w + 1;
-    store_i64(args + w * 8, (strings + s) as int64); s <- pg_put_number(strings, s, hi - lo); w <- w + 1;
-    store_i64(args + w * 8, (strings + s) as int64); s <- pg_put_number(strings, s, k); w <- w + 1;
-    store_i64(args + w * 8, (strings + s) as int64); s <- pg_put_number(strings, s, fd); w <- w + 1;
-    store_i64(args + w * 8, (strings + s) as int64); s <- pg_put_number(strings, s, total); w <- w + 1;
-    j <- 0;
-    $while (j < k) {
-        $var: int64 kd <- load_i64(kinds + j * 8);
-        store_i64(args + w * 8, (strings + s) as int64); s <- pg_put_number(strings, s, kd); w <- w + 1;
-        store_i64(args + w * 8, (strings + s) as int64);
-        $if (kd == 0) { s <- pg_put_number(strings, s, load_i64(vals + j * 8)); } $else { s <- pg_put_number(strings, s, load_i64(sizes + j * 8)); }
-        w <- w + 1;
-        j <- j + 1;
-    }
-    store_i64(args + w * 8, 0);
-    # the environment of the program goes on to the launcher (the paths of the driver library may be in it)
-    $var: ptr envbuf <- $sys_mmap(131072) as ptr;
-    $var: ptr noenv <- envbuf + 65536;
-    store_i64(noenv, 0);
-    $var: int64 en <- 0;
-    $var: int64 efd <- $sys_call(2, "/proc/self/environ", 0, 0);
-    $if (efd >= 0) {
-        $loop { $var: int64 er <- $sys_call(0, efd, envbuf + en, 65535 - en); $if (er <= 0) { $break; } en <- en + er; }
-        $sys_call(3, efd);
-        store_u8(envbuf + en, 0);
-        $var: int64 ew <- 0;
-        $var: int64 eat <- 0;
-        $while (eat < en && ew < 4000) {
-            store_i64(noenv + ew * 8, (envbuf + eat) as int64); ew <- ew + 1;
-            $while (eat < en && load_u8(envbuf + eat) != 0) { eat <- eat + 1; }
-            eat <- eat + 1;
-        }
-        store_i64(noenv + ew * 8, 0);
-    }
-    $var: int64 status <- 7;
-    $var: int64 pid <- $sys_call(57);
-    $if (pid == 0) { $sys_call(59, tool, args, noenv); $sys_exit(7); }
-    $if (pid > 0) {
-        $var: ptr st <- text + 12296;
-        store_i64(st, 0);
-        $if ($sys_call(61, pid, st, 0, 0) == pid) {
-            $var: int64 raw <- load_i64(st);
-            $if (raw % 256 == 0) { status <- (raw // 256) % 256; }
-        }
-    }
-    # what the kernel wrote
     $if (status == 0) {
-        at <- 0;
+        $var: int64 q <- 0;
+        $while (q < k + 2) { store_i64(table + q * 8, (words + q * 8) as int64); q <- q + 1; }
+        $var: int64 blocks <- (hi - lo + 255) // 256;
+        $if (blocks > 2147483647) { blocks <- 2147483647; }
+        $var: GpuLaunchDims dims;
+        dims.grid_x <- blocks as uint32; dims.grid_y <- 1; dims.grid_z <- 1;
+        dims.block_x <- 256; dims.block_y <- 1; dims.block_z <- 1; dims.shared_bytes <- 0;
+        $if (gpu_launch(&ctx, entry, &dims, table) != GPU_OK) { status <- 7; }
+        $if (status == 0 && gpu_sync(&ctx) != GPU_OK) { status <- 7; }
+    }
+    $if (status == 0) {
         j <- 0;
         $while (j < k) {
             $var: int64 kind2 <- load_i64(kinds + j * 8);
-            $if (kind2 != 0) {
-                $var: int64 size2 <- load_i64(sizes + j * 8);
-                $if (kind2 == 2 || kind2 == 3) {
-                    $var: int64 c2 <- 0;
-                    $while (c2 < size2) { store_u8(load_i64(vals + j * 8) as ptr + c2, load_u8(shared + at + c2)); c2 <- c2 + 1; }
-                }
-                at <- at + (size2 + 7) // 8 * 8;
-            }
+            $if ((kind2 == 2 || kind2 == 3) && f_down(load_i64(vals + j * 8) as ptr, load_i64(dptrs + j * 8) as uint64, load_i64(sizes + j * 8) as uint64) != 0) { status <- 6; }
             j <- j + 1;
         }
     }
-    $sys_munmap(envbuf, 131072);
-    $sys_call(3, fd);
-    $sys_munmap(text, 16384);
+    j <- 0;
+    $while (j < k) { $if (load_i64(dptrs + j * 8) != 0) { f_free(load_i64(dptrs + j * 8) as uint64); } j <- j + 1; }
+    $sys_munmap(words, 4096);
+    gpu_shutdown(&mut ctx);
     $ret status;
 }
