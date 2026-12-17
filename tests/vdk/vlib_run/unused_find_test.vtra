@@ -1,0 +1,982 @@
+$lang: 6;
+# unused_find: the dead-code report of vulture 2.16 on 943 module/option pairs; the report must hold the same lines. Generator: tools/gen_unused_find_test.py.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/unused_find/cli;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: w(s: str) -> $list[uint8] { $var: $list[uint8] t <- []; $var: uint64 i <- 0; $while (i < s.len) { t.push(s[i]); i <- i + 1; } $ret t; }
+# every wanted line occurs once in the report and the report has no other line
+$fn: same_lines(got: &$list[uint8], want: &$list[uint8]) -> bool {
+    $var: $list[$list[uint8]] g <- [];
+    $var: $list[$list[uint8]] x <- [];
+    split(got, &mut g); split(want, &mut x);
+    $if (g.len() != x.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < x.len() as uint64) {
+        $var: bool hit <- false;
+        $var: uint64 j <- 0;
+        $while (j < g.len() as uint64) { $if (eq(&g[j], &x[i])) { hit <- true; g[j] <- []; g[j].push(0); $break; } j <- j + 1; }
+        $if (!hit) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: eq(a: &$list[uint8], b: &$list[uint8]) -> bool { $if (a.len() != b.len()) { $ret false; } $var: uint64 i <- 0; $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; } $ret true; }
+$fn: split(t: &$list[uint8], o: &mut $list[$list[uint8]]) -> void { $var: $list[uint8] cur <- []; $var: uint64 i <- 0; $while (i < t.len() as uint64) { $if (t[i] == 10) { o.push(cur); cur <- []; } $else { cur.push(t[i]); } i <- i + 1; } }
+$fn: case(src: str, args: &$list[$list[uint8]], want: str, id: uint64, bad: &mut uint64) -> void {
+    $var: $list[$list[uint8]] names <- [w("f.py")];
+    $var: $list[$list[uint8]] srcs <- [w(src)];
+    $var: UfOpts o <- UfOpts { ignore_names: [], ignore_decorators: [], make_whitelist: false, min_conf: 0, sort_by_size: false, verbose: false, paths: [] };
+    $if (unused_find_parse_args(args, &mut o) != 0) { say("bad args\n"); *bad <- *bad + 1; $ret; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    unused_find_run(&names, &srcs, &o, &mut out, &mut errs);
+    $var: $list[uint8] ww <- w(want);
+    $if (!same_lines(&out, &ww)) { say("case differs\n"); *bad <- *bad + 1; }
+}
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    { $var: $list[$list[uint8]] ar <- []; case("import os, sys as s  # noqa: F401\nimport json  # noqa\nfrom a import b, c as d  # noqa: V104\nx = 1  # noqa: F841\ny = 2\n", &ar, "f.py:5: unused variable 'y' (60% confidence)\n", 0, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("import os, sys as s  # noqa: F401\nimport json  # noqa\nfrom a import b, c as d  # noqa: V104\nx = 1  # noqa: F841\ny = 2\n", &ar, "", 1, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f():\n    return 1\n    print(2)\n\nwhile True:\n    pass\nelse:\n    z = 1\nif 0:\n    q = 1\nif 1:\n    r = 1\nelse:\n    t = 1\nu = 1 if True else 2\nv = 1 if (0 or 1 and 0) else 2\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:3: unreachable code after 'return' (100% confidence)\nf.py:8: unused variable 'z' (60% confidence)\nf.py:8: unreachable 'else' block (100% confidence)\nf.py:9: unsatisfiable 'if' condition (100% confidence)\nf.py:9: unreachable code after 'while' (100% confidence)\nf.py:10: unused variable 'q' (60% confidence)\nf.py:12: unused variable 'r' (60% confidence)\nf.py:14: unused variable 't' (60% confidence)\nf.py:14: unreachable 'else' block (100% confidence)\nf.py:15: unused variable 'u' (60% confidence)\nf.py:15: unreachable 'else' expression (100% confidence)\nf.py:16: unused variable 'v' (60% confidence)\nf.py:16: unsatisfiable 'ternary' condition (100% confidence)\n", 2, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f():\n    return 1\n    print(2)\n\nwhile True:\n    pass\nelse:\n    z = 1\nif 0:\n    q = 1\nif 1:\n    r = 1\nelse:\n    t = 1\nu = 1 if True else 2\nv = 1 if (0 or 1 and 0) else 2\n", &ar, "f.py:3: unreachable code after 'return' (100% confidence)\nf.py:8: unreachable 'else' block (100% confidence)\nf.py:9: unsatisfiable 'if' condition (100% confidence)\nf.py:9: unreachable code after 'while' (100% confidence)\nf.py:14: unreachable 'else' block (100% confidence)\nf.py:15: unreachable 'else' expression (100% confidence)\nf.py:16: unsatisfiable 'ternary' condition (100% confidence)\n", 3, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("class A:\n    @property\n    def p(self): return 1\n    @staticmethod\n    def s(): return 2\n    def m(self, a, *b, **c): return 3\n    def __str__(self): return ''\nclass TestX: pass\ndef test_y(): pass\n", &ar, "f.py:1: unused class 'A' (60% confidence)\nf.py:2: unused property 'p' (60% confidence)\nf.py:4: unused method 's' (60% confidence)\nf.py:6: unused method 'm' (60% confidence)\nf.py:6: unused variable 'a' (100% confidence)\nf.py:6: unused variable 'b' (100% confidence)\nf.py:6: unused variable 'c' (100% confidence)\nf.py:8: unused class 'TestX' (60% confidence)\nf.py:9: unused function 'test_y' (60% confidence)\n", 4, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("class A:\n    @property\n    def p(self): return 1\n    @staticmethod\n    def s(): return 2\n    def m(self, a, *b, **c): return 3\n    def __str__(self): return ''\nclass TestX: pass\ndef test_y(): pass\n", &ar, "f.py:6: unused variable 'a' (100% confidence)\nf.py:6: unused variable 'b' (100% confidence)\nf.py:6: unused variable 'c' (100% confidence)\n", 5, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def g(a, b):\n    print('%(a)s' % locals())\n    print('{b.c[0]} {d!r:>{w}}'.format(**locals()))\n    getattr(x, 'attr1'); hasattr(x, 'attr2')\n__all__ = ['g', 'h']\n", &ar, "", 6, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def g(a, b):\n    print('%(a)s' % locals())\n    print('{b.c[0]} {d!r:>{w}}'.format(**locals()))\n    getattr(x, 'attr1'); hasattr(x, 'attr2')\n__all__ = ['g', 'h']\n", &ar, "", 7, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n    raise E\nexcept A:\n    pass\nelse:\n    k = 1\nfor i in x:\n    break\n    j = 1\nmatch p:\n    case C(kw=1): pass\n", &ar, "f.py:6: unused variable 'k' (60% confidence)\nf.py:6: unreachable 'else' block (100% confidence)\nf.py:7: unused variable 'i' (60% confidence)\nf.py:9: unused variable 'j' (60% confidence)\nf.py:9: unreachable code after 'break' (100% confidence)\n", 8, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n    raise E\nexcept A:\n    pass\nelse:\n    k = 1\nfor i in x:\n    break\n    j = 1\nmatch p:\n    case C(kw=1): pass\n", &ar, "f.py:6: unreachable 'else' block (100% confidence)\nf.py:9: unreachable code after 'break' (100% confidence)\n", 9, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("@dec.a\ndef f(): pass\n@dec\nclass K: pass\nx.y = 1\nx.z\nwith a:\n    continue\n    b = 1\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:3: unused class 'K' (60% confidence)\nf.py:5: unused attribute 'y' (60% confidence)\nf.py:9: unused variable 'b' (60% confidence)\nf.py:9: unreachable code after 'continue' (100% confidence)\n", 10, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("@dec.a\ndef f(): pass\n@dec\nclass K: pass\nx.y = 1\nx.z\nwith a:\n    continue\n    b = 1\n", &ar, "f.py:9: unreachable code after 'continue' (100% confidence)\n", 11, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x\n", &ar, "", 12, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x\n", &ar, "", 13, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x\n", &ar, "", 14, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1\n", &ar, "", 15, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1\n", &ar, "", 16, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1.5\n", &ar, "", 17, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1.5\n", &ar, "", 18, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1e10\n", &ar, "", 19, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1e10\n", &ar, "", 20, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("1e10\n", &ar, "", 21, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1_000\n", &ar, "", 22, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1_000\n", &ar, "", 23, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("0x_ff\n", &ar, "", 24, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("0x_ff\n", &ar, "", 25, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("0b1_0\n", &ar, "", 26, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("0b1_0\n", &ar, "", 27, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("0b1_0\n", &ar, "", 28, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("0o17\n", &ar, "", 29, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("0o17\n", &ar, "", 30, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1j\n", &ar, "", 31, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1j\n", &ar, "", 32, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1.5J\n", &ar, "", 33, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1.5J\n", &ar, "", 34, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("1.5J\n", &ar, "", 35, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("0_0\n", &ar, "", 36, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("0_0\n", &ar, "", 37, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("00\n", &ar, "", 38, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("00\n", &ar, "", 39, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("0.0\n", &ar, "", 40, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("0.0\n", &ar, "", 41, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("0.0\n", &ar, "", 42, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case(".5\n", &ar, "", 43, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case(".5\n", &ar, "", 44, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("5.\n", &ar, "", 45, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("5.\n", &ar, "", 46, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1e-3\n", &ar, "", 47, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1e-3\n", &ar, "", 48, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("1e-3\n", &ar, "", 49, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1E+3j\n", &ar, "", 50, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1E+3j\n", &ar, "", 51, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("None\n", &ar, "", 52, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("None\n", &ar, "", 53, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("True\n", &ar, "", 54, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("True\n", &ar, "", 55, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("True\n", &ar, "", 56, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("False\n", &ar, "", 57, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("False\n", &ar, "", 58, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("...\n", &ar, "", 59, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("...\n", &ar, "", 60, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'a'\n", &ar, "", 61, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'a'\n", &ar, "", 62, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("'a'\n", &ar, "", 63, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("\"a\"\n", &ar, "", 64, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("\"a\"\n", &ar, "", 65, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'''a\nb'''\n", &ar, "", 66, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'''a\nb'''\n", &ar, "", 67, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("\"\"\"a\nb\"\"\"\n", &ar, "", 68, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("\"\"\"a\nb\"\"\"\n", &ar, "", 69, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("\"\"\"a\nb\"\"\"\n", &ar, "", 70, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("b'ab'\n", &ar, "", 71, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("b'ab'\n", &ar, "", 72, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("rb'a\\n'\n", &ar, "", 73, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("rb'a\\n'\n", &ar, "", 74, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("Br'x'\n", &ar, "", 75, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("Br'x'\n", &ar, "", 76, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("Br'x'\n", &ar, "", 77, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("u'x'\n", &ar, "", 78, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("u'x'\n", &ar, "", 79, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("U'x' 'y'\n", &ar, "", 80, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("U'x' 'y'\n", &ar, "", 81, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("r'\\d+'\n", &ar, "", 82, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("r'\\d+'\n", &ar, "", 83, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("r'\\d+'\n", &ar, "", 84, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'a' 'b' \"c\"\n", &ar, "", 85, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'a' 'b' \"c\"\n", &ar, "", 86, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'\\n\\t\\\\\\'\\\"'\n", &ar, "", 87, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'\\n\\t\\\\\\'\\\"'\n", &ar, "", 88, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'\\x41\\101\\u00e9\\U0001F600'\n", &ar, "", 89, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'\\x41\\101\\u00e9\\U0001F600'\n", &ar, "", 90, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("'\\x41\\101\\u00e9\\U0001F600'\n", &ar, "", 91, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("b'\\x00\\xff\\101'\n", &ar, "", 92, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("b'\\x00\\xff\\101'\n", &ar, "", 93, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'\\q'\n", &ar, "", 94, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'\\q'\n", &ar, "", 95, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'a\\\nb'\n", &ar, "", 96, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'a\\\nb'\n", &ar, "", 97, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("'a\\\nb'\n", &ar, "", 98, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'café'\n", &ar, "", 99, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'café'\n", &ar, "", 100, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'😀'\n", &ar, "", 101, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'😀'\n", &ar, "", 102, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("b'a' b'b'\n", &ar, "", 103, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("b'a' b'b'\n", &ar, "", 104, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("b'a' b'b'\n", &ar, "", 105, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("-x\n", &ar, "", 106, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("-x\n", &ar, "", 107, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("+x\n", &ar, "", 108, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("+x\n", &ar, "", 109, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("~x\n", &ar, "", 110, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("~x\n", &ar, "", 111, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("~x\n", &ar, "", 112, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("not x\n", &ar, "", 113, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("not x\n", &ar, "", 114, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("- - x\n", &ar, "", 115, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("- - x\n", &ar, "", 116, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("not not x\n", &ar, "", 117, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("not not x\n", &ar, "", 118, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("not not x\n", &ar, "", 119, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("-x ** 2\n", &ar, "", 120, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("-x ** 2\n", &ar, "", 121, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("2 ** -x\n", &ar, "", 122, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("2 ** -x\n", &ar, "", 123, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("2 ** 3 ** 4\n", &ar, "", 124, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("2 ** 3 ** 4\n", &ar, "", 125, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("2 ** 3 ** 4\n", &ar, "", 126, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a + b * c - d / e // f % g @ h\n", &ar, "", 127, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a + b * c - d / e // f % g @ h\n", &ar, "", 128, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a << b >> c\n", &ar, "", 129, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a << b >> c\n", &ar, "", 130, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a & b | c ^ d\n", &ar, "", 131, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a & b | c ^ d\n", &ar, "", 132, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a & b | c ^ d\n", &ar, "", 133, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a and b or c\n", &ar, "", 134, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a and b or c\n", &ar, "", 135, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a or b and c\n", &ar, "", 136, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a or b and c\n", &ar, "", 137, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("not a and b\n", &ar, "", 138, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("not a and b\n", &ar, "", 139, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("not a and b\n", &ar, "", 140, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a or b or c or d\n", &ar, "", 141, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a or b or c or d\n", &ar, "", 142, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a and b and c\n", &ar, "", 143, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a and b and c\n", &ar, "", 144, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(a or b) or c\n", &ar, "", 145, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(a or b) or c\n", &ar, "", 146, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("(a or b) or c\n", &ar, "", 147, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a < b < c\n", &ar, "", 148, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a < b < c\n", &ar, "", 149, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a == b != c\n", &ar, "", 150, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a == b != c\n", &ar, "", 151, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a in b\n", &ar, "", 152, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a in b\n", &ar, "", 153, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a in b\n", &ar, "", 154, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a not in b\n", &ar, "", 155, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a not in b\n", &ar, "", 156, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a is b\n", &ar, "", 157, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a is b\n", &ar, "", 158, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a is not b\n", &ar, "", 159, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a is not b\n", &ar, "", 160, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a is not b\n", &ar, "", 161, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a < b not in c is not d\n", &ar, "", 162, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a < b not in c is not d\n", &ar, "", 163, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a if b else c\n", &ar, "", 164, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a if b else c\n", &ar, "", 165, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a if b else c if d else e\n", &ar, "", 166, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a if b else c if d else e\n", &ar, "", 167, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a if b else c if d else e\n", &ar, "", 168, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(a if b else c) if d else e\n", &ar, "", 169, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(a if b else c) if d else e\n", &ar, "", 170, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("lambda: 0\n", &ar, "", 171, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("lambda: 0\n", &ar, "", 172, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("lambda x: x\n", &ar, "", 173, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("lambda x: x\n", &ar, "", 174, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("lambda x: x\n", &ar, "", 175, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("lambda x, y=1, *a, z, w=2, **k: 0\n", &ar, "f.py:1: unused variable 'a' (100% confidence)\nf.py:1: unused variable 'k' (100% confidence)\nf.py:1: unused variable 'w' (100% confidence)\nf.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\nf.py:1: unused variable 'z' (100% confidence)\n", 176, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("lambda x, y=1, *a, z, w=2, **k: 0\n", &ar, "f.py:1: unused variable 'a' (100% confidence)\nf.py:1: unused variable 'k' (100% confidence)\nf.py:1: unused variable 'w' (100% confidence)\nf.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\nf.py:1: unused variable 'z' (100% confidence)\n", 177, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("lambda *, a: a\n", &ar, "", 178, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("lambda *, a: a\n", &ar, "", 179, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("lambda a, /, b: a\n", &ar, "f.py:1: unused variable 'b' (100% confidence)\n", 180, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("lambda a, /, b: a\n", &ar, "f.py:1: unused variable 'b' (100% confidence)\n", 181, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("lambda a, /, b: a\n", &ar, "f.py:1: unused variable 'b' (100% confidence)\n", 182, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("lambda *a, **k: (a, k)\n", &ar, "", 183, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("lambda *a, **k: (a, k)\n", &ar, "", 184, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(x := 1)\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 185, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(x := 1)\n", &ar, "", 186, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[y := 1, y**2]\n", &ar, "", 187, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[y := 1, y**2]\n", &ar, "", 188, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("[y := 1, y**2]\n", &ar, "", 189, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(x := 1)\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 190, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(x := 1)\n", &ar, "", 191, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[x := 1]\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 192, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[x := 1]\n", &ar, "", 193, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{(x := 1)}\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 194, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{(x := 1)}\n", &ar, "", 195, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("{(x := 1)}\n", &ar, "", 196, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if (n := len(a)) > 1: pass\n", &ar, "f.py:1: unused variable 'n' (60% confidence)\n", 197, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if (n := len(a)) > 1: pass\n", &ar, "", 198, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("while chunk := f(): pass\n", &ar, "f.py:1: unused variable 'chunk' (60% confidence)\n", 199, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("while chunk := f(): pass\n", &ar, "", 200, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("()\n", &ar, "", 201, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("()\n", &ar, "", 202, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("()\n", &ar, "", 203, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(1,)\n", &ar, "", 204, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(1,)\n", &ar, "", 205, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(1, 2)\n", &ar, "", 206, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(1, 2)\n", &ar, "", 207, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1,\n", &ar, "", 208, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1,\n", &ar, "", 209, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("1,\n", &ar, "", 210, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1, 2\n", &ar, "", 211, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1, 2\n", &ar, "", 212, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(1)\n", &ar, "", 213, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(1)\n", &ar, "", 214, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("((1))\n", &ar, "", 215, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("((1))\n", &ar, "", 216, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("((1))\n", &ar, "", 217, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(1,\n2)\n", &ar, "", 218, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(1,\n2)\n", &ar, "", 219, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(*a, b)\n", &ar, "", 220, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(*a, b)\n", &ar, "", 221, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("*a, b\n", &ar, "", 222, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("*a, b\n", &ar, "", 223, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("*a, b\n", &ar, "", 224, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[*a, b]\n", &ar, "", 225, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[*a, b]\n", &ar, "", 226, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{*a, b}\n", &ar, "", 227, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{*a, b}\n", &ar, "", 228, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{**a, 'b': 1}\n", &ar, "", 229, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{**a, 'b': 1}\n", &ar, "", 230, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("{**a, 'b': 1}\n", &ar, "", 231, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{**a}\n", &ar, "", 232, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{**a}\n", &ar, "", 233, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{1: 2, **a}\n", &ar, "", 234, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{1: 2, **a}\n", &ar, "", 235, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{}\n", &ar, "", 236, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{}\n", &ar, "", 237, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("{}\n", &ar, "", 238, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{1}\n", &ar, "", 239, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{1}\n", &ar, "", 240, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{1, 2,}\n", &ar, "", 241, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{1, 2,}\n", &ar, "", 242, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{1: 2,}\n", &ar, "", 243, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{1: 2,}\n", &ar, "", 244, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("{1: 2,}\n", &ar, "", 245, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[]\n", &ar, "", 246, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[]\n", &ar, "", 247, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[1,]\n", &ar, "", 248, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[1,]\n", &ar, "", 249, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[1, 2]\n", &ar, "", 250, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[1, 2]\n", &ar, "", 251, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("[1, 2]\n", &ar, "", 252, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x for x in y]\n", &ar, "", 253, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x for x in y]\n", &ar, "", 254, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x for x in y if z]\n", &ar, "", 255, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x for x in y if z]\n", &ar, "", 256, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x for x in y if z if w]\n", &ar, "", 257, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x for x in y if z if w]\n", &ar, "", 258, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("[x for x in y if z if w]\n", &ar, "", 259, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x for x in y for z in x]\n", &ar, "f.py:1: unused variable 'z' (60% confidence)\n", 260, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x for x in y for z in x]\n", &ar, "", 261, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{x for x in y}\n", &ar, "", 262, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{x for x in y}\n", &ar, "", 263, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("{k: v for k, v in d}\n", &ar, "", 264, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("{k: v for k, v in d}\n", &ar, "", 265, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("{k: v for k, v in d}\n", &ar, "", 266, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(x for x in y)\n", &ar, "", 267, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(x for x in y)\n", &ar, "", 268, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(x for x in y)\n", &ar, "", 269, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(x for x in y)\n", &ar, "", 270, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(a, (x for x in y))\n", &ar, "", 271, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(a, (x for x in y))\n", &ar, "", 272, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f(a, (x for x in y))\n", &ar, "", 273, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x async for x in y]\n", &ar, "", 274, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x async for x in y]\n", &ar, "", 275, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[await x for x in y]\n", &ar, "", 276, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[await x for x in y]\n", &ar, "", 277, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x for x, in y]\n", &ar, "", 278, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x for x, in y]\n", &ar, "", 279, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("[x for x, in y]\n", &ar, "", 280, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x for (a, b) in y]\n", &ar, "f.py:1: unused variable 'a' (60% confidence)\nf.py:1: unused variable 'b' (60% confidence)\n", 281, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x for (a, b) in y]\n", &ar, "", 282, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x for *a, b in y]\n", &ar, "f.py:1: unused variable 'a' (60% confidence)\nf.py:1: unused variable 'b' (60% confidence)\n", 283, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x for *a, b in y]\n", &ar, "", 284, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[(x, y) for x in a for y in b if x != y]\n", &ar, "", 285, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[(x, y) for x in a for y in b if x != y]\n", &ar, "", 286, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("[(x, y) for x in a for y in b if x != y]\n", &ar, "", 287, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f()\n", &ar, "", 288, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f()\n", &ar, "", 289, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(a)\n", &ar, "", 290, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(a)\n", &ar, "", 291, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(a, b)\n", &ar, "", 292, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(a, b)\n", &ar, "", 293, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f(a, b)\n", &ar, "", 294, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(a, b=1)\n", &ar, "", 295, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(a, b=1)\n", &ar, "", 296, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(*a)\n", &ar, "", 297, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(*a)\n", &ar, "", 298, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(**k)\n", &ar, "", 299, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(**k)\n", &ar, "", 300, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f(**k)\n", &ar, "", 301, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(*a, *b, c, d=1, **e, **f)\n", &ar, "", 302, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(*a, *b, c, d=1, **e, **f)\n", &ar, "", 303, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(a,)\n", &ar, "", 304, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(a,)\n", &ar, "", 305, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(a=1,)\n", &ar, "", 306, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(a=1,)\n", &ar, "", 307, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f(a=1,)\n", &ar, "", 308, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(a)(b)(c)\n", &ar, "", 309, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(a)(b)(c)\n", &ar, "", 310, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f(a)[b].c\n", &ar, "", 311, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f(a)[b].c\n", &ar, "", 312, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a.b.c\n", &ar, "", 313, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a.b.c\n", &ar, "", 314, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a.b.c\n", &ar, "", 315, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a.b(c).d[e]\n", &ar, "", 316, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a.b(c).d[e]\n", &ar, "", 317, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[1]\n", &ar, "", 318, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[1]\n", &ar, "", 319, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[1:2]\n", &ar, "", 320, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[1:2]\n", &ar, "", 321, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a[1:2]\n", &ar, "", 322, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[:]\n", &ar, "", 323, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[:]\n", &ar, "", 324, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[::]\n", &ar, "", 325, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[::]\n", &ar, "", 326, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[1:2:3]\n", &ar, "", 327, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[1:2:3]\n", &ar, "", 328, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a[1:2:3]\n", &ar, "", 329, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[::3]\n", &ar, "", 330, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[::3]\n", &ar, "", 331, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[1:]\n", &ar, "", 332, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[1:]\n", &ar, "", 333, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[:2]\n", &ar, "", 334, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[:2]\n", &ar, "", 335, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a[:2]\n", &ar, "", 336, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[1, 2]\n", &ar, "", 337, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[1, 2]\n", &ar, "", 338, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[1:2, 3]\n", &ar, "", 339, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[1:2, 3]\n", &ar, "", 340, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[1,]\n", &ar, "", 341, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[1,]\n", &ar, "", 342, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a[1,]\n", &ar, "", 343, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[...]\n", &ar, "", 344, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[...]\n", &ar, "", 345, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[..., 1]\n", &ar, "", 346, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[..., 1]\n", &ar, "", 347, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[*b]\n", &ar, "", 348, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[*b]\n", &ar, "", 349, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a[*b]\n", &ar, "", 350, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[*b, c]\n", &ar, "", 351, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[*b, c]\n", &ar, "", 352, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[b][c]\n", &ar, "", 353, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[b][c]\n", &ar, "", 354, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a[b:c, d:e:f]\n", &ar, "", 355, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a[b:c, d:e:f]\n", &ar, "", 356, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a[b:c, d:e:f]\n", &ar, "", 357, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("await x\n", &ar, "", 358, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("await x\n", &ar, "", 359, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("await x ** 2\n", &ar, "", 360, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("await x ** 2\n", &ar, "", 361, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("-await x\n", &ar, "", 362, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("-await x\n", &ar, "", 363, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("-await x\n", &ar, "", 364, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(yield)\n", &ar, "", 365, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(yield)\n", &ar, "", 366, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(yield x)\n", &ar, "", 367, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(yield x)\n", &ar, "", 368, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(yield from x)\n", &ar, "", 369, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(yield from x)\n", &ar, "", 370, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("(yield from x)\n", &ar, "", 371, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x = yield\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 372, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x = yield\n", &ar, "", 373, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x = yield y\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 374, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x = yield y\n", &ar, "", 375, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x = yield from y\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 376, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x = yield from y\n", &ar, "", 377, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x = yield from y\n", &ar, "", 378, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x += yield\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 379, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x += yield\n", &ar, "", 380, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a @ b\n", &ar, "", 381, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a @ b\n", &ar, "", 382, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a @= b\n", &ar, "f.py:1: unused variable 'a' (60% confidence)\n", 383, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a @= b\n", &ar, "", 384, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a @= b\n", &ar, "", 385, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a // b\n", &ar, "", 386, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a // b\n", &ar, "", 387, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("1 if 2 else 3\n", &ar, "f.py:1: unreachable 'else' expression (100% confidence)\n", 388, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("1 if 2 else 3\n", &ar, "f.py:1: unreachable 'else' expression (100% confidence)\n", 389, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x.y\n", &ar, "", 390, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x.y\n", &ar, "", 391, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x.y\n", &ar, "", 392, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x . y\n", &ar, "", 393, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x . y\n", &ar, "", 394, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x\n", &ar, "", 395, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x\n", &ar, "", 396, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(a\n+ b)\n", &ar, "", 397, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(a\n+ b)\n", &ar, "", 398, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("(a\n+ b)\n", &ar, "", 399, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[1,\n 2,\n]\n", &ar, "", 400, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[1,\n 2,\n]\n", &ar, "", 401, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a = (1 +\n 2)\n", &ar, "f.py:1: unused variable 'a' (60% confidence)\n", 402, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a = (1 +\n 2)\n", &ar, "", 403, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("a = 1 + \\\n 2\n", &ar, "f.py:1: unused variable 'a' (60% confidence)\n", 404, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("a = 1 + \\\n 2\n", &ar, "", 405, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("a = 1 + \\\n 2\n", &ar, "", 406, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if a and \\\n b: pass\n", &ar, "", 407, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if a and \\\n b: pass\n", &ar, "", 408, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'x'\n", &ar, "", 409, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'x'\n", &ar, "", 410, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x}'\n", &ar, "", 411, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x}'\n", &ar, "", 412, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x}'\n", &ar, "", 413, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'a{x}b'\n", &ar, "", 414, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'a{x}b'\n", &ar, "", 415, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x!r}'\n", &ar, "", 416, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x!r}'\n", &ar, "", 417, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x!s}'\n", &ar, "", 418, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x!s}'\n", &ar, "", 419, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x!s}'\n", &ar, "", 420, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x!a}'\n", &ar, "", 421, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x!a}'\n", &ar, "", 422, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x:>10}'\n", &ar, "", 423, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x:>10}'\n", &ar, "", 424, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x:{w}}'\n", &ar, "", 425, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x:{w}}'\n", &ar, "", 426, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x:{w}}'\n", &ar, "", 427, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x!r:>{w}}'\n", &ar, "", 428, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x!r:>{w}}'\n", &ar, "", 429, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x=}'\n", &ar, "", 430, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x=}'\n", &ar, "", 431, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x = }'\n", &ar, "", 432, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x = }'\n", &ar, "", 433, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x = }'\n", &ar, "", 434, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x=!r}'\n", &ar, "", 435, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x=!r}'\n", &ar, "", 436, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x=:>5}'\n", &ar, "", 437, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x=:>5}'\n", &ar, "", 438, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{{x}}'\n", &ar, "", 439, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{{x}}'\n", &ar, "", 440, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{{x}}'\n", &ar, "", 441, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{{{x}}}'\n", &ar, "", 442, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{{{x}}}'\n", &ar, "", 443, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x}{y}'\n", &ar, "", 444, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x}{y}'\n", &ar, "", 445, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x} {y}'\n", &ar, "", 446, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x} {y}'\n", &ar, "", 447, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x} {y}'\n", &ar, "", 448, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f''\n", &ar, "", 449, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f''\n", &ar, "", 450, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{\"a\"}'\n", &ar, "", 451, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{\"a\"}'\n", &ar, "", 452, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{\"a\" + \"b\"}'\n", &ar, "", 453, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{\"a\" + \"b\"}'\n", &ar, "", 454, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{\"a\" + \"b\"}'\n", &ar, "", 455, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f\"{'a'}\"\n", &ar, "", 456, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f\"{'a'}\"\n", &ar, "", 457, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x:%Y-%m-%d}'\n", &ar, "", 458, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x:%Y-%m-%d}'\n", &ar, "", 459, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x:{y}.{z}}'\n", &ar, "", 460, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x:{y}.{z}}'\n", &ar, "", 461, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x:{y}.{z}}'\n", &ar, "", 462, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{a[1]}'\n", &ar, "", 463, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{a[1]}'\n", &ar, "", 464, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{a[\"k\"]}'\n", &ar, "", 465, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{a[\"k\"]}'\n", &ar, "", 466, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{(lambda: 1)()}'\n", &ar, "", 467, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{(lambda: 1)()}'\n", &ar, "", 468, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{(lambda: 1)()}'\n", &ar, "", 469, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x if y else z}'\n", &ar, "", 470, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x if y else z}'\n", &ar, "", 471, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x,}'\n", &ar, "", 472, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x,}'\n", &ar, "", 473, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{*a,}'\n", &ar, "", 474, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{*a,}'\n", &ar, "", 475, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{*a,}'\n", &ar, "", 476, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{yield}'\n", &ar, "", 477, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{yield}'\n", &ar, "", 478, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x!r}{y!s}'\n", &ar, "", 479, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x!r}{y!s}'\n", &ar, "", 480, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'a' 'b'\n", &ar, "", 481, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'a' 'b'\n", &ar, "", 482, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'a' 'b'\n", &ar, "", 483, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'a' f'b'\n", &ar, "", 484, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'a' f'b'\n", &ar, "", 485, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'a' f'b{x}'\n", &ar, "", 486, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'a' f'b{x}'\n", &ar, "", 487, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("'a' f'{x}' 'b'\n", &ar, "", 488, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("'a' f'{x}' 'b'\n", &ar, "", 489, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("'a' f'{x}' 'b'\n", &ar, "", 490, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x}' 'b' 'c'\n", &ar, "", 491, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x}' 'b' 'c'\n", &ar, "", 492, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("rf'\\d{x}'\n", &ar, "", 493, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("rf'\\d{x}'\n", &ar, "", 494, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("fr'\\d{x}'\n", &ar, "", 495, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("fr'\\d{x}'\n", &ar, "", 496, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("fr'\\d{x}'\n", &ar, "", 497, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("Rf'a'\n", &ar, "", 498, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("Rf'a'\n", &ar, "", 499, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'\\n{x}\\t'\n", &ar, "", 500, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'\\n{x}\\t'\n", &ar, "", 501, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'\\{x}'\n", &ar, "", 502, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'\\{x}'\n", &ar, "", 503, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'\\{x}'\n", &ar, "", 504, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x}\\}}'\n", &ar, "", 505, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x}\\}}'\n", &ar, "", 506, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'''a\n{x}\nb'''\n", &ar, "", 507, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'''a\n{x}\nb'''\n", &ar, "", 508, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{\nx\n}'\n", &ar, "", 509, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{\nx\n}'\n", &ar, "", 510, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{\nx\n}'\n", &ar, "", 511, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'''{\nx\n}'''\n", &ar, "", 512, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'''{\nx\n}'''\n", &ar, "", 513, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{f\"{x}\"}'\n", &ar, "", 514, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{f\"{x}\"}'\n", &ar, "", 515, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{f\"{f\"{x}\"}\"}'\n", &ar, "", 516, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{f\"{f\"{x}\"}\"}'\n", &ar, "", 517, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{f\"{f\"{x}\"}\"}'\n", &ar, "", 518, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x:{y:{z}}}'\n", &ar, "", 519, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x:{y:{z}}}'\n", &ar, "", 520, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{a!=b}'\n", &ar, "", 521, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{a!=b}'\n", &ar, "", 522, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{a==b}'\n", &ar, "", 523, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{a==b}'\n", &ar, "", 524, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{a==b}'\n", &ar, "", 525, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{a<=b}'\n", &ar, "", 526, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{a<=b}'\n", &ar, "", 527, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{a:=5}'\n", &ar, "", 528, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{a:=5}'\n", &ar, "", 529, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{(a:=5)}'\n", &ar, "f.py:1: unused variable 'a' (60% confidence)\n", 530, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{(a:=5)}'\n", &ar, "", 531, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{(a:=5)}'\n", &ar, "", 532, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x:\\n}'\n", &ar, "", 533, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x:\\n}'\n", &ar, "", 534, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x:\\x41}'\n", &ar, "", 535, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x:\\x41}'\n", &ar, "", 536, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x}'\n", &ar, "", 537, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x}'\n", &ar, "", 538, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x}'\n", &ar, "", 539, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{ x }'\n", &ar, "", 540, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{ x }'\n", &ar, "", 541, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x }'\n", &ar, "", 542, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x }'\n", &ar, "", 543, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x!r }'\n", &ar, "", 544, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x!r }'\n", &ar, "", 545, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x!r }'\n", &ar, "", 546, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{{'\n", &ar, "", 547, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{{'\n", &ar, "", 548, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'}}'\n", &ar, "", 549, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'}}'\n", &ar, "", 550, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x}}}'\n", &ar, "", 551, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x}}}'\n", &ar, "", 552, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x}}}'\n", &ar, "", 553, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{{{{'\n", &ar, "", 554, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{{{{'\n", &ar, "", 555, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x}'\n", &ar, "", 556, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x}'\n", &ar, "", 557, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'café{x}é'\n", &ar, "", 558, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'café{x}é'\n", &ar, "", 559, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'café{x}é'\n", &ar, "", 560, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'😀{x}'\n", &ar, "", 561, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'😀{x}'\n", &ar, "", 562, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("t'a{x}b'\n", &ar, "", 563, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("t'a{x}b'\n", &ar, "", 564, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("t'{x!r:>5}'\n", &ar, "", 565, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("t'{x!r:>5}'\n", &ar, "", 566, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("t'{x!r:>5}'\n", &ar, "", 567, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("t'{x=}'\n", &ar, "", 568, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("t'{x=}'\n", &ar, "", 569, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("t'a' t'{b}'\n", &ar, "", 570, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("t'a' t'{b}'\n", &ar, "", 571, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("t''\n", &ar, "", 572, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("t''\n", &ar, "", 573, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("t''\n", &ar, "", 574, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x:{y}z}'\n", &ar, "", 575, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x:{y}z}'\n", &ar, "", 576, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'ab{{x}}cd{y!r:>{w}}e'\n", &ar, "", 577, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'ab{{x}}cd{y!r:>{w}}e'\n", &ar, "", 578, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("f'{x}'\n", &ar, "", 579, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("f'{x}'\n", &ar, "", 580, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("f'{x}'\n", &ar, "", 581, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("pass\n", &ar, "", 582, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("pass\n", &ar, "", 583, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("pass; pass\n", &ar, "", 584, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("pass; pass\n", &ar, "", 585, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("pass;\n", &ar, "", 586, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("pass;\n", &ar, "", 587, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("pass;\n", &ar, "", 588, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x = 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 589, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x = 1\n", &ar, "", 590, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x = y = 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 591, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x = y = 1\n", &ar, "", 592, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x = y = z = 1, 2\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\nf.py:1: unused variable 'z' (60% confidence)\n", 593, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x = y = z = 1, 2\n", &ar, "", 594, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x = y = z = 1, 2\n", &ar, "", 595, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x, y = 1, 2\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 596, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x, y = 1, 2\n", &ar, "", 597, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(x, y) = 1, 2\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 598, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(x, y) = 1, 2\n", &ar, "", 599, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[x, y] = 1, 2\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 600, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[x, y] = 1, 2\n", &ar, "", 601, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("[x, y] = 1, 2\n", &ar, "", 602, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x, *y = z\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 603, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x, *y = z\n", &ar, "", 604, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("*x, y = z\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 605, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("*x, y = z\n", &ar, "", 606, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("[*x] = y\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 607, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("[*x] = y\n", &ar, "", 608, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("[*x] = y\n", &ar, "", 609, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x.y = 1\n", &ar, "f.py:1: unused attribute 'y' (60% confidence)\n", 610, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x.y = 1\n", &ar, "", 611, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x[0] = 1\n", &ar, "", 612, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x[0] = 1\n", &ar, "", 613, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x[0:1] = 1\n", &ar, "", 614, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x[0:1] = 1\n", &ar, "", 615, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x[0:1] = 1\n", &ar, "", 616, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(x) = 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 617, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(x) = 1\n", &ar, "", 618, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("((x)) = 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 619, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("((x)) = 1\n", &ar, "", 620, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x, (y, z) = a\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\nf.py:1: unused variable 'z' (60% confidence)\n", 621, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x, (y, z) = a\n", &ar, "", 622, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x, (y, z) = a\n", &ar, "", 623, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x = *a, b\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 624, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x = *a, b\n", &ar, "", 625, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x = *a,\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 626, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x = *a,\n", &ar, "", 627, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x += 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 628, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x += 1\n", &ar, "", 629, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x += 1\n", &ar, "", 630, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x -= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 631, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x -= 1\n", &ar, "", 632, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x *= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 633, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x *= 1\n", &ar, "", 634, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x /= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 635, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x /= 1\n", &ar, "", 636, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x /= 1\n", &ar, "", 637, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x //= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 638, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x //= 1\n", &ar, "", 639, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x %= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 640, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x %= 1\n", &ar, "", 641, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x **= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 642, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x **= 1\n", &ar, "", 643, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x **= 1\n", &ar, "", 644, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x >>= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 645, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x >>= 1\n", &ar, "", 646, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x <<= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 647, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x <<= 1\n", &ar, "", 648, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x &= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 649, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x &= 1\n", &ar, "", 650, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x &= 1\n", &ar, "", 651, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x ^= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 652, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x ^= 1\n", &ar, "", 653, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x |= 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 654, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x |= 1\n", &ar, "", 655, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x.y += 1\n", &ar, "f.py:1: unused attribute 'y' (60% confidence)\n", 656, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x.y += 1\n", &ar, "", 657, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x.y += 1\n", &ar, "", 658, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x[0] += 1\n", &ar, "", 659, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x[0] += 1\n", &ar, "", 660, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(x) += 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 661, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(x) += 1\n", &ar, "", 662, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x: int\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 663, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x: int\n", &ar, "", 664, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x: int\n", &ar, "", 665, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x: int = 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 666, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x: int = 1\n", &ar, "", 667, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x: List[int] = []\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 668, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x: List[int] = []\n", &ar, "", 669, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("(x): int = 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 670, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("(x): int = 1\n", &ar, "", 671, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("(x): int = 1\n", &ar, "", 672, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x.y: int\n", &ar, "f.py:1: unused attribute 'y' (60% confidence)\n", 673, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x.y: int\n", &ar, "", 674, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x[0]: int\n", &ar, "", 675, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x[0]: int\n", &ar, "", 676, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x: int = yield\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 677, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x: int = yield\n", &ar, "", 678, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("x: int = yield\n", &ar, "", 679, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x: int\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 680, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x: int\n", &ar, "", 681, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("x: 'a' = 1\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 682, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("x: 'a' = 1\n", &ar, "", 683, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("return\n", &ar, "", 684, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("return\n", &ar, "", 685, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("return\n", &ar, "", 686, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("return 1\n", &ar, "", 687, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("return 1\n", &ar, "", 688, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("return 1, 2\n", &ar, "", 689, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("return 1, 2\n", &ar, "", 690, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("return *a, b\n", &ar, "", 691, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("return *a, b\n", &ar, "", 692, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("return *a, b\n", &ar, "", 693, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("raise\n", &ar, "", 694, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("raise\n", &ar, "", 695, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("raise x\n", &ar, "", 696, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("raise x\n", &ar, "", 697, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("raise x from y\n", &ar, "", 698, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("raise x from y\n", &ar, "", 699, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("raise x from y\n", &ar, "", 700, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("raise x(1) from None\n", &ar, "", 701, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("raise x(1) from None\n", &ar, "", 702, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("assert x\n", &ar, "", 703, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("assert x\n", &ar, "", 704, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("assert x, 'm'\n", &ar, "", 705, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("assert x, 'm'\n", &ar, "", 706, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("assert x, 'm'\n", &ar, "", 707, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("assert (x, 'm')\n", &ar, "", 708, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("assert (x, 'm')\n", &ar, "", 709, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("del x\n", &ar, "", 710, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("del x\n", &ar, "", 711, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("del x, y\n", &ar, "", 712, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("del x, y\n", &ar, "", 713, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("del x, y\n", &ar, "", 714, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("del x,\n", &ar, "", 715, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("del x,\n", &ar, "", 716, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("del (x, y)\n", &ar, "", 717, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("del (x, y)\n", &ar, "", 718, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("del [x, y]\n", &ar, "", 719, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("del [x, y]\n", &ar, "", 720, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("del [x, y]\n", &ar, "", 721, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("del x.y, x[0]\n", &ar, "", 722, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("del x.y, x[0]\n", &ar, "", 723, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("del (x)\n", &ar, "", 724, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("del (x)\n", &ar, "", 725, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("del x[0:1]\n", &ar, "", 726, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("del x[0:1]\n", &ar, "", 727, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("del x[0:1]\n", &ar, "", 728, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("global x\n", &ar, "", 729, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("global x\n", &ar, "", 730, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("global x, y\n", &ar, "", 731, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("global x, y\n", &ar, "", 732, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("nonlocal x\n", &ar, "", 733, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("nonlocal x\n", &ar, "", 734, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("nonlocal x\n", &ar, "", 735, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("break\n", &ar, "", 736, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("break\n", &ar, "", 737, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("continue\n", &ar, "", 738, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("continue\n", &ar, "", 739, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 740, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 741, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("import a\n", &ar, "", 742, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("import a.b.c\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 743, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("import a.b.c\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 744, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("import a as b\n", &ar, "f.py:1: unused import 'b' (90% confidence)\n", 745, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("import a as b\n", &ar, "f.py:1: unused import 'b' (90% confidence)\n", 746, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("import a.b as c, d, e as f\n", &ar, "f.py:1: unused import 'c' (90% confidence)\nf.py:1: unused import 'd' (90% confidence)\nf.py:1: unused import 'f' (90% confidence)\n", 747, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("import a.b as c, d, e as f\n", &ar, "f.py:1: unused import 'c' (90% confidence)\nf.py:1: unused import 'd' (90% confidence)\nf.py:1: unused import 'f' (90% confidence)\n", 748, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("import a.b as c, d, e as f\n", &ar, "", 749, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from a import b\n", &ar, "f.py:1: unused import 'b' (90% confidence)\n", 750, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from a import b\n", &ar, "f.py:1: unused import 'b' (90% confidence)\n", 751, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from a import b as c\n", &ar, "f.py:1: unused import 'c' (90% confidence)\n", 752, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from a import b as c\n", &ar, "f.py:1: unused import 'c' (90% confidence)\n", 753, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from a import (b, c)\n", &ar, "f.py:1: unused import 'b' (90% confidence)\nf.py:1: unused import 'c' (90% confidence)\n", 754, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from a import (b, c)\n", &ar, "f.py:1: unused import 'b' (90% confidence)\nf.py:1: unused import 'c' (90% confidence)\n", 755, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("from a import (b, c)\n", &ar, "", 756, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from a import (b, c,)\n", &ar, "f.py:1: unused import 'b' (90% confidence)\nf.py:1: unused import 'c' (90% confidence)\n", 757, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from a import (b, c,)\n", &ar, "f.py:1: unused import 'b' (90% confidence)\nf.py:1: unused import 'c' (90% confidence)\n", 758, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from a import (b as c, d)\n", &ar, "f.py:1: unused import 'c' (90% confidence)\nf.py:1: unused import 'd' (90% confidence)\n", 759, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from a import (b as c, d)\n", &ar, "f.py:1: unused import 'c' (90% confidence)\nf.py:1: unused import 'd' (90% confidence)\n", 760, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from a import *\n", &ar, "", 761, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from a import *\n", &ar, "", 762, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("from a import *\n", &ar, "", 763, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from . import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 764, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from . import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 765, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from .. import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 766, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from .. import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 767, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from ... import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 768, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from ... import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 769, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("from ... import a\n", &ar, "", 770, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from .... import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 771, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from .... import a\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 772, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from .a import b\n", &ar, "f.py:1: unused import 'b' (90% confidence)\n", 773, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from .a import b\n", &ar, "f.py:1: unused import 'b' (90% confidence)\n", 774, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from ..a.b import c\n", &ar, "f.py:1: unused import 'c' (90% confidence)\n", 775, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from ..a.b import c\n", &ar, "f.py:1: unused import 'c' (90% confidence)\n", 776, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("from ..a.b import c\n", &ar, "", 777, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from . a import b\n", &ar, "f.py:1: unused import 'b' (90% confidence)\n", 778, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from . a import b\n", &ar, "f.py:1: unused import 'b' (90% confidence)\n", 779, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from a.b import c\n", &ar, "f.py:1: unused import 'c' (90% confidence)\n", 780, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from a.b import c\n", &ar, "f.py:1: unused import 'c' (90% confidence)\n", 781, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("from a import (\n b,\n c,\n)\n", &ar, "f.py:1: unused import 'b' (90% confidence)\nf.py:1: unused import 'c' (90% confidence)\n", 782, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("from a import (\n b,\n c,\n)\n", &ar, "f.py:1: unused import 'b' (90% confidence)\nf.py:1: unused import 'c' (90% confidence)\n", 783, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("from a import (\n b,\n c,\n)\n", &ar, "", 784, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("import a . b\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 785, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("import a . b\n", &ar, "f.py:1: unused import 'a' (90% confidence)\n", 786, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if x: pass\n", &ar, "", 787, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if x: pass\n", &ar, "", 788, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if x:\n pass\n", &ar, "", 789, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if x:\n pass\n", &ar, "", 790, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("if x:\n pass\n", &ar, "", 791, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if x:\n pass\nelse:\n pass\n", &ar, "", 792, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if x:\n pass\nelse:\n pass\n", &ar, "", 793, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if x:\n pass\nelif y:\n pass\n", &ar, "", 794, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if x:\n pass\nelif y:\n pass\n", &ar, "", 795, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if x:\n pass\nelif y:\n pass\nelif z:\n pass\nelse:\n pass\n", &ar, "", 796, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if x:\n pass\nelif y:\n pass\nelif z:\n pass\nelse:\n pass\n", &ar, "", 797, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("if x:\n pass\nelif y:\n pass\nelif z:\n pass\nelse:\n pass\n", &ar, "", 798, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if x: pass\nelse: pass\n", &ar, "", 799, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if x: pass\nelse: pass\n", &ar, "", 800, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("if x:\n if y:\n  pass\n else:\n  pass\n", &ar, "", 801, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("if x:\n if y:\n  pass\n else:\n  pass\n", &ar, "", 802, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("while x: pass\n", &ar, "", 803, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("while x: pass\n", &ar, "", 804, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("while x: pass\n", &ar, "", 805, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("while x:\n pass\nelse:\n pass\n", &ar, "", 806, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("while x:\n pass\nelse:\n pass\n", &ar, "", 807, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("while 1:\n break\n continue\n", &ar, "f.py:3: unreachable code after 'break' (100% confidence)\n", 808, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("while 1:\n break\n continue\n", &ar, "f.py:3: unreachable code after 'break' (100% confidence)\n", 809, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for x in y: pass\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 810, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for x in y: pass\n", &ar, "", 811, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("for x in y: pass\n", &ar, "", 812, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for x, y in z: pass\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 813, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for x, y in z: pass\n", &ar, "", 814, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for (x, y) in z: pass\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 815, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for (x, y) in z: pass\n", &ar, "", 816, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for x in y, z: pass\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 817, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for x in y, z: pass\n", &ar, "", 818, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("for x in y, z: pass\n", &ar, "", 819, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for x in *a, b: pass\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 820, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for x in *a, b: pass\n", &ar, "", 821, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for x in y:\n pass\nelse:\n pass\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 822, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for x in y:\n pass\nelse:\n pass\n", &ar, "", 823, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for x.y in z: pass\n", &ar, "f.py:1: unused attribute 'y' (60% confidence)\n", 824, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for x.y in z: pass\n", &ar, "", 825, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("for x.y in z: pass\n", &ar, "", 826, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for x[0] in z: pass\n", &ar, "", 827, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for x[0] in z: pass\n", &ar, "", 828, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for *x, y in z: pass\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\nf.py:1: unused variable 'y' (60% confidence)\n", 829, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for *x, y in z: pass\n", &ar, "", 830, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("async def f():\n async for x in y: pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:2: unused variable 'x' (60% confidence)\n", 831, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("async def f():\n async for x in y: pass\n", &ar, "", 832, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("async def f():\n async for x in y: pass\n", &ar, "", 833, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("for x in y: pass\n", &ar, "f.py:1: unused variable 'x' (60% confidence)\n", 834, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("for x in y: pass\n", &ar, "", 835, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept:\n pass\n", &ar, "", 836, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept:\n pass\n", &ar, "", 837, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept A:\n pass\n", &ar, "", 838, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept A:\n pass\n", &ar, "", 839, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("try:\n pass\nexcept A:\n pass\n", &ar, "", 840, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept A as e:\n pass\n", &ar, "", 841, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept A as e:\n pass\n", &ar, "", 842, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept (A, B):\n pass\n", &ar, "", 843, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept (A, B):\n pass\n", &ar, "", 844, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept (A, B) as e:\n pass\n", &ar, "", 845, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept (A, B) as e:\n pass\n", &ar, "", 846, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("try:\n pass\nexcept (A, B) as e:\n pass\n", &ar, "", 847, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept A, B:\n pass\n", &ar, "", 848, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept A, B:\n pass\n", &ar, "", 849, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept A:\n pass\nexcept B:\n pass\nelse:\n pass\nfinally:\n pass\n", &ar, "", 850, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept A:\n pass\nexcept B:\n pass\nelse:\n pass\nfinally:\n pass\n", &ar, "", 851, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nfinally:\n pass\n", &ar, "", 852, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nfinally:\n pass\n", &ar, "", 853, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("try:\n pass\nfinally:\n pass\n", &ar, "", 854, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept* A:\n pass\n", &ar, "", 855, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept* A:\n pass\n", &ar, "", 856, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept* A as e:\n pass\nexcept* B:\n pass\n", &ar, "", 857, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept* A as e:\n pass\nexcept* B:\n pass\n", &ar, "", 858, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try: pass\nexcept: pass\n", &ar, "", 859, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try: pass\nexcept: pass\n", &ar, "", 860, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("try: pass\nexcept: pass\n", &ar, "", 861, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("try:\n pass\nexcept A:\n pass\nelse:\n pass\n", &ar, "", 862, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("try:\n pass\nexcept A:\n pass\nelse:\n pass\n", &ar, "", 863, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a: pass\n", &ar, "", 864, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a: pass\n", &ar, "", 865, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a as b: pass\n", &ar, "f.py:1: unused variable 'b' (60% confidence)\n", 866, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a as b: pass\n", &ar, "", 867, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("with a as b: pass\n", &ar, "", 868, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a as b, c as d: pass\n", &ar, "f.py:1: unused variable 'b' (60% confidence)\nf.py:1: unused variable 'd' (60% confidence)\n", 869, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a as b, c as d: pass\n", &ar, "", 870, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a, b: pass\n", &ar, "", 871, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a, b: pass\n", &ar, "", 872, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a): pass\n", &ar, "", 873, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a): pass\n", &ar, "", 874, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("with (a): pass\n", &ar, "", 875, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a, b): pass\n", &ar, "", 876, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a, b): pass\n", &ar, "", 877, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a as b): pass\n", &ar, "f.py:1: unused variable 'b' (60% confidence)\n", 878, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a as b): pass\n", &ar, "", 879, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a as b, c as d): pass\n", &ar, "f.py:1: unused variable 'b' (60% confidence)\nf.py:1: unused variable 'd' (60% confidence)\n", 880, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a as b, c as d): pass\n", &ar, "", 881, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("with (a as b, c as d): pass\n", &ar, "", 882, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a as b, c as d,): pass\n", &ar, "f.py:1: unused variable 'b' (60% confidence)\nf.py:1: unused variable 'd' (60% confidence)\n", 883, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a as b, c as d,): pass\n", &ar, "", 884, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a, b) as c: pass\n", &ar, "f.py:1: unused variable 'c' (60% confidence)\n", 885, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a, b) as c: pass\n", &ar, "", 886, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a), b: pass\n", &ar, "", 887, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a), b: pass\n", &ar, "", 888, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("with (a), b: pass\n", &ar, "", 889, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a as (b, c): pass\n", &ar, "f.py:1: unused variable 'b' (60% confidence)\nf.py:1: unused variable 'c' (60% confidence)\n", 890, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a as (b, c): pass\n", &ar, "", 891, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a as b.c: pass\n", &ar, "f.py:1: unused attribute 'c' (60% confidence)\n", 892, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a as b.c: pass\n", &ar, "", 893, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a as b[0]: pass\n", &ar, "", 894, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a as b[0]: pass\n", &ar, "", 895, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("with a as b[0]: pass\n", &ar, "", 896, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a: pass\n", &ar, "", 897, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a: pass\n", &ar, "", 898, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a) as b, (c) as d: pass\n", &ar, "f.py:1: unused variable 'b' (60% confidence)\nf.py:1: unused variable 'd' (60% confidence)\n", 899, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a) as b, (c) as d: pass\n", &ar, "", 900, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (\n a as b,\n c as d,\n):\n pass\n", &ar, "f.py:2: unused variable 'b' (60% confidence)\nf.py:3: unused variable 'd' (60% confidence)\n", 901, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (\n a as b,\n c as d,\n):\n pass\n", &ar, "", 902, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("with (\n a as b,\n c as d,\n):\n pass\n", &ar, "", 903, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with a:\n pass\n", &ar, "", 904, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with a:\n pass\n", &ar, "", 905, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("async def f():\n async with a as b, c: pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:2: unused variable 'b' (60% confidence)\n", 906, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("async def f():\n async with a as b, c: pass\n", &ar, "", 907, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a if b else c): pass\n", &ar, "", 908, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a if b else c): pass\n", &ar, "", 909, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("with (a if b else c): pass\n", &ar, "", 910, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a for a in b): pass\n", &ar, "", 911, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a for a in b): pass\n", &ar, "", 912, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (a.b(c)): pass\n", &ar, "", 913, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (a.b(c)): pass\n", &ar, "", 914, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("with (open(a) as f, open(b) as g): pass\n", &ar, "f.py:1: unused variable 'f' (60% confidence)\nf.py:1: unused variable 'g' (60% confidence)\n", 915, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("with (open(a) as f, open(b) as g): pass\n", &ar, "", 916, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("with (open(a) as f, open(b) as g): pass\n", &ar, "", 917, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\n", 918, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(): pass\n", &ar, "", 919, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(x): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'x' (100% confidence)\n", 920, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(x): pass\n", &ar, "f.py:1: unused variable 'x' (100% confidence)\n", 921, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(x, y): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 922, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(x, y): pass\n", &ar, "f.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 923, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("def f(x, y): pass\n", &ar, "f.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 924, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(x=1): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'x' (100% confidence)\n", 925, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(x=1): pass\n", &ar, "f.py:1: unused variable 'x' (100% confidence)\n", 926, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(x, y=1): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 927, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(x, y=1): pass\n", &ar, "f.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 928, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(*a): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'a' (100% confidence)\n", 929, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(*a): pass\n", &ar, "f.py:1: unused variable 'a' (100% confidence)\n", 930, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("def f(*a): pass\n", &ar, "f.py:1: unused variable 'a' (100% confidence)\n", 931, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(**k): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'k' (100% confidence)\n", 932, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(**k): pass\n", &ar, "f.py:1: unused variable 'k' (100% confidence)\n", 933, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(*a, **k): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'a' (100% confidence)\nf.py:1: unused variable 'k' (100% confidence)\n", 934, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(*a, **k): pass\n", &ar, "f.py:1: unused variable 'a' (100% confidence)\nf.py:1: unused variable 'k' (100% confidence)\n", 935, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(x, *a, y, **k): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'a' (100% confidence)\nf.py:1: unused variable 'k' (100% confidence)\nf.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 936, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(x, *a, y, **k): pass\n", &ar, "f.py:1: unused variable 'a' (100% confidence)\nf.py:1: unused variable 'k' (100% confidence)\nf.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 937, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("100")]; case("def f(x, *a, y, **k): pass\n", &ar, "f.py:1: unused variable 'a' (100% confidence)\nf.py:1: unused variable 'k' (100% confidence)\nf.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 938, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(*, x): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'x' (100% confidence)\n", 939, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(*, x): pass\n", &ar, "f.py:1: unused variable 'x' (100% confidence)\n", 940, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- []; case("def f(*, x=1, y): pass\n", &ar, "f.py:1: unused function 'f' (60% confidence)\nf.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 941, &mut bad); }
+    { $var: $list[$list[uint8]] ar <- [w("--min-confidence"), w("70")]; case("def f(*, x=1, y): pass\n", &ar, "f.py:1: unused variable 'x' (100% confidence)\nf.py:1: unused variable 'y' (100% confidence)\n", 942, &mut bad); }
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

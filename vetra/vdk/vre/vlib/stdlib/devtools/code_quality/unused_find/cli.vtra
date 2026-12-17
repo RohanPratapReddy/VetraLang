@@ -1,0 +1,91 @@
+$lang: 6;
+# unused_find_cli.vtra : the command line of vulture 2.16 over sources the caller has read.
+#   unused_find_parse_args(argv, &opts)             --ignore-names A,B --ignore-decorators @a,@b --make-whitelist --min-confidence N --sort-by-size -v; other words are paths
+#   unused_find_run(names, sources, &opts, &out, &errs) -> exit status    0 no dead code, 1 a source does not parse, 2 bad arguments, 3 dead code (vulture's exit codes)
+#   unused_find_main(argv, names, sources, &out, &errs, &exit_code)
+#   The paths are the files to scan (the caller does the directory walk and the --exclude patterns); a syntax error is written to errs as `FILE:LINE: invalid syntax`.
+$import: ./errors;
+$import: ./scan;
+
+$struct: UfOpts { $list[$list[uint8]] ignore_names; $list[$list[uint8]] ignore_decorators; bool make_whitelist; uint64 min_conf; bool sort_by_size; bool verbose; $list[$list[uint8]] paths; }
+$fn: _uc_csv(t: &$list[uint8], o: &mut $list[$list[uint8]]) -> void {
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= t.len() as uint64) {
+        $if (i == t.len() as uint64 || t[i] == ',') {
+            $var: uint64 b <- 0;
+            $var: uint64 e <- cur.len() as uint64;
+            $while (b < e && cur[b] == ' ') { b <- b + 1; }
+            $while (e > b && cur[e - 1] == ' ') { e <- e - 1; }
+            $if (e > b) { $var: $list[uint8] w <- []; $var: uint64 q <- b; $while (q < e) { w.push(cur[q]); q <- q + 1; } o.push(w); }
+            cur <- [];
+        } $else { cur.push(t[i]); }
+        i <- i + 1;
+    }
+}
+$fn: unused_find_parse_args(argv: &$list[$list[uint8]], o: &mut UfOpts) -> int64 {
+    o.ignore_names <- []; o.ignore_decorators <- []; o.make_whitelist <- false; o.min_conf <- 0; o.sort_by_size <- false; o.verbose <- false; o.paths <- [];
+    $var: uint64 i <- 0;
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] w <- argv[i];
+        $if (_uf_eq(&w, "--make-whitelist")) { o.make_whitelist <- true; }
+        $elif (_uf_eq(&w, "--sort-by-size")) { o.sort_by_size <- true; }
+        $elif (_uf_eq(&w, "-v") || _uf_eq(&w, "--verbose")) { o.verbose <- true; }
+        $elif (_uf_eq(&w, "--ignore-names") || _uf_eq(&w, "--ignore-decorators") || _uf_eq(&w, "--min-confidence")) {
+            $if (i + 1 >= argv.len() as uint64) { $ret ERR_UNUSED_FIND_BAD_PATTERN; }
+            i <- i + 1;
+            $if (_uf_eq(&w, "--ignore-names")) { _uc_csv(&argv[i], &mut o.ignore_names); }
+            $elif (_uf_eq(&w, "--ignore-decorators")) { _uc_csv(&argv[i], &mut o.ignore_decorators); }
+            $else {
+                $if (argv[i].len() == 0) { $ret ERR_UNUSED_FIND_BAD_CONFIDENCE; }
+                $var: uint64 n <- 0;
+                $var: uint64 q <- 0;
+                $while (q < argv[i].len() as uint64) {
+                    $if (argv[i][q] < '0' || argv[i][q] > '9' || n > 1000) { $ret ERR_UNUSED_FIND_BAD_CONFIDENCE; }
+                    n <- n * 10 + (argv[i][q] - '0') as uint64;
+                    q <- q + 1;
+                }
+                $if (n > 100) { $ret ERR_UNUSED_FIND_BAD_CONFIDENCE; }
+                o.min_conf <- n;
+            }
+        }
+        $elif (w.len() > 1 && w[0] == '-') { $ret ERR_UNUSED_FIND_BAD_PATTERN; }
+        $else { o.paths.push(w); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: unused_find_run(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], o: &UfOpts, out: &mut $list[uint8], errs: &mut $list[uint8]) -> uint64 {
+    $var: UfState s <- unused_find_new();
+    $var: uint64 exit_code <- 0;
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $if (unused_find_scan_source(&mut s, &names[i], &sources[i], &o.ignore_names, &o.ignore_decorators) != 0) {
+            _uf_catl(errs, &names[i]);
+            errs.push(':');
+            _uf_num(errs, s.err_line);
+            _uf_cat(errs, ": invalid syntax\n");
+            exit_code <- 1;
+        }
+        i <- i + 1;
+    }
+    unused_find_scan_whitelists(&mut s, &o.ignore_names, &o.ignore_decorators);
+    $var: $list[uint64] order <- [];
+    $if (unused_find_items(&s, o.min_conf, o.sort_by_size, &mut order) != 0) { $ret 2; }
+    i <- 0;
+    $while (i < order.len() as uint64) {
+        $if (o.make_whitelist) { unused_find_whitelist_line(&s, order[i], out); }
+        $else { unused_find_report_line(&s, order[i], o.sort_by_size, out); }
+        exit_code <- 3;
+        i <- i + 1;
+    }
+    $if (exit_code == 3 || order.len() == 0) { $ret exit_code; }
+    $ret exit_code;
+}
+$fn: unused_find_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], out: &mut $list[uint8], errs: &mut $list[uint8], exit_code: &mut uint64) -> int64 {
+    $var: UfOpts o <- UfOpts { ignore_names: [], ignore_decorators: [], make_whitelist: false, min_conf: 0, sort_by_size: false, verbose: false, paths: [] };
+    $var: int64 st <- unused_find_parse_args(argv, &mut o);
+    $if (st != 0) { *exit_code <- 2; $ret st; }
+    *exit_code <- unused_find_run(names, sources, &o, out, errs);
+    $ret 0;
+}

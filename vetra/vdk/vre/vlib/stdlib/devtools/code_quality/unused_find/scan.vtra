@@ -1,0 +1,1027 @@
+$lang: 6;
+# unused_find_scan.vtra : the dead-code scan of vulture 2.16 over Python sources that the caller has read (names and bytes; the library names no file system).
+#   unused_find_new(&state)                                                    an empty scan state (used names, definitions, unreachable code)
+#   unused_find_scan_source(&state, name, src, ignore_names, ignore_decorators)  one module: definitions of attributes, classes, functions, imports, methods, properties, variables
+#                                                                              (arguments at 100%), the names that count as used, unreachable code and unsatisfiable conditions;
+#                                                                              returns 0, or ERR_UNUSED_FIND_SYNTAX_ERROR with the line in state.err_line
+#   unused_find_items(&state, min_conf, by_size, &order)                       the items of the unused code in vulture's order (indices into state.items)
+#   unused_find_report_line(&state, item, add_size, &out) / _whitelist_line    the text of one item
+#   Ported from vulture/core.py, reachability.py, noqa.py, lines.py and utils.py; whitelists of the standard modules are scanned as vulture does.
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/api;
+$import: ./errors;
+$import: ./whitelists;
+
+$struct: UfItem { uint64 kind; $list[uint8] name; $list[uint8] file; uint64 first; uint64 last; $list[uint8] msg; uint64 conf; }
+$struct: UfState {
+    $list[UfItem] items;
+    $list[$list[uint8]] used;
+    $list[$list[uint64]] used_tab;
+    $list[$list[uint64]] seen_tab;           # (kind, file, line, name) of the defined items already stored
+    $list[$list[uint8]] ign_names;
+    $list[$list[uint8]] ign_decos;
+    $list[uint8] file;
+    bool is_test;
+    bool is_init;
+    $list[uint64] nq_line;
+    $list[$list[uint8]] nq_code;
+    $list[uint8] nofall;
+    uint64 err_line;
+    uint64 exit_code;
+}
+$fn: unused_find_new() -> UfState {
+    $var: UfState s <- UfState { items: [], used: [], used_tab: [], seen_tab: [], ign_names: [], ign_decos: [], file: [], is_test: false, is_init: false, nq_line: [], nq_code: [], nofall: [], err_line: 0, exit_code: 0 };
+    $var: uint64 i <- 0;
+    $while (i < 1024) { s.used_tab.push([]); s.seen_tab.push([]); i <- i + 1; }
+    $ret s;
+}
+# ---------------------------------------------------------------- small helpers
+$fn: _uf_lit(s: str) -> $list[uint8] { $var: $list[uint8] t <- []; $var: uint64 i <- 0; $while (i < s.len) { t.push(s[i]); i <- i + 1; } $ret t; }
+$fn: _uf_copy(a: &$list[uint8]) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; } $ret o; }
+$fn: _uf_eq(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() as uint64 != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (a[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _uf_same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _uf_starts(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() as uint64 < s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (a[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _uf_ends(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() as uint64 < s.len) { $ret false; }
+    $var: uint64 o <- a.len() as uint64 - s.len;
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (a[o + i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _uf_contains(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() as uint64 < s.len) { $ret false; }
+    $var: uint64 o <- 0;
+    $while (o + s.len <= a.len() as uint64) {
+        $var: uint64 i <- 0;
+        $while (i < s.len && a[o + i] == s[i]) { i <- i + 1; }
+        $if (i == s.len) { $ret true; }
+        o <- o + 1;
+    }
+    $ret false;
+}
+$fn: _uf_hash(a: &$list[uint8], seed: uint64) -> uint64 {
+    $var: uint64 h <- seed;
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { h <- wrapping_mul(h ^ (a[i] as uint64), 1099511628211); i <- i + 1; }
+    $ret h;
+}
+$fn: _uf_lower(a: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $var: uint8 c <- a[i]; $if (c >= 'A' && c <= 'Z') { c <- c + 32; } o.push(c); i <- i + 1; }
+    $ret o;
+}
+$fn: _uf_cmp(a: &$list[uint8], b: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64 && i < b.len() as uint64) {
+        $if (a[i] < b[i]) { $ret -1; }
+        $if (a[i] > b[i]) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.len() < b.len()) { $ret -1; }
+    $if (a.len() > b.len()) { $ret 1; }
+    $ret 0;
+}
+$fn: _uf_num(o: &mut $list[uint8], v: uint64) -> void {
+    $var: $list[uint8] dg <- [];
+    $var: uint64 x <- v;
+    $if (x == 0) { dg.push('0'); }
+    $while (x > 0) { dg.push(('0' as uint8) + (x % 10) as uint8); x <- x // 10; }
+    $var: uint64 k <- dg.len() as uint64;
+    $while (k > 0) { k <- k - 1; o.push(dg[k]); }
+}
+$fn: _uf_cat(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i <- i + 1; } }
+$fn: _uf_catl(o: &mut $list[uint8], t: &$list[uint8]) -> void { $var: uint64 i <- 0; $while (i < t.len() as uint64) { o.push(t[i]); i <- i + 1; } }
+# ---------------------------------------------------------------- fnmatch (POSIX: case sensitive, [seq] and [!seq])
+$fn: _uf_fnm_at(p: &$list[uint8], pi: uint64, s: &$list[uint8], si: uint64) -> bool {
+    $var: uint64 i <- pi;
+    $var: uint64 j <- si;
+    $while (i < p.len() as uint64) {
+        $var: uint8 c <- p[i];
+        $if (c == '*') {
+            $while (i < p.len() as uint64 && p[i] == '*') { i <- i + 1; }
+            $if (i == p.len() as uint64) { $ret true; }
+            $var: uint64 t <- j;
+            $while (t <= s.len() as uint64) {
+                $if (_uf_fnm_at(p, i, s, t)) { $ret true; }
+                t <- t + 1;
+            }
+            $ret false;
+        }
+        $if (j >= s.len() as uint64) { $ret false; }
+        $if (c == '?') { i <- i + 1; j <- j + 1; }
+        $elif (c == '[') {
+            $var: uint64 k <- i + 1;
+            $var: bool neg <- false;
+            $if (k < p.len() as uint64 && p[k] == '!') { neg <- true; k <- k + 1; }
+            $var: uint64 first <- k;
+            $if (k < p.len() as uint64 && p[k] == ']') { k <- k + 1; }
+            $while (k < p.len() as uint64 && p[k] != ']') { k <- k + 1; }
+            $if (k >= p.len() as uint64) {
+                $if (s[j] != '[') { $ret false; }
+                i <- i + 1; j <- j + 1;
+            } $else {
+                $var: bool hit <- false;
+                $var: uint64 m <- first;
+                $while (m < k) {
+                    $if (m + 2 < k && p[m + 1] == '-') { $if (s[j] >= p[m] && s[j] <= p[m + 2]) { hit <- true; } m <- m + 3; }
+                    $else { $if (s[j] == p[m]) { hit <- true; } m <- m + 1; }
+                }
+                $if (hit == neg) { $ret false; }
+                i <- k + 1; j <- j + 1;
+            }
+        }
+        $else { $if (s[j] != c) { $ret false; } i <- i + 1; j <- j + 1; }
+    }
+    $ret j == s.len() as uint64;
+}
+$fn: _uf_match_any(name: &$list[uint8], pats: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < pats.len() as uint64) { $if (_uf_fnm_at(&pats[i], 0, name, 0)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: _uf_is_test_file(path: &$list[uint8]) -> bool {
+    $var: $list[uint8] p <- [];
+    $if (path.len() == 0 || path[0] != '/') { p.push('/'); }
+    _uf_catl(&mut p, path);
+    $var: $list[$list[uint8]] pats <- [_uf_lit("*/test/*"), _uf_lit("*/tests/*"), _uf_lit("*/test*.py"), _uf_lit("*[-_]test.py")];
+    $ret _uf_match_any(&p, &pats);
+}
+# ---------------------------------------------------------------- noqa (noqa.py)
+$fn: _uf_alpha(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+$fn: _uf_digit(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+$fn: _uf_space(c: uint8) -> bool { $ret c == ' ' || c == 9 || c == 10 || c == 11 || c == 12 || c == 13; }
+$fn: _uf_noqa_add(v: &mut UfState, line: uint64, code: $list[uint8]) -> void {
+    $var: $list[uint8] c <- code;
+    $if (_uf_eq(&c, "F401")) { c <- _uf_lit("V104"); }
+    $elif (_uf_eq(&c, "F841")) { c <- _uf_lit("V107"); }
+    v.nq_line.push(line);
+    v.nq_code.push(c);
+}
+# the regexp  # noqa(?::\s?(?P<codes>([A-Z]+[0-9]+(?:[,\s]+)?)+))?  (case-insensitive) searched in one line
+$fn: _uf_noqa_line(v: &mut UfState, line: uint64, t: &$list[uint8]) -> void {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i + 6 <= n) {
+        $if (t[i] == '#' && t[i + 1] == ' ' && (t[i + 2] | 32) == 'n' && (t[i + 3] | 32) == 'o' && (t[i + 4] | 32) == 'q' && (t[i + 5] | 32) == 'a') {
+            $var: uint64 p <- i + 6;
+            $var: uint64 cs <- 0;
+            $var: bool ok <- false;
+            $if (p < n && t[p] == ':') {
+                $var: uint64 q <- p + 1;
+                $if (q < n && _uf_space(t[q])) { q <- q + 1; }
+                cs <- q;
+                $var: uint64 e <- q;
+                $var: bool more <- true;
+                $while (more) {
+                    $var: uint64 r <- e;
+                    $while (r < n && _uf_alpha(t[r])) { r <- r + 1; }
+                    $var: uint64 d <- r;
+                    $while (d < n && _uf_digit(t[d])) { d <- d + 1; }
+                    $if (r > e && d > r) {
+                        e <- d;
+                        $while (e < n && (t[e] == ',' || _uf_space(t[e]))) { e <- e + 1; }
+                        ok <- true;
+                    } $else { more <- false; }
+                }
+                $if (ok) {
+                    $var: $list[uint8] cur <- [];
+                    $var: uint64 w <- cs;
+                    $while (w <= e) {
+                        $if (w == e || t[w] == ',') {
+                            $var: uint64 b <- 0;
+                            $var: uint64 z <- cur.len() as uint64;
+                            $while (b < z && _uf_space(cur[b])) { b <- b + 1; }
+                            $while (z > b && _uf_space(cur[z - 1])) { z <- z - 1; }
+                            $var: $list[uint8] code <- [];
+                            $var: uint64 y <- b;
+                            $while (y < z) { code.push(cur[y]); y <- y + 1; }
+                            _uf_noqa_add(v, line, code);
+                            cur <- [];
+                        } $else { cur.push(t[w]); }
+                        w <- w + 1;
+                    }
+                }
+            }
+            $if (!ok) { _uf_noqa_add(v, line, _uf_lit("all")); }
+            $ret;
+        }
+        i <- i + 1;
+    }
+}
+$fn: _uf_noqa_ignored(v: &UfState, line: uint64, code: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < v.nq_line.len() as uint64) {
+        $if (v.nq_line[i] == line && (_uf_same(&v.nq_code[i], code) || _uf_eq(&v.nq_code[i], "all"))) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# ---------------------------------------------------------------- names and definitions
+$fn: _uf_str(a: &PyAst, n: uint64, f: uint64) -> $list[uint8] {
+    $if (py_get_tag(a, n, f) != PYV_STR) { $ret []; }
+    $ret a.strs[py_get_val(a, n, f)];
+}
+$fn: _uf_use(v: &mut UfState, name: &$list[uint8]) -> void {
+    $var: uint64 b <- _uf_hash(name, 14695981039346656037) % 1024;
+    $var: uint64 i <- 0;
+    $while (i < v.used_tab[b].len() as uint64) {
+        $if (_uf_same(&v.used[v.used_tab[b][i]], name)) { $ret; }
+        i <- i + 1;
+    }
+    v.used_tab[b].push(v.used.len() as uint64);
+    v.used.push(_uf_copy(name));
+}
+$fn: _uf_is_used(v: &UfState, name: &$list[uint8]) -> bool {
+    $var: uint64 b <- _uf_hash(name, 14695981039346656037) % 1024;
+    $var: uint64 i <- 0;
+    $while (i < v.used_tab[b].len() as uint64) {
+        $if (_uf_same(&v.used[v.used_tab[b][i]], name)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _uf_special(name: &$list[uint8]) -> bool { $ret _uf_starts(name, "__") && _uf_ends(name, "__"); }
+# ignore kinds of vulture: 0 none, 1 class, 2 import, 3 function, 4 method, 5 variable
+$fn: _uf_ignore(v: &UfState, mode: uint64, name: &$list[uint8]) -> bool {
+    $if (mode == 1) { $ret v.is_test && _uf_contains(name, "Test"); }
+    $if (mode == 2) { $ret v.is_init || _uf_eq(name, "*"); }
+    $if (mode == 3) {
+        $var: bool py <- _uf_eq(name, "setup_module") || _uf_eq(name, "teardown_module") || _uf_eq(name, "setup_function") || _uf_eq(name, "teardown_function") || _uf_starts(name, "test_");
+        $ret py && v.is_test;
+    }
+    $if (mode == 4) {
+        $if (_uf_special(name)) { $ret true; }
+        $var: bool pm <- _uf_eq(name, "setup_class") || _uf_eq(name, "teardown_class") || _uf_eq(name, "setup_method") || _uf_eq(name, "teardown_method") || _uf_starts(name, "test_");
+        $ret pm && v.is_test;
+    }
+    $if (mode == 5) {
+        $if (_uf_eq(name, "object") || _uf_eq(name, "self")) { $ret true; }
+        $if (_uf_starts(name, "_") && !_uf_starts(name, "__")) { $ret true; }
+        $ret _uf_special(name);
+    }
+    $ret false;
+}
+$fn: _uf_code_of(kind: uint64) -> $list[uint8] {
+    $var: $list[uint8] c <- _uf_lit("V10");
+    $if (kind == 7) { $ret _uf_lit("V201"); }
+    c.push(('1' as uint8) + kind as uint8);
+    $ret c;
+}
+$fn: _uf_kind_name(kind: uint64) -> str {
+    $if (kind == 0) { $ret "attribute"; }
+    $if (kind == 1) { $ret "class"; }
+    $if (kind == 2) { $ret "function"; }
+    $if (kind == 3) { $ret "import"; }
+    $if (kind == 4) { $ret "method"; }
+    $if (kind == 5) { $ret "property"; }
+    $if (kind == 6) { $ret "variable"; }
+    $ret "unreachable_code";
+}
+$fn: _uf_first_line(a: &PyAst, n: uint64) -> uint64 {
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) {
+        $var: uint64 df <- 3;
+        $if (k == PYK_CLASSDEF) { df <- 4; }
+        $if (py_get_tag(a, n, df) == PYV_LIST) {
+            $var: uint64 l <- py_get_val(a, n, df);
+            $if (a.lists[l].len() > 0) { $ret py_node_line0(a, a.lists[l][0]); }
+        }
+    }
+    $ret py_node_line0(a, n);
+}
+$fn: _uf_define(v: &mut UfState, a: &PyAst, kind: uint64, name: &$list[uint8], first_node: uint64, last_node: uint64, msg: $list[uint8], conf: uint64, mode: uint64) -> void {
+    $var: uint64 first <- _uf_first_line(a, first_node);
+    $var: $list[uint8] code <- _uf_code_of(kind);
+    $if (_uf_ignore(v, mode, name) || _uf_match_any(name, &v.ign_names) || _uf_noqa_ignored(v, first, &code)) { $ret; }
+    $var: UfItem it <- UfItem { kind: kind, name: _uf_copy(name), file: _uf_copy(&v.file), first: first, last: py_node_line1(a, last_node), msg: _uf_copy(&msg), conf: conf };
+    $if (msg.len() == 0) {
+        $var: $list[uint8] m <- _uf_lit("unused ");
+        _uf_cat(&mut m, _uf_kind_name(kind));
+        _uf_cat(&mut m, " '");
+        _uf_catl(&mut m, name);
+        m.push('\'');
+        it.msg <- m;
+    }
+    $if (kind < 7) {
+        $var: uint64 b <- (_uf_hash(name, 14695981039346656037 + kind * 7919 + first) ) % 1024;
+        $var: uint64 i <- 0;
+        $while (i < v.seen_tab[b].len() as uint64) {
+            $var: uint64 x <- v.seen_tab[b][i];
+            $if (v.items[x].kind == kind && v.items[x].first == first && _uf_same(&v.items[x].name, name) && _uf_same(&v.items[x].file, &v.file)) { $ret; }
+            i <- i + 1;
+        }
+        v.seen_tab[b].push(v.items.len() as uint64);
+    }
+    v.items.push(it);
+}
+$fn: _uf_define_var(v: &mut UfState, a: &PyAst, name: &$list[uint8], node: uint64, conf: uint64) -> void {
+    _uf_define(v, a, 6, name, node, node, [], conf, 5);
+}
+$fn: _uf_deco_name(a: &PyAst, d: uint64) -> $list[uint8] {
+    $var: uint64 n <- d;
+    $if (py_kind(a, n) == PYK_CALL) { n <- py_get_val(a, n, 0); }
+    $var: $list[$list[uint8]] parts <- [];
+    $while (py_kind(a, n) == PYK_ATTRIBUTE) { parts.push(_uf_str(a, n, 1)); n <- py_get_val(a, n, 0); }
+    $var: $list[uint8] o <- _uf_lit("@");
+    $if (py_kind(a, n) != PYK_NAME) { $ret o; }
+    parts.push(_uf_str(a, n, 0));
+    $var: uint64 k <- parts.len() as uint64;
+    $while (k > 0) {
+        k <- k - 1;
+        _uf_catl(&mut o, &parts[k]);
+        $if (k > 0) { o.push('.'); }
+    }
+    $ret o;
+}
+$fn: _uf_is_string(a: &PyAst, n: uint64) -> bool { $ret py_kind(a, n) == PYK_CONSTANT && py_get_tag(a, n, 0) == PYV_STR; }
+# ---------------------------------------------------------------- literal truth (utils._safe_eval)
+# 0 false, 1 true, 2 not a literal (ValueError)
+$fn: _uf_text_nonzero(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == 'e' || c == 'E' || c == 'j' || c == 'J') { $ret false; }
+        $if (c >= '1' && c <= '9') { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _uf_const_truth(a: &PyAst, n: uint64) -> uint64 {
+    $var: uint64 tag <- py_get_tag(a, n, 0);
+    $var: uint64 x <- py_get_val(a, n, 0);
+    $if (tag == PYV_NULL) { $ret 0; }
+    $if (tag == PYV_BOOL || tag == PYV_INT) { $if (x != 0) { $ret 1; } $ret 0; }
+    $if (tag == PYV_BIGINT || tag == PYV_ELLIPSIS) { $ret 1; }
+    $if (tag == PYV_STR || tag == PYV_BYTES) { $if (a.strs[x].len() > 0) { $ret 1; } $ret 0; }
+    $if (tag == PYV_FLOAT || tag == PYV_COMPLEX) { $if (_uf_text_nonzero(&a.strs[x])) { $ret 1; } $ret 0; }
+    $ret 2;
+}
+$fn: _uf_is_number(a: &PyAst, n: uint64) -> bool {
+    $if (py_kind(a, n) != PYK_CONSTANT) { $ret false; }
+    $var: uint64 tag <- py_get_tag(a, n, 0);
+    $ret tag == PYV_INT || tag == PYV_BIGINT || tag == PYV_FLOAT || tag == PYV_COMPLEX;
+}
+$fn: _uf_lit_truth(a: &PyAst, n: uint64) -> uint64 {
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_CONSTANT) { $ret _uf_const_truth(a, n); }
+    $if (k == PYK_TUPLE || k == PYK_LIST || k == PYK_SET) {
+        $var: uint64 l <- py_get_val(a, n, 0);
+        $var: uint64 i <- 0;
+        $while (i < a.lists[l].len() as uint64) { $if (_uf_lit_truth(a, a.lists[l][i]) == 2) { $ret 2; } i <- i + 1; }
+        $if (a.lists[l].len() > 0) { $ret 1; }
+        $ret 0;
+    }
+    $if (k == PYK_DICT) {
+        $var: uint64 ks <- py_get_val(a, n, 0);
+        $var: uint64 vs <- py_get_val(a, n, 1);
+        $var: uint64 i <- 0;
+        $while (i < a.lists[ks].len() as uint64) {
+            $if (a.lists[ks][i] == PY_NIL) { $ret 2; }
+            $if (_uf_lit_truth(a, a.lists[ks][i]) == 2 || _uf_lit_truth(a, a.lists[vs][i]) == 2) { $ret 2; }
+            i <- i + 1;
+        }
+        $if (a.lists[ks].len() > 0) { $ret 1; }
+        $ret 0;
+    }
+    $if (k == PYK_UNARYOP) {
+        $var: uint64 op <- py_get_val(a, n, 0);
+        $var: uint64 o <- py_get_val(a, n, 1);
+        $if ((op == PYE_UADD || op == PYE_USUB) && _uf_is_number(a, o)) { $ret _uf_const_truth(a, o); }
+        $ret 2;
+    }
+    $if (k == PYK_BINOP) {
+        $var: uint64 op <- py_get_val(a, n, 1);
+        $var: uint64 l <- py_get_val(a, n, 0);
+        $var: uint64 r <- py_get_val(a, n, 2);
+        $if (op != PYE_ADD && op != PYE_SUB) { $ret 2; }
+        $if (!(py_kind(a, r) == PYK_CONSTANT && py_get_tag(a, r, 0) == PYV_COMPLEX)) { $ret 2; }
+        $var: uint64 lt <- 2;
+        $if (_uf_is_number(a, l) && py_get_tag(a, l, 0) != PYV_COMPLEX) { lt <- _uf_const_truth(a, l); }
+        $elif (py_kind(a, l) == PYK_UNARYOP) {
+            $var: uint64 uo <- py_get_val(a, l, 0);
+            $var: uint64 ux <- py_get_val(a, l, 1);
+            $if ((uo == PYE_UADD || uo == PYE_USUB) && _uf_is_number(a, ux) && py_get_tag(a, ux, 0) != PYV_COMPLEX) { lt <- _uf_const_truth(a, ux); }
+        }
+        $if (lt == 2) { $ret 2; }
+        $if (lt == 1 || _uf_const_truth(a, r) == 1) { $ret 1; }
+        $ret 0;
+    }
+    $if (k == PYK_CALL) {
+        $var: uint64 fn <- py_get_val(a, n, 0);
+        $if (py_kind(a, fn) == PYK_NAME && _uf_eq(&a.strs[py_get_val(a, fn, 0)], "set") && a.lists[py_get_val(a, n, 1)].len() == 0 && a.lists[py_get_val(a, n, 2)].len() == 0) { $ret 0; }
+    }
+    $ret 2;
+}
+$fn: _uf_safe_eval(a: &PyAst, n: uint64, dflt: bool) -> bool {
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_BOOLOP) {
+        $var: bool is_and <- py_get_val(a, n, 0) == PYE_AND;
+        $var: uint64 l <- py_get_val(a, n, 1);
+        $var: bool all <- true;
+        $var: bool any <- false;
+        $var: uint64 i <- 0;
+        $while (i < a.lists[l].len() as uint64) {
+            $var: bool r <- _uf_safe_eval(a, a.lists[l][i], dflt);
+            $if (r) { any <- true; } $else { all <- false; }
+            i <- i + 1;
+        }
+        $if (is_and) { $ret all; }
+        $ret any;
+    }
+    $if (k == PYK_UNARYOP && py_get_val(a, n, 0) == PYE_NOT) { $ret !_uf_safe_eval(a, py_get_val(a, n, 1), !dflt); }
+    $var: uint64 t <- _uf_lit_truth(a, n);
+    $if (t == 2) { $ret dflt; }
+    $ret t == 1;
+}
+$fn: _uf_always_false(a: &PyAst, n: uint64) -> bool { $ret !_uf_safe_eval(a, n, true); }
+$fn: _uf_always_true(a: &PyAst, n: uint64) -> bool { $ret _uf_safe_eval(a, n, false); }
+# ---------------------------------------------------------------- reachability (reachability.py)
+$fn: _uf_report(v: &mut UfState, a: &PyAst, name: &$list[uint8], first: uint64, last: uint64, msg: $list[uint8]) -> void {
+    _uf_define(v, a, 7, name, first, last, msg, 100, 0);
+}
+$fn: _uf_msg(s: str) -> $list[uint8] { $ret _uf_lit(s); }
+$fn: _uf_mark(v: &mut UfState, n: uint64) -> void { v.nofall[n] <- 1; }
+$fn: _uf_stmts(v: &mut UfState, a: &PyAst, l: uint64) -> bool {
+    $var: uint64 cnt <- a.lists[l].len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < cnt) {
+        $var: uint64 st <- a.lists[l][i];
+        $if (v.nofall[st] != 0) {
+            $if (i + 1 < cnt) {
+                $var: $list[uint8] cn <- _uf_lower(&_uf_lit(py_kind_name(py_kind(a, st))));
+                $var: $list[uint8] m <- _uf_lit("unreachable code after '");
+                _uf_catl(&mut m, &cn);
+                m.push('\'');
+                _uf_report(v, a, &cn, a.lists[l][i + 1], a.lists[l][cnt - 1], m);
+            }
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _uf_else_falls(v: &mut UfState, a: &PyAst, orelse: uint64, always_true: bool) -> bool {
+    $if (a.lists[orelse].len() == 0) { $ret !always_true; }
+    $ret _uf_stmts(v, a, orelse);
+}
+$fn: _uf_last(a: &PyAst, l: uint64) -> uint64 { $ret a.lists[l][a.lists[l].len() as uint64 - 1]; }
+$fn: _uf_reach_if(v: &mut UfState, a: &PyAst, n: uint64) -> void {
+    $var: uint64 test <- py_get_val(a, n, 0);
+    $var: uint64 body <- py_get_val(a, n, 1);
+    $var: uint64 orelse <- py_get_val(a, n, 2);
+    $var: bool has_else <- a.lists[orelse].len() > 0;
+    $var: bool if_ft <- true;
+    $var: bool else_ft <- true;
+    $if (_uf_always_false(a, test)) {
+        _uf_report(v, a, &_uf_lit("if"), n, _uf_last(a, body), _uf_msg("unsatisfiable 'if' condition"));
+        if_ft <- true;
+        else_ft <- _uf_else_falls(v, a, orelse, false);
+    } $elif (_uf_always_true(a, test)) {
+        if_ft <- _uf_stmts(v, a, body);
+        else_ft <- _uf_else_falls(v, a, orelse, true);
+        $if (has_else) { _uf_report(v, a, &_uf_lit("else"), a.lists[orelse][0], _uf_last(a, orelse), _uf_msg("unreachable 'else' block")); }
+        $else { _uf_report(v, a, &_uf_lit("if"), n, n, _uf_msg("redundant if-condition")); }
+    } $else {
+        if_ft <- _uf_stmts(v, a, body);
+        else_ft <- _uf_else_falls(v, a, orelse, false);
+    }
+    $if (!(if_ft || else_ft)) { _uf_mark(v, n); }
+}
+$fn: _uf_has_break(a: &PyAst, l: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.lists[l].len() as uint64) {
+        $var: uint64 st <- a.lists[l][i];
+        $var: uint64 k <- py_kind(a, st);
+        $if (k == PYK_BREAK) { $ret true; }
+        $if (!(k == PYK_WHILE || k == PYK_FOR || k == PYK_ASYNCFOR || k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF)) {
+            $var: uint64 nf <- py_kind_nfields(k);
+            $var: uint64 f <- 0;
+            $while (f < nf) {
+                $if (py_get_tag(a, st, f) == PYV_LIST) {
+                    $var: uint64 fk <- py_field_kind(k, f);
+                    $if (fk <= 1) {
+                        # only the entries that are nodes (ast_stmts filter): every entry of a node list is a node
+                        $var: uint64 sub <- py_get_val(a, st, f);
+                        $var: $list[uint64] clean <- [];
+                        $var: uint64 j <- 0;
+                        $while (j < a.lists[sub].len() as uint64) { $if (a.lists[sub][j] != PY_NIL) { clean.push(a.lists[sub][j]); } j <- j + 1; }
+                        $if (_uf_has_break_list(a, &clean)) { $ret true; }
+                    }
+                }
+                f <- f + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _uf_has_break_list(a: &PyAst, ids: &$list[uint64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < ids.len() as uint64) {
+        $var: uint64 st <- ids[i];
+        $var: uint64 k <- py_kind(a, st);
+        $if (k == PYK_BREAK) { $ret true; }
+        $if (!(k == PYK_WHILE || k == PYK_FOR || k == PYK_ASYNCFOR || k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF)) {
+            $var: uint64 nf <- py_kind_nfields(k);
+            $var: uint64 f <- 0;
+            $while (f < nf) {
+                $if (py_get_tag(a, st, f) == PYV_LIST && py_field_kind(k, f) <= 1) {
+                    $var: uint64 sub <- py_get_val(a, st, f);
+                    $var: $list[uint64] clean <- [];
+                    $var: uint64 j <- 0;
+                    $while (j < a.lists[sub].len() as uint64) { $if (a.lists[sub][j] != PY_NIL) { clean.push(a.lists[sub][j]); } j <- j + 1; }
+                    $if (_uf_has_break_list(a, &clean)) { $ret true; }
+                }
+                f <- f + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _uf_reach_while(v: &mut UfState, a: &PyAst, n: uint64) -> void {
+    $var: uint64 test <- py_get_val(a, n, 0);
+    $var: uint64 body <- py_get_val(a, n, 1);
+    $var: uint64 orelse <- py_get_val(a, n, 2);
+    $if (_uf_always_false(a, test)) {
+        _uf_report(v, a, &_uf_lit("while"), n, _uf_last(a, body), _uf_msg("unsatisfiable 'while' condition"));
+    } $elif (_uf_always_true(a, test)) {
+        $if (a.lists[orelse].len() > 0) { _uf_report(v, a, &_uf_lit("else"), a.lists[orelse][0], _uf_last(a, orelse), _uf_msg("unreachable 'else' block")); }
+        $if (!_uf_has_break(a, body)) { _uf_mark(v, n); }
+    }
+    _uf_stmts(v, a, body);
+}
+$fn: _uf_reach_try(v: &mut UfState, a: &PyAst, n: uint64) -> void {
+    $var: uint64 body <- py_get_val(a, n, 0);
+    $var: uint64 handlers <- py_get_val(a, n, 1);
+    $var: uint64 orelse <- py_get_val(a, n, 2);
+    $var: bool try_ft <- _uf_stmts(v, a, body);
+    $if (!try_ft && a.lists[orelse].len() > 0) {
+        _uf_report(v, a, &_uf_lit("else"), a.lists[orelse][0], _uf_last(a, orelse), _uf_msg("unreachable 'else' block"));
+    }
+    $var: bool any_ft <- false;
+    $var: uint64 i <- 0;
+    $while (i < a.lists[handlers].len() as uint64) {
+        $if (_uf_stmts(v, a, py_get_val(a, a.lists[handlers][i], 2))) { any_ft <- true; }
+        i <- i + 1;
+    }
+    $if (!(try_ft || any_ft)) { _uf_mark(v, n); }
+}
+$fn: _uf_reach(v: &mut UfState, a: &PyAst, n: uint64, k: uint64) -> void {
+    $if (k == PYK_BREAK || k == PYK_CONTINUE || k == PYK_RETURN || k == PYK_RAISE) { _uf_mark(v, n); }
+    $elif (k == PYK_MODULE || k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) {
+        $var: uint64 bf <- 0;
+        $if (k != PYK_MODULE) { bf <- 2; }
+        _uf_stmts(v, a, py_get_val(a, n, bf));
+    }
+    $elif (k == PYK_WITH || k == PYK_ASYNCWITH) { _uf_stmts(v, a, py_get_val(a, n, 1)); }
+    $elif (k == PYK_WHILE) { _uf_reach_while(v, a, n); }
+    $elif (k == PYK_FOR || k == PYK_ASYNCFOR) { _uf_stmts(v, a, py_get_val(a, n, 2)); }
+    $elif (k == PYK_IF) { _uf_reach_if(v, a, n); }
+    $elif (k == PYK_IFEXP) {
+        $var: uint64 test <- py_get_val(a, n, 0);
+        $if (_uf_always_false(a, test)) { _uf_report(v, a, &_uf_lit("ternary"), n, py_get_val(a, n, 1), _uf_msg("unsatisfiable 'ternary' condition")); }
+        $elif (_uf_always_true(a, test)) {
+            $var: uint64 eb <- py_get_val(a, n, 2);
+            _uf_report(v, a, &_uf_lit("ternary"), eb, eb, _uf_msg("unreachable 'else' expression"));
+        }
+    }
+    $elif (k == PYK_TRY) { _uf_reach_try(v, a, n); }
+}
+# ---------------------------------------------------------------- the visitors
+# the field names of string.Formatter().parse: the names of the replacement fields, or nothing for an invalid format string
+$fn: _uf_format_names(t: &$list[uint8], names: &mut $list[$list[uint8]]) -> void {
+    $var: $list[$list[uint8]] found <- [];
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- t[i];
+        $if (c == '}') {
+            $if (i + 1 < n && t[i + 1] == '}') { i <- i + 2; } $else { $ret; }
+        } $elif (c == '{') {
+            $if (i + 1 < n && t[i + 1] == '{') { i <- i + 2; }
+            $else {
+                i <- i + 1;
+                $var: $list[uint8] fname <- [];
+                $var: uint64 depth <- 1;
+                $var: bool in_name <- true;
+                $var: uint64 br <- 0;
+                $var: bool closed <- false;
+                $while (i < n && !closed) {
+                    $var: uint8 d <- t[i];
+                    $if (in_name) {
+                        $if (d == '[') { br <- br + 1; fname.push(d); }
+                        $elif (d == ']') { $if (br > 0) { br <- br - 1; } fname.push(d); }
+                        $elif (br == 0 && (d == '!' || d == ':')) {
+                            in_name <- false;
+                            $if (d == '!') {
+                                $if (i + 1 >= n) { $ret; }
+                                i <- i + 1;
+                                $if (i + 1 >= n || (t[i + 1] != ':' && t[i + 1] != '}')) { $ret; }
+                                i <- i + 1;
+                                $continue;
+                            }
+                        }
+                        $elif (d == '}') { closed <- true; }
+                        $elif (d == '{') { $ret; }
+                        $else { fname.push(d); }
+                    } $else {
+                        $if (d == '{') { depth <- depth + 1; }
+                        $elif (d == '}') { depth <- depth - 1; $if (depth == 0) { closed <- true; } }
+                    }
+                    i <- i + 1;
+                }
+                $if (!closed) { $ret; }
+                $if (fname.len() > 0) { found.push(fname); }
+            }
+        } $else { i <- i + 1; }
+    }
+    $var: uint64 q <- 0;
+    $while (q < found.len() as uint64) { names.push(found[q]); q <- q + 1; }
+}
+$fn: _uf_is_ident_start(t: &$list[uint8]) -> bool {
+    $if (t.len() == 0) { $ret false; }
+    $var: uint8 c <- t[0];
+    $ret _uf_alpha(c) || c == '_';
+}
+$fn: _uf_word(c: uint8) -> bool { $ret _uf_alpha(c) || _uf_digit(c) || c == '_' || c >= 128; }
+$fn: _uf_format_uses(v: &mut UfState, s: &$list[uint8]) -> void {
+    $var: $list[$list[uint8]] names <- [];
+    _uf_format_names(s, &mut names);
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        # re.sub(r"\[\w*\]", "", name).split(".")
+        $var: $list[uint8] t <- [];
+        $var: $list[uint8] nm <- names[i];
+        $var: uint64 j <- 0;
+        $while (j < nm.len() as uint64) {
+            $var: bool skipped <- false;
+            $if (nm[j] == '[') {
+                $var: uint64 e <- j + 1;
+                $while (e < nm.len() as uint64 && _uf_word(nm[e])) { e <- e + 1; }
+                $if (e < nm.len() as uint64 && nm[e] == ']') { j <- e + 1; skipped <- true; }
+            }
+            $if (!skipped) { t.push(nm[j]); j <- j + 1; }
+        }
+        $var: $list[uint8] cur <- [];
+        $var: uint64 q <- 0;
+        $while (q <= t.len() as uint64) {
+            $if (q == t.len() as uint64 || t[q] == '.') {
+                $if (_uf_is_ident_start(&cur)) { _uf_use(v, &cur); }
+                cur <- [];
+            } $else { cur.push(t[q]); }
+            q <- q + 1;
+        }
+        i <- i + 1;
+    }
+}
+$fn: _uf_is_locals_call(a: &PyAst, n: uint64) -> bool {
+    $if (py_kind(a, n) != PYK_CALL) { $ret false; }
+    $var: uint64 f <- py_get_val(a, n, 0);
+    $ret py_kind(a, f) == PYK_NAME && _uf_eq(&a.strs[py_get_val(a, f, 0)], "locals") && a.lists[py_get_val(a, n, 1)].len() == 0 && a.lists[py_get_val(a, n, 2)].len() == 0;
+}
+$fn: _uf_add_aliases(v: &mut UfState, a: &PyAst, n: uint64, names_field: uint64) -> void {
+    $var: uint64 l <- py_get_val(a, n, names_field);
+    $var: uint64 i <- 0;
+    $while (i < a.lists[l].len() as uint64) {
+        $var: uint64 al <- a.lists[l][i];
+        $var: $list[uint8] full <- _uf_str(a, al, 0);
+        $var: $list[uint8] top <- [];
+        $var: uint64 j <- 0;
+        $while (j < full.len() as uint64 && full[j] != '.') { top.push(full[j]); j <- j + 1; }
+        $var: bool has_as <- py_get_tag(a, al, 1) == PYV_STR;
+        $var: $list[uint8] nm <- top;
+        $if (has_as) { nm <- _uf_str(a, al, 1); }
+        _uf_define(v, a, 3, &nm, n, n, [], 90, 2);
+        $if (has_as) { _uf_use(v, &full); }
+        i <- i + 1;
+    }
+}
+$fn: _uf_visit_funcdef(v: &mut UfState, a: &PyAst, n: uint64) -> void {
+    $var: uint64 dl <- py_get_val(a, n, 3);
+    $var: $list[$list[uint8]] dn <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.lists[dl].len() as uint64) { dn.push(_uf_deco_name(a, a.lists[dl][i])); i <- i + 1; }
+    $var: uint64 args <- py_get_val(a, n, 1);
+    $var: uint64 al <- py_get_val(a, args, 1);
+    $var: bool first_self <- false;
+    $if (a.lists[al].len() > 0) { first_self <- _uf_eq(&_uf_str(a, a.lists[al][0], 0), "self"); }
+    $var: uint64 typ <- 2;
+    $var: bool is_prop <- false;
+    $var: bool is_static <- false;
+    i <- 0;
+    $while (i < dn.len() as uint64) {
+        $if (_uf_eq(&dn[i], "@property")) { is_prop <- true; }
+        $if (_uf_eq(&dn[i], "@staticmethod") || _uf_eq(&dn[i], "@classmethod")) { is_static <- true; }
+        i <- i + 1;
+    }
+    $if (is_prop) { typ <- 5; } $elif (is_static || first_self) { typ <- 4; }
+    $if (_uf_match_any_list(&dn, &v.ign_decos)) { $ret; }
+    $var: $list[uint8] name <- _uf_str(a, n, 0);
+    $if (typ == 5) { _uf_define(v, a, 5, &name, n, n, [], 60, 0); }
+    $elif (typ == 4) { _uf_define(v, a, 4, &name, n, n, [], 60, 4); }
+    $else { _uf_define(v, a, 2, &name, n, n, [], 60, 3); }
+}
+$fn: _uf_match_any_list(names: &$list[$list[uint8]], pats: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) { $if (_uf_match_any(&names[i], pats)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: _uf_visit_node(v: &mut UfState, a: &PyAst, n: uint64, k: uint64) -> void {
+    $if (k == PYK_ARG) { _uf_define_var(v, a, &_uf_str(a, n, 0), n, 100); }
+    $elif (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) { _uf_visit_funcdef(v, a, n); }
+    $elif (k == PYK_ATTRIBUTE) {
+        $var: uint64 ctx <- py_get_val(a, n, 2);
+        $if (ctx == PYE_STORE) { _uf_define(v, a, 0, &_uf_str(a, n, 1), n, n, [], 60, 0); }
+        $elif (ctx == PYE_LOAD) { _uf_use(v, &_uf_str(a, n, 1)); }
+    }
+    $elif (k == PYK_BINOP) {
+        $var: uint64 l <- py_get_val(a, n, 0);
+        $if (_uf_is_string(a, l) && py_get_val(a, n, 1) == PYE_MOD && _uf_is_locals_call(a, py_get_val(a, n, 2))) {
+            $var: $list[uint8] s <- a.strs[py_get_val(a, l, 0)];
+            $var: uint64 i <- 0;
+            $while (i + 2 < s.len() as uint64) {
+                $if (s[i] == '%' && s[i + 1] == '(') {
+                    $var: uint64 e <- i + 2;
+                    $while (e < s.len() as uint64 && _uf_word(s[e])) { e <- e + 1; }
+                    $if (e > i + 2 && e < s.len() as uint64 && s[e] == ')') {
+                        $var: $list[uint8] w <- [];
+                        $var: uint64 q <- i + 2;
+                        $while (q < e) { w.push(s[q]); q <- q + 1; }
+                        _uf_use(v, &w);
+                        i <- e + 1;
+                    } $else { i <- i + 1; }
+                } $else { i <- i + 1; }
+            }
+        }
+    }
+    $elif (k == PYK_CALL) {
+        $var: uint64 f <- py_get_val(a, n, 0);
+        $var: uint64 args <- py_get_val(a, n, 1);
+        $var: uint64 kws <- py_get_val(a, n, 2);
+        $var: uint64 na <- a.lists[args].len() as uint64;
+        $if (py_kind(a, f) == PYK_NAME) {
+            $var: $list[uint8] id <- _uf_str(a, f, 0);
+            $if ((_uf_eq(&id, "getattr") && na >= 2 && na <= 3) || (_uf_eq(&id, "hasattr") && na == 2)) {
+                $var: uint64 an <- a.lists[args][1];
+                $if (_uf_is_string(a, an)) { _uf_use(v, &a.strs[py_get_val(a, an, 0)]); }
+            }
+        }
+        $if (py_kind(a, f) == PYK_ATTRIBUTE && _uf_is_string(a, py_get_val(a, f, 0)) && _uf_eq(&_uf_str(a, f, 1), "format")) {
+            $var: bool has <- false;
+            $var: uint64 i <- 0;
+            $while (i < a.lists[kws].len() as uint64) {
+                $var: uint64 kw <- a.lists[kws][i];
+                $if (py_get_tag(a, kw, 0) != PYV_STR && _uf_is_locals_call(a, py_get_val(a, kw, 1))) { has <- true; }
+                i <- i + 1;
+            }
+            $if (has) { _uf_format_uses(v, &a.strs[py_get_val(a, py_get_val(a, f, 0), 0)]); }
+        }
+    }
+    $elif (k == PYK_CLASSDEF) {
+        $var: uint64 dl <- py_get_val(a, n, 4);
+        $var: uint64 i <- 0;
+        $while (i < a.lists[dl].len() as uint64) {
+            $if (_uf_match_any(&_uf_deco_name(a, a.lists[dl][i]), &v.ign_decos)) { $ret; }
+            i <- i + 1;
+        }
+        _uf_define(v, a, 1, &_uf_str(a, n, 0), n, n, [], 60, 1);
+    }
+    $elif (k == PYK_IMPORT) { _uf_add_aliases(v, a, n, 0); }
+    $elif (k == PYK_IMPORTFROM) {
+        $if (!(py_get_tag(a, n, 0) == PYV_STR && _uf_eq(&_uf_str(a, n, 0), "__future__"))) { _uf_add_aliases(v, a, n, 1); }
+    }
+    $elif (k == PYK_NAME) {
+        $var: uint64 ctx <- py_get_val(a, n, 1);
+        $var: $list[uint8] id <- _uf_str(a, n, 0);
+        $if ((ctx == PYE_LOAD || ctx == PYE_DEL) && !_uf_eq(&id, "object") && !_uf_eq(&id, "self")) { _uf_use(v, &id); }
+        $elif (ctx == PYE_STORE) { _uf_define_var(v, a, &id, n, 60); }
+    }
+    $elif (k == PYK_ASSIGN) {
+        $var: uint64 val <- py_get_val(a, n, 1);
+        $if (py_kind(a, val) == PYK_LIST || py_kind(a, val) == PYK_TUPLE) {
+            $var: bool is_all <- false;
+            $var: uint64 tl <- py_get_val(a, n, 0);
+            $var: uint64 i <- 0;
+            $while (i < a.lists[tl].len() as uint64) {
+                $var: uint64 t <- a.lists[tl][i];
+                $if (py_kind(a, t) == PYK_NAME && _uf_eq(&_uf_str(a, t, 0), "__all__")) { is_all <- true; }
+                i <- i + 1;
+            }
+            $if (is_all) {
+                $var: uint64 el <- py_get_val(a, val, 0);
+                i <- 0;
+                $while (i < a.lists[el].len() as uint64) {
+                    $if (_uf_is_string(a, a.lists[el][i])) { _uf_use(v, &a.strs[py_get_val(a, a.lists[el][i], 0)]); }
+                    i <- i + 1;
+                }
+            }
+        }
+    }
+    $elif (k == PYK_MATCHCLASS) {
+        $var: uint64 l <- py_get_val(a, n, 2);
+        $var: uint64 i <- 0;
+        $while (i < a.lists[l].len() as uint64) { _uf_use(v, &a.strs[a.lists[l][i]]); i <- i + 1; }
+    }
+}
+$fn: _uf_visit(v: &mut UfState, a: &PyAst, n: uint64) -> void {
+    $var: uint64 k <- py_kind(a, n);
+    $var: uint64 nf <- py_kind_nfields(k);
+    $var: uint64 f <- 0;
+    $while (f < nf) {
+        $var: uint64 tag <- py_get_tag(a, n, f);
+        $if (tag == PYV_NODE) { _uf_visit(v, a, py_get_val(a, n, f)); }
+        $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+            $var: uint64 l <- py_get_val(a, n, f);
+            $var: uint64 j <- 0;
+            $while (j < a.lists[l].len() as uint64) {
+                $if (a.lists[l][j] != PY_NIL) { _uf_visit(v, a, a.lists[l][j]); }
+                j <- j + 1;
+            }
+        }
+        f <- f + 1;
+    }
+    _uf_reach(v, a, n, k);
+    _uf_visit_node(v, a, n, k);
+}
+# ---------------------------------------------------------------- entry points
+$fn: unused_find_scan_source(v: &mut UfState, name: &$list[uint8], src: &$list[uint8], ignore_names: &$list[$list[uint8]], ignore_decorators: &$list[$list[uint8]]) -> int64 {
+    v.file <- *name;
+    v.ign_names <- *ignore_names;
+    v.ign_decos <- *ignore_decorators;
+    v.is_test <- _uf_is_test_file(name);
+    $var: uint64 sl <- name.len() as uint64;
+    $var: uint64 bs <- 0;
+    $var: uint64 q <- 0;
+    $while (q < sl) { $if ((*name)[q] == '/') { bs <- q + 1; } q <- q + 1; }
+    $var: $list[uint8] base <- [];
+    q <- bs;
+    $while (q < sl) { base.push((*name)[q]); q <- q + 1; }
+    v.is_init <- _uf_eq(&base, "__init__.py");
+    v.nq_line <- [];
+    v.nq_code <- [];
+    # noqa comments, line by line (str.splitlines: \n, \r\n and \r)
+    $var: $list[uint8] ln <- [];
+    $var: uint64 line <- 1;
+    $var: uint64 i <- 0;
+    $while (i <= src.len() as uint64) {
+        $if (i == src.len() as uint64 || (*src)[i] == 10 || (*src)[i] == 13) {
+            $if (i < src.len() as uint64 || ln.len() > 0) { _uf_noqa_line(v, line, &ln); }
+            ln <- [];
+            line <- line + 1;
+            $if (i < src.len() as uint64 && (*src)[i] == 13 && i + 1 < src.len() as uint64 && (*src)[i + 1] == 10) { i <- i + 1; }
+        } $else { ln.push((*src)[i]); }
+        i <- i + 1;
+    }
+    $var: PyAst a <- PyAst { ok: true, error: [], err_at: 0, root: 0, src: [], lstart: [], tt: [], tb: [], te: [], nk: [], nb: [], ne: [], nf: [], ft: [], fv: [], lists: [], strs: [], pos: 0, lim: 0, depth: 0, fdepth: 0, ret: 0 };
+    $var: int64 st <- syntax_tree_parse(src, 0, &mut a);
+    $if (st != 0 || !a.ok) {
+        v.err_line <- py_line_of(&a, a.err_at);
+        v.exit_code <- 1;
+        $ret ERR_UNUSED_FIND_SYNTAX_ERROR;
+    }
+    v.nofall <- [];
+    $var: uint64 z <- 0;
+    $while (z < a.nk.len() as uint64) { v.nofall.push(0); z <- z + 1; }
+    _uf_visit(v, &a, a.root);
+    $ret 0;
+}
+# the whitelists of the imported modules (vulture scans whitelists/<module>_whitelist.py once per imported name)
+$fn: unused_find_scan_whitelists(v: &mut UfState, ignore_names: &$list[$list[uint8]], ignore_decorators: &$list[$list[uint8]]) -> int64 {
+    $var: $list[$list[uint8]] done <- [];
+    $var: uint64 i <- 0;
+    $while (i < v.items.len() as uint64) {
+        $if (v.items[i].kind == 3) {
+            $var: $list[uint8] nm <- v.items[i].name;
+            $var: bool seen <- false;
+            $var: uint64 j <- 0;
+            $while (j < done.len() as uint64) { $if (_uf_same(&done[j], &nm)) { seen <- true; } j <- j + 1; }
+            $if (!seen) {
+                done.push(nm);
+                $var: str ws <- _uf_whitelist_src(&nm);
+                $if (ws.len > 0) {
+                    $var: $list[uint8] wname <- _uf_lit("whitelists/");
+                    _uf_catl(&mut wname, &nm);
+                    _uf_cat(&mut wname, "_whitelist.py");
+                    $var: $list[uint8] body <- _uf_lit(ws);
+                    $var: int64 st <- unused_find_scan_source(v, &wname, &body, ignore_names, ignore_decorators);
+                    $if (st != 0) { $ret st; }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# stable merge sort of item indices: mode 0 by (file lower, line), 1 by (size, file lower, line), 2 by name lower
+$fn: _uf_less(v: &UfState, x: uint64, y: uint64, mode: uint64) -> bool {
+    $if (mode == 2) { $ret _uf_cmp(&_uf_lower(&v.items[x].name), &_uf_lower(&v.items[y].name)) < 0; }
+    $if (mode == 1) {
+        $var: uint64 sx <- v.items[x].last - v.items[x].first + 1;
+        $var: uint64 sy <- v.items[y].last - v.items[y].first + 1;
+        $if (sx != sy) { $ret sx < sy; }
+    }
+    $var: int64 c <- _uf_cmp(&_uf_lower(&v.items[x].file), &_uf_lower(&v.items[y].file));
+    $if (c != 0) { $ret c < 0; }
+    $ret v.items[x].first < v.items[y].first;
+}
+$fn: _uf_sort(v: &UfState, ids: &mut $list[uint64], mode: uint64) -> void {
+    $var: uint64 n <- ids.len() as uint64;
+    $var: uint64 w <- 1;
+    $while (w < n) {
+        $var: $list[uint64] out <- [];
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- lo + w;
+            $if (mid > n) { mid <- n; }
+            $var: uint64 hi <- lo + 2 * w;
+            $if (hi > n) { hi <- n; }
+            $var: uint64 p <- lo;
+            $var: uint64 q <- mid;
+            $while (p < mid && q < hi) {
+                $if (_uf_less(v, (*ids)[q], (*ids)[p], mode)) { out.push((*ids)[q]); q <- q + 1; }
+                $else { out.push((*ids)[p]); p <- p + 1; }
+            }
+            $while (p < mid) { out.push((*ids)[p]); p <- p + 1; }
+            $while (q < hi) { out.push((*ids)[q]); q <- q + 1; }
+            lo <- hi;
+        }
+        *ids <- out;
+        w <- w * 2;
+    }
+}
+$fn: unused_find_items(v: &UfState, min_conf: uint64, by_size: bool, order: &mut $list[uint64]) -> int64 {
+    $if (min_conf > 100) { $ret ERR_UNUSED_FIND_BAD_CONFIDENCE; }
+    $var: uint64 kind <- 0;
+    $while (kind < 8) {
+        $var: $list[uint64] part <- [];
+        $var: uint64 i <- 0;
+        $while (i < v.items.len() as uint64) {
+            $if (v.items[i].kind == kind && (kind == 7 || !_uf_is_used(v, &v.items[i].name)) && v.items[i].conf >= min_conf) { part.push(i); }
+            i <- i + 1;
+        }
+        $if (kind < 7) { _uf_sort(v, &mut part, 2); }
+        i <- 0;
+        $while (i < part.len() as uint64) { order.push(part[i]); i <- i + 1; }
+        kind <- kind + 1;
+    }
+    $var: uint64 m <- 0;
+    $if (by_size) { m <- 1; }
+    _uf_sort(v, order, m);
+    $ret 0;
+}
+$fn: unused_find_report_line(v: &UfState, item: uint64, add_size: bool, out: &mut $list[uint8]) -> void {
+    _uf_catl(out, &v.items[item].file);
+    out.push(':');
+    _uf_num(out, v.items[item].first);
+    _uf_cat(out, ": ");
+    _uf_catl(out, &v.items[item].msg);
+    _uf_cat(out, " (");
+    _uf_num(out, v.items[item].conf);
+    _uf_cat(out, "% confidence");
+    $if (add_size) {
+        $var: uint64 sz <- v.items[item].last - v.items[item].first + 1;
+        _uf_cat(out, ", ");
+        _uf_num(out, sz);
+        $if (sz == 1) { _uf_cat(out, " line"); } $else { _uf_cat(out, " lines"); }
+    }
+    _uf_cat(out, ")\n");
+}
+$fn: unused_find_whitelist_line(v: &UfState, item: uint64, out: &mut $list[uint8]) -> void {
+    $if (v.items[item].kind == 7) {
+        _uf_cat(out, "# ");
+        _uf_catl(out, &v.items[item].msg);
+        _uf_cat(out, " (");
+        _uf_catl(out, &v.items[item].file);
+        out.push(':');
+        _uf_num(out, v.items[item].first);
+        _uf_cat(out, ")\n");
+        $ret;
+    }
+    $if (v.items[item].kind == 0 || v.items[item].kind == 4 || v.items[item].kind == 5) { _uf_cat(out, "_."); }
+    _uf_catl(out, &v.items[item].name);
+    _uf_cat(out, "  # unused ");
+    _uf_cat(out, _uf_kind_name(v.items[item].kind));
+    _uf_cat(out, " (");
+    _uf_catl(out, &v.items[item].file);
+    out.push(':');
+    _uf_num(out, v.items[item].first);
+    _uf_cat(out, ")\n");
+}
