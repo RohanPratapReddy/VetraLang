@@ -16,7 +16,7 @@ trap 'rm -rf "$W"' EXIT
 export XDG_CACHE_HOME=$W/cache HOME=$W
 pass=0; fail=0
 . "$ROOT/tests/progress.sh"
-progress_start "fabric host" 29
+progress_start "fabric host" 31
 if [ -z "$HOST" ]; then
   HOST=$W/job_host
   sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/kernel_host/main.vtra" -o "$HOST" >"$W/log" 2>&1 || { cat "$W/log"; exit 1; }
@@ -327,6 +327,61 @@ printf 'bind gpu 0 %s\n' "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
 run "run on gpu:0 $G\nrun on cpu $G\nstop\n"
 size=$(wc -c < "$G")
 if [ "$got" = 0 ] && grep -q '^place 1 gpu:0 vram [0-9][0-9]*' "$W/out" && ! grep '^place 2 ' "$W/out" | grep -q vram && grep -q '^job 1 status 0' "$W/out"; then ok; else bad_ vram_tier "status $got" "$(cat "$W/out")"; fi
+
+progress_step par_for_gpu_pool_runs_on_the_cpu_without_a_gpu
+mkdir -p "$W/gp"
+cat > "$W/gp/loop.vtra" <<EOT
+\$lang: 6;
+\$import: $ROOT/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+\$import: $ROOT/vetra/vdk/vre/vlib/_base/hw/gpu/par_gpu;
+\$unsafe \$fn: main(argc: int64, argv: ptr) -> int64 {
+    \$var: int64 n <- 1000;
+    \$var: ptr a <- \$sys_mmap(n * 8) as ptr;
+    \$var: ptr b <- \$sys_mmap(n * 8) as ptr;
+    \$var: int64 k <- 3;
+    \$var: int64 i <- 0;
+    \$while (i < n) { store_i64(a + i * 8, i * 2); i <- i + 1; }
+    \$par_for: (x in 0..n; \$pool <- "gpu"; \$in <- (a: n * 8); \$out <- (b: n * 8); \$args <- (k)) {
+        \$var: int64 v <- load_i64(a + x * 8);
+        store_i64(b + x * 8, v * k + x);
+    }
+    \$var: int64 sum <- 0;
+    i <- 0;
+    \$while (i < n) { sum <- sum + load_i64(b + i * 8); i <- i + 1; }
+    \$if (sum != 7 * (n * (n - 1) // 2)) { \$ret 1; }
+    \$ret 0;
+}
+EOT
+COMPL=$COMPL PBC=$PBC sh "$NATIVE" --privilege=off "$W/gp/loop.vtra" -o "$W/gp/loop" > "$W/gp/build.txt" 2>&1
+"$W/gp/loop" 2> "$W/gp/err.txt"; got=$?
+if [ "$got" = 0 ] && [ -s "$W/gp/loop.par_kernel_1.ptx" ] && grep -q "no gpu to run on" "$W/gp/err.txt"; then ok; else bad_ par_for_gpu_cpu "status $got" "$(cat "$W/gp/build.txt" "$W/gp/err.txt" | head -5)"; fi
+
+progress_step par_for_gpu_pool_goes_through_the_launcher
+cp "$W/gp/loop" "$W/gp/loop.par_kernel_1.ptx" "$W/gp/t1/" 2>/dev/null || { mkdir -p "$W/gp/t1"; cp "$W/gp/loop" "$W/gp/loop.par_kernel_1.ptx" "$W/gp/t1/"; }
+cat > "$W/gp/t1/vetra_par_kernel" <<'EOT'
+#!/usr/bin/python3 -I
+import sys, mmap, struct
+a = sys.argv
+lo, n, k, fd, total = int(a[4]), int(a[5]), int(a[6]), int(a[7]), int(a[8])
+open(sys.argv[0] + ".seen", "w").write(" ".join(a[2:]) + "\n")
+params = [(int(a[9 + 2 * j]), int(a[10 + 2 * j])) for j in range(k)]
+m = mmap.mmap(fd, total)
+offs = []; at = 0
+for kind, word in params:
+    offs.append(at)
+    if kind: at += (word + 7) // 8 * 8
+for x in range(lo, lo + n):
+    v = struct.unpack_from("<q", m, offs[0] + x * 8)[0]
+    struct.pack_into("<q", m, offs[1] + x * 8, v * params[2][1] + x)
+EOT
+chmod +x "$W/gp/t1/vetra_par_kernel"
+"$W/gp/t1/loop" 2> "$W/gp/t1/err.txt"; got=$?
+if [ "$got" = 0 ] && [ ! -s "$W/gp/t1/err.txt" ] && grep -q '^par_kernel_1 0 0 1000 3 3 16000 1 8000 2 8000 0 3$' "$W/gp/t1/vetra_par_kernel.seen"; then ok; else bad_ par_for_gpu_launcher "status $got" "$(cat "$W/gp/t1/err.txt" "$W/gp/t1/vetra_par_kernel.seen" 2>&1 | head -5)"; fi
+
+progress_step par_for_gpu_pool_stops_when_the_launcher_fails
+sed -i 's/^import sys, mmap, struct$/import sys, mmap, struct\nsys.exit(7)/' "$W/gp/t1/vetra_par_kernel"
+"$W/gp/t1/loop" 2> "$W/gp/t1/err.txt"; got=$?
+if [ "$got" = 77 ] && grep -q "launch of the loop failed" "$W/gp/t1/err.txt"; then ok; else bad_ par_for_gpu_failure "status $got" "$(cat "$W/gp/t1/err.txt")"; fi
 
 echo "fabric host: passed $pass, failed $fail"
 [ "$fail" = 0 ]

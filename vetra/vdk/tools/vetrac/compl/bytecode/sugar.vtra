@@ -196,6 +196,86 @@ $fn: sg_modify(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
 # (concurrency/execution/par). "a..=b" runs to b included; a chunk that is not written is chosen by the runtime. The pool and the tier are accepted and do not
 # change the lowering, except the pool "shard": par_range_shard takes the part of the range that belongs to this shard of a job that the host scatters. The pieces run at the same time on several threads, so the body must write disjoint items (or use atomics); "$ret" is refused in it, because it
 # could only leave one piece, and a "$break" ends the loop of its piece only. The runtime is imported by the program that uses the loop
+# text for the kernels of the loops with the pool "gpu": kept in a buffer that is written behind the module
+$fn: sg_k_byte(ptr cx, ptr ly, int64 c) -> void {
+    $if (rd(ly, LY_KBUF) == 0) { wr(ly, LY_KBUF, perm_alloc(cx, 262144) as int64); }
+    $if (rd(ly, LY_KLEN) + 8 >= 262144) { ly_refuse(cx, ly, 0, "$par_for: the kernels of the loops are too long"); $ret; }
+    store_u8(rd(ly, LY_KBUF) as ptr + rd(ly, LY_KLEN), c as uint8);
+    wr(ly, LY_KLEN, rd(ly, LY_KLEN) + 1);
+}
+$fn: sg_k_put(ptr cx, ptr ly, ptr text) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(text + i) != 0) { sg_k_byte(cx, ly, load_u8(text + i) as int64); i <- i + 1; }
+}
+$fn: sg_k_copy(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 i <- a;
+    $while (i < b) { sg_k_byte(cx, ly, ly_at(ly, i)); i <- i + 1; }
+}
+$fn: sg_k_num(ptr cx, ptr ly, int64 v) -> void {
+    $var: int64 d <- 1;
+    $while (v // d >= 10) { d <- d * 10; }
+    $while (d > 0) { sg_k_byte(cx, ly, 48 + (v // d) % 10); d <- d // 10; }
+}
+$fn: sg_put_num(ptr cx, ptr ly, int64 v, int64 src) -> void {
+    $var: int64 d <- 1;
+    $while (v // d >= 10) { d <- d * 10; }
+    $while (d > 0) { ly_put(cx, ly, "", src); ly_byte(cx, ly, 48 + (v // d) % 10); d <- d // 10; }
+}
+# the loop with the pool "gpu": a kernel function behind the module, and here the call that runs it on the device, and the loop on the cpu threads when there is no gpu
+#   $par_for: (x in a..b; $pool <- "gpu"; $in <- (p: bytes); $out <- (q: bytes); $inout <- (r: bytes); $args <- (k)) { body }
+# The kernel is par_kernel_<n> (n counts the loops of the module with the pool gpu); its parameters are par_lo, par_n, then the variables of the clauses in order (buffers as
+# ptr, arguments as int64, the names of the program), and its body is the body of the loop, which is written with raw loads and stores. The program imports par and
+# hw/gpu/par_gpu; the build makes <program>.par_kernel_<n>.ptx for every kernel (compile_native.sh)
+$fn: sg_par_gpu(ptr cx, ptr ly, int64 i, int64 a, int64 ve, int64 r, int64 ae, int64 bs, int64 t, int64 inclusive, int64 ca, int64 ce, int64 body, int64 bend, ptr items, int64 nitems) -> int64 {
+    $var: int64 k <- rd(ly, LY_KCOUNT) + 1;
+    wr(ly, LY_KCOUNT, k);
+    # the kernel is written only for a GPU target: a native build refuses the GPU operations in it, and runs the loop on the cpu threads
+    $var: bool device <- target_ptx(cx) || target_amd(cx) || target_spirv(cx);
+    $var: int64 j <- 0;
+    $if (device) {
+    sg_k_put(cx, ly, "\n$unsafe $fn: par_kernel_"); sg_k_num(cx, ly, k);
+    sg_k_put(cx, ly, "(par_lo: int64, par_n: int64");
+    $while (j < nitems) {
+        $var: ptr it <- items + j * 40;
+        sg_k_put(cx, ly, ", "); sg_k_copy(cx, ly, rd(it, 0), rd(it, 8));
+        $if (rd(it, 16) == 0) { sg_k_put(cx, ly, ": int64"); } $else { sg_k_put(cx, ly, ": ptr"); }
+        j <- j + 1;
+    }
+    sg_k_put(cx, ly, ") -> void {\n    $var: int64 par_t <- (__gpu_bid_x__() * __gpu_bdim_x__() + __gpu_tid_x__()) as int64;\n    $if (par_t >= par_n) { $ret; }\n    $var: int64 ");
+    sg_k_copy(cx, ly, a, ve);
+    sg_k_put(cx, ly, " <- par_lo + par_t;\n");
+    sg_k_copy(cx, ly, body, bend + 1);
+    sg_k_put(cx, ly, "\n}\n");
+    }
+    ly_put(cx, ly, "$unsafe { $var: int64 par_a <- (", i); ly_copy(cx, ly, r, ae); ly_put(cx, ly, "); $var: int64 par_b <- (", ae);
+    ly_copy(cx, ly, bs, t);
+    $if (inclusive == 1) { ly_put(cx, ly, ") + 1;", t); } $else { ly_put(cx, ly, ");", t); }
+    ly_put(cx, ly, " $var: Arr[int64:", i); sg_put_num(cx, ly, nitems + 1, i); ly_put(cx, ly, "] par_k; $var: Arr[int64:", i); sg_put_num(cx, ly, nitems + 1, i);
+    ly_put(cx, ly, "] par_v; $var: Arr[int64:", i); sg_put_num(cx, ly, nitems + 1, i); ly_put(cx, ly, "] par_s;", i);
+    j <- 0;
+    $while (j < nitems) {
+        $var: ptr it2 <- items + j * 40;
+        ly_put(cx, ly, " par_k[", i); sg_put_num(cx, ly, j, i); ly_put(cx, ly, "] <- ", i); sg_put_num(cx, ly, rd(it2, 16), i);
+        ly_put(cx, ly, "; par_v[", i); sg_put_num(cx, ly, j, i); ly_put(cx, ly, "] <- (", i);
+        ly_copy(cx, ly, rd(it2, 0), rd(it2, 8)); ly_put(cx, ly, ") as int64; par_s[", i); sg_put_num(cx, ly, j, i); ly_put(cx, ly, "] <- ", i);
+        $if (rd(it2, 16) != 0) { ly_put(cx, ly, "(", i); ly_copy(cx, ly, rd(it2, 24), rd(it2, 32)); ly_put(cx, ly, ");", i); } $else { ly_put(cx, ly, "0;", i); }
+        j <- j + 1;
+    }
+    ly_put(cx, ly, " $var: int64 par_r <- par_gpu_run(c\"par_kernel_", i); sg_put_num(cx, ly, k, i);
+    ly_put(cx, ly, "\", par_a, par_b, ", i); sg_put_num(cx, ly, nitems, i);
+    ly_put(cx, ly, ", (&par_k) as ptr, (&par_v) as ptr, (&par_s) as ptr);", i);
+    ly_put(cx, ly, " $if (par_r >= 4) { par_gpu_note(par_r); $sys_exit(70 + par_r); }", i);
+    ly_put(cx, ly, " $if (par_r != 0) { par_gpu_note(par_r); par_range(par_a, par_b, ", i);
+    $if (ca != 0) { ly_copy(cx, ly, ca, ce); } $else { ly_put(cx, ly, "0", i); }
+    ly_put(cx, ly, ", $lambda (par_lo: int64, par_hi: int64) -> void: { $for (", i);
+    ly_copy(cx, ly, a, ve);
+    ly_put(cx, ly, " in par_lo..par_hi) ", ve);
+    $var: int64 k2 <- i;
+    $while (k2 < body) { $if (ly_at(ly, k2) == 10) { ly_copy(cx, ly, k2, k2 + 1); } k2 <- k2 + 1; }
+    ly_copy(cx, ly, body, bend + 1);
+    ly_put(cx, ly, " }); } }", bend);
+    $ret bend + 1;
+}
 $fn: sg_par_for(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
     $var: int64 we <- ly_word_end(ly, i + 1, n);
     $if (!ly_is(ly, i + 1, we, "par_for")) { $ret i; }
@@ -236,6 +316,10 @@ $fn: sg_par_for(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
     $var: int64 ca <- 0;
     $var: int64 ce <- 0;
     $var: int64 shard <- 0;
+    $var: int64 gpu <- 0;
+    $var: ptr items <- arena_alloc(cx, 40 * 32);
+    $var: int64 nitems <- 0;
+    $var: int64 clause <- 0;
     $while (e < close) {
         $var: int64 o <- ly_lead(ly, e + 1, close);
         $if (o >= close) { $break; }
@@ -253,10 +337,44 @@ $fn: sg_par_for(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
         $else $if (ly_is(ly, ks, kend, "pool")) {
             # the pool "shard" is the one of the shards of a job: the loop takes the part of this shard (concurrency/execution/par: par_range_shard)
             $if (ly_at(ly, v) == 34 && ly_is(ly, v + 1, ot - 1, "shard")) { shard <- 1; }
+            $if (ly_at(ly, v) == 34 && ly_is(ly, v + 1, ot - 1, "gpu")) { gpu <- 1; }
+        }
+        $else $if (ly_is(ly, ks, kend, "in") || ly_is(ly, ks, kend, "out") || ly_is(ly, ks, kend, "inout") || ly_is(ly, ks, kend, "args")) {
+            $var: int64 ck <- 0;
+            $if (ly_is(ly, ks, kend, "in")) { ck <- 1; }
+            $if (ly_is(ly, ks, kend, "out")) { ck <- 2; }
+            $if (ly_is(ly, ks, kend, "inout")) { ck <- 3; }
+            clause <- 1;
+            $if (ly_at(ly, v) != 40) { ly_refuse(cx, ly, o, "$par_for: a clause is written $in <- (name: bytes, ..) or $args <- (name, ..)"); $ret i; }
+            $var: int64 lc <- ly_match(ly, v, ot);
+            $if (lc >= ot) { ly_refuse(cx, ly, o, "$par_for: a clause list is not closed"); $ret i; }
+            $var: int64 q <- ly_lead(ly, v + 1, lc);
+            $while (q < lc) {
+                $var: int64 qe <- ly_find(ly, q, lc, 44);
+                $var: int64 qt <- ly_trim_right(ly, q, qe);
+                $var: int64 ne <- ly_word_end(ly, q, qt);
+                $if (ne == q || nitems >= 30) { ly_refuse(cx, ly, o, "$par_for: a clause names plain variables, at most thirty in all"); $ret i; }
+                $var: ptr it <- items + nitems * 40;
+                wr(it, 0, q); wr(it, 8, ne); wr(it, 16, ck); wr(it, 24, 0); wr(it, 32, 0);
+                $if (ck != 0) {
+                    $var: int64 cb <- ly_lead(ly, ne, qt);
+                    $if (ly_at(ly, cb) != 58) { ly_refuse(cx, ly, o, "$par_for: a buffer is written name: bytes"); $ret i; }
+                    $var: int64 ba <- ly_lead(ly, cb + 1, qt);
+                    $if (ba >= qt) { ly_refuse(cx, ly, o, "$par_for: a buffer needs its size in bytes"); $ret i; }
+                    wr(it, 24, ba); wr(it, 32, qt);
+                }
+                $if (ck == 0 && ly_lead(ly, ne, qt) < qt) { ly_refuse(cx, ly, o, "$par_for: an argument is a plain variable"); $ret i; }
+                nitems <- nitems + 1;
+                q <- qe;
+                $if (q < lc) { q <- ly_lead(ly, q + 1, lc); }
+            }
         }
         $else $if (!ly_is(ly, ks, kend, "tier")) { ly_refuse(cx, ly, o, "$par_for: the options are $pool, $tier and $chunk"); $ret i; }
         e <- oe;
     }
+    $if (gpu == 0 && clause == 1) { ly_refuse(cx, ly, i, "$par_for: $in, $out, $inout and $args belong to the pool \"gpu\""); $ret i; }
+    $if (gpu == 1 && shard == 1) { ly_refuse(cx, ly, i, "$par_for: one pool only"); $ret i; }
+    $if (gpu == 1) { $ret sg_par_gpu(cx, ly, i, a, ve, r, ae, bs, t, inclusive, ca, ce, body, bend, items, nitems); }
     $if (shard == 1) { ly_put(cx, ly, "par_range_shard(", i); } $else { ly_put(cx, ly, "par_range(", i); }
     ly_copy(cx, ly, r, ae);
     ly_put(cx, ly, ", ", ae);
@@ -276,6 +394,7 @@ $fn: sg_par_for(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
 $fn: sg_rewrite(ptr cx, ptr src, int64 n) -> ptr {
     $var: ptr ly <- arena_alloc(cx, LY_BYTES);
     wr(ly, LY_SRC, src as int64); wr(ly, LY_N, n); wr(ly, LY_BAD, 0); wr(ly, LY_LEN, 0); wr(ly, LY_NPAIR, 0);
+    wr(ly, LY_KBUF, 0); wr(ly, LY_KLEN, 0); wr(ly, LY_KCOUNT, 0);
     $var: bool packs <- pk_mentioned(src, n);
     $var: int64 room <- 4 * n + 8192;
     $var: int64 places <- n + 4096;
@@ -332,6 +451,10 @@ $fn: sg_rewrite(ptr cx, ptr src, int64 n) -> ptr {
     $if (done == 0 && rd(ly, LY_BAD) == 0) { $ret 0 as ptr; }
     ly_copy(cx, ly, from, n);
     ly_put(cx, ly, "\n", n);
+    $if (rd(ly, LY_KLEN) > 0) {
+        $var: int64 kk <- 0;
+        $while (kk < rd(ly, LY_KLEN)) { ly_byte(cx, ly, load_u8(rd(ly, LY_KBUF) as ptr + kk) as int64); kk <- kk + 1; }
+    }
     $if (packs && rd(ly, LY_BAD) == 0) { pk_instances(cx, ly, p); }
     # a module with a refused rewrite is not read further: what it holds would only be reported again in other words
     $if (rd(ly, LY_BAD) != 0) { wr(ly, LY_LEN, 0); wr(ly, LY_NPAIR, 0); ly_put(cx, ly, "\n", 0); }

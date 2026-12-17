@@ -17,6 +17,7 @@ PBC=${PBC:-$(dirname "$COMPL")/pbc}
 [ -f "$PBC" ] && [ -x "$PBC" ] || PBC=$HERE/pbc
 
 out=""
+src=""
 from=""
 keep=""
 lib=0
@@ -35,6 +36,7 @@ while [ $# -gt 0 ]; do
     --entry|--target|--profile) put c "$1"; put c "$2"; put p "$1=$2"; shift ;;
     --entry=*|--target=*|--profile=*) put c "$1"; put p "$1" ;;
     --gpu-arch=*|--gpu-baseline=*|--gpu-cubin-dir=*|-O0|-O1|-O2|-O3) put p "$1" ;;
+    *.vtra) src=$1; put c "$1" ;;
     *) put c "$1" ;;
   esac
   shift
@@ -83,4 +85,15 @@ rc=$?
 # the audit of the bypass blocks names the container; the program that came out of it gets its own line
 audit=$out.bare-audit.vcf
 if [ -f "$audit" ]; then add_artifact_digest "$audit" "$out" || exit 1; fi
+# the loops of the source with the pool "gpu" are kernels (compl writes them for a GPU target only): one PTX file for each, <program>.par_kernel_<n>.ptx, which the program
+# loads when it runs the loop (vlib hw/gpu/par_gpu). Only the first module is counted, and only when the program is not itself built for a GPU
+case " $* " in *" --target"*) exit 0 ;; esac
+[ -n "$src" ] && [ -f "$src" ] || exit 0
+count=$(grep -o '\$pool <- "gpu"' "$src" | wc -l)
+k=1
+while [ "$k" -le "$count" ]; do
+  xargs_run "$COMPL" "$W/c" --target=nvptx64 --entry="par_kernel_$k" -o "$W/kernel.vbf" || exit $?
+  "$PBC" --target=nvptx64 --entry="par_kernel_$k" "$W/kernel.vbf" -o "$out.par_kernel_$k.ptx" || exit $?
+  k=$((k + 1))
+done
 exit 0
