@@ -96,7 +96,7 @@ $fn:"regbus_read"(&RegBus b, uint64 addr, uint64 width, &uint64 out) -> int64 {
         $ret 0;
     }
     t[0] <- 0;
-    n <- $sys_call(REGBUS_NR_PREAD, b.fd, &t[0], width, b.base + addr);
+    n <- $host_pread64(b.fd, &t[0], width, b.base + addr);
     $if (n != width as int64) { $ret ERR_INTR_BUS_IO_FAILED; }
     *out <- t[0];
     $ret 0;
@@ -116,7 +116,7 @@ $fn:"regbus_write"(&RegBus b, uint64 addr, uint64 width, uint64 v) -> int64 {
         $ret 0;
     }
     t[0] <- v & m;
-    n <- $sys_call(REGBUS_NR_PWRITE, b.fd, &t[0], width, b.base + addr);
+    n <- $host_pwrite64(b.fd, &t[0], width, b.base + addr);
     $if (n != width as int64) { $ret ERR_INTR_BUS_IO_FAILED; }
     $ret 0;
 }

@@ -360,7 +360,7 @@ $fn: vm_big_enter() -> void {
     $var: int64 spins <- 0;
     $while (__atomic_load64__((&vm_big_serving) as ptr) != mine) {
         spins <- spins + 1;
-        $if (spins >= 64) { spins <- 0; $sys_call(24); }
+        $if (spins >= 64) { spins <- 0; $host_sched_yield(); }
     }
 }
 $fn: vm_big_leave() -> void {
@@ -1183,7 +1183,7 @@ $fn: vm_set_static_arena(ptr base, int64 len) -> void { vm_static_base <- base a
 # a mapping that forked processes share, or zero
 $fn: vm_map_shared(int64 bytes) -> ptr {
     $if ((vm_deny_mask & VM_DENY_MAP) != 0) { $ret 0 as ptr; }
-    $var: int64 r <- $sys_call(9, 0, bytes, 3, 33, 0 - 1, 0);
+    $var: int64 r <- $host_mmap(0, bytes, 3, 33, 0 - 1, 0);
     $if (r < 0 && r > 0 - 4096) { $ret 0 as ptr; }
     $ret r as ptr;
 }
@@ -2615,7 +2615,7 @@ $fn: vm_release_pages(int64 t, int64 first, int64 count) -> int64 {
             $var: int64 len <- (j - i) * VM_PAGE;
             $var: int64 ok <- 0 - 1;
             # a shared range keeps its mapping and gives its pages back; a private one is mapped afresh
-            $if (vm_shared != 0) { $if ($sys_call(28, addr, len, 9) == 0) { ok <- addr; } }
+            $if (vm_shared != 0) { $if ($host_madvise(addr, len, 9) == 0) { ok <- addr; } }
             $else $if ((vm_deny_mask & VM_DENY_MAP) == 0 && vm_static_base == 0) { ok <- $sys_mmap_at(addr, len, 3); }
             $if (ok != addr) { vm_mem_zero(vm_p(addr), len); }
             $var: int64 k <- i;

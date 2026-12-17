@@ -76,13 +76,13 @@ $fn:"process_info_api_credentials"(&HostCreds c) -> int64 {
     $var: Arr[uint8:256] gl;
     $var: int64 r <- 0;
     $var: uint64 i <- 0;
-    r <- $sys_call(PROC_NR_GETRESUID, &u[0], &u[4], &u[8]);
+    r <- $host_getresuid(&u[0], &u[4], &u[8]);
     $if (r < 0) { $ret proc_host_status(r); }
     r <- $sys_call(PROC_NR_GETRESGID, &g[0], &g[4], &g[8]);
     $if (r < 0) { $ret proc_host_status(r); }
     c.uid <- proc_host_get_u32(u[0:12], 0); c.euid <- proc_host_get_u32(u[0:12], 4); c.suid <- proc_host_get_u32(u[0:12], 8);
     c.gid <- proc_host_get_u32(g[0:12], 0); c.egid <- proc_host_get_u32(g[0:12], 4); c.sgid <- proc_host_get_u32(g[0:12], 8);
-    r <- $sys_call(PROC_NR_GETGROUPS, 64, &gl[0]);
+    r <- $host_getgroups(64, &gl[0]);
     $if (r < 0) { $ret proc_host_status(r); }
     c.ngroups <- r as uint64;
     $while (i < c.ngroups) { c.groups[i] <- proc_host_get_u32(gl[0:256], i * 4); i += 1; }
@@ -191,10 +191,10 @@ $fn:"process_info_api_abort"() -> int64 {
     $var: Arr[uint64:1] m;
     $var: Arr[uint64:1] o;
     act[0] <- 0; act[1] <- 0; act[2] <- 0; act[3] <- 0; m[0] <- 0; o[0] <- 0;
-    $sys_call(PROC_NR_SIGACTION, 6, &act[0], 0, 8);
-    $sys_call(PROC_NR_SIGPROCMASK, 1, &m[0], &o[0], 8);
+    $host_rt_sigaction(6, &act[0], 0, 8);
+    $host_rt_sigprocmask(1, &m[0], &o[0], 8);
     m[0] <- 1 <&s 5;
-    $sys_call(PROC_NR_SIGPROCMASK, 1, &m[0], &o[0], 8);
+    $host_rt_sigprocmask(1, &m[0], &o[0], 8);
     $ret os_sys_abort();
 }
 # setsid: the new session id (the caller must not lead a process group)

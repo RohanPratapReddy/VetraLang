@@ -53,13 +53,13 @@ $fn:"seal_ask_terminal"(str prompt, &[uint8] out) -> int64 {
     $if (fd < 0) { $ret SEAL_ASK_NONE; }
     # TCGETS and TCSETS; the local modes are the fourth word: echo (8) and signal keys (1) are switched off, so an interrupt cannot leave
     # the terminal silent
-    $if ($sys_call(16, fd, 0x5401, (&saved) as ptr, 0, 0) == 0) {
+    $if ($host_ioctl(fd, 0x5401, (&saved) as ptr, 0, 0) == 0) {
         $while (i < 64) { quiet[i] <- saved[i]; i += 1; }
         quiet[12] <- quiet[12] & 246;
-        $if ($sys_call(16, fd, 0x5402, (&quiet) as ptr, 0, 0) == 0) {
+        $if ($host_ioctl(fd, 0x5402, (&quiet) as ptr, 0, 0) == 0) {
             seal_ask_say(fd, prompt);
             n <- $sys_read(fd, (&data) as ptr, 512);
-            r <- $sys_call(16, fd, 0x5402, (&saved) as ptr, 0, 0);
+            r <- $host_ioctl(fd, 0x5402, (&saved) as ptr, 0, 0);
             seal_ask_say(fd, "\n");
             $if (n > 0) { length <- seal_ask_line(data[0:512], n as uint64, out); }
         }

@@ -22,9 +22,9 @@ $fn: ready_control(int64 set, int64 operation, int64 handle, uint32 events) -> i
 $fn: ready_add(int64 set, int64 handle, uint32 events) -> int64 { $ret ready_control(set, 1, handle, events); }
 $fn: ready_change(int64 set, int64 handle, uint32 events) -> int64 { $ret ready_control(set, 3, handle, events); }
 $fn: ready_drop(int64 set, int64 handle) -> int64 { $ret ready_control(set, 2, handle, 0); }
-@cfg(target_arch = "x86_64") $fn: ready_once(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 { $ret $sys_call(232, set, events, limit, milliseconds); }
+@cfg(target_arch = "x86_64") $fn: ready_once(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 { $ret $host_epoll_wait(set, events, limit, milliseconds); }
 # the generic targets have only the form that takes a signal mask: none
-@cfg(not(target_arch = "x86_64")) $fn: ready_once(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 { $ret $sys_call(22, set, events, limit, milliseconds, 0, 8); }
+@cfg(not(target_arch = "x86_64")) $fn: ready_once(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 { $ret $host_pipe(set, events, limit, milliseconds, 0, 8); }
 # fills at most limit events; milliseconds below zero waits without end, and a longer wait than the system's 32 bit number holds is cut to
 # that. A signal that interrupts the wait does not start the time again
 $fn: ready_wait(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 {

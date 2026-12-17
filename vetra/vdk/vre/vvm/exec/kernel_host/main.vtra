@@ -121,13 +121,13 @@ $unsafe $fn: weights_save() -> void {
     $var: Arr[uint8:700] tmp;
     $var: int64 t <- rp_cat((&tmp) as ptr, 0, (&weights_file) as ptr);
     rp_cat((&tmp) as ptr, t, ".new");
-    $if (rp_put((&tmp) as ptr, text, at)) { $sys_call(82, (&tmp) as ptr, (&weights_file) as ptr); }
+    $if (rp_put((&tmp) as ptr, text, at)) { $host_rename((&tmp) as ptr, (&weights_file) as ptr); }
     $sys_munmap(text, 8192);
 }
 # a clock in microseconds that only goes forward
 $unsafe $fn: micros() -> int64 {
     $var: Arr[int64:2] ts;
-    $sys_call(228, 1, (&ts) as ptr);
+    $host_clock_gettime(1, (&ts) as ptr);
     $ret ts[0] * 1000000 + ts[1] // 1000;
 }
 # what the shards of a group showed about the devices: a device whose shards took less time for each of its workers is worth more than its weight says. The
@@ -201,22 +201,22 @@ $fn: slot_of_number(int64 number) -> uint64 {
 }
 # reads the container of path into $vmem memory of the slot; false when it cannot be read whole
 $unsafe $fn: load_container(uint64 s, ptr path) -> bool {
-    $var: int64 fd <- $sys_call(2, path, 0, 0);
+    $var: int64 fd <- $host_open(path, 0, 0);
     $if (fd < 0) { $ret false; }
-    $var: int64 size <- $sys_call(8, fd, 0, 2);
-    $var: int64 zero <- $sys_call(8, fd, 0, 0);
-    $if (size <= 0 || size > 268435456 || zero != 0) { $sys_call(3, fd); $ret false; }
+    $var: int64 size <- $host_lseek(fd, 0, 2);
+    $var: int64 zero <- $host_lseek(fd, 0, 0);
+    $if (size <= 0 || size > 268435456 || zero != 0) { $host_close(fd); $ret false; }
     job_memory[s] <- vm_alloc(tenant, size, 2, 8);
-    $if (job_memory[s] <= 0) { $sys_call(3, fd); $ret false; }
+    $if (job_memory[s] <= 0) { $host_close(fd); $ret false; }
     job_bytes[s] <- size;
     $var: int64 at <- slot_address(s, 1);
     $var: int64 done <- 0;
     $while (at != 0 && done < size) {
-        $var: int64 got <- $sys_call(0, fd, (at + done) as ptr, size - done);
+        $var: int64 got <- $host_read(fd, (at + done) as ptr, size - done);
         $if (got <= 0) { $break; }
         done <- done + got;
     }
-    $sys_call(3, fd);
+    $host_close(fd);
     $if (at == 0 || done != size) { $ret false; }
     $var: int64 entry <- vmem_publish(tenant, job_memory[s]);
     $if (entry < 0) { $ret false; }
@@ -294,24 +294,24 @@ $unsafe $fn: build_env(int64 w, int64 dev, int64 shard, int64 shards, int64 grou
 }
 $unsafe $fn: run_job(int64 w, int64 entry, int64 id, int64 size, int64 dev, int64 shard, int64 shards, int64 group) -> int64 {
     $var: int64 at <- shared_use_begin(w, 0, entry, id, size);
-    $while (at == 0) { $sys_call(24); at <- shared_use_begin(w, 0, entry, id, size); }
+    $while (at == 0) { $host_sched_yield(); at <- shared_use_begin(w, 0, entry, id, size); }
     $if (at < 0) { $ret 70; }
-    $var: int64 fd <- $sys_call(319, "job", 0);
+    $var: int64 fd <- $host_memfd_create("job", 0);
     $var: int64 done <- 0;
     $while (fd >= 0 && done < size) {
-        $var: int64 put <- $sys_call(1, fd, (at + done) as ptr, size - done);
+        $var: int64 put <- $host_write(fd, (at + done) as ptr, size - done);
         $if (put <= 0) { $break; }
         done <- done + put;
     }
     shared_use_end(w, 0);
     $if (fd < 0) { $ret 70; }
-    $if (done != size) { $sys_call(3, fd); $ret 70; }
-    $var: int64 me <- $sys_call(39);
-    $var: int64 pid <- $sys_call(57);
+    $if (done != size) { $host_close(fd); $ret 70; }
+    $var: int64 me <- $host_getpid();
+    $var: int64 pid <- $host_fork();
     $if (pid == 0) {
         # the job dies with its worker; a worker that is gone already (the signal is asked for too late to be sent) is noticed here
-        $sys_call(157, 1, 9);
-        $if ($sys_call(110) != me) { $sys_exit(70); }
+        $host_prctl(1, 9);
+        $if ($host_getppid() != me) { $sys_exit(70); }
         $var: Arr[uint8:40] name;
         $var: ptr text <- "/proc/self/fd/";
         $var: int64 n <- 0;
@@ -324,58 +324,58 @@ $unsafe $fn: run_job(int64 w, int64 entry, int64 id, int64 size, int64 dev, int6
         build_env(w, dev, shard, shards, group);
         $if (fab_kind[dev] == FK_CPU) {
             args[0] <- run_executor as int64; args[1] <- (&name) as int64; args[2] <- 0;
-            $sys_call(59, run_executor, (&args) as ptr, (&env_ptrs) as ptr);
+            $host_execve(run_executor, (&args) as ptr, (&env_ptrs) as ptr);
         } $else {
             # every other device runs through its launcher, which is given the executor and the container
             args[0] <- fab_launcher_of(dev) as int64; args[1] <- run_executor as int64; args[2] <- (&name) as int64; args[3] <- 0;
-            $sys_call(59, fab_launcher_of(dev), (&args) as ptr, (&env_ptrs) as ptr);
+            $host_execve(fab_launcher_of(dev), (&args) as ptr, (&env_ptrs) as ptr);
         }
         $sys_exit(70);
     }
-    $sys_call(3, fd);
+    $host_close(fd);
     $if (pid < 0) { $ret 70; }
     $var: Arr[int64:1] status;
-    $if ($sys_call(61, pid, (&status) as ptr, 0, 0) != pid) { $ret 70; }
+    $if ($host_wait4(pid, (&status) as ptr, 0, 0) != pid) { $ret 70; }
     $var: int64 low <- status[0] & 127;
     $if (low != 0) { $ret 128 + low; }
     $ret (status[0] >&s 8) & 255;
 }
 # a worker takes one job at a time from its pipe and reports the status; a negative slot tells it to go
 $unsafe $fn: worker_loop(int64 w) -> void {
-    $sys_call(157, 1, 9);
+    $host_prctl(1, 9);
     # a host that is gone already is noticed here; the signal above is only sent for a host that goes later. The worker leads a group of its own, so that what it
     # started can be ended with it
-    $if ($sys_call(110) != host_pid) { $sys_exit(0); }
-    $sys_call(109, 0, 0);
+    $if ($host_getppid() != host_pid) { $sys_exit(0); }
+    $host_setpgid(0, 0);
     # a worker of a processor group stays on one core of it, and the jobs that it starts stay there too
     $if (worker_core[w] >= 0) {
         $var: Arr[int64:4] mask;
         mask[0] <- 0; mask[1] <- 0; mask[2] <- 0; mask[3] <- 0;
         mask[worker_core[w] >&s 6] <- 1 <&s (worker_core[w] & 63);
-        $sys_call(203, 0, 32, (&mask) as ptr);
+        $host_sched_setaffinity(0, 32, (&mask) as ptr);
     }
     $loop {
         $var: Arr[int64:8] order;
         # waits for an order, and looks once a second whether the host is still there: a worker never stays on for a host that has died, whatever the way
         $var: Arr[int64:1] wait;
         wait[0] <- (worker_pipe[w] & 0xFFFFFFFF) | (1 <&s 32);
-        $if ($sys_call(7, (&wait) as ptr, 1, 1000) <= 0) {
-            $if ($sys_call(110) != host_pid) { $sys_exit(0); }
+        $if ($host_poll((&wait) as ptr, 1, 1000) <= 0) {
+            $if ($host_getppid() != host_pid) { $sys_exit(0); }
             $continue;
         }
-        $if ($sys_call(0, worker_pipe[w] & 0xFFFFFFFF, (&order) as ptr, 64) != 64 || order[0] < 0) { $sys_exit(0); }
+        $if ($host_read(worker_pipe[w] & 0xFFFFFFFF, (&order) as ptr, 64) != 64 || order[0] < 0) { $sys_exit(0); }
         $var: Arr[int64:2] report;
         report[0] <- w;
         report[1] <- run_job(w, order[1], order[2], order[3], worker_dev[w], order[4], order[5], order[6]);
-        $if ($sys_call(1, done_pipe >&s 32, (&report) as ptr, 16) != 16) { $sys_exit(70); }
+        $if ($host_write(done_pipe >&s 32, (&report) as ptr, 16) != 16) { $sys_exit(70); }
     }
 }
 $unsafe $fn: start_worker(int64 w) -> bool {
     $var: Arr[int64:1] ends;
-    $if ($sys_call(293, (&ends) as ptr, 524288) != 0) { $ret false; }
+    $if ($host_pipe2((&ends) as ptr, 524288) != 0) { $ret false; }
     worker_pipe[w] <- ends[0];
     worker_job[w] <- 0;
-    $var: int64 pid <- $sys_call(57);
+    $var: int64 pid <- $host_fork();
     $if (pid == 0) { worker_loop(w); }
     $if (pid < 0) { $ret false; }
     worker_pid[w] <- pid;
@@ -441,7 +441,7 @@ $unsafe $fn: assign(uint64 s, int64 d) -> bool {
     order[0] <- s as int64; order[1] <- job_board[s] - 1; order[2] <- job_memory[s]; order[3] <- job_bytes[s];
     order[4] <- job_shard[s]; order[5] <- job_shards[s]; order[6] <- group; order[7] <- 0;
     # the host keeps both ends of the pipe open, so writing to a worker that has just died is no error
-    $if ($sys_call(1, worker_pipe[w] >&s 32, (&order) as ptr, 64) != 64) {
+    $if ($host_write(worker_pipe[w] >&s 32, (&order) as ptr, 64) != 64) {
         $var: int64 r2 <- pipe_complete(job_task[s], 1);
         end_job(job_number[s], 70, group);
         free_slot(s);
@@ -523,9 +523,9 @@ $unsafe $fn: reports() -> void {
     $loop {
         $var: Arr[int64:1] watch;
         watch[0] <- (done_pipe & 0xFFFFFFFF) | (1 <&s 32);
-        $if ($sys_call(7, (&watch) as ptr, 1, 0) <= 0) { $break; }
+        $if ($host_poll((&watch) as ptr, 1, 0) <= 0) { $break; }
         $var: Arr[int64:2] report;
-        $if ($sys_call(0, done_pipe & 0xFFFFFFFF, (&report) as ptr, 16) != 16) { $break; }
+        $if ($host_read(done_pipe & 0xFFFFFFFF, (&report) as ptr, 16) != 16) { $break; }
         finish(report[0], report[1]);
     }
 }
@@ -534,7 +534,7 @@ $unsafe $fn: collect() -> void {
     reports();
     $loop {
         $var: int64 status <- 0;
-        $var: int64 pid <- $sys_call(61, 0 - 1, (&status) as ptr, 1, 0);
+        $var: int64 pid <- $host_wait4(0 - 1, (&status) as ptr, 1, 0);
         $if (pid <= 0) { $break; }
         $var: int64 w <- 0;
         $while (w < nworkers && worker_pid[w] != pid) { w <- w + 1; }
@@ -547,8 +547,8 @@ $unsafe $fn: collect() -> void {
         $if (low != 0) { code <- 128 + low; }
         $if (code == 0) { code <- 70; }
         finish(w, code);
-        $sys_call(3, worker_pipe[w] & 0xFFFFFFFF);
-        $sys_call(3, worker_pipe[w] >&s 32);
+        $host_close(worker_pipe[w] & 0xFFFFFFFF);
+        $host_close(worker_pipe[w] >&s 32);
         replaced <- replaced + 1;
         $if (replaced > 64 || !start_worker(w)) { say("error the workers do not stay up\n"); $sys_exit(70); }
     }
@@ -570,9 +570,9 @@ $unsafe $fn: stop_workers() -> void {
     $while (w < nworkers) {
         $var: Arr[int64:8] order;
         order[0] <- 0 - 1;
-        $sys_call(1, worker_pipe[w] >&s 32, (&order) as ptr, 64);
+        $host_write(worker_pipe[w] >&s 32, (&order) as ptr, 64);
         $var: Arr[int64:1] status;
-        $sys_call(61, worker_pid[w], (&status) as ptr, 0, 0);
+        $host_wait4(worker_pid[w], (&status) as ptr, 0, 0);
         w <- w + 1;
     }
 }
@@ -712,7 +712,7 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     }
     $if (fab_length(root) > 200 || fab_length(state) > 300) { say("error a folder name is too long\n"); $ret 2; }
     # the devices, and the workers: a pool for each processor group (one worker for each core, as many as fit), one worker for each other device that has a launcher
-    host_pid <- $sys_call(39);
+    host_pid <- $host_getpid();
     $var: Arr[uint8:512] books;
     $if (load_u8(state) != 0) { rp_cat((&books) as ptr, 0, state); }
     $else { rp_cat((&books) as ptr, rp_cat((&books) as ptr, 0, root), "/run/vetra/hosts"); }
@@ -773,7 +773,7 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     rp_sweep();
     last_sweep <- rp_now();
     $var: Arr[int64:1] ends;
-    $if ($sys_call(293, (&ends) as ptr, 524288) != 0 || vmem_share_workers(nworkers) != 0) { say("error no workers\n"); $ret 70; }
+    $if ($host_pipe2((&ends) as ptr, 524288) != 0 || vmem_share_workers(nworkers) != 0) { say("error no workers\n"); $ret 70; }
     done_pipe <- ends[0];
     $var: int64 w <- 0;
     $while (w < nworkers) { $if (!start_worker(w)) { say("error no workers\n"); $ret 70; } w <- w + 1; }
@@ -814,10 +814,10 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
         watch[1] <- 0xFFFFFFFF | (1 <&s 32);
         $if (reading) { watch[1] <- 1 <&s 32; }
         $var: int64 ready <- 0;
-        $if (reading || jobs_left()) { ready <- $sys_call(7, (&watch) as ptr, 2, 100); }
+        $if (reading || jobs_left()) { ready <- $host_poll((&watch) as ptr, 2, 100); }
         # the answer about standard input is in the top quarter of its entry
         $if (reading && ready > 0 && (watch[1] >&s 48) != 0) {
-            $var: int64 got <- $sys_call(0, 0, input + have, LINE_CAP * 2 - have - 1);
+            $var: int64 got <- $host_read(0, input + have, LINE_CAP * 2 - have - 1);
             $if (got <= 0) {
                 ended <- true;
                 # a last line without its end of line still counts

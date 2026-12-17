@@ -94,7 +94,7 @@ $fn: fc_write_file(str path, data: &$list[uint8], mode: int64) -> bool {
     $if (data.len() > 0) {
         ok <- fc_write_fd(fd, data.data, data.len());
     }
-    $if ($sys_call(74, fd) != 0) { ok <- false; }
+    $if ($host_fsync(fd) != 0) { ok <- false; }
     $sys_close(fd);
     $ret ok;
 }
@@ -102,7 +102,7 @@ $fn: fc_write_file(str path, data: &$list[uint8], mode: int64) -> bool {
 # verify chmod 600 (no group/other bits) on secret key / password files
 $fn: fc_check_private_file(str path) -> bool {
     $var: int64 stbuf <- $sys_mmap(4096);
-    $var: int64 r <- $sys_call(262, 0 - 100, fc_cstr(path), stbuf as ptr, 256);
+    $var: int64 r <- $host_newfstatat(0 - 100, fc_cstr(path), stbuf as ptr, 256);
     $var: bool ok <- false;
     $if (r == 0) {
         $var: uint64 mode <- load_u32((stbuf as ptr) + 24) as uint64;
@@ -332,7 +332,7 @@ $fn: fc_cmd_shred(files: &$list[str], int64 passes, bool do_unlink) -> int64 {
         $var: str f <- files[i];
         i += 1;
         $var: int64 stbuf <- $sys_mmap(4096);
-        $var: int64 sr <- $sys_call(262, 0 - 100, fc_cstr(f), stbuf as ptr, 256);
+        $var: int64 sr <- $host_newfstatat(0 - 100, fc_cstr(f), stbuf as ptr, 256);
         $var: uint64 fsize <- 0;
         $var: bool is_reg <- false;
         $if (sr == 0) {
@@ -353,7 +353,7 @@ $fn: fc_cmd_shred(files: &$list[str], int64 passes, bool do_unlink) -> int64 {
         }
         $var: int64 p <- 0;
         $while (p <= passes) {
-            $sys_call(8, fd, 0, 0); # lseek(fd, 0, SEEK_SET)
+            $host_lseek(fd, 0, 0); # lseek(fd, 0, SEEK_SET)
             $var: uint64 rem <- fsize;
             $while (rem > 0) {
                 $var: uint64 chunk <- rem;
@@ -366,12 +366,12 @@ $fn: fc_cmd_shred(files: &$list[str], int64 passes, bool do_unlink) -> int64 {
                 }
                 rem -= chunk;
             }
-            $sys_call(74, fd); # fsync
+            $host_fsync(fd); # fsync
             p += 1;
         }
         $sys_close(fd);
         $if (do_unlink) {
-            $if ($sys_call(87, fc_cstr(f)) != 0) {
+            $if ($host_unlink(fc_cstr(f)) != 0) {
                 fc_say(2, "vetra_key: shred: cannot unlink " + f + "\n");
                 $ret 4;
             }

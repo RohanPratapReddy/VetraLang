@@ -31,7 +31,7 @@ $const: uint64 OS_NR_UNSHARE <- 272;
 
 $fn:"os_sys_uname"(&[uint8] buf) -> int64 {
     $if (buf.len < 390) { $ret 0 - 14; }
-    $ret $sys_call(OS_NR_UNAME, buf.ptr);
+    $ret $host_uname(buf.ptr);
 }
 # field i (0 sysname .. 5 domainname) of an uname buffer as a byte range
 $fn:"os_uname_field"(&[uint8] buf, uint64 i, &uint64 start, &uint64 end) -> bool {
@@ -43,13 +43,13 @@ $fn:"os_uname_field"(&[uint8] buf, uint64 i, &uint64 start, &uint64 end) -> bool
     *end <- e;
     $ret true;
 }
-$fn:"os_sys_getuid"() -> int64 { $ret $sys_call(OS_NR_GETUID); }
-$fn:"os_sys_geteuid"() -> int64 { $ret $sys_call(OS_NR_GETEUID); }
+$fn:"os_sys_getuid"() -> int64 { $ret $host_getuid(); }
+$fn:"os_sys_geteuid"() -> int64 { $ret $host_geteuid(); }
 $fn:"os_sys_getgid"() -> int64 { $ret $sys_call(OS_NR_GETGID); }
 $fn:"os_sys_getegid"() -> int64 { $ret $sys_call(OS_NR_GETEGID); }
 $fn:"os_sys_getpgrp"() -> int64 { $ret $sys_call(OS_NR_GETPGRP); }
 $fn:"os_sys_getpgid"(int64 pid) -> int64 { $ret $sys_call(OS_NR_GETPGID, pid); }
-$fn:"os_sys_setpgid"(int64 pid, int64 pgid) -> int64 { $ret $sys_call(OS_NR_SETPGID, pid, pgid); }
+$fn:"os_sys_setpgid"(int64 pid, int64 pgid) -> int64 { $ret $host_setpgid(pid, pgid); }
 $fn:"os_sys_getsid"(int64 pid) -> int64 { $ret $sys_call(OS_NR_GETSID, pid); }
 $fn:"os_sys_umask"(uint64 mask) -> int64 { $ret $sys_call(OS_NR_UMASK, mask & 0x1FF); }
 $fn:"os_sys_getloadavg"(&[uint64] three) -> int64 {
@@ -58,7 +58,7 @@ $fn:"os_sys_getloadavg"(&[uint64] three) -> int64 {
     $var: uint64 i <- 0;
     $if (three.len < 3) { $ret 0 - 22; }
     $while (i < 14) { si[i] <- 0; i += 1; }
-    r <- $sys_call(OS_NR_SYSINFO, &si[0]);
+    r <- $host_sysinfo(&si[0]);
     $if (r < 0) { $ret r; }
     # struct sysinfo: uptime, loads[3] (fixed point, 1 << 16)
     three[0] <- si[1] * 1000 // 65536; three[1] <- si[2] * 1000 // 65536; three[2] <- si[3] * 1000 // 65536;
@@ -69,7 +69,7 @@ $fn:"os_sys_uptime_s"() -> int64 {
     $var: int64 r <- 0;
     $var: uint64 i <- 0;
     $while (i < 14) { si[i] <- 0; i += 1; }
-    r <- $sys_call(OS_NR_SYSINFO, &si[0]);
+    r <- $host_sysinfo(&si[0]);
     $if (r < 0) { $ret r; }
     $ret si[0] as int64;
 }
@@ -81,7 +81,7 @@ $fn:"os_sys_cpu_count"() -> int64 {
     $var: uint64 n <- 0;
     $var: uint64 w <- 0;
     $while (i < 16) { m[i] <- 0; i += 1; }
-    r <- $sys_call(OS_NR_SCHED_GETAFFINITY, 0, 128, &m[0]);
+    r <- $host_sched_getaffinity(0, 128, &m[0]);
     $if (r < 0) { $ret r; }
     i <- 0;
     $while (i < (r as uint64) // 8) {
@@ -111,10 +111,10 @@ $fn:"os_sys_nice"(int64 increment) -> int64 {
     $if (r < 0) { $ret r; }
     $ret want;
 }
-$fn:"os_sys_sched_yield"() -> int64 { $ret $sys_call(OS_NR_SCHED_YIELD); }
+$fn:"os_sys_sched_yield"() -> int64 { $ret $host_sched_yield(); }
 $fn:"os_sys_killpg"(int64 pgrp, uint64 sig) -> int64 {
     $if (pgrp <= 1) { $ret 0 - 22; }
-    $ret $sys_call(OS_SYS_NR_KILL, 0 - pgrp, sig);
+    $ret $host_kill(0 - pgrp, sig);
 }
 # waitid(idtype 0 any, 1 pid, 2 pgid; options WEXITED 4 | WNOHANG 1 ...): fills the result record from siginfo
 $fn:"os_sys_waitid"(uint64 idtype, int64 id, uint64 options, &WaitidResult out) -> int64 {

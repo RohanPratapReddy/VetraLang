@@ -223,9 +223,9 @@ $fn:"proc_host_child_setup"(&HostCommand c, int64 in_fd, int64 out_fd, int64 err
     # signal state: every handler to default, the mask empty
     i <- 1;
     act[0] <- 0; act[1] <- 0; act[2] <- 0; act[3] <- 0;
-    $while (i <= 64) { $if (i != 9 && i != 19) { $sys_call(PROC_NR_SIGACTION, i, &act[0], 0, 8); } i += 1; }
+    $while (i <= 64) { $if (i != 9 && i != 19) { $host_rt_sigaction(i, &act[0], 0, 8); } i += 1; }
     mask[0] <- 0;
-    $sys_call(PROC_NR_SIGPROCMASK, 2, &mask[0], &oldm[0], 8);
+    $host_rt_sigprocmask(2, &mask[0], &oldm[0], 8);
     $if (c.has_pre_exec) { hook <- c.pre_exec; r <- hook(); $if (r < 0) { $ret 0 - r; } }
     $ret 0;
 }

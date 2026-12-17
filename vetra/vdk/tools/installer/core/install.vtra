@@ -166,7 +166,7 @@ $fn: inst_verify(ptr cx, ptr prefix, ptr work_dir) -> int64 {
 # is safe to run before kg_strip and before any unlink.
 $fn: inst_dev_ino(ptr cx, ptr path, ptr out_dev, ptr out_ino) -> int64 {
     $var: ptr st <- in_alloc(cx, 256);
-    $if ($sys_call(6, path, st) != 0) { $ret 0; }  # stat(2); follows the path
+    $if ($host_lstat(path, st) != 0) { $ret 0; }  # stat(2); follows the path
     in_wr(out_dev, 0, load_i64(st));               # st_dev at offset 0
     in_wr(out_ino, 0, load_i64(st + 8));           # st_ino at offset 8
     $ret 1;
@@ -202,9 +202,9 @@ $fn: inst_uninstall(ptr cx, ptr prefix, ptr bin_dir) -> int64 {
     in_log(cx, in_cat2(cx, "Uninstalling Vetra ecosystem from ", prefix));
     kg_strip(cx, prefix);
     $if (bin_dir as int64 != 0) {
-        $sys_call(87, in_join(cx, bin_dir, "vetra"));
-        $sys_call(87, in_join(cx, bin_dir, "vetrac"));
-        $sys_call(87, in_join(cx, bin_dir, "mvc-cmd"));
+        $host_unlink(in_join(cx, bin_dir, "vetra"));
+        $host_unlink(in_join(cx, bin_dir, "vetrac"));
+        $host_unlink(in_join(cx, bin_dir, "mvc-cmd"));
     }
     in_rm_rf(cx, prefix, 0);
     $ret 0;

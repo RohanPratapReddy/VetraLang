@@ -23,7 +23,7 @@ $fn:"bus_host_i2c_open"(uint64 bus) -> int64 {
     $while (n > 0) { dig[nd] <- (48 + n % 10) as uint8; n <- n // 10; nd += 1; }
     $while (nd > 0) { nd -= 1; p[i] <- dig[nd]; i += 1; }
     p[i] <- 0;
-    $ret $sys_call(BUS_HOST_NR_OPEN, p.ptr, BUS_HOST_O_RDWR | BUS_HOST_O_CLOEXEC, 0);
+    $ret $host_open(p.ptr, BUS_HOST_O_RDWR | BUS_HOST_O_CLOEXEC, 0);
 }
 $fn:"bus_host_i2c_adapter_name"(uint64 bus, &[uint8] out) -> int64 {
     $var: Arr[uint8:12] dig; $var: uint64 nd <- 0; $var: uint64 n <- bus; $var: uint64 i <- 0; $var: str pre <- "/sys/bus/i2c/devices/i2c-"; $var: str post <- "/name"; $var: int64 got <- 0; $var: uint64 j <- 0;
@@ -41,13 +41,13 @@ $fn:"bus_host_i2c_adapter_name"(uint64 bus, &[uint8] out) -> int64 {
 }
 # read the file named by a NUL terminated path buffer
 $fn:"bus_host_read_cpath"(&[uint8] path0, &[uint8] buf) -> int64 {
-    $var: int64 fd <- $sys_call(BUS_HOST_NR_OPEN, path0.ptr, BUS_HOST_O_RDONLY | BUS_HOST_O_CLOEXEC, 0); $var: int64 n <- 0;
+    $var: int64 fd <- $host_open(path0.ptr, BUS_HOST_O_RDONLY | BUS_HOST_O_CLOEXEC, 0); $var: int64 n <- 0;
     $if (fd < 0) { $ret fd; }
-    n <- $sys_call(BUS_HOST_NR_READ, fd, buf.ptr, buf.len);
+    n <- $host_read(fd, buf.ptr, buf.len);
     bus_host_close(fd); $ret n;
 }
 $fn:"bus_host_i2c_functions"(int64 fd, &uint64 mask) -> int64 {
-    $var: Arr[uint8:8] v; $var: int64 r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_I2C_FUNCS, v.ptr);
+    $var: Arr[uint8:8] v; $var: int64 r <- $host_ioctl(fd, BUS_HOST_I2C_FUNCS, v.ptr);
     $if (r < 0) { $ret r; }
     *mask <- bus_host_get_u64(v[0:8], 0); $ret 0;
 }
@@ -62,14 +62,14 @@ $fn:"bus_host_i2c_transfer"(int64 fd, uint64 addr, &[uint8] wr, &[uint8] rd) -> 
     }
     $if (n == 0) { $ret 0 - 22; }
     bus_host_put_u64(hdr[0:16], 0, msgs.ptr as uint64); bus_host_put_u32(hdr[0:16], 8, n); bus_host_put_u32(hdr[0:16], 12, 0);
-    $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_I2C_RDWR, hdr.ptr);
+    $ret $host_ioctl(fd, BUS_HOST_I2C_RDWR, hdr.ptr);
 }
 # I2C_SMBUS: struct i2c_smbus_ioctl_data { read_write u8, command u8, size u32 (at 4), data pointer (at 8) }; size 0 quick, 2 byte, 3 byte data
 $fn:"bus_host_i2c_smbus"(int64 fd, uint64 addr, uint64 read_write, uint64 command, uint64 size, &[uint8] data) -> int64 {
-    $var: Arr[uint8:16] a; $var: int64 r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_I2C_SLAVE_FORCE, addr);
+    $var: Arr[uint8:16] a; $var: int64 r <- $host_ioctl(fd, BUS_HOST_I2C_SLAVE_FORCE, addr);
     $if (r < 0) { $ret r; }
     a[0] <- read_write as uint8; a[1] <- command as uint8; bus_host_put_u16(a[0:16], 2, 0); bus_host_put_u32(a[0:16], 4, size); bus_host_put_u64(a[0:16], 8, data.ptr as uint64);
-    $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_I2C_SMBUS, a.ptr);
+    $ret $host_ioctl(fd, BUS_HOST_I2C_SMBUS, a.ptr);
 }
 $fn:"bus_host_i2c_smbus_probe_read"(int64 fd, uint64 addr) -> int64 { $var: Arr[uint8:34] d; $ret bus_host_i2c_smbus(fd, addr, 1, 0, 0, d[0:34]); }
 $fn:"bus_host_i2c_smbus_read_byte"(int64 fd, uint64 addr, uint64 command, &uint64 value) -> int64 {

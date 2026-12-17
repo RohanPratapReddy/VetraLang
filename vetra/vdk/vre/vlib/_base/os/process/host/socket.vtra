@@ -143,7 +143,7 @@ $fn:"unix_domain_socket_send_with_fds"(int64 sock, &[uint8] payload, &[int64] fd
         $while (i < count) { proc_host_put_u32(ctl[0:96], 16 + i * 4, fds[i] as uint64); i += 1; }
         proc_host_put_u64(hdr[0:64], 32, (&ctl[0]) as uint64); proc_host_put_u64(hdr[0:64], 40, (16 + count * 4 + 7) & 0xFFFFFFFFFFFFFFF8);
     }
-    $loop { r <- $sys_call(PROC_NR_SENDMSG, sock, &hdr[0], PROC_MSG_NOSIGNAL | flags); $if (r == 0 - 4) { $continue; } $break; }
+    $loop { r <- $host_sendmsg(sock, &hdr[0], PROC_MSG_NOSIGNAL | flags); $if (r == 0 - 4) { $continue; } $break; }
     $ret r;
 }
 # recvmsg into buf with every received descriptor close-on-exec: the first fds.len of them (16 at most) are stored, any further one is closed and reported as truncation.
@@ -219,7 +219,7 @@ $fn:"unix_domain_socket_peer_credentials"(int64 sock, &uint64 pid, &uint64 uid, 
     $var: Arr[uint8:8] len;
     $var: int64 r <- 0;
     proc_host_put_u32(len[0:8], 0, 12);
-    r <- $sys_call(PROC_NR_GETSOCKOPT, sock, 1, 17, &cred[0], &len[0]);
+    r <- $host_getsockopt(sock, 1, 17, &cred[0], &len[0]);
     $if (r < 0) { $ret proc_host_status(r); }
     *pid <- proc_host_get_u32(cred[0:16], 0); *uid <- proc_host_get_u32(cred[0:16], 4); *gid <- proc_host_get_u32(cred[0:16], 8);
     $ret 0;
@@ -228,7 +228,7 @@ $fn:"unix_domain_socket_set_passcred"(int64 sock, bool on) -> int64 {
     $var: Arr[uint8:4] v;
     proc_host_put_u32(v[0:4], 0, 0);
     $if (on) { v[0] <- 1; }
-    $ret proc_host_status($sys_call(PROC_NR_SETSOCKOPT, sock, 1, 16, &v[0], 4));
+    $ret proc_host_status($host_setsockopt(sock, 1, 16, &v[0], 4));
 }
 # shutdown(how): 0 read, 1 write, 2 both
 $fn:"host_uds_shutdown"(int64 sock, uint64 how) -> int64 {

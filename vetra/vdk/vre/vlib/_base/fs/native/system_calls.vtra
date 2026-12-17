@@ -48,26 +48,26 @@ $fn:"fs_sc_mkdir"(str path, uint64 mode) -> int64 {
     $var: Arr[uint8:4096] fa;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    $ret $sys_call(FS_SC_NR_MKDIR, fa.ptr, mode);
+    $ret $host_mkdir(fa.ptr, mode);
 }
 
 $fn:"fs_sc_rmdir"(str path) -> int64 {
     $var: Arr[uint8:4096] fa;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    $ret $sys_call(FS_SC_NR_RMDIR, fa.ptr);
+    $ret $host_rmdir(fa.ptr);
 }
 $fn:"fs_sc_unlink"(str path) -> int64 {
     $var: Arr[uint8:4096] fa;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    $ret $sys_call(FS_SC_NR_UNLINK, fa.ptr);
+    $ret $host_unlink(fa.ptr);
 }
 $fn:"fs_sc_chdir"(str path) -> int64 {
     $var: Arr[uint8:4096] fa;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    $ret $sys_call(FS_SC_NR_CHDIR, fa.ptr);
+    $ret $host_chdir(fa.ptr);
 }
 
 $fn:"fs_sc_rename"(str from, str to) -> int64 {
@@ -77,7 +77,7 @@ $fn:"fs_sc_rename"(str from, str to) -> int64 {
     $if (r != 0) { $ret r; }
     r <- io_cstr(fb[0:4096], to);
     $if (r != 0) { $ret r; }
-    $ret $sys_call(FS_SC_NR_RENAME, fa.ptr, fb.ptr);
+    $ret $host_rename(fa.ptr, fb.ptr);
 }
 
 $fn:"fs_sc_stat"(str path, bool follow, &[uint8] st) -> int64 {
@@ -85,11 +85,11 @@ $fn:"fs_sc_stat"(str path, bool follow, &[uint8] st) -> int64 {
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
     $if (st.len < 144) { $ret IO_E_INVAL; }
-    $if (follow) { $ret $sys_call(FS_SC_NR_STAT, fa.ptr, st.ptr); }
-    $ret $sys_call(FS_SC_NR_LSTAT, fa.ptr, st.ptr);
+    $if (follow) { $ret $host_stat(fa.ptr, st.ptr); }
+    $ret $host_lstat(fa.ptr, st.ptr);
 }
 
-$fn:"fs_sc_getdents"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(FS_SC_NR_GETDENTS_WIDE, fd, buf.ptr, buf.len); }
+$fn:"fs_sc_getdents"(int64 fd, &[uint8] buf) -> int64 { $ret $host_getdents64(fd, buf.ptr, buf.len); }
 
 $fn:"fs_sc_utimes"(str path, uint64 atime_ns, uint64 mtime_ns, bool follow) -> int64 {
     $var: Arr[uint8:4096] fa;
@@ -100,7 +100,7 @@ $fn:"fs_sc_utimes"(str path, uint64 atime_ns, uint64 mtime_ns, bool follow) -> i
     $if (atime_ns == FS_TIME_OMIT) { ts[0] <- 0; ts[1] <- FS_UTIME_OMIT_NSEC; } $else { ts[0] <- atime_ns // 1000000000; ts[1] <- atime_ns % 1000000000; }
     $if (mtime_ns == FS_TIME_OMIT) { ts[2] <- 0; ts[3] <- FS_UTIME_OMIT_NSEC; } $else { ts[2] <- mtime_ns // 1000000000; ts[3] <- mtime_ns % 1000000000; }
     $if (!follow) { flags <- FS_AT_SYMLINK_NOFOLLOW; }
-    $ret $sys_call(FS_SC_NR_UTIMENSAT, FS_AT_FDCWD, fa.ptr, &ts[0], flags);
+    $ret $host_utimensat(FS_AT_FDCWD, fa.ptr, &ts[0], flags);
 }
 
 $fn:"fs_sc_chown"(str path, uint64 uid, uint64 gid, bool follow) -> int64 {
@@ -133,20 +133,20 @@ $fn:"fs_sc_fsync_dir"(str path) -> int64 {
     $var: int64 fd <- io_open(path, IO_O_RDONLY | IO_O_DIRECTORY | IO_O_CLOEXEC, 0);
     $var: int64 r <- 0;
     $if (fd < 0) { $ret fd; }
-    r <- $sys_call(FS_SC_NR_FSYNC, fd);
+    r <- $host_fsync(fd);
     io_close(fd);
     $ret r;
 }
 
-$fn:"fs_sc_ftruncate"(int64 fd, uint64 len) -> int64 { $ret $sys_call(FS_SC_NR_FTRUNCATE, fd, len); }
-$fn:"fs_sc_fdatasync"(int64 fd) -> int64 { $ret $sys_call(FS_SC_NR_FDATASYNC, fd); }
-$fn:"fs_sc_pread"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $sys_call(FS_SC_NR_PREAD, fd, buf.ptr, buf.len, off); }
-$fn:"fs_sc_pwrite"(int64 fd, str data, uint64 off) -> int64 { $ret $sys_call(FS_SC_NR_PWRITE, fd, data.ptr, data.len, off); }
+$fn:"fs_sc_ftruncate"(int64 fd, uint64 len) -> int64 { $ret $host_ftruncate(fd, len); }
+$fn:"fs_sc_fdatasync"(int64 fd) -> int64 { $ret $host_fdatasync(fd); }
+$fn:"fs_sc_pread"(int64 fd, &[uint8] buf, uint64 off) -> int64 { $ret $host_pread64(fd, buf.ptr, buf.len, off); }
+$fn:"fs_sc_pwrite"(int64 fd, str data, uint64 off) -> int64 { $ret $host_pwrite64(fd, data.ptr, data.len, off); }
 $fn:"fs_sc_access"(str path, uint64 mode) -> int64 {
     $var: Arr[uint8:4096] fa;
     $var: int64 r <- io_cstr(fa[0:4096], path);
     $if (r != 0) { $ret r; }
-    $ret $sys_call(FS_SC_NR_ACCESS, fa.ptr, mode);
+    $ret $host_access(fa.ptr, mode);
 }
 
 # umask(2) cannot be read without setting it: set 0, then restore the old value (the process wide mask is never left changed)

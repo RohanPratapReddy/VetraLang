@@ -64,7 +64,7 @@ $fn: folder_next(&mut FolderReader r, ptr name, int64 capacity, &mut uint8 kind)
     }
 }
 # gives a file or directory another name on the same file system, replacing what had it, in one step
-@cfg(target_arch = "x86_64") $fn: folder_rename(ptr from, ptr to) -> int64 { $ret $sys_call(82, from, to); }
-@cfg(not(target_arch = "x86_64")) $fn: folder_rename(ptr from, ptr to) -> int64 { $ret $sys_call(276, SYSTEM_HERE, from, SYSTEM_HERE, to, 0); }
+@cfg(target_arch = "x86_64") $fn: folder_rename(ptr from, ptr to) -> int64 { $ret $host_rename(from, to); }
+@cfg(not(target_arch = "x86_64")) $fn: folder_rename(ptr from, ptr to) -> int64 { $ret $host_tee(SYSTEM_HERE, from, SYSTEM_HERE, to, 0); }
 # returns when what was written to the handle has reached the device
 $fn: handle_save(int64 handle) -> int64 { $ret $sys_call(SYSTEM_SAVE, handle); }

@@ -13,19 +13,19 @@ $const: uint64 BUS_HOST_NR_SETSOCKOPT <- 54;
 $const: uint64 BUS_HOST_SIOCGIFINDEX <- 0x8933;
 $const: uint64 BUS_HOST_CAN_EFF <- 0x80000000;
 
-$fn:"bus_host_can_socket"() -> int64 { $ret $sys_call(BUS_HOST_NR_SOCKET, 29, 3 | 0x80000, 1); }
-$fn:"bus_host_can_setopt"(int64 fd, uint64 opt, &[uint8] val) -> int64 { $ret $sys_call(BUS_HOST_NR_SETSOCKOPT, fd, 101, opt, val.ptr, val.len); }
+$fn:"bus_host_can_socket"() -> int64 { $ret $host_socket(29, 3 | 0x80000, 1); }
+$fn:"bus_host_can_setopt"(int64 fd, uint64 opt, &[uint8] val) -> int64 { $ret $host_setsockopt(fd, 101, opt, val.ptr, val.len); }
 $fn:"bus_host_can_open"(str interface, bool fd_frames) -> int64 {
     $var: int64 fd <- bus_host_can_socket(); $var: Arr[uint8:40] ifr; $var: Arr[uint8:24] sa; $var: Arr[uint8:4] one; $var: uint64 i <- 0; $var: int64 r <- 0;
     $if (fd < 0) { $ret fd; }
     $if (interface.len == 0 || interface.len > 15) { bus_host_close(fd); $ret 0 - 22; }
     $while (i < 40) { ifr[i] <- 0; i += 1; }
     i <- 0; $while (i < interface.len) { ifr[i] <- interface[i]; i += 1; }
-    r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_SIOCGIFINDEX, ifr.ptr);
+    r <- $host_ioctl(fd, BUS_HOST_SIOCGIFINDEX, ifr.ptr);
     $if (r < 0) { bus_host_close(fd); $ret r; }
     i <- 0; $while (i < 24) { sa[i] <- 0; i += 1; }
     bus_host_put_u16(sa[0:24], 0, 29); bus_host_put_u32(sa[0:24], 4, bus_host_get_u32(ifr[0:40], 16));
-    r <- $sys_call(BUS_HOST_NR_BIND, fd, sa.ptr, 24);
+    r <- $host_bind(fd, sa.ptr, 24);
     $if (r < 0) { bus_host_close(fd); $ret r; }
     $if (fd_frames) {
         bus_host_put_u32(one[0:4], 0, 1);
@@ -41,14 +41,14 @@ $fn:"bus_host_can_send"(int64 fd, uint64 id, bool extended, bool brs, &[uint8] d
     $if (extended) { cid <- (id & 0x1FFFFFFF) | BUS_HOST_CAN_EFF; } $else { cid <- id & 0x7FF; }
     bus_host_put_u32(f[0:72], 0, cid); f[4] <- data.len as uint8;
     i <- 0; $while (i < data.len) { f[8 + i] <- data[i]; i += 1; }
-    $if (data.len <= 8) { $ret $sys_call(BUS_HOST_NR_WRITE, fd, f.ptr, 16); }
+    $if (data.len <= 8) { $ret $host_write(fd, f.ptr, 16); }
     $if (brs) { f[5] <- 1; }
-    $ret $sys_call(BUS_HOST_NR_WRITE, fd, f.ptr, 72);
+    $ret $host_write(fd, f.ptr, 72);
 }
 $fn:"bus_host_can_receive"(int64 fd, uint64 timeout_ms, &uint64 id, &[uint8] data, &uint64 len, &uint64 flags) -> int64 {
     $var: int64 p <- bus_host_poll_in(fd, timeout_ms); $var: Arr[uint8:72] f; $var: int64 n <- 0; $var: uint64 i <- 0; $var: uint64 l <- 0;
     $if (p <= 0) { $ret p; }
-    n <- $sys_call(BUS_HOST_NR_READ, fd, f.ptr, 72);
+    n <- $host_read(fd, f.ptr, 72);
     $if (n != 16 && n != 72) { $ret 0 - 5; }
     l <- f[4] as uint64;
     $if (l > data.len) { $ret 0 - 90; }

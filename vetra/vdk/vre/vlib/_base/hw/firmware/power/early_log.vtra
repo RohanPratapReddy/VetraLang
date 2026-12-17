@@ -41,7 +41,7 @@ $fn:"early_log_flush"(int64 fd) -> int64 {
     $var: Arr[uint8:4096] tmp; $var: uint64 n <- 0; $var: uint64 done <- 0; $var: int64 r <- 0; $var: int64 st <- early_log_read(tmp[0:4096], &n);
     $if (st != 0) { $ret st; }
     $while (done < n) {
-        r <- $sys_call(FWIO_NR_WRITE, fd, &tmp[done], n - done);
+        r <- $host_write(fd, &tmp[done], n - done);
         $if (r <= 0) { $ret ERR_FW_HOST_IO; }
         done += r as uint64;
     }

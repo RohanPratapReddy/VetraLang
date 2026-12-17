@@ -1824,7 +1824,7 @@ $impl: $dict[K, V] {
         $if (r < 0) { panic("out of memory", 13); $unreachable; }
         # every table starts its hashes from a number of its own that outside input cannot know (the system's random numbers, else the address the system chose)
         $if ($cslf.seed_ == 0) {
-            $var: int64 got <- $sys_call(318, r, 8, 0);
+            $var: int64 got <- $host_getrandom(r, 8, 0);
             $if (got == 8) { $cslf.seed_ <- load_i64(r as ptr) as uint64; store_i64(r as ptr, 0); }
             $if ($cslf.seed_ == 0) { $cslf.seed_ <- r as uint64; }
         }
@@ -2811,7 +2811,7 @@ $fn: ct_wipe_bytes(ptr p, uint64 n) -> void {
 # hook and run none twice. Only one thread runs the hooks: another one that ends the process waits for it.
 $fn: at_exit[](hook: $fn() -> void) -> bool {
     $var: ptr cell <- __exit_cell__();
-    $var: uint64 me <- $sys_call(39) as uint64;
+    $var: uint64 me <- $host_getpid() as uint64;
     $var: ptr page <- 0 as ptr;
     $while (true) {
         $var: uint64 held <- __atomic_load64__(cell);
@@ -2826,7 +2826,7 @@ $fn: at_exit[](hook: $fn() -> void) -> bool {
         $if (n >= 509) { $break; }
         $if (__atomic_cas64__(page, n, n + 1) == n) {
             # the place may still hold the hook that is being taken out of it
-            $while (__atomic_cas64__(page + 24 + n * 8, 0, hook as uint64) != 0) { $var: int64 y <- $sys_call(24); }
+            $while (__atomic_cas64__(page + 24 + n * 8, 0, hook as uint64) != 0) { $var: int64 y <- $host_sched_yield(); }
             $ret true;
         }
     }
@@ -2836,12 +2836,12 @@ $fn: exit_hooks_run[]() -> void {
     $var: ptr cell <- __exit_cell__();
     $if (__atomic_load64__(cell) == 0) { $ret; }
     $var: ptr page <- __atomic_load64__(cell) as ptr;
-    $if (__atomic_load64__(page + 8) != $sys_call(39) as uint64) { $ret; }
-    $var: uint64 thread <- $sys_call(186) as uint64;
+    $if (__atomic_load64__(page + 8) != $host_getpid() as uint64) { $ret; }
+    $var: uint64 thread <- $host_gettid() as uint64;
     $while (true) {
         $var: uint64 runner <- __atomic_cas64__(page + 16, 0, thread);
         $if (runner == 0 || runner == thread) { $break; }
-        $var: int64 y <- $sys_call(24);
+        $var: int64 y <- $host_sched_yield();
     }
     $while (true) {
         $var: uint64 n <- __atomic_load64__(page);
@@ -2851,7 +2851,7 @@ $fn: exit_hooks_run[]() -> void {
             $var: uint64 got <- 0;
             $while (got == 0) {
                 got <- __atomic_xchg64__(page + 24 + (n - 1) * 8, 0);
-                $if (got == 0) { $var: int64 y <- $sys_call(24); }
+                $if (got == 0) { $var: int64 y <- $host_sched_yield(); }
             }
             $var: ptr word <- got as ptr;
             $var: $fn() -> void hook <- word as $fn() -> void;
@@ -2859,7 +2859,7 @@ $fn: exit_hooks_run[]() -> void {
         }
     }
 }
-$fn: process_exit[](code: int64) -> void { exit_hooks_run(); $var: int64 done <- $sys_call(231, code); $unreachable; }
+$fn: process_exit[](code: int64) -> void { exit_hooks_run(); $var: int64 done <- $host_exit_group(code); $unreachable; }
 
 # ---- integers of 128 bits --------------------------------------------------------------------------------------------------------------------
 # two words, the low one first. The compiler turns the operators and "as" on these types into the calls below.

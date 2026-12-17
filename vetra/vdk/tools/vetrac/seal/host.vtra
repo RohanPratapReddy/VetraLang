@@ -31,9 +31,9 @@ $fn:"seal_close"(int64 fd) {
     $ret;
 }
 
-$fn:"seal_remove"(&[uint8] path) -> int64 { $ret $sys_call(87, path.ptr, 0, 0); }
-$fn:"seal_rename"(&[uint8] from, &[uint8] to) -> int64 { $ret $sys_call(82, from.ptr, to.ptr, 0); }
-$fn:"seal_make_folder"(&[uint8] path, uint64 mode) -> int64 { $ret $sys_call(83, path.ptr, mode, 0); }
+$fn:"seal_remove"(&[uint8] path) -> int64 { $ret $host_unlink(path.ptr, 0, 0); }
+$fn:"seal_rename"(&[uint8] from, &[uint8] to) -> int64 { $ret $host_rename(from.ptr, to.ptr, 0); }
+$fn:"seal_make_folder"(&[uint8] path, uint64 mode) -> int64 { $ret $host_mkdir(path.ptr, mode, 0); }
 
 # reads a whole file of at most out.len() - 1 bytes; the length, or -1 when it is absent, unreadable or longer
 $fn:"seal_load"(&[uint8] path, &[uint8] out) -> int64 {
@@ -65,13 +65,13 @@ $fn:"seal_load_secret"(&[uint8] path, &[uint8] out, bool root_too, &bool exposed
     $var: int64 fd <- $sys_open(path.ptr, 2048 | 131072 | 524288, 0);
     $if (fd == -40) { $ret -2; }
     $if (fd < 0) { $ret -1; }
-    $if ($sys_call(5, fd, (&state) as ptr, 0) != 0) {
+    $if ($host_fstat(fd, (&state) as ptr, 0) != 0) {
         seal_close(fd);
         $ret -1;
     }
     $var: uint64 mode <- seal_little(state[0:144], 24, 4);
     $var: uint64 owner <- seal_little(state[0:144], 28, 4);
-    $var: int64 self <- $sys_call(107, 0, 0, 0);
+    $var: int64 self <- $host_geteuid(0, 0, 0);
     $if ((mode & 0xF000) != 0x8000) {
         seal_close(fd);
         $ret -2;
@@ -124,8 +124,8 @@ $fn:"seal_store"(str folder, str name, &[uint8] content, uint64 mode) -> bool {
         done += n as uint64;
     }
     # the mode asked for, whatever the process mask is
-    n <- $sys_call(91, fd, mode, 0);
-    $var: int64 flushed <- $sys_call(74, fd, 0, 0);
+    n <- $host_fchmod(fd, mode, 0);
+    $var: int64 flushed <- $host_fsync(fd, 0, 0);
     seal_close(fd);
     $if (done != content.len() || n != 0 || flushed != 0 || seal_rename(draft[0:4096], target[0:4096]) != 0) {
         n <- seal_remove(draft[0:4096]);
@@ -156,7 +156,7 @@ $fn:"seal_file_digest"(&[uint8] path, &[uint8] digest) -> bool {
 
 $fn:"seal_clock_ns"() -> uint64 {
     $var: Arr[int64:2] ts;
-    $var: int64 r <- $sys_call(228, 0, (&ts) as ptr, 0);
+    $var: int64 r <- $host_clock_gettime(0, (&ts) as ptr, 0);
     $if (r != 0) { $ret 0; }
     $ret (ts[0] * 1000000000 + ts[1]) as uint64;
 }
@@ -285,7 +285,7 @@ $fn:"seal_own_root"(&[uint8] out) -> uint64 {
     $var: uint64 i <- 0;
     $while (i < link.len()) { name[i] <- link.byte_at(i) as uint8; i += 1; }
     name[i] <- 0;
-    $var: int64 n <- $sys_call(89, (&name) as ptr, (&program) as ptr, 4096);
+    $var: int64 n <- $host_readlink((&name) as ptr, (&program) as ptr, 4096);
     $if (n <= 0 || n >= 4096) { $ret 0; }
     $var: uint64 length <- seal_root_length(program[0:n as uint64]);
     $if (length == 0 || length >= out.len()) { $ret 0; }
@@ -319,14 +319,14 @@ $fn:"seal_exists"(str file) -> bool {
     $var: Arr[uint8:4096] path;
     $var: Arr[uint8:144] state;
     $if (!seal_path(path[0:4096], file, "")) { $ret false; }
-    $ret $sys_call(4, (&path) as ptr, (&state) as ptr, 0) == 0;
+    $ret $host_stat((&path) as ptr, (&state) as ptr, 0) == 0;
 }
 
 # one field of the system identification (65 bytes each: system, host, release, version, machine)
 $fn:"seal_system_field"(&SealRecord r, &[uint8] out, str name, uint64 field) {
     $var: Arr[uint8:400] data;
     $var: uint64 i <- field * 65;
-    $if ($sys_call(63, (&data) as ptr, 0, 0) != 0) { $ret; }
+    $if ($host_uname((&data) as ptr, 0, 0) != 0) { $ret; }
     seal_record_text(r, out, name);
     seal_record_text(r, out, "=");
     $while (i < field * 65 + 64 && data[i] >= 32 && data[i] <= 126) { seal_record_byte(r, out, data[i]); i += 1; }
@@ -347,7 +347,7 @@ $fn:"seal_mark_folder"(&SealRecord r, &[uint8] out, str folder) -> bool {
     $var: Arr[uint8:256] state;
     $if (!seal_path(path[0:4096], folder, "")) { $ret false; }
     # statx(current folder, path, follow links, file number and creation time)
-    $if ($sys_call(332, -100, (&path) as ptr, 0, 0x900, (&state) as ptr) != 0) { $ret false; }
+    $if ($host_statx(-100, (&path) as ptr, 0, 0x900, (&state) as ptr) != 0) { $ret false; }
     seal_record_text(r, out, "folder=");
     seal_record_number(r, out, seal_little(state[0:256], 32, 8), 1);
     seal_record_text(r, out, "\n");
@@ -463,9 +463,9 @@ $fn:"seal_card_look"(&SealCards cards, &[uint8] name, uint64 length) {
     $var: Arr[uint8:144] state;
     $var: bool virtio <- false;
     $if (!seal_card_file(path[0:512], name, length, "/device")) { $ret; }
-    $if ($sys_call(4, (&path) as ptr, (&state) as ptr, 0) != 0) { $ret; }
+    $if ($host_stat((&path) as ptr, (&state) as ptr, 0) != 0) { $ret; }
     $if (!seal_card_file(path[0:512], name, length, "/device/features")) { $ret; }
-    virtio <- $sys_call(4, (&path) as ptr, (&state) as ptr, 0) == 0;
+    virtio <- $host_stat((&path) as ptr, (&state) as ptr, 0) == 0;
     $if (!seal_card_file(path[0:512], name, length, "/addr_assign_type")) { $ret; }
     $if (seal_load(path[0:512], assignment[0:16]) < 1) { $ret; }
     $if (!seal_card_file(path[0:512], name, length, "/address")) { $ret; }
@@ -486,7 +486,7 @@ $fn:"seal_cards_find"(&SealCards cards) {
     $if (fd < 0) { $ret; }
     $while (true) {
         # getdents64: record length at 16, name at 19
-        n <- $sys_call(217, fd, (&entries) as ptr, 4096, 0);
+        n <- $host_getdents64(fd, (&entries) as ptr, 4096, 0);
         $if (n <= 0) { $break; }
         at <- 0;
         $while (at + 19 < n as uint64) {

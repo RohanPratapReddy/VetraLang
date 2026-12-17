@@ -62,55 +62,55 @@ $fn:"os_sys_gate"() -> int64 {
     $ret ERR_OS_UNSUPPORTED_PLATFORM;
 }
 
-$fn:"os_sys_open"(&[uint8] path0, uint64 flags, uint64 mode) -> int64 { $ret $sys_call(OS_SYS_NR_OPEN, path0.ptr, flags, mode); }
-$fn:"os_sys_close"(int64 fd) -> int64 { $ret $sys_call(OS_SYS_NR_CLOSE, fd); }
-$fn:"os_sys_read"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(OS_SYS_NR_READ, fd, buf.ptr, buf.len); }
-$fn:"os_sys_write"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(OS_SYS_NR_WRITE, fd, buf.ptr, buf.len); }
-$fn:"os_sys_lseek"(int64 fd, int64 off, uint64 whence) -> int64 { $ret $sys_call(OS_SYS_NR_LSEEK, fd, off, whence); }
-$fn:"os_sys_unlink"(&[uint8] path0) -> int64 { $ret $sys_call(OS_SYS_NR_UNLINK, path0.ptr); }
-$fn:"os_sys_mkdir"(&[uint8] path0, uint64 mode) -> int64 { $ret $sys_call(OS_SYS_NR_MKDIR, path0.ptr, mode); }
-$fn:"os_sys_rename"(&[uint8] from0, &[uint8] to0) -> int64 { $ret $sys_call(OS_SYS_NR_RENAME, from0.ptr, to0.ptr); }
-$fn:"os_sys_symlink"(&[uint8] target0, &[uint8] link0) -> int64 { $ret $sys_call(OS_SYS_NR_SYMLINK, target0.ptr, link0.ptr); }
-$fn:"os_sys_link"(&[uint8] from0, &[uint8] to0) -> int64 { $ret $sys_call(OS_SYS_NR_LINK, from0.ptr, to0.ptr); }
-$fn:"os_sys_readlink"(&[uint8] path0, &[uint8] buf) -> int64 { $ret $sys_call(OS_SYS_NR_READLINK, path0.ptr, buf.ptr, buf.len); }
-$fn:"os_sys_chmod"(&[uint8] path0, uint64 mode) -> int64 { $ret $sys_call(OS_SYS_NR_CHMOD, path0.ptr, mode); }
-$fn:"os_sys_fsync"(int64 fd) -> int64 { $ret $sys_call(OS_SYS_NR_FSYNC, fd); }
-$fn:"os_sys_flock"(int64 fd, uint64 op) -> int64 { $ret $sys_call(OS_SYS_NR_FLOCK, fd, op); }
+$fn:"os_sys_open"(&[uint8] path0, uint64 flags, uint64 mode) -> int64 { $ret $host_open(path0.ptr, flags, mode); }
+$fn:"os_sys_close"(int64 fd) -> int64 { $ret $host_close(fd); }
+$fn:"os_sys_read"(int64 fd, &[uint8] buf) -> int64 { $ret $host_read(fd, buf.ptr, buf.len); }
+$fn:"os_sys_write"(int64 fd, &[uint8] buf) -> int64 { $ret $host_write(fd, buf.ptr, buf.len); }
+$fn:"os_sys_lseek"(int64 fd, int64 off, uint64 whence) -> int64 { $ret $host_lseek(fd, off, whence); }
+$fn:"os_sys_unlink"(&[uint8] path0) -> int64 { $ret $host_unlink(path0.ptr); }
+$fn:"os_sys_mkdir"(&[uint8] path0, uint64 mode) -> int64 { $ret $host_mkdir(path0.ptr, mode); }
+$fn:"os_sys_rename"(&[uint8] from0, &[uint8] to0) -> int64 { $ret $host_rename(from0.ptr, to0.ptr); }
+$fn:"os_sys_symlink"(&[uint8] target0, &[uint8] link0) -> int64 { $ret $host_symlink(target0.ptr, link0.ptr); }
+$fn:"os_sys_link"(&[uint8] from0, &[uint8] to0) -> int64 { $ret $host_link(from0.ptr, to0.ptr); }
+$fn:"os_sys_readlink"(&[uint8] path0, &[uint8] buf) -> int64 { $ret $host_readlink(path0.ptr, buf.ptr, buf.len); }
+$fn:"os_sys_chmod"(&[uint8] path0, uint64 mode) -> int64 { $ret $host_chmod(path0.ptr, mode); }
+$fn:"os_sys_fsync"(int64 fd) -> int64 { $ret $host_fsync(fd); }
+$fn:"os_sys_flock"(int64 fd, uint64 op) -> int64 { $ret $host_flock(fd, op); }
 $fn:"os_sys_pipe"(&[uint8] fds) -> int64 {
     $if (fds.len < 8) { $ret 0 - 22; }
-    $ret $sys_call(OS_SYS_NR_PIPE, fds.ptr);
+    $ret $host_pipe(fds.ptr);
 }
 
-$fn:"os_sys_mmap"(uint64 len, uint64 prot, uint64 flags, int64 fd, uint64 off) -> int64 { $ret $sys_call(OS_SYS_NR_MMAP, 0, len, prot, flags, fd, off); }
-$fn:"os_sys_munmap"(uint64 addr, uint64 len) -> int64 { $ret $sys_call(OS_SYS_NR_MUNMAP, addr, len); }
-$fn:"os_sys_mprotect"(uint64 addr, uint64 len, uint64 prot) -> int64 { $ret $sys_call(OS_SYS_NR_MPROTECT, addr, len, prot); }
+$fn:"os_sys_mmap"(uint64 len, uint64 prot, uint64 flags, int64 fd, uint64 off) -> int64 { $ret $host_mmap(0, len, prot, flags, fd, off); }
+$fn:"os_sys_munmap"(uint64 addr, uint64 len) -> int64 { $ret $host_munmap(addr, len); }
+$fn:"os_sys_mprotect"(uint64 addr, uint64 len, uint64 prot) -> int64 { $ret $host_mprotect(addr, len, prot); }
 
-$fn:"os_sys_getpid"() -> int64 { $ret $sys_call(OS_SYS_NR_GETPID); }
-$fn:"os_sys_getppid"() -> int64 { $ret $sys_call(OS_SYS_NR_GETPPID); }
-$fn:"os_sys_fork"() -> int64 { $ret $sys_call(OS_SYS_NR_FORK); }
-$fn:"os_sys_exec"(&[uint8] path0, ptr argv, ptr envp) -> int64 { $ret $sys_call(OS_SYS_NR_EXECVE, path0.ptr, argv, envp); }
-$fn:"os_sys_wait"(int64 pid, &int64 status, uint64 options) -> int64 { $ret $sys_call(OS_SYS_NR_WAIT, pid, status, options, 0); }
-$fn:"os_sys_exit"(int64 code) -> int64 { $ret $sys_call(OS_SYS_NR_EXIT, code); }
-$fn:"os_sys_kill"(int64 pid, uint64 sig) -> int64 { $ret $sys_call(OS_SYS_NR_KILL, pid, sig); }
+$fn:"os_sys_getpid"() -> int64 { $ret $host_getpid(); }
+$fn:"os_sys_getppid"() -> int64 { $ret $host_getppid(); }
+$fn:"os_sys_fork"() -> int64 { $ret $host_fork(); }
+$fn:"os_sys_exec"(&[uint8] path0, ptr argv, ptr envp) -> int64 { $ret $host_execve(path0.ptr, argv, envp); }
+$fn:"os_sys_wait"(int64 pid, &int64 status, uint64 options) -> int64 { $ret $host_wait4(pid, status, options, 0); }
+$fn:"os_sys_exit"(int64 code) -> int64 { $ret $host_exit_group(code); }
+$fn:"os_sys_kill"(int64 pid, uint64 sig) -> int64 { $ret $host_kill(pid, sig); }
 
-$fn:"os_sys_socket"(uint64 domain, uint64 kind, uint64 proto) -> int64 { $ret $sys_call(OS_SYS_NR_SOCKET, domain, kind, proto); }
-$fn:"os_sys_bind"(int64 fd, ptr addr, uint64 len) -> int64 { $ret $sys_call(OS_SYS_NR_BIND, fd, addr, len); }
-$fn:"os_sys_listen"(int64 fd, uint64 backlog) -> int64 { $ret $sys_call(OS_SYS_NR_LISTEN, fd, backlog); }
-$fn:"os_sys_connect"(int64 fd, ptr addr, uint64 len) -> int64 { $ret $sys_call(OS_SYS_NR_CONNECT, fd, addr, len); }
+$fn:"os_sys_socket"(uint64 domain, uint64 kind, uint64 proto) -> int64 { $ret $host_socket(domain, kind, proto); }
+$fn:"os_sys_bind"(int64 fd, ptr addr, uint64 len) -> int64 { $ret $host_bind(fd, addr, len); }
+$fn:"os_sys_listen"(int64 fd, uint64 backlog) -> int64 { $ret $host_listen(fd, backlog); }
+$fn:"os_sys_connect"(int64 fd, ptr addr, uint64 len) -> int64 { $ret $host_connect(fd, addr, len); }
 $fn:"os_sys_accept"(int64 fd) -> int64 { $ret $sys_call(OS_SYS_NR_ACCEPT, fd, 0, 0); }
-$fn:"os_sys_send"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(OS_SYS_NR_SENDTO, fd, buf.ptr, buf.len, 0, 0, 0); }
-$fn:"os_sys_recv"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(OS_SYS_NR_RECVFROM, fd, buf.ptr, buf.len, 0, 0, 0); }
-$fn:"os_sys_shutdown"(int64 fd, uint64 how) -> int64 { $ret $sys_call(OS_SYS_NR_SHUTDOWN, fd, how); }
+$fn:"os_sys_send"(int64 fd, &[uint8] buf) -> int64 { $ret $host_sendto(fd, buf.ptr, buf.len, 0, 0, 0); }
+$fn:"os_sys_recv"(int64 fd, &[uint8] buf) -> int64 { $ret $host_recvfrom(fd, buf.ptr, buf.len, 0, 0, 0); }
+$fn:"os_sys_shutdown"(int64 fd, uint64 how) -> int64 { $ret $host_shutdown(fd, how); }
 $fn:"os_sys_socketpair"(uint64 domain, uint64 kind, uint64 proto, &[uint8] fds) -> int64 {
     $if (fds.len < 8) { $ret 0 - 22; }
-    $ret $sys_call(OS_SYS_NR_SOCKETPAIR, domain, kind, proto, fds.ptr);
+    $ret $host_socketpair(domain, kind, proto, fds.ptr);
 }
 
 $fn:"os_sys_clock_gettime"(uint64 id, &uint64 sec, &uint64 nsec) -> int64 {
     $var: Arr[uint64:2] ts;
     $var: int64 r <- 0;
     ts[0] <- 0; ts[1] <- 0;
-    r <- $sys_call(OS_SYS_NR_CLOCK_GETTIME, id, &ts[0]);
+    r <- $host_clock_gettime(id, &ts[0]);
     $if (r < 0) { $ret r; }
     *sec <- ts[0]; *nsec <- ts[1];
     $ret 0;
@@ -126,7 +126,7 @@ $fn:"os_sys_clock_ns"(uint64 id, &uint64 ns) -> int64 {
 $fn:"os_sys_sleep_ns"(uint64 ns) -> int64 {
     $var: Arr[uint64:2] ts;
     ts[0] <- ns // 1000000000; ts[1] <- ns % 1000000000;
-    $ret $sys_call(OS_SYS_NR_NANOSLEEP, &ts[0], 0);
+    $ret $host_nanosleep(&ts[0], 0);
 }
 
 # sigaction(sig, handler, old): handler 0 default, 1 ignore; x86_64 needs SA_RESTORER for a real handler, so only default and ignore are offered here.
@@ -137,7 +137,7 @@ $fn:"os_sys_sigaction"(uint64 sig, uint64 handler, &uint64 old) -> int64 {
     $var: int64 r <- 0;
     act[0] <- handler; act[1] <- 0; act[2] <- 0; act[3] <- 0;
     prev[0] <- 0; prev[1] <- 0; prev[2] <- 0; prev[3] <- 0;
-    r <- $sys_call(OS_SYS_NR_SIGACTION, sig, &act[0], &prev[0], 8);
+    r <- $host_rt_sigaction(sig, &act[0], &prev[0], 8);
     $if (r < 0) { $ret r; }
     *old <- prev[0];
     $ret r;
@@ -145,11 +145,11 @@ $fn:"os_sys_sigaction"(uint64 sig, uint64 handler, &uint64 old) -> int64 {
 $fn:"os_sys_sigmask"(uint64 how, uint64 set, &uint64 old) -> int64 {
     $var: Arr[uint64:1] s;
     s[0] <- set;
-    $ret $sys_call(OS_SYS_NR_SIGMASK, how, &s[0], old, 8);
+    $ret $host_rt_sigprocmask(how, &s[0], old, 8);
 }
 $fn:"os_sys_raise"(uint64 sig) -> int64 { $ret os_sys_kill(os_sys_getpid(), sig); }
 
-$fn:"os_sys_getrandom"(&[uint8] buf, uint64 flags) -> int64 { $ret $sys_call(OS_SYS_NR_GETRANDOM, buf.ptr, buf.len, flags); }
+$fn:"os_sys_getrandom"(&[uint8] buf, uint64 flags) -> int64 { $ret $host_getrandom(buf.ptr, buf.len, flags); }
 
 # ---- terminal, descriptors, limits and sessions (Linux x86_64 numbers) ----
 $const: uint64 OS_SYS_NR_IOCTL <- 16;
@@ -163,17 +163,17 @@ $const: uint64 OS_SYS_NR_SETRLIMIT <- 160;
 $const: uint64 OS_SYS_NR_PRLIMIT <- 302;
 
 # ioctl(fd, request, arg): arg is an integer or the address of the request's record; the result is >= 0 or the negated errno
-$fn:"os_sys_ioctl"(int64 fd, uint64 request, uint64 arg) -> int64 { $ret $sys_call(OS_SYS_NR_IOCTL, fd, request, arg); }
+$fn:"os_sys_ioctl"(int64 fd, uint64 request, uint64 arg) -> int64 { $ret $host_ioctl(fd, request, arg); }
 # ioctl with the address of a record as argument
-$fn:"os_sys_ioctl_ptr"(int64 fd, uint64 request, ptr arg) -> int64 { $ret $sys_call(OS_SYS_NR_IOCTL, fd, request, arg); }
-$fn:"os_sys_dup"(int64 fd) -> int64 { $ret $sys_call(OS_SYS_NR_DUP, fd); }
-$fn:"os_sys_dup_onto"(int64 fd, int64 target) -> int64 { $ret $sys_call(OS_SYS_NR_DUP_ONTO, fd, target); }
+$fn:"os_sys_ioctl_ptr"(int64 fd, uint64 request, ptr arg) -> int64 { $ret $host_ioctl(fd, request, arg); }
+$fn:"os_sys_dup"(int64 fd) -> int64 { $ret $host_dup(fd); }
+$fn:"os_sys_dup_onto"(int64 fd, int64 target) -> int64 { $ret $host_dup2(fd, target); }
 $fn:"os_sys_setsid"() -> int64 { $ret $sys_call(OS_SYS_NR_SETSID); }
 # poll(fds, count, timeout_ms): fds points at count records of 8 bytes (int32 fd, int16 events, int16 revents)
-$fn:"os_sys_poll"(ptr fds, uint64 count, int64 timeout_ms) -> int64 { $ret $sys_call(OS_SYS_NR_POLL, fds, count, timeout_ms); }
+$fn:"os_sys_poll"(ptr fds, uint64 count, int64 timeout_ms) -> int64 { $ret $host_poll(fds, count, timeout_ms); }
 # limits: lim points at two int64 (soft, hard); -1 is RLIM_INFINITY
-$fn:"os_sys_getrlimit"(uint64 resource, ptr lim) -> int64 { $ret $sys_call(OS_SYS_NR_GETRLIMIT, resource, lim); }
-$fn:"os_sys_setrlimit"(uint64 resource, ptr lim) -> int64 { $ret $sys_call(OS_SYS_NR_SETRLIMIT, resource, lim); }
+$fn:"os_sys_getrlimit"(uint64 resource, ptr lim) -> int64 { $ret $host_getrlimit(resource, lim); }
+$fn:"os_sys_setrlimit"(uint64 resource, ptr lim) -> int64 { $ret $host_setrlimit(resource, lim); }
 # prlimit(pid, resource, new, old): new and old are 0 or the address of two int64
 $fn:"os_sys_prlimit"(int64 pid, uint64 resource, ptr new_lim, ptr old_lim) -> int64 { $ret $sys_call(OS_SYS_NR_PRLIMIT, pid, resource, new_lim, old_lim); }
 # getrusage(who, buf): buf points at 18 int64 words (the kernel struct rusage: two timevals then 14 counters)

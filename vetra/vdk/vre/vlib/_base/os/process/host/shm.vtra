@@ -65,8 +65,8 @@ $fn:"host_shm_create"(&[uint8] name, uint64 capacity_bytes, uint64 elem, bool re
         $if (r == 32 && proc_host_get_u32(h[0:32], 0) == PROC_SHM_MAGIC) { gen <- proc_host_get_u64(h[0:32], 24) + 1; }
     }
     $if (fd < 0) { $ret proc_host_status(fd); }
-    r <- $sys_call(PROC_NR_FTRUNCATE, fd, 0);
-    $if (r >= 0) { r <- $sys_call(PROC_NR_FTRUNCATE, fd, PROC_SHM_HEADER + cap * elem); }
+    r <- $host_ftruncate(fd, 0);
+    $if (r >= 0) { r <- $host_ftruncate(fd, PROC_SHM_HEADER + cap * elem); }
     $if (r < 0) { os_sys_close(fd); $ret proc_host_status(r); }
     proc_host_put_u32(h[0:32], 0, PROC_SHM_MAGIC); proc_host_put_u16(h[0:32], 4, PROC_SHM_VERSION); proc_host_put_u16(h[0:32], 6, 0);
     proc_host_put_u32(h[0:32], 8, elem); proc_host_put_u32(h[0:32], 12, 0); proc_host_put_u64(h[0:32], 16, cap); proc_host_put_u64(h[0:32], 24, gen);

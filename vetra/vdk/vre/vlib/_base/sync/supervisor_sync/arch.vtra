@@ -19,7 +19,7 @@ $fn:"critical_enter"(&uint64 saved) -> int64 {
     $var: Arr[uint64:1] old;
     all[0] <- 0xFFFFFFFFFFFFFFFF;
     old[0] <- 0;
-    $if ($sys_call(SSYNC_SYS_SIGPROCMASK, SSYNC_SIG_SETMASK, &all[0], &old[0], 8) < 0) {
+    $if ($host_rt_sigprocmask(SSYNC_SIG_SETMASK, &all[0], &old[0], 8) < 0) {
         *saved <- 0;
         $ret SSYNC_E_NOT_SUPPORTED;
     }
@@ -29,14 +29,14 @@ $fn:"critical_enter"(&uint64 saved) -> int64 {
 $fn:"critical_exit"(uint64 saved) -> int64 {
     $var: Arr[uint64:1] m;
     m[0] <- saved;
-    $if ($sys_call(SSYNC_SYS_SIGPROCMASK, SSYNC_SIG_SETMASK, &m[0], 0, 8) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    $if ($host_rt_sigprocmask(SSYNC_SIG_SETMASK, &m[0], 0, 8) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
     $ret SSYNC_OK;
 }
 # the signal mask of this thread (query, nothing is changed)
 $fn:"critical_current_mask"(&uint64 mask) -> int64 {
     $var: Arr[uint64:1] m;
     m[0] <- 0;
-    $if ($sys_call(SSYNC_SYS_SIGPROCMASK, SSYNC_SIG_SETMASK, 0, &m[0], 8) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
+    $if ($host_rt_sigprocmask(SSYNC_SIG_SETMASK, 0, &m[0], 8) < 0) { $ret SSYNC_E_NOT_SUPPORTED; }
     *mask <- m[0];
     $ret SSYNC_OK;
 }

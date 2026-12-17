@@ -52,10 +52,10 @@ $fn:"tpm_device_transmit_fd"(int64 fd, &[uint8] cmd, &[uint8] resp, &uint64 len)
     $var: int64 r <- 0;
     *len <- 0;
     $if (cmd.len < 10 || fwb_be_word(cmd, 2) != cmd.len) { $ret ERR_FW_INVALID_ARGUMENT; }
-    r <- $sys_call(FWIO_NR_WRITE, fd, cmd.ptr, cmd.len);
+    r <- $host_write(fd, cmd.ptr, cmd.len);
     $if (r == 0 - 16) { $ret ERR_FW_TPM_LOCALITY_BUSY; }
     $if (r < 0 || (r as uint64) != cmd.len) { $ret ERR_FW_HOST_IO; }
-    r <- $sys_call(FWIO_NR_READ, fd, resp.ptr, resp.len);
+    r <- $host_read(fd, resp.ptr, resp.len);
     $if (r < 0) { $ret ERR_FW_HOST_IO; }
     $if (r < 10) { $ret ERR_FW_TPM_RESPONSE_INVALID; }
     *len <- r as uint64;
@@ -66,14 +66,14 @@ $fn:"tpm_device_transmit"(str device, &[uint8] cmd, &[uint8] resp, &uint64 len) 
     $var: Arr[uint8:256] p; $var: uint64 at <- 0; $var: int64 st <- fwio_path_new(p[0:256], &at, device); $var: int64 fd <- 0;
     *len <- 0;
     $if (st != 0) { $ret st; }
-    fd <- $sys_call(FWIO_NR_OPEN, p.ptr, 2, 0);
+    fd <- $host_open(p.ptr, 2, 0);
     $if (fd < 0) {
         $if (fwio_errno_status(fd) == ERR_FW_HOST_UNAVAILABLE) { $ret ERR_FW_TPM_NOT_PRESENT; }
         $if (fd == 0 - 16) { $ret ERR_FW_TPM_LOCALITY_BUSY; }
         $ret ERR_FW_HOST_IO;
     }
     st <- tpm_device_transmit_fd(fd, cmd, resp, len);
-    $sys_call(FWIO_NR_CLOSE, fd);
+    $host_close(fd);
     $ret st;
 }
 

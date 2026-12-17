@@ -28,15 +28,15 @@ $fn:"bus_host_cpath"(str path, &[uint8] out) -> int64 {
 $fn:"bus_host_open"(str path, uint64 flags) -> int64 {
     $var: Arr[uint8:256] p; $var: int64 n <- bus_host_cpath(path, p[0:256]);
     $if (n < 0) { $ret n; }
-    $ret $sys_call(BUS_HOST_NR_OPEN, p.ptr, flags | BUS_HOST_O_CLOEXEC, 0);
+    $ret $host_open(p.ptr, flags | BUS_HOST_O_CLOEXEC, 0);
 }
-$fn:"bus_host_close"(int64 fd) -> int64 { $ret $sys_call(BUS_HOST_NR_CLOSE, fd); }
+$fn:"bus_host_close"(int64 fd) -> int64 { $ret $host_close(fd); }
 $fn:"bus_host_read_file"(str path, &[uint8] buf) -> int64 {
     $var: int64 fd <- bus_host_open(path, BUS_HOST_O_RDONLY); $var: uint64 got <- 0; $var: int64 n <- 0;
     $if (fd < 0) { $ret fd; }
     $loop {
         $if (got >= buf.len) { $break; }
-        n <- $sys_call(BUS_HOST_NR_READ, fd, &buf[got], buf.len - got);
+        n <- $host_read(fd, &buf[got], buf.len - got);
         $if (n == 0 - 4) { $continue; }
         $if (n <= 0) { $break; }
         got += n as uint64;
@@ -48,7 +48,7 @@ $fn:"bus_host_read_file"(str path, &[uint8] buf) -> int64 {
 $fn:"bus_host_write_file"(str path, &[uint8] data) -> int64 {
     $var: int64 fd <- bus_host_open(path, BUS_HOST_O_RDWR); $var: int64 n <- 0;
     $if (fd < 0) { $ret fd; }
-    n <- $sys_call(BUS_HOST_NR_WRITE, fd, data.ptr, data.len);
+    n <- $host_write(fd, data.ptr, data.len);
     bus_host_close(fd); $ret n;
 }
 $fn:"bus_host_list_numbered"(str dir, str prefix, &[uint64] out) -> int64 {
@@ -56,7 +56,7 @@ $fn:"bus_host_list_numbered"(str dir, str prefix, &[uint64] out) -> int64 {
     $var: bool ok <- true; $var: uint64 num <- 0; $var: uint64 cnt <- 0; $var: uint64 digits <- 0; $var: uint64 c <- 0; $var: uint64 t <- 0;
     $if (fd < 0) { $ret fd; }
     $loop {
-        n <- $sys_call(BUS_HOST_NR_GETDENTS, fd, buf.ptr, 4096);
+        n <- $host_getdents64(fd, buf.ptr, 4096);
         $if (n <= 0) { $break; }
         pos <- 0;
         $while (pos < n as uint64) {
@@ -95,13 +95,13 @@ $fn:"bus_host_get_u64"(&[uint8] b, uint64 at) -> uint64 { $ret bus_host_get_u32(
 $fn:"bus_host_sleep_ns"(uint64 ns) -> int64 {
     $var: Arr[uint64:2] ts;
     ts[0] <- ns // 1000000000; ts[1] <- ns % 1000000000;
-    $ret $sys_call(BUS_HOST_NR_NANOSLEEP, &ts[0], 0);
+    $ret $host_nanosleep(&ts[0], 0);
 }
 # wait for input on a descriptor up to timeout_ms: 1 readable, 0 timeout, negative errno
 $fn:"bus_host_poll_in"(int64 fd, uint64 timeout_ms) -> int64 {
     $var: Arr[uint8:8] p; $var: int64 r <- 0;
     bus_host_put_u32(p[0:8], 0, fd as uint64); bus_host_put_u16(p[0:8], 4, 1); bus_host_put_u16(p[0:8], 6, 0);
-    r <- $sys_call(BUS_HOST_NR_POLL, p.ptr, 1, timeout_ms);
+    r <- $host_poll(p.ptr, 1, timeout_ms);
     $if (r < 0) { $ret r; }
     $if (r == 0) { $ret 0; }
     $if ((bus_host_get_u16(p[0:8], 6) & 1) != 0) { $ret 1; }

@@ -15,17 +15,17 @@ $fn:"bus_host_spi_open"(uint64 bus, uint64 cs) -> int64 {
     $if (bus > 9 || cs > 9) { $ret 0 - 22; }
     $while (i < pre.len) { p[i] <- pre[i]; i += 1; }
     p[i] <- (48 + bus) as uint8; p[i + 1] <- 46; p[i + 2] <- (48 + cs) as uint8; p[i + 3] <- 0;
-    $ret $sys_call(BUS_HOST_NR_OPEN, p.ptr, BUS_HOST_O_RDWR | BUS_HOST_O_CLOEXEC, 0);
+    $ret $host_open(p.ptr, BUS_HOST_O_RDWR | BUS_HOST_O_CLOEXEC, 0);
 }
 $fn:"bus_host_spi_configure"(int64 fd, uint64 mode, uint64 bits_per_word, uint64 speed_hz) -> int64 {
     $var: Arr[uint8:4] v; $var: int64 r <- 0;
     $if (mode > 3 || bits_per_word == 0 || bits_per_word > 32 || speed_hz == 0) { $ret 0 - 22; }
-    v[0] <- mode as uint8; r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_SPI_WR_MODE, v.ptr);
+    v[0] <- mode as uint8; r <- $host_ioctl(fd, BUS_HOST_SPI_WR_MODE, v.ptr);
     $if (r < 0) { $ret r; }
-    v[0] <- bits_per_word as uint8; r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_SPI_WR_BITS, v.ptr);
+    v[0] <- bits_per_word as uint8; r <- $host_ioctl(fd, BUS_HOST_SPI_WR_BITS, v.ptr);
     $if (r < 0) { $ret r; }
     bus_host_put_u32(v[0:4], 0, speed_hz);
-    $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_SPI_WR_SPEED, v.ptr);
+    $ret $host_ioctl(fd, BUS_HOST_SPI_WR_SPEED, v.ptr);
 }
 $fn:"bus_host_spi_segments"(int64 fd, &[uint8] tx, &[uint8] rx, &[uint64] lens, &[uint64] cs_change, uint64 speed_hz) -> int64 {
     $var: Arr[uint8:256] x; $var: uint64 m <- 0; $var: uint64 at <- 0; $var: uint64 total <- 0; $var: uint64 b <- 0; $var: uint64 req <- 0;
@@ -42,7 +42,7 @@ $fn:"bus_host_spi_segments"(int64 fd, &[uint8] tx, &[uint8] rx, &[uint64] lens, 
         at += lens[m]; m += 1;
     }
     req <- 0x40006B00 | ((lens.len * 32) <&s 16);
-    $ret $sys_call(BUS_HOST_NR_IOCTL, fd, req, x.ptr);
+    $ret $host_ioctl(fd, req, x.ptr);
 }
 $fn:"bus_host_spi_transfer"(int64 fd, &[uint8] tx, &[uint8] rx, uint64 speed_hz) -> int64 {
     $var: Arr[uint64:1] ln; $var: Arr[uint64:1] cc;

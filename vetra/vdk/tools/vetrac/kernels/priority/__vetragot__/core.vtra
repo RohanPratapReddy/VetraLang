@@ -152,7 +152,7 @@ $fn: got_lock_enter() -> void {
     $var: int64 spins <- 0;
     $while (__atomic_cas64__((&got_lock) as ptr, 0, 1) != 0) {
         spins <- spins + 1;
-        $if (spins >= 64) { spins <- 0; $sys_call(24); }
+        $if (spins >= 64) { spins <- 0; $host_sched_yield(); }
     }
 }
 $fn: got_lock_leave() -> void { __atomic_store64__((&got_lock) as ptr, 0); }

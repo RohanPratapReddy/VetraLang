@@ -171,19 +171,19 @@ $fn: in_parse_i64(ptr s) -> int64 {
 
 $fn: in_cwd(ptr cx) -> ptr {
     $var: ptr buf <- in_alloc(cx, 4096);
-    $if ($sys_call(79, buf, 4096) <= 1) { $ret "."; }
+    $if ($host_getcwd(buf, 4096) <= 1) { $ret "."; }
     $ret buf;
 }
 
-$fn: in_pid() -> int64 { $ret $sys_call(39); }
-$fn: in_now() -> int64 { $ret $sys_call(201, 0); }
-$fn: in_exists(ptr p) -> bool { $ret $sys_call(21, p, 0) == 0; }
-$fn: in_is_exec(ptr p) -> bool { $ret $sys_call(21, p, 1) == 0; }
+$fn: in_pid() -> int64 { $ret $host_getpid(); }
+$fn: in_now() -> int64 { $ret $host_time(0); }
+$fn: in_exists(ptr p) -> bool { $ret $host_access(p, 0) == 0; }
+$fn: in_is_exec(ptr p) -> bool { $ret $host_access(p, 1) == 0; }
 
 $fn: in_lstat_kind(ptr cx, ptr path) -> int64 {
     # 0=missing, 1=file, 2=dir, 4=symlink, 3=other
     $var: ptr st <- in_alloc(cx, 256);
-    $if ($sys_call(262, 0 - 100, path, st, 256) != 0) { $ret 0; }
+    $if ($host_newfstatat(0 - 100, path, st, 256) != 0) { $ret 0; }
     $var: int64 ft <- (load_u32(st + 24) as int64) & 61440;
     $if (ft == 32768) { $ret 1; }
     $if (ft == 16384) { $ret 2; }
@@ -197,7 +197,7 @@ $fn: in_mkdir_p(ptr cx, ptr path) -> bool {
     $var: int64 i <- 1;
     $while (i <= n) {
         $if (i == n || load_u8(path + i) == 47) {
-            $sys_call(83, in_dup(cx, path, i), 493);
+            $host_mkdir(in_dup(cx, path, i), 493);
         }
         i <- i + 1;
     }
@@ -209,7 +209,7 @@ $fn: in_read_file(ptr cx, ptr path, ptr out_len) -> ptr {
     $if (fd < 0) { in_wr(out_len, 0, 0); $ret 0 as ptr; }
     $var: ptr st <- in_alloc(cx, 256);
     $var: int64 sz <- 65536;
-    $if ($sys_call(5, fd, st) == 0) {
+    $if ($host_fstat(fd, st) == 0) {
         $var: int64 fsz <- load_i64(st + 48);
         $if (fsz >= 0) { sz <- fsz; }
     }
@@ -229,12 +229,12 @@ $fn: in_read_file(ptr cx, ptr path, ptr out_len) -> ptr {
 }
 
 $fn: in_write_file(ptr path, ptr data, int64 n, int64 mode) -> bool {
-    $sys_call(87, path);
+    $host_unlink(path);
     $var: int64 fd <- $sys_open(path, 577, mode);
     $if (fd < 0) { $ret false; }
     $var: bool ok <- in_write_all(fd, data, n);
     $sys_close(fd);
-    $if (ok) { $sys_call(90, path, mode); }
+    $if (ok) { $host_chmod(path, mode); }
     $ret ok;
 }
 
@@ -247,16 +247,16 @@ $fn: in_copy_file(ptr cx, ptr src, ptr dst, int64 mode) -> bool {
 
 $fn: in_symlink_atomic(ptr cx, ptr target, ptr link_path) -> bool {
     $var: ptr tmp <- in_cat3(cx, link_path, ".lnk.", in_i64_str(cx, in_pid()));
-    $sys_call(87, tmp);
-    $if ($sys_call(88, target, tmp) != 0) {
+    $host_unlink(tmp);
+    $if ($host_symlink(target, tmp) != 0) {
         # Fallback on systems where symlinks are unavailable/unprivileged (e.g. Windows): copy regular files
         $if (in_lstat_kind(cx, target) == 1) {
             $ret in_copy_file(cx, target, link_path, 493);
         }
         $ret false;
     }
-    $if ($sys_call(82, tmp, link_path) != 0) {
-        $sys_call(87, tmp);
+    $if ($host_rename(tmp, link_path) != 0) {
+        $host_unlink(tmp);
         $ret false;
     }
     $ret true;
@@ -288,7 +288,7 @@ $fn: in_copy_tree(ptr cx, ptr src, ptr dst, int64 depth) -> bool {
     $var: ptr buf <- $sys_mmap(32768) as ptr;
     $var: bool ok <- true;
     $loop {
-        $var: int64 n <- $sys_call(217, fd, buf, 32768); # getdents64
+        $var: int64 n <- $host_getdents64(fd, buf, 32768); # getdents64
         $if (n <= 0) { $break; }
         $var: int64 at <- 0;
         $while (at < n) {
@@ -308,7 +308,7 @@ $fn: in_copy_tree(ptr cx, ptr src, ptr dst, int64 depth) -> bool {
             at <- at + rlen;
         }
     }
-    $sys_call(11, buf, 32768);
+    $host_munmap(buf, 32768);
     $sys_close(fd);
     $ret ok;
 }
@@ -323,12 +323,12 @@ $fn: in_rm_rf(ptr cx, ptr path, int64 depth) -> void {
     $if (depth > 32) { $ret; }
     $var: int64 kind <- in_lstat_kind(cx, path);
     $if (kind == 0) { $ret; }
-    $if (kind != 2) { $sys_call(87, path); $ret; }
+    $if (kind != 2) { $host_unlink(path); $ret; }
     $var: int64 fd <- $sys_open(path, 196608, 0); # O_DIRECTORY | O_NOFOLLOW
     $if (fd >= 0) {
         $var: ptr buf <- $sys_mmap(32768) as ptr;
         $loop {
-            $var: int64 n <- $sys_call(217, fd, buf, 32768);
+            $var: int64 n <- $host_getdents64(fd, buf, 32768);
             $if (n <= 0) { $break; }
             $var: int64 at <- 0;
             $while (at < n) {
@@ -341,10 +341,10 @@ $fn: in_rm_rf(ptr cx, ptr path, int64 depth) -> void {
                 at <- at + rlen;
             }
         }
-        $sys_call(11, buf, 32768);
+        $host_munmap(buf, 32768);
         $sys_close(fd);
     }
-    $sys_call(84, path); # rmdir
+    $host_rmdir(path); # rmdir
 }
 
 $fn: in_env_get(ptr cx, ptr name) -> ptr {

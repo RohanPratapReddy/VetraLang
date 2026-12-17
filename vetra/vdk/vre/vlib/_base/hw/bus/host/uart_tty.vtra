@@ -29,8 +29,8 @@ $const: uint64 BUS_HOST_BOTHER <- 0x1000;
 $const: uint64 BUS_HOST_CBAUD <- 0x100F;
 
 # termios2 is 44 bytes: iflag, oflag, cflag, lflag (u32 each), line (u8), cc[19], ispeed, ospeed (u32 each)
-$fn:"bus_host_uart_get_termios"(int64 fd, &[uint8] t) -> int64 { $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TCGETS2, t.ptr); }
-$fn:"bus_host_uart_set_termios"(int64 fd, &[uint8] t) -> int64 { $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TCSETS2, t.ptr); }
+$fn:"bus_host_uart_get_termios"(int64 fd, &[uint8] t) -> int64 { $ret $host_ioctl(fd, BUS_HOST_TCGETS2, t.ptr); }
+$fn:"bus_host_uart_set_termios"(int64 fd, &[uint8] t) -> int64 { $ret $host_ioctl(fd, BUS_HOST_TCSETS2, t.ptr); }
 $fn:"bus_host_uart_configure"(int64 fd, uint64 baud, uint64 data_bits, uint64 parity, uint64 stop_bits) -> int64 {
     $var: Arr[uint8:44] t; $var: int64 r <- 0; $var: uint64 cflag <- 0; $var: uint64 k <- 0;
     $if (baud == 0 || data_bits < 5 || data_bits > 8 || parity > 2 || stop_bits < 1 || stop_bits > 2) { $ret 0 - 22; }
@@ -61,11 +61,11 @@ $fn:"bus_host_uart_open_pair"(&int64 master, &int64 slave) -> int64 {
     $var: int64 m <- bus_host_open("/dev/ptmx", BUS_HOST_O_RDWR | BUS_HOST_O_NOCTTY | BUS_HOST_O_NONBLOCK); $var: Arr[uint8:4] v; $var: Arr[uint8:32] name; $var: int64 r <- 0; $var: int64 n <- 0; $var: int64 s <- 0;
     $if (m < 0) { $ret m; }
     v[0] <- 0; v[1] <- 0; v[2] <- 0; v[3] <- 0;
-    r <- $sys_call(BUS_HOST_NR_IOCTL, m, BUS_HOST_TIOCSPTLCK, v.ptr);
+    r <- $host_ioctl(m, BUS_HOST_TIOCSPTLCK, v.ptr);
     $if (r < 0) { bus_host_close(m); $ret r; }
     n <- bus_host_uart_slave_name(m, name[0:32]);
     $if (n < 0) { bus_host_close(m); $ret n; }
-    s <- $sys_call(BUS_HOST_NR_OPEN, name.ptr, BUS_HOST_O_RDWR | BUS_HOST_O_NOCTTY | BUS_HOST_O_NONBLOCK | BUS_HOST_O_CLOEXEC, 0);
+    s <- $host_open(name.ptr, BUS_HOST_O_RDWR | BUS_HOST_O_NOCTTY | BUS_HOST_O_NONBLOCK | BUS_HOST_O_CLOEXEC, 0);
     $if (s < 0) { bus_host_close(m); $ret s; }
     r <- bus_host_uart_configure(m, 115200, 8, 0, 1);
     $if (r >= 0) { r <- bus_host_uart_configure(s, 115200, 8, 0, 1); }
@@ -74,7 +74,7 @@ $fn:"bus_host_uart_open_pair"(&int64 master, &int64 slave) -> int64 {
 }
 # NUL terminated "/dev/pts/N" of the master; the length without the NUL
 $fn:"bus_host_uart_slave_name"(int64 master, &[uint8] out) -> int64 {
-    $var: Arr[uint8:4] v; $var: int64 r <- $sys_call(BUS_HOST_NR_IOCTL, master, BUS_HOST_TIOCGPTN, v.ptr); $var: uint64 n <- 0; $var: Arr[uint8:12] dig; $var: uint64 nd <- 0; $var: uint64 i <- 0;
+    $var: Arr[uint8:4] v; $var: int64 r <- $host_ioctl(master, BUS_HOST_TIOCGPTN, v.ptr); $var: uint64 n <- 0; $var: Arr[uint8:12] dig; $var: uint64 nd <- 0; $var: uint64 i <- 0;
     $if (r < 0) { $ret r; }
     $if (out.len < 20) { $ret 0 - 34; }
     n <- bus_host_get_u32(v[0:4], 0);
@@ -85,43 +85,43 @@ $fn:"bus_host_uart_slave_name"(int64 master, &[uint8] out) -> int64 {
     $while (nd > 0) { nd -= 1; out[i] <- dig[nd]; i += 1; }
     out[i] <- 0; $ret i as int64;
 }
-$fn:"bus_host_uart_write"(int64 fd, &[uint8] data) -> int64 { $ret $sys_call(BUS_HOST_NR_WRITE, fd, data.ptr, data.len); }
+$fn:"bus_host_uart_write"(int64 fd, &[uint8] data) -> int64 { $ret $host_write(fd, data.ptr, data.len); }
 # wait up to timeout_ms for input, then read what is available (up to out.len); 0 bytes when the time ran out
 $fn:"bus_host_uart_read_timeout"(int64 fd, &[uint8] out, uint64 timeout_ms) -> int64 {
     $var: int64 p <- bus_host_poll_in(fd, timeout_ms);
     $if (p < 0) { $ret p; }
     $if (p == 0) { $ret 0; }
-    $ret $sys_call(BUS_HOST_NR_READ, fd, out.ptr, out.len);
+    $ret $host_read(fd, out.ptr, out.len);
 }
 $fn:"bus_host_uart_available"(int64 fd) -> int64 {
-    $var: Arr[uint8:4] v; $var: int64 r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_FIONREAD, v.ptr);
+    $var: Arr[uint8:4] v; $var: int64 r <- $host_ioctl(fd, BUS_HOST_FIONREAD, v.ptr);
     $if (r < 0) { $ret r; }
     $ret bus_host_get_u32(v[0:4], 0) as int64;
 }
 $fn:"bus_host_uart_pending_tx"(int64 fd) -> int64 {
-    $var: Arr[uint8:4] v; $var: int64 r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TIOCOUTQ, v.ptr);
+    $var: Arr[uint8:4] v; $var: int64 r <- $host_ioctl(fd, BUS_HOST_TIOCOUTQ, v.ptr);
     $if (r < 0) { $ret r; }
     $ret bus_host_get_u32(v[0:4], 0) as int64;
 }
 # tcdrain: returns when everything written has been transmitted
-$fn:"bus_host_uart_flush_tx"(int64 fd) -> int64 { $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TCSBRK, 1); }
-$fn:"bus_host_uart_discard"(int64 fd) -> int64 { $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TCFLSH, 0); }
+$fn:"bus_host_uart_flush_tx"(int64 fd) -> int64 { $ret $host_ioctl(fd, BUS_HOST_TCSBRK, 1); }
+$fn:"bus_host_uart_discard"(int64 fd) -> int64 { $ret $host_ioctl(fd, BUS_HOST_TCFLSH, 0); }
 $fn:"bus_host_uart_send_break"(int64 fd, uint64 ms) -> int64 {
-    $var: int64 r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TIOCSBRK, 0);
+    $var: int64 r <- $host_ioctl(fd, BUS_HOST_TIOCSBRK, 0);
     $if (r < 0) { $ret r; }
     bus_host_sleep_ns(ms * 1000000);
-    $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TIOCCBRK, 0);
+    $ret $host_ioctl(fd, BUS_HOST_TIOCCBRK, 0);
 }
 $fn:"bus_host_uart_modem"(int64 fd) -> int64 {
-    $var: Arr[uint8:4] v; $var: int64 r <- $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TIOCMGET, v.ptr);
+    $var: Arr[uint8:4] v; $var: int64 r <- $host_ioctl(fd, BUS_HOST_TIOCMGET, v.ptr);
     $if (r < 0) { $ret r; }
     $ret bus_host_get_u32(v[0:4], 0) as int64;
 }
 $fn:"bus_host_uart_set_line"(int64 fd, uint64 bit, bool on) -> int64 {
     $var: Arr[uint8:4] v;
     bus_host_put_u32(v[0:4], 0, bit);
-    $if (on) { $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TIOCMBIS, v.ptr); }
-    $ret $sys_call(BUS_HOST_NR_IOCTL, fd, BUS_HOST_TIOCMBIC, v.ptr);
+    $if (on) { $ret $host_ioctl(fd, BUS_HOST_TIOCMBIS, v.ptr); }
+    $ret $host_ioctl(fd, BUS_HOST_TIOCMBIC, v.ptr);
 }
 $fn:"bus_host_uart_set_rts"(int64 fd, bool on) -> int64 { $ret bus_host_uart_set_line(fd, BUS_HOST_TIOCM_RTS, on); }
 $fn:"bus_host_uart_set_dtr"(int64 fd, bool on) -> int64 { $ret bus_host_uart_set_line(fd, BUS_HOST_TIOCM_DTR, on); }

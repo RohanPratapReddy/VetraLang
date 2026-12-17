@@ -154,7 +154,7 @@ $fn:"uefi_time_from_unix"(uint64 secs, uint64 nanos, &EfiTime t) -> int64 {
 $fn:"uefi_runtime_services_get_time"(&EfiTime t) -> int64 {
     $var: Arr[uint64:2] ts;
     ts[0] <- 0; ts[1] <- 0;
-    $if ($sys_call(FWIO_NR_CLOCK, 0, &ts[0]) < 0) { $ret ERR_FW_HOST_IO; }
+    $if ($host_clock_gettime(0, &ts[0]) < 0) { $ret ERR_FW_HOST_IO; }
     $ret uefi_time_from_unix(ts[0], ts[1], t);
 }
 
@@ -210,7 +210,7 @@ $fn:"uefi_runtime_services_reset_system"(uint64 kind, uint64 token) -> int64 {
     $var: uint64 cmd <- 0; $var: int64 st <- uefi_reset_command(kind, &cmd); $var: int64 r <- 0;
     $if (st != 0) { $ret st; }
     $if (token != FW_RESET_CONFIRM) { $ret ERR_FW_NOT_CONFIRMED; }
-    r <- $sys_call(FWIO_NR_REBOOT, 0xFEE1DEAD, 672274793, cmd, 0);
+    r <- $host_reboot(0xFEE1DEAD, 672274793, cmd, 0);
     $if (r < 0) { $ret ERR_FW_HOST_IO; }
     $ret 0;
 }

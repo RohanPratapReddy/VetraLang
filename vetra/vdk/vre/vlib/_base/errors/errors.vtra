@@ -1650,10 +1650,10 @@ $struct: ExitCode {
 $fn: catch_unwind[T]($fn() -> T work) -> Result[T, PanicPayload] {
     $ret Result[T, PanicPayload]::Ok(work());
 }
-$fn: _err_exit_group(int32 status) -> void { $sys_call(231, status & 255); }
+$fn: _err_exit_group(int32 status) -> void { $host_exit_group(status & 255); }
 $fn: _err_panic_line(str text) -> void {
     $var: str head <- "panic: " + text + "\n";
-    $sys_call(1, 2, head.ptr, head.len);
+    $host_write(2, head.ptr, head.len);
     _err_exit_group(101);
 }
 $fn: panic_with(AnyError err) -> void { _err_panic_line(err.type_name + ": " + err.msg_text); }
@@ -1692,13 +1692,13 @@ $fn: _err_alt_stack_failure() -> Result[void, SystemError] {
 $fn: install_alt_stack(uint64 bytes) -> Result[void, SystemError] {
     $var: Arr[uint64:3] record;
     $if (bytes < 4096 || bytes > 0x40000000) { $ret _err_alt_stack_failure(); }
-    $var: int64 base <- $sys_call(9, 0, bytes, 3, 0x22, 0 - 1, 0);
+    $var: int64 base <- $host_mmap(0, bytes, 3, 0x22, 0 - 1, 0);
     $if (base < 0 && base > 0 - 4096) { $ret _err_alt_stack_failure(); }
     record[0] <- base as uint64;
     record[1] <- 0;
     record[2] <- bytes;
-    $if ($sys_call(131, record.ptr, 0) != 0) {
-        $sys_call(11, base, bytes);
+    $if ($host_sigaltstack(record.ptr, 0) != 0) {
+        $host_munmap(base, bytes);
         $ret _err_alt_stack_failure();
     }
     $ret Result[void, SystemError]::Ok(void);
@@ -1731,12 +1731,12 @@ $fn: _err_signal_call(SignalKind kind, uint64 action) -> Result[void, ErrorsLibE
     }
     $var: int64 r <- 0;
     $if (action == 2) {
-        r <- $sys_call(62, $sys_call(39), s);
+        r <- $host_kill($sys_call(39), s);
     } $else {
         # rt_sigaction with the default (0) or ignore (1) disposition
         $var: Arr[uint64:4] act;
         act[0] <- action; act[1] <- 0; act[2] <- 0; act[3] <- 0;
-        r <- $sys_call(13, s, act.ptr, 0, 8);
+        r <- $host_rt_sigaction(s, act.ptr, 0, 8);
     }
     $if (r != 0) { $ret Result[void, ErrorsLibError]::Err(ErrorsLibError::ERR_ERRORS_SIGNAL_UNSUPPORTED); }
     $ret Result[void, ErrorsLibError]::Ok(void);
@@ -1756,7 +1756,7 @@ $fn: block_signals($list[SignalKind] kinds) -> SignalMaskGuard {
         $if (s >= 1 && s <= 64) { mask[0] <- mask[0] | (1 <&s (s - 1)); }
         i += 1;
     }
-    $var: bool ok <- $sys_call(14, 0, mask.ptr, 0, 8) == 0;
+    $var: bool ok <- $host_rt_sigprocmask(0, mask.ptr, 0, 8) == 0;
     $ret SignalMaskGuard { masked_signals: kinds, active: ok };
 }
 
@@ -2455,7 +2455,7 @@ $fn: _err_write_lines(int32 fd, $list[str] lines) -> Result[void, DiagnosticsErr
         $var: str s <- lines[i];
         $var: uint64 done <- 0;
         $while (done < s.len) {
-            $var: int64 n <- $sys_call(1, fd, (s.ptr + done) as uint64, s.len - done);
+            $var: int64 n <- $host_write(fd, (s.ptr + done) as uint64, s.len - done);
             $if (n == 0 - 4) { $continue; }
             $if (n <= 0) { $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_WRITE_FAILED); }
             done += n as uint64;
@@ -2556,16 +2556,16 @@ $fn: source_line(str file, uint32 lineno) -> Option[str] {
     $var: uint64 i <- 0;
     $while (i < file.len) { path[i] <- file[i]; i += 1; }
     path[i] <- 0;
-    $var: int64 fd <- $sys_call(2, path.ptr, 0, 0);
+    $var: int64 fd <- $host_open(path.ptr, 0, 0);
     $if (fd < 0) { $ret Option[str]::None; }
     $var: uint64 have <- 0;
     $while (have < 65536) {
-        $var: int64 n <- $sys_call(0, fd, (text.ptr + have) as uint64, 65536 - have);
+        $var: int64 n <- $host_read(fd, (text.ptr + have) as uint64, 65536 - have);
         $if (n == 0 - 4) { $continue; }
         $if (n <= 0) { $break; }
         have += n as uint64;
     }
-    $sys_call(3, fd);
+    $host_close(fd);
     $var: uint64 at <- 0;
     $var: uint32 line <- 1;
     $while (at < have && line < lineno) {
@@ -2765,7 +2765,7 @@ $fn: register(int32 signum, int32 fd, bool all_routines, bool chain) -> Result[v
     $ret Result[void, DiagnosticsError]::Err(DiagnosticsError::ERR_DIAG_PLATFORM_UNSUPPORTED);
 }
 $fn: unregister(int32 signum) -> Result[bool, DiagnosticsError] { $ret Result[bool, DiagnosticsError]::Ok(false); }
-$fn: _err_raise_signal(int64 signum) -> void { $sys_call(62, $sys_call(39), signum); }
+$fn: _err_raise_signal(int64 signum) -> void { $host_kill($sys_call(39), signum); }
 $fn: inject_segv() -> void { _err_raise_signal(11); }
 $fn: inject_abort() -> void { _err_raise_signal(6); }
 $fn: inject_fpe() -> void { _err_raise_signal(8); }

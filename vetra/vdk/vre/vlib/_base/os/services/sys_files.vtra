@@ -70,50 +70,50 @@ $fn:"os_stat_decode"(&[uint8] b, &StatResult st) {
 }
 $fn:"os_sys_stat"(&[uint8] path0, &StatResult st) -> int64 {
     $var: Arr[uint8:144] b;
-    $var: int64 r <- $sys_call(OS_NR_STAT, path0.ptr, &b[0]);
+    $var: int64 r <- $host_stat(path0.ptr, &b[0]);
     $if (r < 0) { $ret r; }
     os_stat_decode(b[0:144], st);
     $ret 0;
 }
 $fn:"os_sys_lstat"(&[uint8] path0, &StatResult st) -> int64 {
     $var: Arr[uint8:144] b;
-    $var: int64 r <- $sys_call(OS_NR_LSTAT, path0.ptr, &b[0]);
+    $var: int64 r <- $host_lstat(path0.ptr, &b[0]);
     $if (r < 0) { $ret r; }
     os_stat_decode(b[0:144], st);
     $ret 0;
 }
 $fn:"os_sys_fstat"(int64 fd, &StatResult st) -> int64 {
     $var: Arr[uint8:144] b;
-    $var: int64 r <- $sys_call(OS_NR_FSTAT, fd, &b[0]);
+    $var: int64 r <- $host_fstat(fd, &b[0]);
     $if (r < 0) { $ret r; }
     os_stat_decode(b[0:144], st);
     $ret 0;
 }
-$fn:"os_sys_access"(&[uint8] path0, uint64 mode) -> int64 { $ret $sys_call(OS_NR_ACCESS, path0.ptr, mode); }
-$fn:"os_sys_rmdir"(&[uint8] path0) -> int64 { $ret $sys_call(OS_NR_RMDIR, path0.ptr); }
+$fn:"os_sys_access"(&[uint8] path0, uint64 mode) -> int64 { $ret $host_access(path0.ptr, mode); }
+$fn:"os_sys_rmdir"(&[uint8] path0) -> int64 { $ret $host_rmdir(path0.ptr); }
 $fn:"os_sys_truncate"(&[uint8] path0, uint64 len) -> int64 { $ret $sys_call(OS_NR_TRUNCATE, path0.ptr, len); }
-$fn:"os_sys_ftruncate"(int64 fd, uint64 len) -> int64 { $ret $sys_call(OS_NR_FTRUNCATE, fd, len); }
+$fn:"os_sys_ftruncate"(int64 fd, uint64 len) -> int64 { $ret $host_ftruncate(fd, len); }
 $fn:"os_sys_chown"(&[uint8] path0, int64 uid, int64 gid) -> int64 { $ret $sys_call(OS_NR_CHOWN, path0.ptr, uid, gid); }
 $fn:"os_sys_lchown"(&[uint8] path0, int64 uid, int64 gid) -> int64 { $ret $sys_call(OS_NR_LCHOWN, path0.ptr, uid, gid); }
 $fn:"os_sys_fchown"(int64 fd, int64 uid, int64 gid) -> int64 { $ret $sys_call(OS_NR_FCHOWN, fd, uid, gid); }
-$fn:"os_sys_chdir"(&[uint8] path0) -> int64 { $ret $sys_call(OS_NR_CHDIR, path0.ptr); }
+$fn:"os_sys_chdir"(&[uint8] path0) -> int64 { $ret $host_chdir(path0.ptr); }
 $fn:"os_sys_fchdir"(int64 fd) -> int64 { $ret $sys_call(OS_NR_FCHDIR, fd); }
 $fn:"os_sys_chroot"(&[uint8] path0) -> int64 { $ret $sys_call(OS_NR_CHROOT, path0.ptr); }
 # getcwd: the length of the path without its NUL, or the negated errno (ERANGE when buf is too small)
 $fn:"os_sys_getcwd"(&[uint8] buf) -> int64 {
-    $var: int64 r <- $sys_call(OS_NR_GETCWD, buf.ptr, buf.len);
+    $var: int64 r <- $host_getcwd(buf.ptr, buf.len);
     $if (r < 0) { $ret r; }
     $ret r - 1;
 }
-$fn:"os_sys_mknod"(&[uint8] path0, uint64 mode, uint64 dev) -> int64 { $ret $sys_call(OS_NR_MKNOD, path0.ptr, mode, dev); }
-$fn:"os_sys_mkfifo"(&[uint8] path0, uint64 mode) -> int64 { $ret $sys_call(OS_NR_MKNOD, path0.ptr, 0x1000 | (mode & 0xFFF), 0); }
+$fn:"os_sys_mknod"(&[uint8] path0, uint64 mode, uint64 dev) -> int64 { $ret $host_mknod(path0.ptr, mode, dev); }
+$fn:"os_sys_mkfifo"(&[uint8] path0, uint64 mode) -> int64 { $ret $host_mknod(path0.ptr, 0x1000 | (mode & 0xFFF), 0); }
 # utimensat with exact nanoseconds; nofollow acts on a symbolic link itself
 $fn:"os_sys_utime_ns"(&[uint8] path0, uint64 atime_ns, uint64 mtime_ns, bool nofollow) -> int64 {
     $var: Arr[uint64:4] ts;
     $var: uint64 flags <- 0;
     ts[0] <- atime_ns // 1000000000; ts[1] <- atime_ns % 1000000000; ts[2] <- mtime_ns // 1000000000; ts[3] <- mtime_ns % 1000000000;
     $if (nofollow) { flags <- 0x100; }
-    $ret $sys_call(OS_NR_UTIMENSAT, wrapping_sub(0, OS_AT_FDCWD_NEG), path0.ptr, &ts[0], flags);
+    $ret $host_utimensat(wrapping_sub(0, OS_AT_FDCWD_NEG), path0.ptr, &ts[0], flags);
 }
 $fn:"os_sys_statvfs"(&[uint8] path0, &StatvfsResult v) -> int64 {
     $var: Arr[uint8:120] b;
@@ -126,9 +126,9 @@ $fn:"os_sys_statvfs"(&[uint8] path0, &StatvfsResult v) -> int64 {
     v.f_fsid <- os_get_word(b[0:120], 56); v.f_namemax <- os_get_word(b[0:120], 64); v.f_frsize <- os_get_word(b[0:120], 72); v.f_flag <- os_get_word(b[0:120], 80);
     $ret 0;
 }
-$fn:"os_sys_sync"() -> int64 { $ret $sys_call(OS_NR_SYNC); }
-$fn:"os_sys_fdatasync"(int64 fd) -> int64 { $ret $sys_call(OS_NR_FDATASYNC, fd); }
-$fn:"os_sys_getdents"(int64 fd, &[uint8] buf) -> int64 { $ret $sys_call(OS_NR_GETDENTS_WIDE, fd, buf.ptr, buf.len); }
+$fn:"os_sys_sync"() -> int64 { $ret $host_sync(); }
+$fn:"os_sys_fdatasync"(int64 fd) -> int64 { $ret $host_fdatasync(fd); }
+$fn:"os_sys_getdents"(int64 fd, &[uint8] buf) -> int64 { $ret $host_getdents64(fd, buf.ptr, buf.len); }
 # linux_dirent64: ino (8), off (8), reclen (2), type (1), name NUL terminated; kind is the d_type byte (4 dir, 8 file, 10 link, ...)
 $fn:"os_dirent_next"(&[uint8] buf, uint64 len, &uint64 pos, &uint64 ino, &uint64 kind, &uint64 name_start, &uint64 name_end) -> bool {
     $var: uint64 p <- *pos;
@@ -147,34 +147,34 @@ $fn:"os_dirent_next"(&[uint8] buf, uint64 len, &uint64 pos, &uint64 ino, &uint64
 }
 $fn:"os_sys_dup_onto_flags"(int64 fd, int64 target, uint64 flags) -> int64 { $ret $sys_call(OS_NR_DUP_ONTO_FLAGS, fd, target, flags); }
 $fn:"os_sys_get_inheritable"(int64 fd) -> int64 {
-    $var: int64 r <- $sys_call(OS_NR_FCNTL, fd, OS_FCNTL_GETFD, 0);
+    $var: int64 r <- $host_fcntl(fd, OS_FCNTL_GETFD, 0);
     $if (r < 0) { $ret r; }
     $if ((r & 1) != 0) { $ret 0; }
     $ret 1;
 }
 $fn:"os_sys_set_inheritable"(int64 fd, bool inheritable) -> int64 {
-    $var: int64 r <- $sys_call(OS_NR_FCNTL, fd, OS_FCNTL_GETFD, 0);
+    $var: int64 r <- $host_fcntl(fd, OS_FCNTL_GETFD, 0);
     $if (r < 0) { $ret r; }
     $if (inheritable) { r <- r & 0xFFFFFFFE; } $else { r <- r | 1; }
-    $ret $sys_call(OS_NR_FCNTL, fd, OS_FCNTL_SETFD, r);
+    $ret $host_fcntl(fd, OS_FCNTL_SETFD, r);
 }
 $fn:"os_sys_get_blocking"(int64 fd) -> int64 {
-    $var: int64 r <- $sys_call(OS_NR_FCNTL, fd, OS_FCNTL_GETFL, 0);
+    $var: int64 r <- $host_fcntl(fd, OS_FCNTL_GETFL, 0);
     $if (r < 0) { $ret r; }
     $if ((r & 0x800) != 0) { $ret 0; }
     $ret 1;
 }
 $fn:"os_sys_set_blocking"(int64 fd, bool blocking) -> int64 {
-    $var: int64 r <- $sys_call(OS_NR_FCNTL, fd, OS_FCNTL_GETFL, 0);
+    $var: int64 r <- $host_fcntl(fd, OS_FCNTL_GETFL, 0);
     $if (r < 0) { $ret r; }
     $if (blocking) { r <- r & 0xFFFFF7FF; } $else { r <- r | 0x800; }
-    $ret $sys_call(OS_NR_FCNTL, fd, OS_FCNTL_SETFL, r);
+    $ret $host_fcntl(fd, OS_FCNTL_SETFL, r);
 }
-$fn:"os_sys_sendfile"(int64 out_fd, int64 in_fd, uint64 count) -> int64 { $ret $sys_call(OS_NR_SENDFILE, out_fd, in_fd, 0, count); }
-$fn:"os_sys_copy_file_range"(int64 in_fd, int64 out_fd, uint64 count) -> int64 { $ret $sys_call(OS_NR_COPY_FILE_RANGE, in_fd, 0, out_fd, 0, count, 0); }
-$fn:"os_sys_fallocate"(int64 fd, uint64 offset, uint64 len) -> int64 { $ret $sys_call(OS_NR_FALLOCATE, fd, 0, offset, len); }
-$fn:"os_sys_getxattr"(&[uint8] path0, &[uint8] name0, &[uint8] value) -> int64 { $ret $sys_call(OS_NR_GETXATTR, path0.ptr, name0.ptr, value.ptr, value.len); }
-$fn:"os_sys_setxattr"(&[uint8] path0, &[uint8] name0, &[uint8] value, uint64 flags) -> int64 { $ret $sys_call(OS_NR_SETXATTR, path0.ptr, name0.ptr, value.ptr, value.len, flags); }
+$fn:"os_sys_sendfile"(int64 out_fd, int64 in_fd, uint64 count) -> int64 { $ret $host_sendfile(out_fd, in_fd, 0, count); }
+$fn:"os_sys_copy_file_range"(int64 in_fd, int64 out_fd, uint64 count) -> int64 { $ret $host_copy_file_range(in_fd, 0, out_fd, 0, count, 0); }
+$fn:"os_sys_fallocate"(int64 fd, uint64 offset, uint64 len) -> int64 { $ret $host_fallocate(fd, 0, offset, len); }
+$fn:"os_sys_getxattr"(&[uint8] path0, &[uint8] name0, &[uint8] value) -> int64 { $ret $host_getxattr(path0.ptr, name0.ptr, value.ptr, value.len); }
+$fn:"os_sys_setxattr"(&[uint8] path0, &[uint8] name0, &[uint8] value, uint64 flags) -> int64 { $ret $host_setxattr(path0.ptr, name0.ptr, value.ptr, value.len, flags); }
 $fn:"os_sys_tcgetpgrp"(int64 fd) -> int64 {
     $var: Arr[uint8:8] b;
     $var: int64 r <- $host_ioctl(fd, OS_TIOCGPGRP, &b[0]);
@@ -186,7 +186,7 @@ $fn:"os_sys_tcsetpgrp"(int64 fd, int64 pgrp) -> int64 {
     b[0] <- (pgrp & 0xFF) as uint8; b[1] <- ((pgrp >&s 8) & 0xFF) as uint8; b[2] <- ((pgrp >&s 16) & 0xFF) as uint8; b[3] <- ((pgrp >&s 24) & 0xFF) as uint8;
     $ret $host_ioctl(fd, OS_TIOCSPGRP, &b[0]);
 }
-$fn:"os_sys_memfd_create"(&[uint8] name0, uint64 flags) -> int64 { $ret $sys_call(OS_NR_MEMFD_CREATE, name0.ptr, flags); }
-$fn:"os_sys_eventfd"(uint64 initial, uint64 flags) -> int64 { $ret $sys_call(OS_NR_EVENTFD_FLAGS, initial, flags); }
-$fn:"os_sys_timerfd_create"(uint64 clock, uint64 flags) -> int64 { $ret $sys_call(OS_NR_TIMERFD_CREATE, clock, flags); }
+$fn:"os_sys_memfd_create"(&[uint8] name0, uint64 flags) -> int64 { $ret $host_memfd_create(name0.ptr, flags); }
+$fn:"os_sys_eventfd"(uint64 initial, uint64 flags) -> int64 { $ret $host_eventfd2(initial, flags); }
+$fn:"os_sys_timerfd_create"(uint64 clock, uint64 flags) -> int64 { $ret $host_timerfd_create(clock, flags); }
 $fn:"os_sys_pidfd_open"(int64 pid, uint64 flags) -> int64 { $ret $sys_call(OS_NR_PIDFD_OPEN, pid, flags); }

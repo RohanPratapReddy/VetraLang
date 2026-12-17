@@ -79,10 +79,10 @@ $fn:"irq_wait"(uint64 set, int64 timeout_ns, &uint64 sig) -> int64 {
     $if ((set & (HOST_SIG_UNBLOCKABLE ^ 0xFFFFFFFFFFFFFFFF)) == 0) { $ret ERR_INTR_ARGUMENT_INVALID; }
     s[0] <- set & (HOST_SIG_UNBLOCKABLE ^ 0xFFFFFFFFFFFFFFFF);
     $if (timeout_ns < 0) {
-        r <- $sys_call(HOST_NR_SIGTIMEDWAIT, &s[0], 0, 0, 8);
+        r <- $host_rt_sigtimedwait(&s[0], 0, 0, 8);
     } $else {
         ts[0] <- (timeout_ns as uint64) // 1000000000; ts[1] <- (timeout_ns as uint64) % 1000000000;
-        r <- $sys_call(HOST_NR_SIGTIMEDWAIT, &s[0], 0, &ts[0], 8);
+        r <- $host_rt_sigtimedwait(&s[0], 0, &ts[0], 8);
     }
     $if (r == HOST_EAGAIN) { $ret ERR_INTR_WAIT_TIMEOUT; }
     $if (r < 0) { $ret ERR_INTR_HOST_CALL_FAILED; }

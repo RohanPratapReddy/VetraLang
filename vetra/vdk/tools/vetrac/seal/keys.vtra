@@ -276,7 +276,7 @@ $fn:"seal_key_protect"(str folder, &[uint8] current, &[uint8] next) -> int64 {
 
 $fn:"seal_exists_path"(&[uint8] path) -> bool {
     $var: Arr[uint8:144] state;
-    $ret $sys_call(6, path.ptr, (&state) as ptr, 0) == 0;
+    $ret $host_lstat(path.ptr, (&state) as ptr, 0) == 0;
 }
 
 # true when nothing is left at folder/name: it was removed, or the system says it is not there. A folder that cannot be searched is a failure
@@ -284,7 +284,7 @@ $fn:"seal_clear"(str folder, str name) -> bool {
     $var: Arr[uint8:4096] path;
     $var: Arr[uint8:144] state;
     $if (!seal_path(path[0:4096], folder, name)) { $ret false; }
-    $var: int64 r <- $sys_call(6, (&path) as ptr, (&state) as ptr, 0);
+    $var: int64 r <- $host_lstat((&path) as ptr, (&state) as ptr, 0);
     # ENOENT
     $if (r == -2) { $ret true; }
     $ret r == 0 && seal_remove(path[0:4096]) == 0;
@@ -304,7 +304,7 @@ $fn:"seal_key_strip"(str folder) -> int64 {
     $if (fd < 0) { $ret SEAL_KEY_FILE; }
     seal_close(fd);
     $if (!seal_path(path[0:4096], folder, "install_key.private")) { $ret SEAL_KEY_FILE; }
-    $var: int64 r <- $sys_call(6, (&path) as ptr, (&state) as ptr, 0);
+    $var: int64 r <- $host_lstat((&path) as ptr, (&state) as ptr, 0);
     $if (r != 0 && r != -2) { $ret SEAL_KEY_FILE; }
     $if (r == 0) {
         mode <- (state[24] as uint64) + (state[25] as uint64) * 256;

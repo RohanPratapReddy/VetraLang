@@ -59,10 +59,10 @@ $fn: nx_env(ptr envp, ptr name) -> ptr {
 # true when path is of this user, of the wanted kind, and not writable by group or others (a link is not followed)
 $fn: nx_private(ptr path, int64 kind) -> bool {
     $var: ptr sb <- $sys_mmap(4096) as ptr;
-    $if ($sys_call(6, path as int64, sb as int64, 0) != 0) { $ret false; }
+    $if ($host_lstat(path as int64, sb as int64, 0) != 0) { $ret false; }
     $var: int64 mode <- load_u32(sb + 24) as int64;
     $var: int64 owner <- load_u32(sb + 28) as int64;
-    $ret (mode & 0xF000) == kind && (mode & 0x12) == 0 && owner == $sys_call(102);
+    $ret (mode & 0xF000) == kind && (mode & 0x12) == 0 && owner == $host_getuid();
 }
 
 # the cache folder, made if it is not there; 0 when there is none that can be trusted
@@ -76,10 +76,10 @@ $fn: nx_cache_folder(ptr given, ptr envp) -> ptr {
         $if (home == 0) { $ret 0 as ptr; }
         $var: int64 n <- nx_add(dir, 0, home);
         n <- nx_add(dir, n, "/.cache");
-        $sys_call(83, dir as int64, 448, 0);
+        $host_mkdir(dir as int64, 448, 0);
         nx_add(dir, n, "/vetra_exec");
     }
-    $sys_call(83, dir as int64, 448, 0);
+    $host_mkdir(dir as int64, 448, 0);
     $if (!nx_private(dir, 0x4000)) { $ret 0 as ptr; }
     $ret dir;
 }
@@ -156,23 +156,23 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $var: int64 n <- nx_add(entry, 0, dir);
         n <- nx_add(entry, n, "/");
         nx_add(entry, n, nx_key(cx, data, len));
-        $if (nx_private(entry, 0x8000)) { $sys_call(59, entry as int64, args as int64, envp as int64); }
+        $if (nx_private(entry, 0x8000)) { $host_execve(entry as int64, args as int64, envp as int64); }
         # written beside the entry and renamed, so that a run that starts meanwhile sees a whole file or none
         $var: ptr part <- $sys_mmap(NX_PATH_ROOM) as ptr;
         $var: int64 m <- nx_add(part, 0, entry);
         m <- nx_add(part, m, ".");
-        nx_add_number(part, m, $sys_call(39));
+        nx_add_number(part, m, $host_getpid());
         nx_build(cx, data, len, part);
-        $if ($sys_call(82, part as int64, entry as int64, 0) != 0) { nx_fail("cannot keep the executable in the cache"); }
-        $sys_call(59, entry as int64, args as int64, envp as int64);
+        $if ($host_rename(part as int64, entry as int64, 0) != 0) { nx_fail("cannot keep the executable in the cache"); }
+        $host_execve(entry as int64, args as int64, envp as int64);
         nx_fail("cannot start the executable");
     }
-    $var: int64 fd <- $sys_call(319, "vbf_exec" as int64, 1, 0);
+    $var: int64 fd <- $host_memfd_create("vbf_exec" as int64, 1, 0);
     $if (fd < 0) { nx_fail("cannot make an anonymous file"); }
     $var: ptr memory <- $sys_mmap(NX_PATH_ROOM) as ptr;
     nx_add_number(memory, nx_add(memory, 0, "/proc/self/fd/"), fd);
     nx_build(cx, data, len, memory);
-    $sys_call(59, memory as int64, args as int64, envp as int64);
+    $host_execve(memory as int64, args as int64, envp as int64);
     nx_fail("cannot start the executable");
     $ret 70;
 }

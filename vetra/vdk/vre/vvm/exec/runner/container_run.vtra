@@ -80,7 +80,7 @@ $fn: xr_read(ptr st, ptr path, ptr lenout) -> ptr {
     $var: int64 fd <- $sys_open(path, 0, 0);
     $if (fd < 0) { xr_refuse("the file cannot be opened"); }
     $var: ptr sb <- xr_map(4096);
-    $if ($sys_call(5, fd, sb as int64, 0) != 0) { xr_refuse("the file cannot be examined"); }
+    $if ($host_fstat(fd, sb as int64, 0) != 0) { xr_refuse("the file cannot be examined"); }
     $if ((rd(sb, 24) & 0xF000) != 0x8000) { xr_refuse("not a regular file"); }
     $var: int64 n <- rd(sb, 48);
     $if (n < 8) { xr_refuse_at("the file is shorter than a magic number, length", n); }
@@ -470,7 +470,7 @@ $fn: xr_mmap(ptr st, int64 addr, int64 n, int64 prot, int64 flags, int64 fd, int
     $if (addr != 0 || (flags & 0x10) != 0) { xr_stop("a mapping at a chosen address is refused"); }
     $if ((flags & 0x20) == 0) { xr_stop("a mapping of a file is not supported"); }
     $if (n <= 0) { $ret 0 - 22; }
-    $var: int64 a <- $sys_call(9, 0, n, prot & 3, flags, 0 - 1, 0);
+    $var: int64 a <- $host_mmap(0, n, prot & 3, flags, 0 - 1, 0);
     $if (a > 0) { xr_add_map(st, a, (n + 4095) & -4096); }
     $ret a;
 }
@@ -496,7 +496,7 @@ $fn: xr_cut(ptr st, int64 a, int64 len) -> bool {
 $fn: xr_munmap(ptr st, int64 a, int64 n) -> int64 {
     $var: int64 len <- (n + 4095) & -4096;
     $if (n <= 0 || (a & 4095) != 0 || !xr_cut(st, a, len)) { xr_stop_at("unmapping memory that the program did not map, address", a); }
-    $ret $sys_call(11, a, len, 0);
+    $ret $host_munmap(a, len, 0);
 }
 # protection changes of the program's own mappings: no access (a guard page leaves the table) or read and write
 $fn: xr_mprotect(ptr st, int64 a, int64 n, int64 prot) -> int64 {
@@ -505,13 +505,13 @@ $fn: xr_mprotect(ptr st, int64 a, int64 n, int64 prot) -> int64 {
     $if (prot != 0 && prot != 3) { xr_stop_at("this memory protection is refused, value", prot); }
     $if (n <= 0 || (a & 4095) != 0 || !xr_cut(st, a, len)) { xr_stop_at("changing the protection of memory that the program did not map, address", a); }
     $if (prot == 3) { xr_add_map(st, a, len); }
-    $ret $sys_call(10, a, len, prot);
+    $ret $host_mprotect(a, len, prot);
 }
 # the system calls that reach the host; anything else stops the program with its number
 $fn: xr_syscall(ptr st, int64 num, ptr a, int64 n) -> int64 {
     $var: int64 a0 <- rd(a, 0); $var: int64 a1 <- rd(a, 8); $var: int64 a2 <- rd(a, 16);
-    $if (num == 1) { xr_need(st, a1, a2, 0); $ret $sys_call(1, a0, a1, a2); }
-    $if (num == 0) { xr_need(st, a1, a2, 1); $ret $sys_call(0, a0, a1, a2); }
+    $if (num == 1) { xr_need(st, a1, a2, 0); $ret $host_write(a0, a1, a2); }
+    $if (num == 0) { xr_need(st, a1, a2, 1); $ret $host_read(a0, a1, a2); }
     $if (num == 9 && n == 1) { $ret xr_mmap(st, 0, a0, 3, 0x22, 0 - 1, 0); }
     $if (num == 9 && n == 6) { $ret xr_mmap(st, a0, a1, a2, rd(a, 24), rd(a, 32), rd(a, 40)); }
     $if (num == 11) { $ret xr_munmap(st, a0, a1); }
@@ -519,24 +519,24 @@ $fn: xr_syscall(ptr st, int64 num, ptr a, int64 n) -> int64 {
     $if (num == 60 || num == 231) { $sys_exit(a0); }
     $if (num == 2) {
         xr_cstring(st, a0);
-        $var: int64 fd <- $sys_call(2, a0, a1, a2);
+        $var: int64 fd <- $host_open(a0, a1, a2);
         $if (fd >= 0 && (a1 & 3) != 0) {
             # a file opened for writing must not be a window into a process (procfs)
             $var: ptr fs <- xr_map(4096);
-            $if ($sys_call(138, fd, fs as int64, 0) != 0 || rd(fs, 0) == 0x9FA0) { xr_stop("writing into the process file system is refused"); }
-            $sys_call(11, fs as int64, 4096, 0);
+            $if ($host_fstatfs(fd, fs as int64, 0) != 0 || rd(fs, 0) == 0x9FA0) { xr_stop("writing into the process file system is refused"); }
+            $host_munmap(fs as int64, 4096, 0);
         }
         $ret fd;
     }
-    $if (num == 3) { $ret $sys_call(3, a0, 0, 0); }
-    $if (num == 4) { xr_cstring(st, a0); xr_need(st, a1, 144, 1); $ret $sys_call(4, a0, a1, 0); }
-    $if (num == 5) { xr_need(st, a1, 144, 1); $ret $sys_call(5, a0, a1, 0); }
-    $if (num == 8) { $ret $sys_call(8, a0, a1, a2); }
-    $if (num == 24) { $ret $sys_call(24, 0, 0, 0); }
-    $if (num == 39) { $ret $sys_call(39); }
-    $if (num == 186) { $ret $sys_call(186); }
-    $if (num == 228) { xr_need(st, a1, 16, 1); $ret $sys_call(228, a0, a1, 0); }
-    $if (num == 318) { xr_need(st, a0, a1, 1); $ret $sys_call(318, a0, a1, a2); }
+    $if (num == 3) { $ret $host_close(a0, 0, 0); }
+    $if (num == 4) { xr_cstring(st, a0); xr_need(st, a1, 144, 1); $ret $host_stat(a0, a1, 0); }
+    $if (num == 5) { xr_need(st, a1, 144, 1); $ret $host_fstat(a0, a1, 0); }
+    $if (num == 8) { $ret $host_lseek(a0, a1, a2); }
+    $if (num == 24) { $ret $host_sched_yield(0, 0, 0); }
+    $if (num == 39) { $ret $host_getpid(); }
+    $if (num == 186) { $ret $host_gettid(); }
+    $if (num == 228) { xr_need(st, a1, 16, 1); $ret $host_clock_gettime(a0, a1, 0); }
+    $if (num == 318) { xr_need(st, a0, a1, 1); $ret $host_getrandom(a0, a1, a2); }
     xr_stop_at("this system call is not passed on by the executor, number", num);
     $ret 0;
 }

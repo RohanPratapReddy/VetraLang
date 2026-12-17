@@ -33,7 +33,7 @@ $fn:"block_signals"(uint64 set, &uint64 old) -> int64 {
     $if (os_sys_gate() != 0) { $ret 0 - ERR_PROC_NOT_SUPPORTED; }
     s[0] <- set & (0xFFFFFFFFFFFFFFFF ^ ((1 <&s 8) | (1 <&s 18)));
     o[0] <- 0;
-    r <- $sys_call(PROC_NR_SIGPROCMASK, PROC_SIG_BLOCK, &s[0], &o[0], 8);
+    r <- $host_rt_sigprocmask(PROC_SIG_BLOCK, &s[0], &o[0], 8);
     $if (r < 0) { $ret proc_host_status(r); }
     *old <- o[0];
     $ret 0;
@@ -43,14 +43,14 @@ $fn:"restore_signal_mask"(uint64 old) -> int64 {
     $var: Arr[uint64:1] s;
     $var: Arr[uint64:1] o;
     s[0] <- old; o[0] <- 0;
-    $ret proc_host_status($sys_call(PROC_NR_SIGPROCMASK, PROC_SIG_SETMASK, &s[0], &o[0], 8));
+    $ret proc_host_status($host_rt_sigprocmask(PROC_SIG_SETMASK, &s[0], &o[0], 8));
 }
 $fn:"raise"(uint64 sig) -> int64 {
     $if (!proc_signal_valid(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
     $ret proc_host_status(os_sys_raise(sig));
 }
 # alarm(seconds): the seconds that remained of the previous alarm (>= 0)
-$fn:"alarm"(uint64 seconds) -> int64 { $ret proc_host_status($sys_call(PROC_NR_ALARM, seconds)); }
+$fn:"alarm"(uint64 seconds) -> int64 { $ret proc_host_status($host_alarm(seconds)); }
 # setitimer(which, value_us, interval_us): the previous remaining microseconds of the timer in `old_us`
 $fn:"set_itimer"(uint64 which, uint64 value_us, uint64 interval_us, &uint64 old_us) -> int64 {
     $var: Arr[uint64:4] nv;
@@ -60,7 +60,7 @@ $fn:"set_itimer"(uint64 which, uint64 value_us, uint64 interval_us, &uint64 old_
     $if (value_us > 0x7FFFFFFFFFFFFF || interval_us > 0x7FFFFFFFFFFFFF) { $ret 0 - ERR_PROC_INVALID_ARGUMENT; }
     nv[0] <- interval_us // 1000000; nv[1] <- interval_us % 1000000; nv[2] <- value_us // 1000000; nv[3] <- value_us % 1000000;
     ov[0] <- 0; ov[1] <- 0; ov[2] <- 0; ov[3] <- 0;
-    r <- $sys_call(PROC_NR_SETITIMER, which, &nv[0], &ov[0]);
+    r <- $host_setitimer(which, &nv[0], &ov[0]);
     $if (r < 0) { $ret proc_host_status(r); }
     *old_us <- ov[2] * 1000000 + ov[3];
     $ret 0;
@@ -68,7 +68,7 @@ $fn:"set_itimer"(uint64 which, uint64 value_us, uint64 interval_us, &uint64 old_
 $fn:"proc_host_sigaction"(uint64 sig, uint64 handler, uint64 flags, uint64 restorer, uint64 mask) -> int64 {
     $var: Arr[uint64:4] act;
     act[0] <- handler; act[1] <- flags; act[2] <- restorer; act[3] <- mask;
-    $ret $sys_call(PROC_NR_SIGACTION, sig, &act[0], 0, 8);
+    $ret $host_rt_sigaction(sig, &act[0], 0, 8);
 }
 $fn:"ignore"(uint64 sig) -> int64 {
     $if (!proc_signal_valid(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
@@ -83,7 +83,7 @@ $fn:"proc_host_getsignal"(uint64 sig) -> int64 {
     $var: Arr[uint64:4] old;
     $var: int64 r <- 0;
     $if (!proc_signal_valid(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
-    r <- $sys_call(PROC_NR_SIGACTION, sig, 0, &old[0], 8);
+    r <- $host_rt_sigaction(sig, 0, &old[0], 8);
     $if (r < 0) { $ret proc_host_status(r); }
     $if (old[0] == 0) { $ret 0; }
     $if (old[0] == 1) { $ret 1; }
