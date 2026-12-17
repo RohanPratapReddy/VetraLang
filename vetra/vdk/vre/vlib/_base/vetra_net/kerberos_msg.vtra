@@ -1,0 +1,924 @@
+$lang: 6;
+# kerberos_msg.vtra : the Kerberos 5 messages of RFC 4120 in DER: principal names, encrypted data, tickets, authenticators,
+# AP-REQ / AP-REP, AS-REQ / TGS-REQ, AS-REP / TGS-REP, KRB-ERROR, pre-authentication data, and the decrypted parts
+# (EncTicketPart, EncKDCRepPart, EncAPRepPart). Encoders write strict DER; decoders accept only strict DER (definite minimal
+# lengths, context tags in increasing order, required fields present, protocol version 5 and the right message type).
+# Optional fields have a has_* flag. Times are the 15 character KerberosTime text (YYYYMMDDHHMMSSZ).
+
+$const: uint8 _KT_INT <- 2;
+$const: uint8 _KT_BITS <- 3;
+$const: uint8 _KT_OCT <- 4;
+$const: uint8 _KT_GSTR <- 27;
+$const: uint8 _KT_TIME <- 24;
+$const: uint8 _KT_SEQ <- 48;
+
+$const: uint64 KRB_AS_REQ <- 10;
+$const: uint64 KRB_AS_REP <- 11;
+$const: uint64 KRB_TGS_REQ <- 12;
+$const: uint64 KRB_TGS_REP <- 13;
+$const: uint64 KRB_AP_REQ <- 14;
+$const: uint64 KRB_AP_REP <- 15;
+$const: uint64 KRB_ERROR <- 30;
+
+# ---------------------------------------------------------------- structures
+$struct: KrbPrincipal { int64 name_type; $list[$list[uint8]] parts; }
+$struct: KrbEncData { int64 etype; bool has_kvno; int64 kvno; $list[uint8] cipher; }
+$struct: KrbKey { int64 keytype; $list[uint8] value; }
+$struct: KrbChecksum { int64 ctype; $list[uint8] value; }
+$struct: KrbPair { int64 kind; $list[uint8] data; }        # authorization-data element, host address, or PA-DATA
+$struct: KrbTicket { $list[uint8] realm; KrbPrincipal sname; KrbEncData enc; }
+$struct: KrbAuthenticator {
+    $list[uint8] crealm; KrbPrincipal cname;
+    bool has_cksum; KrbChecksum cksum;
+    int64 cusec; $list[uint8] ctime;
+    bool has_subkey; KrbKey subkey;
+    bool has_seq; int64 seq;
+    bool has_authz; $list[KrbPair] authz;
+}
+$struct: KrbApReq { uint64 options; KrbTicket ticket; KrbEncData authenticator; }
+$struct: KrbApRep { KrbEncData enc; }
+$struct: KrbEncApRepPart { $list[uint8] ctime; int64 cusec; bool has_subkey; KrbKey subkey; bool has_seq; int64 seq; }
+$struct: KrbReqBody {
+    uint64 options;
+    bool has_cname; KrbPrincipal cname;
+    $list[uint8] realm;
+    bool has_sname; KrbPrincipal sname;
+    bool has_from; $list[uint8] from;
+    $list[uint8] till;
+    bool has_rtime; $list[uint8] rtime;
+    int64 nonce;
+    $list[int64] etypes;
+    bool has_addrs; $list[KrbPair] addrs;
+    bool has_enc_authz; KrbEncData enc_authz;
+    bool has_tickets; $list[KrbTicket] tickets;
+}
+$struct: KrbKdcReq { uint64 msg_type; bool has_padata; $list[KrbPair] padata; KrbReqBody body; }
+$struct: KrbKdcRep {
+    uint64 msg_type; bool has_padata; $list[KrbPair] padata;
+    $list[uint8] crealm; KrbPrincipal cname; KrbTicket ticket; KrbEncData enc;
+}
+$struct: KrbLastReq { int64 kind; $list[uint8] value; }
+$struct: KrbEncKdcRepPart {
+    uint64 msg_type;                       # 25 (AS) or 26 (TGS)
+    KrbKey key; $list[KrbLastReq] last_req; int64 nonce;
+    bool has_key_exp; $list[uint8] key_exp;
+    uint64 flags; $list[uint8] authtime;
+    bool has_start; $list[uint8] starttime;
+    $list[uint8] endtime;
+    bool has_renew; $list[uint8] renew_till;
+    $list[uint8] srealm; KrbPrincipal sname;
+    bool has_caddr; $list[KrbPair] caddr;
+}
+$struct: KrbEncTicketPart {
+    uint64 flags; KrbKey key; $list[uint8] crealm; KrbPrincipal cname;
+    int64 transited_type; $list[uint8] transited;
+    $list[uint8] authtime;
+    bool has_start; $list[uint8] starttime;
+    $list[uint8] endtime;
+    bool has_renew; $list[uint8] renew_till;
+    bool has_caddr; $list[KrbPair] caddr;
+    bool has_authz; $list[KrbPair] authz;
+}
+$struct: KrbError {
+    bool has_ctime; $list[uint8] ctime;
+    bool has_cusec; int64 cusec;
+    $list[uint8] stime; int64 susec; int64 code;
+    bool has_crealm; $list[uint8] crealm;
+    bool has_cname; KrbPrincipal cname;
+    $list[uint8] realm; KrbPrincipal sname;
+    bool has_etext; $list[uint8] etext;
+    bool has_edata; $list[uint8] edata;
+}
+$struct: KrbPaEncTs { $list[uint8] timestamp; bool has_usec; int64 usec; }
+
+$fn: krb_principal_new() -> KrbPrincipal { $ret KrbPrincipal { name_type: 0, parts: $list[$list[uint8]]::new() }; }
+$fn: krb_encdata_new() -> KrbEncData { $ret KrbEncData { etype: 0, has_kvno: false, kvno: 0, cipher: [] }; }
+$fn: krb_key_new() -> KrbKey { $ret KrbKey { keytype: 0, value: [] }; }
+$fn: krb_checksum_new() -> KrbChecksum { $ret KrbChecksum { ctype: 0, value: [] }; }
+$fn: krb_ticket_new() -> KrbTicket { $ret KrbTicket { realm: [], sname: krb_principal_new(), enc: krb_encdata_new() }; }
+$fn: krb_authenticator_new() -> KrbAuthenticator {
+    $ret KrbAuthenticator { crealm: [], cname: krb_principal_new(), has_cksum: false, cksum: krb_checksum_new(), cusec: 0, ctime: [],
+        has_subkey: false, subkey: krb_key_new(), has_seq: false, seq: 0, has_authz: false, authz: $list[KrbPair]::new() };
+}
+$fn: krb_apreq_new() -> KrbApReq { $ret KrbApReq { options: 0, ticket: krb_ticket_new(), authenticator: krb_encdata_new() }; }
+$fn: krb_aprep_new() -> KrbApRep { $ret KrbApRep { enc: krb_encdata_new() }; }
+$fn: krb_enc_aprep_new() -> KrbEncApRepPart { $ret KrbEncApRepPart { ctime: [], cusec: 0, has_subkey: false, subkey: krb_key_new(), has_seq: false, seq: 0 }; }
+$fn: krb_reqbody_new() -> KrbReqBody {
+    $ret KrbReqBody { options: 0, has_cname: false, cname: krb_principal_new(), realm: [], has_sname: false, sname: krb_principal_new(),
+        has_from: false, from: [], till: [], has_rtime: false, rtime: [], nonce: 0, etypes: [], has_addrs: false, addrs: $list[KrbPair]::new(),
+        has_enc_authz: false, enc_authz: krb_encdata_new(), has_tickets: false, tickets: $list[KrbTicket]::new() };
+}
+$fn: krb_kdcreq_new(t: uint64) -> KrbKdcReq { $ret KrbKdcReq { msg_type: t, has_padata: false, padata: $list[KrbPair]::new(), body: krb_reqbody_new() }; }
+$fn: krb_kdcrep_new(t: uint64) -> KrbKdcRep {
+    $ret KrbKdcRep { msg_type: t, has_padata: false, padata: $list[KrbPair]::new(), crealm: [], cname: krb_principal_new(), ticket: krb_ticket_new(), enc: krb_encdata_new() };
+}
+$fn: krb_enc_kdcrep_new(t: uint64) -> KrbEncKdcRepPart {
+    $ret KrbEncKdcRepPart { msg_type: t, key: krb_key_new(), last_req: $list[KrbLastReq]::new(), nonce: 0, has_key_exp: false, key_exp: [], flags: 0,
+        authtime: [], has_start: false, starttime: [], endtime: [], has_renew: false, renew_till: [], srealm: [], sname: krb_principal_new(),
+        has_caddr: false, caddr: $list[KrbPair]::new() };
+}
+$fn: krb_enc_ticket_new() -> KrbEncTicketPart {
+    $ret KrbEncTicketPart { flags: 0, key: krb_key_new(), crealm: [], cname: krb_principal_new(), transited_type: 0, transited: [], authtime: [],
+        has_start: false, starttime: [], endtime: [], has_renew: false, renew_till: [], has_caddr: false, caddr: $list[KrbPair]::new(),
+        has_authz: false, authz: $list[KrbPair]::new() };
+}
+$fn: krb_error_new() -> KrbError {
+    $ret KrbError { has_ctime: false, ctime: [], has_cusec: false, cusec: 0, stime: [], susec: 0, code: 0, has_crealm: false, crealm: [],
+        has_cname: false, cname: krb_principal_new(), realm: [], sname: krb_principal_new(), has_etext: false, etext: [], has_edata: false, edata: [] };
+}
+$fn: krb_paenc_new() -> KrbPaEncTs { $ret KrbPaEncTs { timestamp: [], has_usec: false, usec: 0 }; }
+
+# ---------------------------------------------------------------- DER writer
+$fn: _cat(o: &mut $list[uint8], s: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _tlv(tag: uint8, content: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push(tag);
+    $var: uint64 n <- content.len();
+    $if (n < 128) { o.push(n as uint8); }
+    $else {
+        $var: $list[uint8] lb <- [];
+        $var: uint64 v <- n;
+        $while (v > 0) { lb.push((v & 255) as uint8); v <- v >&s 8; }
+        o.push((128 + lb.len()) as uint8);
+        $var: uint64 k <- lb.len();
+        $while (k > 0) { k <- k - 1; o.push(lb[k]); }
+    }
+    _cat(&mut o, content);
+    $ret o;
+}
+$fn: _ctx(n: uint64, inner: &$list[uint8]) -> $list[uint8] { $ret _tlv((160 + n) as uint8, inner); }
+$fn: _app(n: uint64, inner: &$list[uint8]) -> $list[uint8] { $ret _tlv((96 + n) as uint8, inner); }
+$fn: _int(v: int64) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    $var: int64 x <- v;
+    $var: bool more <- true;
+    $while (more) {
+        b.push((x & 255) as uint8);
+        $var: int64 hi <- x // 256;
+        x <- hi;
+        $var: uint8 last <- b[b.len() - 1];
+        $if ((x == 0 && last < 128) || (x == (0 - 1) && last >= 128)) { more <- false; }
+    }
+    $var: $list[uint8] r <- [];
+    $var: uint64 k <- b.len();
+    $while (k > 0) { k <- k - 1; r.push(b[k]); }
+    $ret _tlv(2, &r);
+}
+$fn: _octets(d: &$list[uint8]) -> $list[uint8] { $ret _tlv(4, d); }
+$fn: _gstr(d: &$list[uint8]) -> $list[uint8] { $ret _tlv(27, d); }
+$fn: _time(d: &$list[uint8]) -> $list[uint8] { $ret _tlv(24, d); }
+$fn: _bits32(f: uint64) -> $list[uint8] {
+    $var: $list[uint8] c <- [];
+    c.push(0);
+    c.push(((f >&s 24) & 255) as uint8);
+    c.push(((f >&s 16) & 255) as uint8);
+    c.push(((f >&s 8) & 255) as uint8);
+    c.push((f & 255) as uint8);
+    $ret _tlv(3, &c);
+}
+$fn: _seq(c: &$list[uint8]) -> $list[uint8] { $ret _tlv(48, c); }
+$fn: _field(n: uint64, inner: &$list[uint8], o: &mut $list[uint8]) -> void { _cat(o, &_ctx(n, inner)); }
+$fn: _enc_principal(p: &KrbPrincipal) -> $list[uint8] {
+    $var: $list[uint8] strs <- [];
+    $var: uint64 i <- 0;
+    $while (i < p.parts.len()) { _cat(&mut strs, &_gstr(&p.parts[i])); i <- i + 1; }
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(p.name_type), &mut b);
+    _field(1, &_seq(&strs), &mut b);
+    $ret _seq(&b);
+}
+$fn: _enc_encdata(e: &KrbEncData) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(e.etype), &mut b);
+    $if (e.has_kvno) { _field(1, &_int(e.kvno), &mut b); }
+    _field(2, &_octets(&e.cipher), &mut b);
+    $ret _seq(&b);
+}
+$fn: _enc_key(k: &KrbKey) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(k.keytype), &mut b);
+    _field(1, &_octets(&k.value), &mut b);
+    $ret _seq(&b);
+}
+$fn: _enc_checksum(k: &KrbChecksum) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(k.ctype), &mut b);
+    _field(1, &_octets(&k.value), &mut b);
+    $ret _seq(&b);
+}
+# a SEQUENCE OF { [t0] Int32, [t1] OCTET STRING }
+$fn: _enc_pairs(l: &$list[KrbPair], t0: uint64, t1: uint64) -> $list[uint8] {
+    $var: $list[uint8] all <- [];
+    $var: uint64 i <- 0;
+    $while (i < l.len()) {
+        $var: $list[uint8] b <- [];
+        _field(t0, &_int(l[i].kind), &mut b);
+        _field(t1, &_octets(&l[i].data), &mut b);
+        _cat(&mut all, &_seq(&b));
+        i <- i + 1;
+    }
+    $ret _seq(&all);
+}
+$fn: krb_enc_ticket(t: &KrbTicket) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_gstr(&t.realm), &mut b);
+    _field(2, &_enc_principal(&t.sname), &mut b);
+    _field(3, &_enc_encdata(&t.enc), &mut b);
+    $ret _app(1, &_seq(&b));
+}
+$fn: krb_enc_authenticator(a: &KrbAuthenticator) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_gstr(&a.crealm), &mut b);
+    _field(2, &_enc_principal(&a.cname), &mut b);
+    $if (a.has_cksum) { _field(3, &_enc_checksum(&a.cksum), &mut b); }
+    _field(4, &_int(a.cusec), &mut b);
+    _field(5, &_time(&a.ctime), &mut b);
+    $if (a.has_subkey) { _field(6, &_enc_key(&a.subkey), &mut b); }
+    $if (a.has_seq) { _field(7, &_int(a.seq), &mut b); }
+    $if (a.has_authz) { _field(8, &_enc_pairs(&a.authz, 0, 1), &mut b); }
+    $ret _app(2, &_seq(&b));
+}
+$fn: krb_enc_apreq(m: &KrbApReq) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(14), &mut b);
+    _field(2, &_bits32(m.options), &mut b);
+    _field(3, &krb_enc_ticket(&m.ticket), &mut b);
+    _field(4, &_enc_encdata(&m.authenticator), &mut b);
+    $ret _app(14, &_seq(&b));
+}
+$fn: krb_enc_aprep(m: &KrbApRep) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(15), &mut b);
+    _field(2, &_enc_encdata(&m.enc), &mut b);
+    $ret _app(15, &_seq(&b));
+}
+$fn: krb_enc_enc_aprep(m: &KrbEncApRepPart) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_time(&m.ctime), &mut b);
+    _field(1, &_int(m.cusec), &mut b);
+    $if (m.has_subkey) { _field(2, &_enc_key(&m.subkey), &mut b); }
+    $if (m.has_seq) { _field(3, &_int(m.seq), &mut b); }
+    $ret _app(27, &_seq(&b));
+}
+$fn: _enc_reqbody(r: &KrbReqBody) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_bits32(r.options), &mut b);
+    $if (r.has_cname) { _field(1, &_enc_principal(&r.cname), &mut b); }
+    _field(2, &_gstr(&r.realm), &mut b);
+    $if (r.has_sname) { _field(3, &_enc_principal(&r.sname), &mut b); }
+    $if (r.has_from) { _field(4, &_time(&r.from), &mut b); }
+    _field(5, &_time(&r.till), &mut b);
+    $if (r.has_rtime) { _field(6, &_time(&r.rtime), &mut b); }
+    _field(7, &_int(r.nonce), &mut b);
+    $var: $list[uint8] et <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.etypes.len()) { _cat(&mut et, &_int(r.etypes[i])); i <- i + 1; }
+    _field(8, &_seq(&et), &mut b);
+    $if (r.has_addrs) { _field(9, &_enc_pairs(&r.addrs, 0, 1), &mut b); }
+    $if (r.has_enc_authz) { _field(10, &_enc_encdata(&r.enc_authz), &mut b); }
+    $if (r.has_tickets) {
+        $var: $list[uint8] ts <- [];
+        $var: uint64 k <- 0;
+        $while (k < r.tickets.len()) { _cat(&mut ts, &krb_enc_ticket(&r.tickets[k])); k <- k + 1; }
+        _field(11, &_seq(&ts), &mut b);
+    }
+    $ret _seq(&b);
+}
+$fn: krb_enc_kdcreq(m: &KrbKdcReq) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(1, &_int(5), &mut b);
+    _field(2, &_int(m.msg_type as int64), &mut b);
+    $if (m.has_padata) { _field(3, &_enc_pairs(&m.padata, 1, 2), &mut b); }
+    _field(4, &_enc_reqbody(&m.body), &mut b);
+    $ret _app(m.msg_type, &_seq(&b));
+}
+$fn: krb_enc_kdcrep(m: &KrbKdcRep) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(m.msg_type as int64), &mut b);
+    $if (m.has_padata) { _field(2, &_enc_pairs(&m.padata, 1, 2), &mut b); }
+    _field(3, &_gstr(&m.crealm), &mut b);
+    _field(4, &_enc_principal(&m.cname), &mut b);
+    _field(5, &krb_enc_ticket(&m.ticket), &mut b);
+    _field(6, &_enc_encdata(&m.enc), &mut b);
+    $ret _app(m.msg_type, &_seq(&b));
+}
+$fn: krb_enc_enc_kdcrep(m: &KrbEncKdcRepPart) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_enc_key(&m.key), &mut b);
+    $var: $list[uint8] lr <- [];
+    $var: uint64 i <- 0;
+    $while (i < m.last_req.len()) {
+        $var: $list[uint8] e <- [];
+        _field(0, &_int(m.last_req[i].kind), &mut e);
+        _field(1, &_time(&m.last_req[i].value), &mut e);
+        _cat(&mut lr, &_seq(&e));
+        i <- i + 1;
+    }
+    _field(1, &_seq(&lr), &mut b);
+    _field(2, &_int(m.nonce), &mut b);
+    $if (m.has_key_exp) { _field(3, &_time(&m.key_exp), &mut b); }
+    _field(4, &_bits32(m.flags), &mut b);
+    _field(5, &_time(&m.authtime), &mut b);
+    $if (m.has_start) { _field(6, &_time(&m.starttime), &mut b); }
+    _field(7, &_time(&m.endtime), &mut b);
+    $if (m.has_renew) { _field(8, &_time(&m.renew_till), &mut b); }
+    _field(9, &_gstr(&m.srealm), &mut b);
+    _field(10, &_enc_principal(&m.sname), &mut b);
+    $if (m.has_caddr) { _field(11, &_enc_pairs(&m.caddr, 0, 1), &mut b); }
+    $ret _app(m.msg_type, &_seq(&b));
+}
+$fn: krb_enc_enc_ticket(m: &KrbEncTicketPart) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_bits32(m.flags), &mut b);
+    _field(1, &_enc_key(&m.key), &mut b);
+    _field(2, &_gstr(&m.crealm), &mut b);
+    _field(3, &_enc_principal(&m.cname), &mut b);
+    $var: $list[uint8] tr <- [];
+    _field(0, &_int(m.transited_type), &mut tr);
+    _field(1, &_octets(&m.transited), &mut tr);
+    _field(4, &_seq(&tr), &mut b);
+    _field(5, &_time(&m.authtime), &mut b);
+    $if (m.has_start) { _field(6, &_time(&m.starttime), &mut b); }
+    _field(7, &_time(&m.endtime), &mut b);
+    $if (m.has_renew) { _field(8, &_time(&m.renew_till), &mut b); }
+    $if (m.has_caddr) { _field(9, &_enc_pairs(&m.caddr, 0, 1), &mut b); }
+    $if (m.has_authz) { _field(10, &_enc_pairs(&m.authz, 0, 1), &mut b); }
+    $ret _app(3, &_seq(&b));
+}
+$fn: krb_enc_error(m: &KrbError) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_int(5), &mut b);
+    _field(1, &_int(30), &mut b);
+    $if (m.has_ctime) { _field(2, &_time(&m.ctime), &mut b); }
+    $if (m.has_cusec) { _field(3, &_int(m.cusec), &mut b); }
+    _field(4, &_time(&m.stime), &mut b);
+    _field(5, &_int(m.susec), &mut b);
+    _field(6, &_int(m.code), &mut b);
+    $if (m.has_crealm) { _field(7, &_gstr(&m.crealm), &mut b); }
+    $if (m.has_cname) { _field(8, &_enc_principal(&m.cname), &mut b); }
+    _field(9, &_gstr(&m.realm), &mut b);
+    _field(10, &_enc_principal(&m.sname), &mut b);
+    $if (m.has_etext) { _field(11, &_gstr(&m.etext), &mut b); }
+    $if (m.has_edata) { _field(12, &_octets(&m.edata), &mut b); }
+    $ret _app(30, &_seq(&b));
+}
+$fn: krb_enc_paenc(m: &KrbPaEncTs) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    _field(0, &_time(&m.timestamp), &mut b);
+    $if (m.has_usec) { _field(1, &_int(m.usec), &mut b); }
+    $ret _seq(&b);
+}
+
+# ---------------------------------------------------------------- DER reader
+$struct: _Tlv { bool ok; uint8 tag; uint64 hdr; uint64 len; }
+$struct: _Fld { uint64 tag; $list[uint8] body; }
+$struct: _Flds { bool ok; $list[_Fld] f; }
+$struct: _IntR { bool ok; int64 v; }
+$struct: _BytR { bool ok; $list[uint8] v; }
+$struct: _Items { bool ok; $list[$list[uint8]] items; }
+
+$fn: _read_tlv(d: &$list[uint8]) -> _Tlv {
+    $var: _Tlv bad <- _Tlv { ok: false, tag: 0, hdr: 0, len: 0 };
+    $if (d.len() < 2) { $ret bad; }
+    $var: uint8 tag <- d[0];
+    $if ((tag & 31) == 31) { $ret bad; }
+    $var: uint64 b1 <- d[1] as uint64;
+    $var: uint64 hdr <- 2;
+    $var: uint64 len <- b1;
+    $if (b1 >= 128) {
+        $var: uint64 nb <- b1 - 128;
+        $if (nb == 0 || nb > 4 || d.len() < 2 + nb) { $ret bad; }
+        len <- 0;
+        $var: uint64 i <- 0;
+        $while (i < nb) { len <- len * 256 + d[2 + i] as uint64; i <- i + 1; }
+        # DER: the shortest form
+        $if (len < 128) { $ret bad; }
+        $if (nb > 1 && d[2] == 0) { $ret bad; }
+        hdr <- 2 + nb;
+    }
+    $if (hdr + len != d.len()) { $ret bad; }
+    $ret _Tlv { ok: true, tag: tag, hdr: hdr, len: len };
+}
+$fn: _sub(d: &$list[uint8], from: uint64, to: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- from;
+    $while (i < to) { o.push(d[i]); i <- i + 1; }
+    $ret o;
+}
+# the content of a TLV that must have the given tag and fill the slice exactly
+$fn: _content(d: &$list[uint8], tag: uint8) -> _BytR {
+    $var: _Tlv t <- _read_tlv(d);
+    $if (!t.ok || t.tag != tag) { $ret _BytR { ok: false, v: [] }; }
+    $ret _BytR { ok: true, v: _sub(d, t.hdr, d.len()) };
+}
+# split the content of a constructed value into its elements (each a complete TLV)
+$fn: _split(c: &$list[uint8]) -> _Items {
+    $var: $list[$list[uint8]] out <- $list[$list[uint8]]::new();
+    $var: uint64 pos <- 0;
+    $while (pos < c.len()) {
+        $if (pos + 2 > c.len()) { $ret _Items { ok: false, items: $list[$list[uint8]]::new() }; }
+        $var: uint64 b1 <- c[pos + 1] as uint64;
+        $var: uint64 hdr <- 2;
+        $var: uint64 len <- b1;
+        $if ((c[pos] & 31) == 31) { $ret _Items { ok: false, items: $list[$list[uint8]]::new() }; }
+        $if (b1 >= 128) {
+            $var: uint64 nb <- b1 - 128;
+            $if (nb == 0 || nb > 4 || pos + 2 + nb > c.len()) { $ret _Items { ok: false, items: $list[$list[uint8]]::new() }; }
+            len <- 0;
+            $var: uint64 i <- 0;
+            $while (i < nb) { len <- len * 256 + c[pos + 2 + i] as uint64; i <- i + 1; }
+            hdr <- 2 + nb;
+        }
+        $if (pos + hdr + len > c.len()) { $ret _Items { ok: false, items: $list[$list[uint8]]::new() }; }
+        out.push(_sub(c, pos, pos + hdr + len));
+        pos <- pos + hdr + len;
+    }
+    $ret _Items { ok: true, items: out };
+}
+# the context-tagged fields of a SEQUENCE body, with strictly increasing tags
+$fn: _fields(seq_content: &$list[uint8]) -> _Flds {
+    $var: _Items it <- _split(seq_content);
+    $var: $list[_Fld] fl <- $list[_Fld]::new();
+    $if (!it.ok) { $ret _Flds { ok: false, f: fl }; }
+    $var: int64 last <- 0 - 1;
+    $var: uint64 i <- 0;
+    $while (i < it.items.len()) {
+        $var: uint8 tg <- it.items[i][0];
+        $if (tg < 160 || tg > 190) { $ret _Flds { ok: false, f: $list[_Fld]::new() }; }
+        $var: int64 n <- (tg - 160) as int64;
+        $if (n <= last) { $ret _Flds { ok: false, f: $list[_Fld]::new() }; }
+        last <- n;
+        $var: _BytR c <- _content(&it.items[i], tg);
+        $if (!c.ok) { $ret _Flds { ok: false, f: $list[_Fld]::new() }; }
+        fl.push(_Fld { tag: n as uint64, body: c.v });
+        i <- i + 1;
+    }
+    $ret _Flds { ok: true, f: fl };
+}
+$fn: _find(f: &_Flds, n: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < f.f.len()) { $if (f.f[i].tag == n) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: _rd_int(d: &$list[uint8]) -> _IntR {
+    $var: _BytR c <- _content(d, 2);
+    $if (!c.ok || c.v.len() == 0 || c.v.len() > 8) { $ret _IntR { ok: false, v: 0 }; }
+    $if (c.v.len() > 1 && ((c.v[0] == 0 && c.v[1] < 128) || (c.v[0] == 255 && c.v[1] >= 128))) { $ret _IntR { ok: false, v: 0 }; }
+    $var: int64 v <- 0;
+    $if (c.v[0] >= 128) { v <- 0 - 1; }
+    $var: uint64 i <- 0;
+    $while (i < c.v.len()) { v <- (v <&s 8) | (c.v[i] as int64); i <- i + 1; }
+    $ret _IntR { ok: true, v: v };
+}
+$fn: _rd_bytes(d: &$list[uint8], tag: uint8) -> _BytR { $ret _content(d, tag); }
+$fn: _rd_time(d: &$list[uint8]) -> _BytR {
+    $var: _BytR c <- _content(d, 24);
+    $if (!c.ok || c.v.len() != 15 || c.v[14] != 'Z') { $ret _BytR { ok: false, v: [] }; }
+    $var: uint64 i <- 0;
+    $while (i < 14) { $if (c.v[i] < '0' || c.v[i] > '9') { $ret _BytR { ok: false, v: [] }; } i <- i + 1; }
+    $ret c;
+}
+$struct: _FlagR { bool ok; uint64 v; }
+$fn: _rd_bits32(d: &$list[uint8]) -> _FlagR {
+    $var: _BytR c <- _content(d, 3);
+    $if (!c.ok || c.v.len() != 5 || c.v[0] != 0) { $ret _FlagR { ok: false, v: 0 }; }
+    $ret _FlagR { ok: true, v: ((c.v[1] as uint64) <&s 24) | ((c.v[2] as uint64) <&s 16) | ((c.v[3] as uint64) <&s 8) | (c.v[4] as uint64) };
+}
+$fn: _rd_principal(d: &$list[uint8], out: &mut KrbPrincipal) -> bool {
+    $var: _BytR c <- _content(d, 48);
+    $if (!c.ok) { $ret false; }
+    $var: _Flds f <- _fields(&c.v);
+    $if (!f.ok || f.f.len() != 2 || f.f[0].tag != 0 || f.f[1].tag != 1) { $ret false; }
+    $var: _IntR t <- _rd_int(&f.f[0].body);
+    $if (!t.ok) { $ret false; }
+    $var: _BytR sq <- _content(&f.f[1].body, 48);
+    $if (!sq.ok) { $ret false; }
+    $var: _Items it <- _split(&sq.v);
+    $if (!it.ok) { $ret false; }
+    $var: $list[$list[uint8]] parts <- $list[$list[uint8]]::new();
+    $var: uint64 i <- 0;
+    $while (i < it.items.len()) {
+        $var: _BytR s <- _content(&it.items[i], 27);
+        $if (!s.ok) { $ret false; }
+        parts.push(s.v);
+        i <- i + 1;
+    }
+    out.name_type <- t.v;
+    out.parts <- parts;
+    $ret true;
+}
+$fn: _rd_encdata(d: &$list[uint8], out: &mut KrbEncData) -> bool {
+    $var: _BytR c <- _content(d, 48);
+    $if (!c.ok) { $ret false; }
+    $var: _Flds f <- _fields(&c.v);
+    $if (!f.ok) { $ret false; }
+    $var: int64 a <- _find(&f, 0);
+    $var: int64 k <- _find(&f, 1);
+    $var: int64 b <- _find(&f, 2);
+    $if (a < 0 || b < 0) { $ret false; }
+    $if (f.f.len() != 2 + (k >= 0) as uint64) { $ret false; }
+    $var: _IntR et <- _rd_int(&f.f[a as uint64].body);
+    $var: _BytR ci <- _rd_bytes(&f.f[b as uint64].body, 4);
+    $if (!et.ok || !ci.ok) { $ret false; }
+    out.etype <- et.v;
+    out.cipher <- ci.v;
+    out.has_kvno <- false;
+    $if (k >= 0) {
+        $var: _IntR kv <- _rd_int(&f.f[k as uint64].body);
+        $if (!kv.ok) { $ret false; }
+        out.has_kvno <- true;
+        out.kvno <- kv.v;
+    }
+    $ret true;
+}
+$fn: _rd_key(d: &$list[uint8], out: &mut KrbKey) -> bool {
+    $var: _BytR c <- _content(d, 48);
+    $if (!c.ok) { $ret false; }
+    $var: _Flds f <- _fields(&c.v);
+    $if (!f.ok || f.f.len() != 2 || f.f[0].tag != 0 || f.f[1].tag != 1) { $ret false; }
+    $var: _IntR t <- _rd_int(&f.f[0].body);
+    $var: _BytR v <- _rd_bytes(&f.f[1].body, 4);
+    $if (!t.ok || !v.ok) { $ret false; }
+    out.keytype <- t.v;
+    out.value <- v.v;
+    $ret true;
+}
+$fn: _rd_checksum(d: &$list[uint8], out: &mut KrbChecksum) -> bool {
+    $var: _BytR c <- _content(d, 48);
+    $if (!c.ok) { $ret false; }
+    $var: _Flds f <- _fields(&c.v);
+    $if (!f.ok || f.f.len() != 2 || f.f[0].tag != 0 || f.f[1].tag != 1) { $ret false; }
+    $var: _IntR t <- _rd_int(&f.f[0].body);
+    $var: _BytR v <- _rd_bytes(&f.f[1].body, 4);
+    $if (!t.ok || !v.ok) { $ret false; }
+    out.ctype <- t.v;
+    out.value <- v.v;
+    $ret true;
+}
+# the fields of an [APPLICATION n] SEQUENCE
+$fn: _rd_app(d: &$list[uint8], n: uint64) -> _Flds {
+    $var: _BytR a <- _content(d, (96 + n) as uint8);
+    $if (!a.ok) { $ret _Flds { ok: false, f: $list[_Fld]::new() }; }
+    $var: _BytR s <- _content(&a.v, 48);
+    $if (!s.ok) { $ret _Flds { ok: false, f: $list[_Fld]::new() }; }
+    $ret _fields(&s.v);
+}
+$fn: _check_ver(f: &_Flds, vt: uint64, mt: uint64, msg: uint64) -> bool {
+    $var: int64 a <- _find(f, vt);
+    $var: int64 b <- _find(f, mt);
+    $if (a < 0 || b < 0) { $ret false; }
+    $var: _IntR v <- _rd_int(&f.f[a as uint64].body);
+    $var: _IntR m <- _rd_int(&f.f[b as uint64].body);
+    $ret v.ok && m.ok && v.v == 5 && m.v == msg as int64;
+}
+# required / optional field access helpers
+$fn: _req(f: &_Flds, n: uint64) -> int64 { $ret _find(f, n); }
+$fn: _only(f: &_Flds, allowed: &$list[uint64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < f.f.len()) {
+        $var: bool ok <- false;
+        $var: uint64 j <- 0;
+        $while (j < allowed.len()) { $if (allowed[j] == f.f[i].tag) { ok <- true; } j <- j + 1; }
+        $if (!ok) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _l(a: str) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 v <- 0;
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < a.len) {
+        $if (a[i] == ' ') { $if (any) { o.push(v); } v <- 0; any <- false; }
+        $else { v <- v * 10 + (a[i] - '0') as uint64; any <- true; }
+        i <- i + 1;
+    }
+    $if (any) { o.push(v); }
+    $ret o;
+}
+$struct: _FI { bool ok; bool has; int64 v; }
+$struct: _FB { bool ok; bool has; $list[uint8] v; }
+$struct: _FL { bool ok; bool has; $list[KrbPair] v; }
+$fn: _rf_realm(f: &_Flds, n: uint64) -> _FB {
+    $var: int64 i <- _find(f, n);
+    $if (i < 0) { $ret _FB { ok: false, has: false, v: [] }; }
+    $var: _BytR r <- _rd_bytes(&f.f[i as uint64].body, 27);
+    $ret _FB { ok: r.ok, has: true, v: r.v };
+}
+$fn: _rf_time(f: &_Flds, n: uint64, optional: bool) -> _FB {
+    $var: int64 i <- _find(f, n);
+    $if (i < 0) { $ret _FB { ok: optional, has: false, v: [] }; }
+    $var: _BytR t <- _rd_time(&f.f[i as uint64].body);
+    $ret _FB { ok: t.ok, has: true, v: t.v };
+}
+$fn: _rf_int(f: &_Flds, n: uint64, optional: bool) -> _FI {
+    $var: int64 i <- _find(f, n);
+    $if (i < 0) { $ret _FI { ok: optional, has: false, v: 0 }; }
+    $var: _IntR t <- _rd_int(&f.f[i as uint64].body);
+    $ret _FI { ok: t.ok, has: true, v: t.v };
+}
+$fn: _rf_pairs(f: &_Flds, n: uint64, t0: uint64, t1: uint64, optional: bool) -> _FL {
+    $var: int64 i <- _find(f, n);
+    $var: $list[KrbPair] l <- $list[KrbPair]::new();
+    $if (i < 0) { $ret _FL { ok: optional, has: false, v: l }; }
+    $var: _BytR c <- _content(&f.f[i as uint64].body, 48);
+    $if (!c.ok) { $ret _FL { ok: false, has: true, v: l }; }
+    $var: _Items it <- _split(&c.v);
+    $if (!it.ok) { $ret _FL { ok: false, has: true, v: l }; }
+    $var: uint64 k <- 0;
+    $while (k < it.items.len()) {
+        $var: _BytR e <- _content(&it.items[k], 48);
+        $if (!e.ok) { $ret _FL { ok: false, has: true, v: l }; }
+        $var: _Flds ef <- _fields(&e.v);
+        $if (!ef.ok || ef.f.len() != 2 || ef.f[0].tag != t0 || ef.f[1].tag != t1) { $ret _FL { ok: false, has: true, v: l }; }
+        $var: _IntR kk <- _rd_int(&ef.f[0].body);
+        $var: _BytR vv <- _rd_bytes(&ef.f[1].body, 4);
+        $if (!kk.ok || !vv.ok) { $ret _FL { ok: false, has: true, v: l }; }
+        l.push(KrbPair { kind: kk.v, data: vv.v });
+        k <- k + 1;
+    }
+    $ret _FL { ok: true, has: true, v: l };
+}
+# 0: absent (fine when optional), 1: present and read, -1: error
+$fn: _rf_princ(f: &_Flds, n: uint64, optional: bool, out: &mut KrbPrincipal) -> int64 {
+    $var: int64 i <- _find(f, n);
+    $if (i < 0) { $if (optional) { $ret 0; } $ret 0 - 1; }
+    $if (_rd_principal(&f.f[i as uint64].body, out)) { $ret 1; }
+    $ret 0 - 1;
+}
+$fn: _rf_key(f: &_Flds, n: uint64, optional: bool, out: &mut KrbKey) -> int64 {
+    $var: int64 i <- _find(f, n);
+    $if (i < 0) { $if (optional) { $ret 0; } $ret 0 - 1; }
+    $if (_rd_key(&f.f[i as uint64].body, out)) { $ret 1; }
+    $ret 0 - 1;
+}
+$fn: _rd_ticket_bytes(d: &$list[uint8], out: &mut KrbTicket) -> bool {
+    $var: _Flds f <- _rd_app(d, 1);
+    $if (!f.ok || f.f.len() != 4) { $ret false; }
+    $var: int64 v <- _find(&f, 0);
+    $if (v < 0) { $ret false; }
+    $var: _IntR vi <- _rd_int(&f.f[v as uint64].body);
+    $if (!vi.ok || vi.v != 5) { $ret false; }
+    $var: int64 s <- _find(&f, 2);
+    $var: int64 e <- _find(&f, 3);
+    $if (s < 0 || e < 0) { $ret false; }
+    { $var: _FB r47 <- _rf_realm(&f, 1); $if (!r47.ok) { $ret false; } out.realm <- r47.v; }
+    $if (!_rd_principal(&f.f[s as uint64].body, &mut out.sname)) { $ret false; }
+    $ret _rd_encdata(&f.f[e as uint64].body, &mut out.enc);
+}
+$fn: krb_dec_ticket(d: &$list[uint8], out: &mut KrbTicket) -> bool { $ret _rd_ticket_bytes(d, out); }
+$fn: krb_dec_authenticator(d: &$list[uint8], out: &mut KrbAuthenticator) -> bool {
+    $var: _Flds f <- _rd_app(d, 2);
+    $if (!f.ok) { $ret false; }
+    $var: int64 v <- _find(&f, 0);
+    $if (v < 0) { $ret false; }
+    $var: _IntR vi <- _rd_int(&f.f[v as uint64].body);
+    $if (!vi.ok || vi.v != 5) { $ret false; }
+    $if (!_only(&f, &_l("0 1 2 3 4 5 6 7 8"))) { $ret false; }
+    { $var: _FB r48 <- _rf_realm(&f, 1); $if (!r48.ok) { $ret false; } out.crealm <- r48.v; }
+    { $var: int64 r35 <- _rf_princ(&f, 2, false, &mut out.cname); $if (r35 < 0) { $ret false; } }
+    $var: int64 ck <- _find(&f, 3);
+    out.has_cksum <- ck >= 0;
+    $if (ck >= 0 && !_rd_checksum(&f.f[ck as uint64].body, &mut out.cksum)) { $ret false; }
+    $if (_find(&f, 4) < 0) { $ret false; } { $var: _FI r1 <- _rf_int(&f, 4, false); $if (!r1.ok) { $ret false; } out.cusec <- r1.v; }
+    $if (_find(&f, 5) < 0) { $ret false; } { $var: _FB r2 <- _rf_time(&f, 5, false); $if (!r2.ok) { $ret false; } out.ctime <- r2.v; }
+    { $var: int64 r45 <- _rf_key(&f, 6, true, &mut out.subkey); $if (r45 < 0) { $ret false; } out.has_subkey <- r45 == 1; }
+    { $var: _FI r16 <- _rf_int(&f, 7, true); $if (!r16.ok) { $ret false; } out.has_seq <- r16.has; out.seq <- r16.v; }
+    { $var: _FL r32 <- _rf_pairs(&f, 8, 0, 1, true); $if (!r32.ok) { $ret false; } out.has_authz <- r32.has; out.authz <- r32.v; }
+    $ret true;
+}
+$fn: krb_dec_apreq(d: &$list[uint8], out: &mut KrbApReq) -> bool {
+    $var: _Flds f <- _rd_app(d, 14);
+    $if (!f.ok || f.f.len() != 5 || !_check_ver(&f, 0, 1, 14)) { $ret false; }
+    $var: int64 o <- _find(&f, 2);
+    $var: int64 t <- _find(&f, 3);
+    $var: int64 a <- _find(&f, 4);
+    $if (o < 0 || t < 0 || a < 0) { $ret false; }
+    $var: _FlagR fl <- _rd_bits32(&f.f[o as uint64].body);
+    $if (!fl.ok) { $ret false; }
+    out.options <- fl.v;
+    $var: _BytR tk <- _content(&f.f[t as uint64].body, 97);
+    $if (!tk.ok) { $ret false; }
+    $if (!_rd_ticket_bytes(&f.f[t as uint64].body, &mut out.ticket)) { $ret false; }
+    $ret _rd_encdata(&f.f[a as uint64].body, &mut out.authenticator);
+}
+$fn: krb_dec_aprep(d: &$list[uint8], out: &mut KrbApRep) -> bool {
+    $var: _Flds f <- _rd_app(d, 15);
+    $if (!f.ok || f.f.len() != 3 || !_check_ver(&f, 0, 1, 15)) { $ret false; }
+    $var: int64 e <- _find(&f, 2);
+    $if (e < 0) { $ret false; }
+    $ret _rd_encdata(&f.f[e as uint64].body, &mut out.enc);
+}
+$fn: krb_dec_enc_aprep(d: &$list[uint8], out: &mut KrbEncApRepPart) -> bool {
+    $var: _Flds f <- _rd_app(d, 27);
+    $if (!f.ok || !_only(&f, &_l("0 1 2 3"))) { $ret false; }
+    $if (_find(&f, 0) < 0) { $ret false; } { $var: _FB r3 <- _rf_time(&f, 0, false); $if (!r3.ok) { $ret false; } out.ctime <- r3.v; }
+    $if (_find(&f, 1) < 0) { $ret false; } { $var: _FI r4 <- _rf_int(&f, 1, false); $if (!r4.ok) { $ret false; } out.cusec <- r4.v; }
+    { $var: int64 r46 <- _rf_key(&f, 2, true, &mut out.subkey); $if (r46 < 0) { $ret false; } out.has_subkey <- r46 == 1; }
+    { $var: _FI r26 <- _rf_int(&f, 3, true); $if (!r26.ok) { $ret false; } out.has_seq <- r26.has; out.seq <- r26.v; }
+    $ret true;
+}
+$fn: _rd_reqbody(d: &$list[uint8], out: &mut KrbReqBody) -> bool {
+    $var: _BytR c <- _content(d, 48);
+    $if (!c.ok) { $ret false; }
+    $var: _Flds f <- _fields(&c.v);
+    $if (!f.ok || !_only(&f, &_l("0 1 2 3 4 5 6 7 8 9 10 11"))) { $ret false; }
+    $var: int64 o <- _find(&f, 0);
+    $if (o < 0) { $ret false; }
+    $var: _FlagR fl <- _rd_bits32(&f.f[o as uint64].body);
+    $if (!fl.ok) { $ret false; }
+    out.options <- fl.v;
+    { $var: int64 r40 <- _rf_princ(&f, 1, true, &mut out.cname); $if (r40 < 0) { $ret false; } out.has_cname <- r40 == 1; }
+    { $var: _FB r49 <- _rf_realm(&f, 2); $if (!r49.ok) { $ret false; } out.realm <- r49.v; }
+    { $var: int64 r41 <- _rf_princ(&f, 3, true, &mut out.sname); $if (r41 < 0) { $ret false; } out.has_sname <- r41 == 1; }
+    { $var: _FB r17 <- _rf_time(&f, 4, true); $if (!r17.ok) { $ret false; } out.has_from <- r17.has; out.from <- r17.v; }
+    $if (_find(&f, 5) < 0) { $ret false; } { $var: _FB r5 <- _rf_time(&f, 5, false); $if (!r5.ok) { $ret false; } out.till <- r5.v; }
+    { $var: _FB r18 <- _rf_time(&f, 6, true); $if (!r18.ok) { $ret false; } out.has_rtime <- r18.has; out.rtime <- r18.v; }
+    $if (_find(&f, 7) < 0) { $ret false; } { $var: _FI r6 <- _rf_int(&f, 7, false); $if (!r6.ok) { $ret false; } out.nonce <- r6.v; }
+    $var: int64 e <- _find(&f, 8);
+    $if (e < 0) { $ret false; }
+    $var: _BytR es <- _content(&f.f[e as uint64].body, 48);
+    $if (!es.ok) { $ret false; }
+    $var: _Items it <- _split(&es.v);
+    $if (!it.ok) { $ret false; }
+    $var: $list[int64] ets <- [];
+    $var: uint64 i <- 0;
+    $while (i < it.items.len()) {
+        $var: _IntR x <- _rd_int(&it.items[i]);
+        $if (!x.ok) { $ret false; }
+        ets.push(x.v);
+        i <- i + 1;
+    }
+    out.etypes <- ets;
+    { $var: _FL r28 <- _rf_pairs(&f, 9, 0, 1, true); $if (!r28.ok) { $ret false; } out.has_addrs <- r28.has; out.addrs <- r28.v; }
+    $var: int64 ea <- _find(&f, 10);
+    out.has_enc_authz <- ea >= 0;
+    $if (ea >= 0 && !_rd_encdata(&f.f[ea as uint64].body, &mut out.enc_authz)) { $ret false; }
+    $var: int64 tk <- _find(&f, 11);
+    out.has_tickets <- tk >= 0;
+    $if (tk >= 0) {
+        $var: _BytR ts <- _content(&f.f[tk as uint64].body, 48);
+        $if (!ts.ok) { $ret false; }
+        $var: _Items ti <- _split(&ts.v);
+        $if (!ti.ok) { $ret false; }
+        $var: $list[KrbTicket] tl <- $list[KrbTicket]::new();
+        $var: uint64 k <- 0;
+        $while (k < ti.items.len()) {
+            $var: KrbTicket t <- krb_ticket_new();
+            $if (!_rd_ticket_bytes(&ti.items[k], &mut t)) { $ret false; }
+            tl.push(t);
+            k <- k + 1;
+        }
+        out.tickets <- tl;
+    }
+    $ret true;
+}
+$fn: krb_dec_kdcreq(d: &$list[uint8], msg_type: uint64, out: &mut KrbKdcReq) -> bool {
+    $var: _Flds f <- _rd_app(d, msg_type);
+    $if (!f.ok || !_check_ver(&f, 1, 2, msg_type) || !_only(&f, &_l("1 2 3 4"))) { $ret false; }
+    out.msg_type <- msg_type;
+    { $var: _FL r29 <- _rf_pairs(&f, 3, 1, 2, true); $if (!r29.ok) { $ret false; } out.has_padata <- r29.has; out.padata <- r29.v; }
+    $var: int64 b <- _find(&f, 4);
+    $if (b < 0) { $ret false; }
+    $ret _rd_reqbody(&f.f[b as uint64].body, &mut out.body);
+}
+$fn: krb_dec_kdcrep(d: &$list[uint8], msg_type: uint64, out: &mut KrbKdcRep) -> bool {
+    $var: _Flds f <- _rd_app(d, msg_type);
+    $if (!f.ok || !_check_ver(&f, 0, 1, msg_type) || !_only(&f, &_l("0 1 2 3 4 5 6"))) { $ret false; }
+    out.msg_type <- msg_type;
+    { $var: _FL r30 <- _rf_pairs(&f, 2, 1, 2, true); $if (!r30.ok) { $ret false; } out.has_padata <- r30.has; out.padata <- r30.v; }
+    { $var: _FB r50 <- _rf_realm(&f, 3); $if (!r50.ok) { $ret false; } out.crealm <- r50.v; }
+    { $var: int64 r36 <- _rf_princ(&f, 4, false, &mut out.cname); $if (r36 < 0) { $ret false; } }
+    $var: int64 t <- _find(&f, 5);
+    $var: int64 e <- _find(&f, 6);
+    $if (t < 0 || e < 0) { $ret false; }
+    $if (!_rd_ticket_bytes(&f.f[t as uint64].body, &mut out.ticket)) { $ret false; }
+    $ret _rd_encdata(&f.f[e as uint64].body, &mut out.enc);
+}
+$fn: krb_dec_enc_kdcrep(d: &$list[uint8], msg_type: uint64, out: &mut KrbEncKdcRepPart) -> bool {
+    $var: _Flds f <- _rd_app(d, msg_type);
+    $if (!f.ok || !_only(&f, &_l("0 1 2 3 4 5 6 7 8 9 10 11"))) { $ret false; }
+    out.msg_type <- msg_type;
+    { $var: int64 r43 <- _rf_key(&f, 0, false, &mut out.key); $if (r43 < 0) { $ret false; } }
+    $var: int64 lr <- _find(&f, 1);
+    $if (lr < 0) { $ret false; }
+    $var: _BytR ls <- _content(&f.f[lr as uint64].body, 48);
+    $if (!ls.ok) { $ret false; }
+    $var: _Items li <- _split(&ls.v);
+    $if (!li.ok) { $ret false; }
+    $var: $list[KrbLastReq] lq <- $list[KrbLastReq]::new();
+    $var: uint64 i <- 0;
+    $while (i < li.items.len()) {
+        $var: _BytR e <- _content(&li.items[i], 48);
+        $if (!e.ok) { $ret false; }
+        $var: _Flds ef <- _fields(&e.v);
+        $if (!ef.ok || ef.f.len() != 2 || ef.f[0].tag != 0 || ef.f[1].tag != 1) { $ret false; }
+        $var: _IntR k <- _rd_int(&ef.f[0].body);
+        $var: _BytR tm <- _rd_time(&ef.f[1].body);
+        $if (!k.ok || !tm.ok) { $ret false; }
+        lq.push(KrbLastReq { kind: k.v, value: tm.v });
+        i <- i + 1;
+    }
+    out.last_req <- lq;
+    $if (_find(&f, 2) < 0) { $ret false; } { $var: _FI r7 <- _rf_int(&f, 2, false); $if (!r7.ok) { $ret false; } out.nonce <- r7.v; }
+    { $var: _FB r19 <- _rf_time(&f, 3, true); $if (!r19.ok) { $ret false; } out.has_key_exp <- r19.has; out.key_exp <- r19.v; }
+    $var: int64 fl <- _find(&f, 4);
+    $if (fl < 0) { $ret false; }
+    $var: _FlagR fr <- _rd_bits32(&f.f[fl as uint64].body);
+    $if (!fr.ok) { $ret false; }
+    out.flags <- fr.v;
+    $if (_find(&f, 5) < 0) { $ret false; } { $var: _FB r8 <- _rf_time(&f, 5, false); $if (!r8.ok) { $ret false; } out.authtime <- r8.v; }
+    { $var: _FB r20 <- _rf_time(&f, 6, true); $if (!r20.ok) { $ret false; } out.has_start <- r20.has; out.starttime <- r20.v; }
+    $if (_find(&f, 7) < 0) { $ret false; } { $var: _FB r9 <- _rf_time(&f, 7, false); $if (!r9.ok) { $ret false; } out.endtime <- r9.v; }
+    { $var: _FB r21 <- _rf_time(&f, 8, true); $if (!r21.ok) { $ret false; } out.has_renew <- r21.has; out.renew_till <- r21.v; }
+    { $var: _FB r51 <- _rf_realm(&f, 9); $if (!r51.ok) { $ret false; } out.srealm <- r51.v; }
+    { $var: int64 r37 <- _rf_princ(&f, 10, false, &mut out.sname); $if (r37 < 0) { $ret false; } }
+    { $var: _FL r33 <- _rf_pairs(&f, 11, 0, 1, true); $if (!r33.ok) { $ret false; } out.has_caddr <- r33.has; out.caddr <- r33.v; }
+    $ret true;
+}
+$fn: krb_dec_enc_ticket(d: &$list[uint8], out: &mut KrbEncTicketPart) -> bool {
+    $var: _Flds f <- _rd_app(d, 3);
+    $if (!f.ok || !_only(&f, &_l("0 1 2 3 4 5 6 7 8 9 10"))) { $ret false; }
+    $var: int64 fl <- _find(&f, 0);
+    $if (fl < 0) { $ret false; }
+    $var: _FlagR fr <- _rd_bits32(&f.f[fl as uint64].body);
+    $if (!fr.ok) { $ret false; }
+    out.flags <- fr.v;
+    { $var: int64 r44 <- _rf_key(&f, 1, false, &mut out.key); $if (r44 < 0) { $ret false; } }
+    { $var: _FB r52 <- _rf_realm(&f, 2); $if (!r52.ok) { $ret false; } out.crealm <- r52.v; }
+    { $var: int64 r38 <- _rf_princ(&f, 3, false, &mut out.cname); $if (r38 < 0) { $ret false; } }
+    $var: int64 tr <- _find(&f, 4);
+    $if (tr < 0) { $ret false; }
+    $var: _BytR trc <- _content(&f.f[tr as uint64].body, 48);
+    $if (!trc.ok) { $ret false; }
+    $var: _Flds tf <- _fields(&trc.v);
+    $if (!tf.ok || tf.f.len() != 2 || tf.f[0].tag != 0 || tf.f[1].tag != 1) { $ret false; }
+    $var: _IntR tt <- _rd_int(&tf.f[0].body);
+    $var: _BytR tv <- _rd_bytes(&tf.f[1].body, 4);
+    $if (!tt.ok || !tv.ok) { $ret false; }
+    out.transited_type <- tt.v;
+    out.transited <- tv.v;
+    $if (_find(&f, 5) < 0) { $ret false; } { $var: _FB r10 <- _rf_time(&f, 5, false); $if (!r10.ok) { $ret false; } out.authtime <- r10.v; }
+    { $var: _FB r22 <- _rf_time(&f, 6, true); $if (!r22.ok) { $ret false; } out.has_start <- r22.has; out.starttime <- r22.v; }
+    $if (_find(&f, 7) < 0) { $ret false; } { $var: _FB r11 <- _rf_time(&f, 7, false); $if (!r11.ok) { $ret false; } out.endtime <- r11.v; }
+    { $var: _FB r23 <- _rf_time(&f, 8, true); $if (!r23.ok) { $ret false; } out.has_renew <- r23.has; out.renew_till <- r23.v; }
+    { $var: _FL r31 <- _rf_pairs(&f, 9, 0, 1, true); $if (!r31.ok) { $ret false; } out.has_caddr <- r31.has; out.caddr <- r31.v; }
+    { $var: _FL r34 <- _rf_pairs(&f, 10, 0, 1, true); $if (!r34.ok) { $ret false; } out.has_authz <- r34.has; out.authz <- r34.v; }
+    $ret true;
+}
+$fn: krb_dec_error(d: &$list[uint8], out: &mut KrbError) -> bool {
+    $var: _Flds f <- _rd_app(d, 30);
+    $if (!f.ok || !_check_ver(&f, 0, 1, 30) || !_only(&f, &_l("0 1 2 3 4 5 6 7 8 9 10 11 12"))) { $ret false; }
+    { $var: _FB r24 <- _rf_time(&f, 2, true); $if (!r24.ok) { $ret false; } out.has_ctime <- r24.has; out.ctime <- r24.v; }
+    { $var: _FI r25 <- _rf_int(&f, 3, true); $if (!r25.ok) { $ret false; } out.has_cusec <- r25.has; out.cusec <- r25.v; }
+    $if (_find(&f, 4) < 0) { $ret false; } { $var: _FB r12 <- _rf_time(&f, 4, false); $if (!r12.ok) { $ret false; } out.stime <- r12.v; }
+    $if (_find(&f, 5) < 0) { $ret false; } { $var: _FI r13 <- _rf_int(&f, 5, false); $if (!r13.ok) { $ret false; } out.susec <- r13.v; }
+    $if (_find(&f, 6) < 0) { $ret false; } { $var: _FI r14 <- _rf_int(&f, 6, false); $if (!r14.ok) { $ret false; } out.code <- r14.v; }
+    $var: int64 cr <- _find(&f, 7);
+    out.has_crealm <- cr >= 0;
+    $if (cr >= 0) { { $var: _FB r54 <- _rf_realm(&f, 7); $if (!r54.ok) { $ret false; } out.crealm <- r54.v; } }
+    { $var: int64 r42 <- _rf_princ(&f, 8, true, &mut out.cname); $if (r42 < 0) { $ret false; } out.has_cname <- r42 == 1; }
+    { $var: _FB r53 <- _rf_realm(&f, 9); $if (!r53.ok) { $ret false; } out.realm <- r53.v; }
+    { $var: int64 r39 <- _rf_princ(&f, 10, false, &mut out.sname); $if (r39 < 0) { $ret false; } }
+    $var: int64 et <- _find(&f, 11);
+    out.has_etext <- et >= 0;
+    $if (et >= 0) {
+        $var: _BytR r <- _rd_bytes(&f.f[et as uint64].body, 27);
+        $if (!r.ok) { $ret false; }
+        out.etext <- r.v;
+    }
+    $var: int64 ed <- _find(&f, 12);
+    out.has_edata <- ed >= 0;
+    $if (ed >= 0) {
+        $var: _BytR r <- _rd_bytes(&f.f[ed as uint64].body, 4);
+        $if (!r.ok) { $ret false; }
+        out.edata <- r.v;
+    }
+    $ret true;
+}
+$fn: krb_dec_paenc(d: &$list[uint8], out: &mut KrbPaEncTs) -> bool {
+    $var: _BytR c <- _content(d, 48);
+    $if (!c.ok) { $ret false; }
+    $var: _Flds f <- _fields(&c.v);
+    $if (!f.ok || !_only(&f, &_l("0 1"))) { $ret false; }
+    $if (_find(&f, 0) < 0) { $ret false; } { $var: _FB r15 <- _rf_time(&f, 0, false); $if (!r15.ok) { $ret false; } out.timestamp <- r15.v; }
+    { $var: _FI r27 <- _rf_int(&f, 1, true); $if (!r27.ok) { $ret false; } out.has_usec <- r27.has; out.usec <- r27.v; }
+    $ret true;
+}
+# the message type of an encoded message: the application tag, or 0 when it is not a Kerberos message
+$fn: krb_message_type(d: &$list[uint8]) -> uint64 {
+    $if (d.len() < 2) { $ret 0; }
+    $var: uint8 t <- d[0];
+    $if (t < 97 || t > 126) { $ret 0; }
+    $ret (t - 96) as uint64;
+}
+$export: $all;
