@@ -1,0 +1,296 @@
+$lang: 6;
+# saml_bindings.vtra : the SAML 2.0 bindings (OASIS saml-bindings-2.0-os) and the time form SAML uses.
+#   HTTP-Redirect   message -> raw DEFLATE -> base64 -> URL encoding, in the query as SAMLRequest or SAMLResponse with RelayState, and for a signed
+#                   message SigAlg and Signature; the signature covers the query text exactly as sent (section 3.4.4.1), not a canonical XML
+#   HTTP-POST       the message in base64, white space allowed when decoding
+#   time            xs:dateTime in UTC as written by SAML ("2024-01-31T12:00:00Z", fractions allowed and dropped when reading) to seconds
+# The inflated message is limited to 4 MiB so that a small query cannot grow without bound.
+# Not covered: HTTP-Artifact, SOAP, PAOS and the DEFLATE encoder's choice of blocks beyond what the flate module does.
+$import: ./xml_dom;
+$import: ./asn1_x509;
+$import: ./rsa_pkcs1;
+$import: ../../encoding/compression/errors;
+$import: ../../encoding/compression/flate/deflate;
+$import: ../../encoding/compression/flate/inflate;
+
+$static: CompDeflate _sb_ws;
+$const: uint64 SAML_INFLATE_LIMIT <- 4194304;
+
+$fn: saml_deflate(data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 cap <- compress_deflate_bound(data.len() as uint64) + 16;
+    $var: $list[uint8] dst <- [];
+    $var: uint64 i <- 0;
+    $while (i < cap) { dst.push(0); i <- i + 1; }
+    $var: uint64 n <- 0;
+    $var: int64 st <- compress_deflate_raw(&mut _sb_ws, data[0:data.len() as uint64], &mut dst[0:cap], 6, 0, &mut n);
+    $if (st != 0) { $ret o; }
+    i <- 0;
+    $while (i < n) { o.push(dst[i]); i <- i + 1; }
+    $ret o;
+}
+$struct: SamlBytes { bool ok; $list[uint8] data; }
+$fn: saml_inflate(data: &$list[uint8]) -> SamlBytes {
+    $var: SamlBytes r <- SamlBytes { ok: false, data: [] };
+    $if (data.len() == 0) { $ret r; }
+    $var: $list[uint8] dst <- [];
+    $var: uint64 cap <- data.len() as uint64 * 1032 + 64;
+    $if (cap > SAML_INFLATE_LIMIT) { cap <- SAML_INFLATE_LIMIT; }
+    $var: uint64 i <- 0;
+    $while (i < cap) { dst.push(0); i <- i + 1; }
+    $var: uint64 n <- 0;
+    $var: int64 st <- compress_inflate(data[0:data.len() as uint64], &mut dst[0:cap], SAML_INFLATE_LIMIT, &mut n);
+    $if (st != 0) { $ret r; }
+    i <- 0;
+    $while (i < n) { r.data.push(dst[i]); i <- i + 1; }
+    r.ok <- true;
+    $ret r;
+}
+$fn: _sb_put(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _sb_hex(v: uint64) -> uint8 { $if (v < 10) { $ret '0' + v as uint8; } $ret 'A' + (v - 10) as uint8; }
+# URL encoding: everything but ALPHA DIGIT - . _ ~ becomes %XX with capital hex
+$fn: saml_url_encode(b: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < b.len()) {
+        $var: uint8 c <- b[i];
+        $if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~') { o.push(c); }
+        $else { o.push('%'); o.push(_sb_hex((c >&s 4) as uint64)); o.push(_sb_hex((c & 15) as uint64)); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _sb_unhex(c: uint8) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if ((c | 32) >= 'a' && (c | 32) <= 'f') { $ret ((c | 32) - 'a') as int64 + 10; }
+    $ret 0 - 1;
+}
+$fn: saml_url_decode(b: &$list[uint8]) -> SamlBytes {
+    $var: SamlBytes r <- SamlBytes { ok: false, data: [] };
+    $var: uint64 i <- 0;
+    $while (i < b.len()) {
+        $if (b[i] == '%') {
+            $if (i + 2 >= b.len()) { $ret r; }
+            $var: int64 h <- _sb_unhex(b[i + 1]);
+            $var: int64 l <- _sb_unhex(b[i + 2]);
+            $if (h < 0 || l < 0) { $ret r; }
+            r.data.push((h * 16 + l) as uint8);
+            i <- i + 3;
+        } $else { r.data.push(b[i]); i <- i + 1; }
+    }
+    r.ok <- true;
+    $ret r;
+}
+$fn: saml_sig_alg_uri(alg: uint64) -> str {
+    $if (alg == RSA_SHA1) { $ret "http://www.w3.org/2000/09/xmldsig#rsa-sha1"; }
+    $if (alg == RSA_SHA384) { $ret "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384"; }
+    $if (alg == RSA_SHA512) { $ret "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512"; }
+    $ret "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256";
+}
+$fn: saml_sig_alg_of(uri: &$list[uint8]) -> uint64 {
+    $if (xml_eq_str(uri, "http://www.w3.org/2000/09/xmldsig#rsa-sha1")) { $ret RSA_SHA1; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256")) { $ret RSA_SHA256; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384")) { $ret RSA_SHA384; }
+    $if (xml_eq_str(uri, "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512")) { $ret RSA_SHA512; }
+    $ret 0;
+}
+# the query string of a redirect; sign_key may be a key without private part when sign is false
+$fn: saml_redirect_encode(xml: &$list[uint8], is_response: bool, relay: &$list[uint8], sign: bool, key: &RsaKey, alg: uint64) -> $list[uint8] {
+    $var: $list[uint8] q <- [];
+    $if (is_response) { _sb_put(&mut q, "SAMLResponse="); } $else { _sb_put(&mut q, "SAMLRequest="); }
+    $var: $list[uint8] z <- saml_deflate(xml);
+    _sb_put_b(&mut q, &saml_url_encode(&base64_encode(&z, 0)));
+    $if (relay.len() > 0) { _sb_put(&mut q, "&RelayState="); _sb_put_b(&mut q, &saml_url_encode(relay)); }
+    $if (sign) {
+        _sb_put(&mut q, "&SigAlg=");
+        _sb_put_b(&mut q, &saml_url_encode(&xml_bytes(saml_sig_alg_uri(alg))));
+        $var: $list[uint8] sv <- rsa_sign_pkcs1(key, alg, &q);
+        _sb_put(&mut q, "&Signature=");
+        _sb_put_b(&mut q, &saml_url_encode(&base64_encode(&sv, 0)));
+    }
+    $ret q;
+}
+$fn: _sb_put_b(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+}
+$struct: SamlRedirect {
+    bool ok; $list[uint8] error;
+    $list[uint8] message; bool is_response;
+    bool has_relay; $list[uint8] relay;
+    bool has_signature; $list[uint8] sig_alg; $list[uint8] signature; $list[uint8] signed_octets;
+}
+$fn: _sb_fail(r: &mut SamlRedirect, m: str) -> SamlRedirect {
+    r.ok <- false;
+    r.error <- xml_bytes(m);
+    $ret SamlRedirect { ok: false, error: xml_bytes(m), message: [], is_response: false, has_relay: false, relay: [], has_signature: false, sig_alg: [], signature: [], signed_octets: [] };
+}
+# splits the query of a redirect. Each parameter may occur once. A leading '?' is allowed.
+$fn: saml_redirect_decode(query: &$list[uint8]) -> SamlRedirect {
+    $var: SamlRedirect r <- SamlRedirect { ok: false, error: [], message: [], is_response: false, has_relay: false, relay: [], has_signature: false, sig_alg: [], signature: [], signed_octets: [] };
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] raws <- [];
+    $var: uint64 i <- 0;
+    $if (query.len() > 0 && query[0] == '?') { i <- 1; }
+    $while (i <= query.len()) {
+        $var: $list[uint8] part <- [];
+        $while (i < query.len() && query[i] != '&') { part.push(query[i]); i <- i + 1; }
+        $if (part.len() > 0) {
+            $var: $list[uint8] nm <- [];
+            $var: $list[uint8] vl <- [];
+            $var: bool eq <- false;
+            $var: uint64 k <- 0;
+            $while (k < part.len()) {
+                $if (!eq && part[k] == '=') { eq <- true; } $elif (eq) { vl.push(part[k]); } $else { nm.push(part[k]); }
+                k <- k + 1;
+            }
+            names.push(nm); raws.push(vl);
+        }
+        i <- i + 1;
+    }
+    $var: uint64 m_ix <- XML_NONE;
+    $var: uint64 rs_ix <- XML_NONE;
+    $var: uint64 sa_ix <- XML_NONE;
+    $var: uint64 sg_ix <- XML_NONE;
+    $var: uint64 k2 <- 0;
+    $while (k2 < names.len()) {
+        $if (xml_eq_str(&names[k2], "SAMLRequest") || xml_eq_str(&names[k2], "SAMLResponse")) {
+            $if (m_ix != XML_NONE) { $ret _sb_fail(&mut r, "more than one SAML message"); }
+            m_ix <- k2;
+        } $elif (xml_eq_str(&names[k2], "RelayState")) { $if (rs_ix != XML_NONE) { $ret _sb_fail(&mut r, "RelayState twice"); } rs_ix <- k2; }
+        $elif (xml_eq_str(&names[k2], "SigAlg")) { $if (sa_ix != XML_NONE) { $ret _sb_fail(&mut r, "SigAlg twice"); } sa_ix <- k2; }
+        $elif (xml_eq_str(&names[k2], "Signature")) { $if (sg_ix != XML_NONE) { $ret _sb_fail(&mut r, "Signature twice"); } sg_ix <- k2; }
+        k2 <- k2 + 1;
+    }
+    $if (m_ix == XML_NONE) { $ret _sb_fail(&mut r, "no SAML message"); }
+    r.is_response <- xml_eq_str(&names[m_ix], "SAMLResponse");
+    $var: SamlBytes b64 <- saml_url_decode(&raws[m_ix]);
+    $if (!b64.ok) { $ret _sb_fail(&mut r, "bad URL encoding in the message"); }
+    $var: DerBytes z <- base64_decode(&b64.data);
+    $if (!z.ok) { $ret _sb_fail(&mut r, "bad base64 in the message"); }
+    $var: SamlBytes x <- saml_inflate(&z.data);
+    $if (!x.ok) { $ret _sb_fail(&mut r, "the message does not inflate"); }
+    r.message <- x.data;
+    $if (rs_ix != XML_NONE) {
+        $var: SamlBytes rl <- saml_url_decode(&raws[rs_ix]);
+        $if (!rl.ok) { $ret _sb_fail(&mut r, "bad URL encoding in RelayState"); }
+        r.has_relay <- true;
+        r.relay <- rl.data;
+    }
+    $if (sa_ix != XML_NONE || sg_ix != XML_NONE) {
+        $if (sa_ix == XML_NONE || sg_ix == XML_NONE) { $ret _sb_fail(&mut r, "SigAlg and Signature must come together"); }
+        $var: SamlBytes sa <- saml_url_decode(&raws[sa_ix]);
+        $var: SamlBytes sg <- saml_url_decode(&raws[sg_ix]);
+        $if (!sa.ok || !sg.ok) { $ret _sb_fail(&mut r, "bad URL encoding in the signature"); }
+        $var: DerBytes sv <- base64_decode(&sg.data);
+        $if (!sv.ok) { $ret _sb_fail(&mut r, "bad base64 in the signature"); }
+        r.has_signature <- true;
+        r.sig_alg <- sa.data;
+        r.signature <- sv.data;
+        # the signed octets: the parameters as they were sent, in the fixed order of the specification
+        $var: $list[uint8] o <- [];
+        $if (r.is_response) { _sb_put(&mut o, "SAMLResponse="); } $else { _sb_put(&mut o, "SAMLRequest="); }
+        _sb_put_b(&mut o, &raws[m_ix]);
+        $if (rs_ix != XML_NONE) { _sb_put(&mut o, "&RelayState="); _sb_put_b(&mut o, &raws[rs_ix]); }
+        _sb_put(&mut o, "&SigAlg=");
+        _sb_put_b(&mut o, &raws[sa_ix]);
+        r.signed_octets <- o;
+    }
+    r.ok <- true;
+    $ret r;
+}
+$fn: saml_redirect_verify(r: &SamlRedirect, key: &RsaKey, allow_sha1: bool) -> bool {
+    $if (!r.ok || !r.has_signature) { $ret false; }
+    $var: uint64 alg <- saml_sig_alg_of(&r.sig_alg);
+    $if (alg == 0 || (alg == RSA_SHA1 && !allow_sha1)) { $ret false; }
+    $ret rsa_verify_pkcs1(key, alg, &r.signed_octets, &r.signature);
+}
+$fn: saml_post_encode(xml: &$list[uint8]) -> $list[uint8] { $ret base64_encode(xml, 0); }
+$fn: saml_post_decode(b64: &$list[uint8]) -> SamlBytes {
+    $var: DerBytes d <- base64_decode(b64);
+    $if (!d.ok || d.data.len() > SAML_INFLATE_LIMIT) { $ret SamlBytes { ok: false, data: [] }; }
+    $ret SamlBytes { ok: true, data: d.data };
+}
+# ---------------------------------------------------------------- time
+$struct: SamlTime { bool ok; int64 seconds; }
+$fn: _sb_digits(s: &$list[uint8], at: uint64, n: uint64) -> int64 {
+    $if (at + n > s.len()) { $ret 0 - 1; }
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (s[at + i] < '0' || s[at + i] > '9') { $ret 0 - 1; }
+        v <- v * 10 + (s[at + i] - '0') as int64;
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: _sb_leap(y: int64) -> bool { $ret (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+$fn: _sb_month_days(y: int64, m: int64) -> int64 {
+    $if (m == 2) { $if (_sb_leap(y)) { $ret 29; } $ret 28; }
+    $if (m == 4 || m == 6 || m == 9 || m == 11) { $ret 30; }
+    $ret 31;
+}
+# xs:dateTime with Z or an offset; the fraction is dropped
+$fn: saml_parse_time(s: &$list[uint8]) -> SamlTime {
+    $var: SamlTime bad <- SamlTime { ok: false, seconds: 0 };
+    $var: uint64 a <- 0;
+    $var: uint64 b <- s.len();
+    $while (a < b && (s[a] == 32 || s[a] == 9 || s[a] == 10 || s[a] == 13)) { a <- a + 1; }
+    $while (b > a && (s[b - 1] == 32 || s[b - 1] == 9 || s[b - 1] == 10 || s[b - 1] == 13)) { b <- b - 1; }
+    $var: $list[uint8] t <- [];
+    $while (a < b) { t.push(s[a]); a <- a + 1; }
+    $if (t.len() < 20) { $ret bad; }
+    $var: int64 y <- _sb_digits(&t, 0, 4);
+    $var: int64 mo <- _sb_digits(&t, 5, 2);
+    $var: int64 d <- _sb_digits(&t, 8, 2);
+    $var: int64 h <- _sb_digits(&t, 11, 2);
+    $var: int64 mi <- _sb_digits(&t, 14, 2);
+    $var: int64 se <- _sb_digits(&t, 17, 2);
+    $if (y < 0 || mo < 1 || mo > 12 || d < 1 || h < 0 || mi < 0 || se < 0) { $ret bad; }
+    $if (t[4] != '-' || t[7] != '-' || t[10] != 'T' || t[13] != ':' || t[16] != ':') { $ret bad; }
+    $if (d > _sb_month_days(y, mo) || h > 23 || mi > 59 || se > 59) { $ret bad; }
+    $var: uint64 p <- 19;
+    $if (p < t.len() && t[p] == '.') {
+        p <- p + 1;
+        $var: uint64 fd <- 0;
+        $while (p < t.len() && t[p] >= '0' && t[p] <= '9') { p <- p + 1; fd <- fd + 1; }
+        $if (fd == 0) { $ret bad; }
+    }
+    $var: int64 off <- 0;
+    $if (p + 1 == t.len() && t[p] == 'Z') { p <- p + 1; }
+    $elif (p + 6 == t.len() && (t[p] == '+' || t[p] == '-') && t[p + 3] == ':') {
+        $var: int64 oh <- _sb_digits(&t, p + 1, 2);
+        $var: int64 om <- _sb_digits(&t, p + 4, 2);
+        $if (oh < 0 || om < 0 || oh > 14 || om > 59) { $ret bad; }
+        off <- oh * 3600 + om * 60;
+        $if (t[p] == '-') { off <- 0 - off; }
+        p <- p + 6;
+    }
+    $if (p != t.len()) { $ret bad; }
+    $ret SamlTime { ok: true, seconds: _dx_days(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - off };
+}
+$fn: _sb_two(o: &mut $list[uint8], v: int64) -> void { o.push('0' + (v // 10) as uint8); o.push('0' + (v % 10) as uint8); }
+# seconds since 1970 to "YYYY-MM-DDThh:mm:ssZ" (years 0000 to 9999)
+$fn: saml_format_time(t: int64) -> $list[uint8] {
+    $var: int64 days <- t // 86400;
+    $var: int64 rem <- t - days * 86400;
+    $var: int64 z <- days + 719468;
+    $var: int64 era <- z // 146097;
+    $var: int64 doe <- z - era * 146097;
+    $var: int64 yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    $var: int64 y <- yoe + era * 400;
+    $var: int64 doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    $var: int64 mp <- (5 * doy + 2) // 153;
+    $var: int64 d <- doy - (153 * mp + 2) // 5 + 1;
+    $var: int64 m <- mp + 3;
+    $if (mp >= 10) { m <- mp - 9; }
+    $if (m <= 2) { y <- y + 1; }
+    $var: $list[uint8] o <- [];
+    _sb_two(&mut o, y // 100); _sb_two(&mut o, y % 100); o.push('-'); _sb_two(&mut o, m); o.push('-'); _sb_two(&mut o, d);
+    o.push('T'); _sb_two(&mut o, rem // 3600); o.push(':'); _sb_two(&mut o, (rem % 3600) // 60); o.push(':'); _sb_two(&mut o, rem % 60); o.push('Z');
+    $ret o;
+}
+$export: $all;

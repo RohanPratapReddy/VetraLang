@@ -1,0 +1,376 @@
+$lang: 6;
+# saml.vtra : SAML 2.0 Web Browser SSO, the service provider side: build an AuthnRequest, read and validate a Response.
+#   request     AuthnRequest with Issuer, NameIDPolicy, ForceAuthn, IsPassive, the assertion consumer service and its binding
+#   response    status, Response and Assertion attributes, Issuer, Subject (NameID, SubjectConfirmation), Conditions (NotBefore, NotOnOrAfter,
+#               AudienceRestriction), AuthnStatement, AttributeStatement
+#   validation  (saml_validate) the Response must be a success, come from the expected issuer, and be addressed to the expected Destination and
+#               InResponseTo; an assertion is accepted only when a valid XML signature covers it (its own Signature, or the Signature of the Response it
+#               is a direct child of), checked with the key the caller trusts; it must come from the expected issuer, be inside its time window
+#               (with the allowed clock skew), name the expected audience and hold a bearer confirmation for the expected recipient that has not expired
+#               and answers the request. Only the assertion that was checked is returned, so signed and unsigned parts of one document are never mixed.
+# Not covered: encrypted assertions (reported as an error), logout and artifact resolution, signature algorithms other than RSA, SubjectConfirmation
+# methods other than bearer, proxying restrictions, replay detection (the assertion ID is returned for the caller's replay cache).
+$import: ./xml_dom;
+$import: ./asn1_x509;
+$import: ./rsa_pkcs1;
+$import: ./xml_dsig;
+$import: ./saml_bindings;
+
+$const: str SAML_NS_P <- "urn:oasis:names:tc:SAML:2.0:protocol";
+$const: str SAML_NS_A <- "urn:oasis:names:tc:SAML:2.0:assertion";
+$const: str SAML_STATUS_SUCCESS <- "urn:oasis:names:tc:SAML:2.0:status:Success";
+$const: str SAML_CM_BEARER <- "urn:oasis:names:tc:SAML:2.0:cm:bearer";
+$const: str SAML_BINDING_POST <- "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
+$const: str SAML_BINDING_REDIRECT <- "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
+
+$fn: _sa_put(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _sa_put_b(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+}
+$fn: _sa_esc(o: &mut $list[uint8], b: &$list[uint8], attr: bool) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) {
+        $if (b[i] == '&') { _sa_put(o, "&amp;"); }
+        $elif (b[i] == '<') { _sa_put(o, "&lt;"); }
+        $elif (b[i] == '>') { _sa_put(o, "&gt;"); }
+        $elif (attr && b[i] == '"') { _sa_put(o, "&quot;"); }
+        $elif (attr && b[i] == 9) { _sa_put(o, "&#9;"); }
+        $elif (attr && b[i] == 10) { _sa_put(o, "&#10;"); }
+        $elif (attr && b[i] == 13) { _sa_put(o, "&#13;"); }
+        $else { o.push(b[i]); }
+        i <- i + 1;
+    }
+}
+$struct: SamlAuthnRequest {
+    $list[uint8] id; int64 issue_instant; $list[uint8] destination; $list[uint8] issuer;
+    $list[uint8] acs_url; $list[uint8] protocol_binding;
+    $list[uint8] name_id_format; bool allow_create;
+    bool force_authn; bool is_passive;
+}
+$fn: saml_authn_request_default() -> SamlAuthnRequest {
+    $ret SamlAuthnRequest { id: [], issue_instant: 0, destination: [], issuer: [], acs_url: [], protocol_binding: xml_bytes("urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"), name_id_format: [], allow_create: true, force_authn: false, is_passive: false };
+}
+# the XML of the request. The ID must be an NCName (not starting with a digit), which the caller guarantees by generating it.
+$fn: saml_authn_request(r: &SamlAuthnRequest) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _sa_put(&mut o, "<samlp:AuthnRequest xmlns:samlp=\"urn:oasis:names:tc:SAML:2.0:protocol\" xmlns:saml=\"urn:oasis:names:tc:SAML:2.0:assertion\" ID=\"");
+    _sa_esc(&mut o, &r.id, true);
+    _sa_put(&mut o, "\" Version=\"2.0\" IssueInstant=\"");
+    _sa_put_b(&mut o, &saml_format_time(r.issue_instant));
+    _sa_put(&mut o, "\"");
+    $if (r.destination.len() > 0) { _sa_put(&mut o, " Destination=\""); _sa_esc(&mut o, &r.destination, true); _sa_put(&mut o, "\""); }
+    $if (r.force_authn) { _sa_put(&mut o, " ForceAuthn=\"true\""); }
+    $if (r.is_passive) { _sa_put(&mut o, " IsPassive=\"true\""); }
+    $if (r.protocol_binding.len() > 0) { _sa_put(&mut o, " ProtocolBinding=\""); _sa_esc(&mut o, &r.protocol_binding, true); _sa_put(&mut o, "\""); }
+    $if (r.acs_url.len() > 0) { _sa_put(&mut o, " AssertionConsumerServiceURL=\""); _sa_esc(&mut o, &r.acs_url, true); _sa_put(&mut o, "\""); }
+    _sa_put(&mut o, "><saml:Issuer>");
+    _sa_esc(&mut o, &r.issuer, false);
+    _sa_put(&mut o, "</saml:Issuer>");
+    $if (r.name_id_format.len() > 0) {
+        _sa_put(&mut o, "<samlp:NameIDPolicy Format=\"");
+        _sa_esc(&mut o, &r.name_id_format, true);
+        $if (r.allow_create) { _sa_put(&mut o, "\" AllowCreate=\"true\"/>"); } $else { _sa_put(&mut o, "\"/>"); }
+    }
+    _sa_put(&mut o, "</samlp:AuthnRequest>");
+    $ret o;
+}
+# ---------------------------------------------------------------- parsing a response
+$struct: SamlAttr { $list[uint8] name; $list[uint8] name_format; $list[$list[uint8]] values; }
+$struct: SamlConfirmation { $list[uint8] method; $list[uint8] recipient; $list[uint8] in_response_to; bool has_na; int64 not_on_or_after; bool has_nb; int64 not_before; bool has_data; }
+$struct: SamlAssertion {
+    uint64 node; $list[uint8] id; $list[uint8] issuer; bool has_issue_instant; int64 issue_instant;
+    $list[uint8] name_id; $list[uint8] name_id_format; $list[uint8] sp_name_qualifier; bool has_name_id;
+    bool has_conditions; bool has_nb; int64 not_before; bool has_na; int64 not_on_or_after;
+    bool has_audience_restriction; $list[$list[uint8]] audiences; bool one_time_use;
+    $list[SamlConfirmation] confirmations;
+    bool has_authn; int64 authn_instant; $list[uint8] session_index; $list[uint8] authn_context;
+    $list[SamlAttr] attributes;
+}
+$struct: SamlResponse {
+    bool ok; $list[uint8] error; uint64 node;
+    $list[uint8] id; $list[uint8] in_response_to; $list[uint8] destination; $list[uint8] issuer; bool has_issue_instant; int64 issue_instant;
+    $list[uint8] status; $list[uint8] sub_status; $list[uint8] status_message;
+    $list[SamlAssertion] assertions; bool has_encrypted;
+}
+$struct: _SaT { bool ok; bool has; int64 v; }
+# the attribute as a time: ok is false when it is present and malformed
+$fn: _sa_time(doc: &XmlDoc, n: uint64, name: str) -> _SaT {
+    $var: XmlStr a <- xml_attr(doc, n, name);
+    $if (!a.ok) { $ret _SaT { ok: true, has: false, v: 0 }; }
+    $var: SamlTime t <- saml_parse_time(&a.v);
+    $if (!t.ok) { $ret _SaT { ok: false, has: false, v: 0 }; }
+    $ret _SaT { ok: true, has: true, v: t.seconds };
+}
+$fn: _sa_text(doc: &XmlDoc, n: uint64) -> $list[uint8] { $ret xml_text_of(doc, n); }
+$fn: _sa_attr(doc: &XmlDoc, n: uint64, name: str) -> $list[uint8] {
+    $var: XmlStr a <- xml_attr(doc, n, name);
+    $if (a.ok) { $ret a.v.clone(); }
+    $ret [];
+}
+$fn: _sa_empty_assertion(n: uint64) -> SamlAssertion {
+    $ret SamlAssertion { node: n, id: [], issuer: [], has_issue_instant: false, issue_instant: 0, name_id: [], name_id_format: [], sp_name_qualifier: [], has_name_id: false, has_conditions: false, has_nb: false, not_before: 0, has_na: false, not_on_or_after: 0, has_audience_restriction: false, audiences: [], one_time_use: false, confirmations: [], has_authn: false, authn_instant: 0, session_index: [], authn_context: [], attributes: [] };
+}
+# the Assertion element n; false when a time or structure is malformed
+$fn: _sa_assertion(doc: &XmlDoc, n: uint64, out: &mut SamlAssertion) -> bool {
+    out.id <- _sa_attr(doc, n, "ID");
+    $var: _SaT _t1 <- _sa_time(doc, n, "IssueInstant");
+    $if (!_t1.ok) { $ret false; }
+    out.has_issue_instant <- _t1.has; out.issue_instant <- _t1.v;
+    $var: uint64 iss <- xml_child(doc, n, SAML_NS_A, "Issuer");
+    $if (iss != XML_NONE) { out.issuer <- _sa_text(doc, iss); }
+    $var: uint64 sub <- xml_child(doc, n, SAML_NS_A, "Subject");
+    $if (sub != XML_NONE) {
+        $var: uint64 nid <- xml_child(doc, sub, SAML_NS_A, "NameID");
+        $if (nid != XML_NONE) {
+            out.has_name_id <- true;
+            out.name_id <- _sa_text(doc, nid);
+            out.name_id_format <- _sa_attr(doc, nid, "Format");
+            out.sp_name_qualifier <- _sa_attr(doc, nid, "SPNameQualifier");
+        }
+        $var: $list[uint64] scs <- xml_children(doc, sub, SAML_NS_A, "SubjectConfirmation");
+        $var: uint64 i <- 0;
+        $while (i < scs.len()) {
+            $var: SamlConfirmation c <- SamlConfirmation { method: _sa_attr(doc, scs[i], "Method"), recipient: [], in_response_to: [], has_na: false, not_on_or_after: 0, has_nb: false, not_before: 0, has_data: false };
+            $var: uint64 sd <- xml_child(doc, scs[i], SAML_NS_A, "SubjectConfirmationData");
+            $if (sd != XML_NONE) {
+                c.has_data <- true;
+                c.recipient <- _sa_attr(doc, sd, "Recipient");
+                c.in_response_to <- _sa_attr(doc, sd, "InResponseTo");
+                $var: _SaT _t2 <- _sa_time(doc, sd, "NotOnOrAfter");
+                $if (!_t2.ok) { $ret false; }
+                c.has_na <- _t2.has; c.not_on_or_after <- _t2.v;
+                $var: _SaT _t3 <- _sa_time(doc, sd, "NotBefore");
+                $if (!_t3.ok) { $ret false; }
+                c.has_nb <- _t3.has; c.not_before <- _t3.v;
+            }
+            out.confirmations.push(c);
+            i <- i + 1;
+        }
+    }
+    $var: uint64 cond <- xml_child(doc, n, SAML_NS_A, "Conditions");
+    $if (cond != XML_NONE) {
+        out.has_conditions <- true;
+        $var: _SaT _t4 <- _sa_time(doc, cond, "NotBefore");
+        $if (!_t4.ok) { $ret false; }
+        out.has_nb <- _t4.has; out.not_before <- _t4.v;
+        $var: _SaT _t5 <- _sa_time(doc, cond, "NotOnOrAfter");
+        $if (!_t5.ok) { $ret false; }
+        out.has_na <- _t5.has; out.not_on_or_after <- _t5.v;
+        $var: $list[uint64] ars <- xml_children(doc, cond, SAML_NS_A, "AudienceRestriction");
+        $var: uint64 a <- 0;
+        $while (a < ars.len()) {
+            # several restrictions all have to be met; they are kept apart by an empty marker between their audiences
+            $if (out.has_audience_restriction) { out.audiences.push([]); }
+            out.has_audience_restriction <- true;
+            $var: $list[uint64] aus <- xml_children(doc, ars[a], SAML_NS_A, "Audience");
+            $var: uint64 q <- 0;
+            $while (q < aus.len()) { out.audiences.push(_sa_text(doc, aus[q])); q <- q + 1; }
+            a <- a + 1;
+        }
+        $if (xml_child(doc, cond, SAML_NS_A, "OneTimeUse") != XML_NONE) { out.one_time_use <- true; }
+    }
+    $var: uint64 an <- xml_child(doc, n, SAML_NS_A, "AuthnStatement");
+    $if (an != XML_NONE) {
+        out.has_authn <- true;
+        $var: bool h <- false;
+        $var: _SaT _t6 <- _sa_time(doc, an, "AuthnInstant");
+        $if (!_t6.ok) { $ret false; }
+        h <- _t6.has; out.authn_instant <- _t6.v;
+        $if (!h) { $ret false; }
+        out.session_index <- _sa_attr(doc, an, "SessionIndex");
+        $var: uint64 ac <- xml_child(doc, an, SAML_NS_A, "AuthnContext");
+        $if (ac != XML_NONE) {
+            $var: uint64 cr <- xml_child(doc, ac, SAML_NS_A, "AuthnContextClassRef");
+            $if (cr != XML_NONE) { out.authn_context <- _sa_text(doc, cr); }
+        }
+    }
+    $var: $list[uint64] ats <- xml_children(doc, n, SAML_NS_A, "AttributeStatement");
+    $var: uint64 s <- 0;
+    $while (s < ats.len()) {
+        $var: $list[uint64] as <- xml_children(doc, ats[s], SAML_NS_A, "Attribute");
+        $var: uint64 k <- 0;
+        $while (k < as.len()) {
+            $var: SamlAttr at <- SamlAttr { name: _sa_attr(doc, as[k], "Name"), name_format: _sa_attr(doc, as[k], "NameFormat"), values: [] };
+            $var: $list[uint64] vs <- xml_children(doc, as[k], SAML_NS_A, "AttributeValue");
+            $var: uint64 v <- 0;
+            $while (v < vs.len()) { at.values.push(_sa_text(doc, vs[v])); v <- v + 1; }
+            out.attributes.push(at);
+            k <- k + 1;
+        }
+        s <- s + 1;
+    }
+    $ret true;
+}
+$fn: _sa_resp_fail(m: str) -> SamlResponse {
+    $ret SamlResponse { ok: false, error: xml_bytes(m), node: XML_NONE, id: [], in_response_to: [], destination: [], issuer: [], has_issue_instant: false, issue_instant: 0, status: [], sub_status: [], status_message: [], assertions: [], has_encrypted: false };
+}
+# reads the Response at the root of the document. Only Assertion elements that are direct children of the Response are returned.
+$fn: saml_parse_response(doc: &XmlDoc) -> SamlResponse {
+    $if (!doc.ok) { $ret _sa_resp_fail("the document is not well formed"); }
+    $var: uint64 root <- doc.root;
+    $if (root == XML_NONE || !xml_eq_str(&doc.nodes[root].local, "Response") || !xml_eq_str(&doc.nodes[root].uri, SAML_NS_P)) { $ret _sa_resp_fail("the document is not a SAML Response"); }
+    $var: SamlResponse r <- _sa_resp_fail("");
+    r.error <- [];
+    r.node <- root;
+    r.id <- _sa_attr(doc, root, "ID");
+    r.in_response_to <- _sa_attr(doc, root, "InResponseTo");
+    r.destination <- _sa_attr(doc, root, "Destination");
+    $if (!xml_eq_str(&_sa_attr(doc, root, "Version"), "2.0")) { $ret _sa_resp_fail("the Response is not SAML version 2.0"); }
+    $var: _SaT _t7 <- _sa_time(doc, root, "IssueInstant");
+    $if (!_t7.ok) { $ret _sa_resp_fail("bad IssueInstant"); }
+    r.has_issue_instant <- _t7.has; r.issue_instant <- _t7.v;
+    $var: uint64 iss <- xml_child(doc, root, SAML_NS_A, "Issuer");
+    $if (iss != XML_NONE) { r.issuer <- _sa_text(doc, iss); }
+    $var: uint64 st <- xml_child(doc, root, SAML_NS_P, "Status");
+    $if (st == XML_NONE) { $ret _sa_resp_fail("the Response has no Status"); }
+    $var: uint64 sc <- xml_child(doc, st, SAML_NS_P, "StatusCode");
+    $if (sc == XML_NONE) { $ret _sa_resp_fail("the Status has no StatusCode"); }
+    r.status <- _sa_attr(doc, sc, "Value");
+    $var: uint64 ssc <- xml_child(doc, sc, SAML_NS_P, "StatusCode");
+    $if (ssc != XML_NONE) { r.sub_status <- _sa_attr(doc, ssc, "Value"); }
+    $var: uint64 sm <- xml_child(doc, st, SAML_NS_P, "StatusMessage");
+    $if (sm != XML_NONE) { r.status_message <- _sa_text(doc, sm); }
+    $if (xml_child(doc, root, SAML_NS_A, "EncryptedAssertion") != XML_NONE) { r.has_encrypted <- true; }
+    $var: $list[uint64] as <- xml_children(doc, root, SAML_NS_A, "Assertion");
+    $var: uint64 i <- 0;
+    $while (i < as.len()) {
+        $var: SamlAssertion a <- _sa_empty_assertion(as[i]);
+        $if (!_sa_assertion(doc, as[i], &mut a)) { $ret _sa_resp_fail("a malformed Assertion"); }
+        r.assertions.push(a);
+        i <- i + 1;
+    }
+    r.ok <- true;
+    $ret r;
+}
+# ---------------------------------------------------------------- validation
+$struct: SamlExpect {
+    $list[uint8] issuer;            # the identity provider's entity ID (required)
+    $list[uint8] audience;          # this service provider's entity ID (required)
+    $list[uint8] destination;       # the URL the response was posted to (required)
+    $list[uint8] recipient;         # the assertion consumer service URL named in the confirmation (defaults to destination)
+    $list[uint8] in_response_to;    # the ID of the request that was sent; empty for unsolicited responses, which allow_unsolicited must accept
+    bool allow_unsolicited;
+    int64 now; int64 skew;
+    bool allow_sha1;
+}
+$fn: saml_expect_default() -> SamlExpect {
+    $ret SamlExpect { issuer: [], audience: [], destination: [], recipient: [], in_response_to: [], allow_unsolicited: false, now: 0, skew: 180, allow_sha1: false };
+}
+$struct: SamlLogin {
+    bool ok; $list[uint8] error;
+    uint64 assertion;                       # index into the response's assertions
+    $list[uint8] assertion_id; $list[uint8] name_id; $list[uint8] name_id_format; $list[uint8] session_index;
+    int64 authn_instant; int64 not_on_or_after; bool response_signed; bool assertion_signed;
+}
+$fn: _sa_login_fail(m: str) -> SamlLogin {
+    $ret SamlLogin { ok: false, error: xml_bytes(m), assertion: 0, assertion_id: [], name_id: [], name_id_format: [], session_index: [], authn_instant: 0, not_on_or_after: 0, response_signed: false, assertion_signed: false };
+}
+# does a Signature that is a direct child of `owner` verify with the key and cover `owner` itself?
+$fn: _sa_signed(doc: &XmlDoc, owner: uint64, key: &RsaKey, pol: &DsigPolicy) -> bool {
+    $var: uint64 i <- 0;
+    $var: bool any <- false;
+    $while (i < doc.nodes[owner].kids.len()) {
+        $var: uint64 k <- doc.nodes[owner].kids[i];
+        $if (doc.nodes[k].kind == XML_ELEMENT && xml_eq_str(&doc.nodes[k].local, "Signature") && xml_eq_str(&doc.nodes[k].uri, "http://www.w3.org/2000/09/xmldsig#")) {
+            $var: DsigResult r <- dsig_verify(doc, k, key, pol);
+            $if (r.ok && r.referenced.len() == 1 && r.referenced[0] == owner) { any <- true; }
+            $else { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret any;
+}
+$fn: _sa_in_list(l: &$list[$list[uint8]], v: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < l.len()) { $if (xml_eq(&l[i], v)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# every AudienceRestriction (separated by empty markers) must contain the audience
+$fn: _sa_audience_ok(a: &SamlAssertion, aud: &$list[uint8]) -> bool {
+    $if (!a.has_audience_restriction) { $ret false; }
+    $var: bool seen <- false;
+    $var: uint64 i <- 0;
+    $while (i <= a.audiences.len()) {
+        $if (i == a.audiences.len() || a.audiences[i].len() == 0) {
+            $if (!seen) { $ret false; }
+            seen <- false;
+        } $elif (xml_eq(&a.audiences[i], aud)) { seen <- true; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: _sa_check_assertion(a: &SamlAssertion, e: &SamlExpect, recipient: &$list[uint8]) -> str {
+    $if (!xml_eq(&a.issuer, &e.issuer)) { $ret "the assertion comes from another issuer"; }
+    $if (a.id.len() == 0) { $ret "the assertion has no ID"; }
+    $if (!a.has_name_id || a.name_id.len() == 0) { $ret "the assertion names no subject"; }
+    $if (!a.has_conditions) { $ret "the assertion has no Conditions"; }
+    $if (a.has_nb && e.now + e.skew < a.not_before) { $ret "the assertion is not valid yet"; }
+    $if (a.has_na && e.now - e.skew >= a.not_on_or_after) { $ret "the assertion has expired"; }
+    $if (!_sa_audience_ok(a, &e.audience)) { $ret "the assertion is not for this audience"; }
+    $if (!a.has_authn) { $ret "the assertion has no AuthnStatement"; }
+    $var: bool good <- false;
+    $var: uint64 i <- 0;
+    $while (i < a.confirmations.len()) {
+        $var: bool ok <- xml_eq_str(&a.confirmations[i].method, SAML_CM_BEARER) && a.confirmations[i].has_data;
+        $if (ok && !xml_eq(&a.confirmations[i].recipient, recipient)) { ok <- false; }
+        $if (ok && !a.confirmations[i].has_na) { ok <- false; }
+        $if (ok && a.confirmations[i].has_na && e.now - e.skew >= a.confirmations[i].not_on_or_after) { ok <- false; }
+        $if (ok && a.confirmations[i].has_nb && e.now + e.skew < a.confirmations[i].not_before) { ok <- false; }
+        $if (ok && e.in_response_to.len() > 0 && !xml_eq(&a.confirmations[i].in_response_to, &e.in_response_to)) { ok <- false; }
+        $if (ok && e.in_response_to.len() == 0 && a.confirmations[i].in_response_to.len() > 0) { ok <- false; }
+        $if (ok) { good <- true; }
+        i <- i + 1;
+    }
+    $if (!good) { $ret "no bearer confirmation fits this request"; }
+    $ret "";
+}
+$fn: saml_validate(doc: &XmlDoc, resp: &SamlResponse, key: &RsaKey, e: &SamlExpect) -> SamlLogin {
+    $if (!resp.ok) { $ret _sa_login_fail("the response was not read"); }
+    $if (e.issuer.len() == 0 || e.audience.len() == 0 || e.destination.len() == 0) { $ret _sa_login_fail("the expectations are incomplete"); }
+    $if (e.in_response_to.len() == 0 && !e.allow_unsolicited) { $ret _sa_login_fail("an unsolicited response is not allowed"); }
+    $if (!xml_eq_str(&resp.status, SAML_STATUS_SUCCESS)) { $ret _sa_login_fail("the status is not Success"); }
+    $if (resp.issuer.len() > 0 && !xml_eq(&resp.issuer, &e.issuer)) { $ret _sa_login_fail("the response comes from another issuer"); }
+    $if (resp.destination.len() > 0 && !xml_eq(&resp.destination, &e.destination)) { $ret _sa_login_fail("the response is addressed to another destination"); }
+    $if (e.in_response_to.len() > 0 && !xml_eq(&resp.in_response_to, &e.in_response_to)) { $ret _sa_login_fail("the response answers another request"); }
+    $if (e.in_response_to.len() == 0 && resp.in_response_to.len() > 0) { $ret _sa_login_fail("the response answers a request that was not sent"); }
+    $var: DsigPolicy pol <- dsig_policy();
+    pol.allow_sha1 <- e.allow_sha1;
+    $var: bool rs <- _sa_signed(doc, resp.node, key, &pol);
+    $if (rs && resp.destination.len() == 0) { $ret _sa_login_fail("a signed response must carry its Destination"); }
+    $if (resp.has_encrypted && resp.assertions.len() == 0) { $ret _sa_login_fail("the assertion is encrypted, which is not supported"); }
+    $var: $list[uint8] recipient <- e.recipient.clone();
+    $if (recipient.len() == 0) { recipient <- e.destination.clone(); }
+    $var: str why <- "the response holds no assertion";
+    $var: uint64 i <- 0;
+    $while (i < resp.assertions.len()) {
+        $var: uint64 an <- resp.assertions[i].node;
+        $var: bool as <- _sa_signed(doc, an, key, &pol);
+        $if (!rs && !as) { why <- "the assertion is not signed"; }
+        $else {
+            $var: str m <- _sa_check_assertion(&resp.assertions[i], e, &recipient);
+            $if (m.len == 0) {
+                $var: SamlLogin l <- _sa_login_fail("");
+                l.ok <- true;
+                l.error <- [];
+                l.assertion <- i;
+                l.assertion_id <- resp.assertions[i].id.clone();
+                l.name_id <- resp.assertions[i].name_id.clone();
+                l.name_id_format <- resp.assertions[i].name_id_format.clone();
+                l.session_index <- resp.assertions[i].session_index.clone();
+                l.authn_instant <- resp.assertions[i].authn_instant;
+                l.not_on_or_after <- resp.assertions[i].not_on_or_after;
+                l.response_signed <- rs;
+                l.assertion_signed <- as;
+                $ret l;
+            }
+            why <- m;
+        }
+        i <- i + 1;
+    }
+    $ret _sa_login_fail(why);
+}
+$export: $all;

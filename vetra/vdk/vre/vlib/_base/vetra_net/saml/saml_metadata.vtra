@@ -1,0 +1,153 @@
+$lang: 6;
+# saml_metadata.vtra : SAML 2.0 metadata (saml-metadata-2.0-os): the parts a service provider needs from an identity provider's EntityDescriptor
+# and the parts an identity provider needs from a service provider's: entity ID, single sign-on and logout endpoints, assertion consumer
+# services, signing and encryption certificates (DER), name ID formats, and the signing wishes. EntitiesDescriptor files are searched for an entity.
+# Not covered: validating the metadata's own signature (xml_dsig can do that with the key the caller pins), AttributeAuthority, PDP, contact
+# and organization data, extensions, cacheDuration.
+$import: ./xml_dom;
+$import: ./asn1_x509;
+$import: ./saml_bindings;
+
+$const: str SAML_NS_MD <- "urn:oasis:names:tc:SAML:2.0:metadata";
+$const: str SAML_NS_DS <- "http://www.w3.org/2000/09/xmldsig#";
+$struct: SamlEndpoint { $list[uint8] binding; $list[uint8] location; $list[uint8] response_location; bool has_index; uint64 index; bool is_default; }
+$struct: SamlMetadata {
+    bool ok; $list[uint8] error;
+    $list[uint8] entity_id; bool has_valid_until; int64 valid_until;
+    bool has_idp; bool has_sp;
+    $list[SamlEndpoint] sso; $list[SamlEndpoint] idp_slo; $list[SamlEndpoint] acs; $list[SamlEndpoint] sp_slo;
+    $list[$list[uint8]] signing_certs; $list[$list[uint8]] encryption_certs;
+    $list[$list[uint8]] name_id_formats;
+    bool want_authn_requests_signed; bool authn_requests_signed; bool want_assertions_signed;
+}
+$fn: _sm_fail(m: str) -> SamlMetadata {
+    $ret SamlMetadata { ok: false, error: xml_bytes(m), entity_id: [], has_valid_until: false, valid_until: 0, has_idp: false, has_sp: false, sso: [], idp_slo: [], acs: [], sp_slo: [], signing_certs: [], encryption_certs: [], name_id_formats: [], want_authn_requests_signed: false, authn_requests_signed: false, want_assertions_signed: false };
+}
+$fn: _sm_attr(doc: &XmlDoc, n: uint64, name: str) -> $list[uint8] {
+    $var: XmlStr a <- xml_attr(doc, n, name);
+    $if (a.ok) { $ret a.v.clone(); }
+    $ret [];
+}
+$fn: _sm_true(doc: &XmlDoc, n: uint64, name: str) -> bool {
+    $var: XmlStr a <- xml_attr(doc, n, name);
+    $ret a.ok && (xml_eq_str(&a.v, "true") || xml_eq_str(&a.v, "1"));
+}
+$fn: _sm_endpoints(doc: &XmlDoc, d: uint64, local: str, out: &mut $list[SamlEndpoint]) -> void {
+    $var: $list[uint64] es <- xml_children(doc, d, SAML_NS_MD, local);
+    $var: uint64 i <- 0;
+    $while (i < es.len()) {
+        $var: SamlEndpoint e <- SamlEndpoint { binding: _sm_attr(doc, es[i], "Binding"), location: _sm_attr(doc, es[i], "Location"), response_location: _sm_attr(doc, es[i], "ResponseLocation"), has_index: false, index: 0, is_default: _sm_true(doc, es[i], "isDefault") };
+        $var: XmlStr ix <- xml_attr(doc, es[i], "index");
+        $if (ix.ok) {
+            $var: uint64 v <- 0;
+            $var: bool ok <- ix.v.len() > 0 && ix.v.len() < 6;
+            $var: uint64 q <- 0;
+            $while (q < ix.v.len()) {
+                $if (ix.v[q] < '0' || ix.v[q] > '9') { ok <- false; } $else { v <- v * 10 + (ix.v[q] - '0') as uint64; }
+                q <- q + 1;
+            }
+            $if (ok) { e.has_index <- true; e.index <- v; }
+        }
+        $if (e.location.len() > 0) { out.push(e); }
+        i <- i + 1;
+    }
+}
+$fn: _sm_keys(doc: &XmlDoc, d: uint64, m: &mut SamlMetadata) -> void {
+    $var: $list[uint64] ks <- xml_children(doc, d, SAML_NS_MD, "KeyDescriptor");
+    $var: uint64 i <- 0;
+    $while (i < ks.len()) {
+        $var: $list[uint8] use <- _sm_attr(doc, ks[i], "use");
+        $var: uint64 ki <- xml_child(doc, ks[i], SAML_NS_DS, "KeyInfo");
+        $if (ki != XML_NONE) {
+            $var: $list[uint64] xd <- xml_children(doc, ki, SAML_NS_DS, "X509Data");
+            $var: uint64 a <- 0;
+            $while (a < xd.len()) {
+                $var: $list[uint64] cs <- xml_children(doc, xd[a], SAML_NS_DS, "X509Certificate");
+                $var: uint64 b <- 0;
+                $while (b < cs.len()) {
+                    $var: DerBytes c <- base64_decode(&xml_text_of(doc, cs[b]));
+                    $if (c.ok && c.data.len() > 0) {
+                        $if (use.len() == 0 || xml_eq_str(&use, "signing")) { m.signing_certs.push(c.data.clone()); }
+                        $if (use.len() == 0 || xml_eq_str(&use, "encryption")) { m.encryption_certs.push(c.data.clone()); }
+                    }
+                    b <- b + 1;
+                }
+                a <- a + 1;
+            }
+        }
+        i <- i + 1;
+    }
+}
+$fn: _sm_formats(doc: &XmlDoc, d: uint64, m: &mut SamlMetadata) -> void {
+    $var: $list[uint64] fs <- xml_children(doc, d, SAML_NS_MD, "NameIDFormat");
+    $var: uint64 i <- 0;
+    $while (i < fs.len()) { m.name_id_formats.push(xml_text_of(doc, fs[i])); i <- i + 1; }
+}
+# the EntityDescriptor element n
+$fn: saml_parse_entity(doc: &XmlDoc, n: uint64) -> SamlMetadata {
+    $if (!doc.ok || n == XML_NONE || !xml_eq_str(&doc.nodes[n].local, "EntityDescriptor") || !xml_eq_str(&doc.nodes[n].uri, SAML_NS_MD)) { $ret _sm_fail("not an EntityDescriptor"); }
+    $var: SamlMetadata m <- _sm_fail("");
+    m.error <- [];
+    m.entity_id <- _sm_attr(doc, n, "entityID");
+    $if (m.entity_id.len() == 0) { $ret _sm_fail("the EntityDescriptor has no entityID"); }
+    $var: XmlStr vu <- xml_attr(doc, n, "validUntil");
+    $if (vu.ok) {
+        $var: SamlTime t <- saml_parse_time(&vu.v);
+        $if (!t.ok) { $ret _sm_fail("bad validUntil"); }
+        m.has_valid_until <- true;
+        m.valid_until <- t.seconds;
+    }
+    $var: $list[uint64] idps <- xml_children(doc, n, SAML_NS_MD, "IDPSSODescriptor");
+    $var: uint64 i <- 0;
+    $while (i < idps.len()) {
+        m.has_idp <- true;
+        _sm_endpoints(doc, idps[i], "SingleSignOnService", &mut m.sso);
+        _sm_endpoints(doc, idps[i], "SingleLogoutService", &mut m.idp_slo);
+        _sm_keys(doc, idps[i], &mut m);
+        _sm_formats(doc, idps[i], &mut m);
+        $if (_sm_true(doc, idps[i], "WantAuthnRequestsSigned")) { m.want_authn_requests_signed <- true; }
+        i <- i + 1;
+    }
+    $var: $list[uint64] sps <- xml_children(doc, n, SAML_NS_MD, "SPSSODescriptor");
+    i <- 0;
+    $while (i < sps.len()) {
+        m.has_sp <- true;
+        _sm_endpoints(doc, sps[i], "AssertionConsumerService", &mut m.acs);
+        _sm_endpoints(doc, sps[i], "SingleLogoutService", &mut m.sp_slo);
+        _sm_keys(doc, sps[i], &mut m);
+        _sm_formats(doc, sps[i], &mut m);
+        $if (_sm_true(doc, sps[i], "AuthnRequestsSigned")) { m.authn_requests_signed <- true; }
+        $if (_sm_true(doc, sps[i], "WantAssertionsSigned")) { m.want_assertions_signed <- true; }
+        i <- i + 1;
+    }
+    $if (!m.has_idp && !m.has_sp) { $ret _sm_fail("the entity has no IDPSSODescriptor or SPSSODescriptor"); }
+    m.ok <- true;
+    $ret m;
+}
+# the EntityDescriptor with the entity ID: the root itself, or one inside EntitiesDescriptor elements (nested ones included)
+$fn: saml_find_entity(doc: &XmlDoc, from: uint64, entity_id: &$list[uint8]) -> uint64 {
+    $if (!doc.ok || from == XML_NONE) { $ret XML_NONE; }
+    $if (xml_eq_str(&doc.nodes[from].local, "EntityDescriptor") && xml_eq_str(&doc.nodes[from].uri, SAML_NS_MD)) {
+        $if (xml_eq(&_sm_attr(doc, from, "entityID"), entity_id)) { $ret from; }
+        $ret XML_NONE;
+    }
+    $if (xml_eq_str(&doc.nodes[from].local, "EntitiesDescriptor") && xml_eq_str(&doc.nodes[from].uri, SAML_NS_MD)) {
+        $var: uint64 i <- 0;
+        $while (i < doc.nodes[from].kids.len()) {
+            $var: uint64 k <- doc.nodes[from].kids[i];
+            $if (doc.nodes[k].kind == XML_ELEMENT) {
+                $var: uint64 r <- saml_find_entity(doc, k, entity_id);
+                $if (r != XML_NONE) { $ret r; }
+            }
+            i <- i + 1;
+        }
+    }
+    $ret XML_NONE;
+}
+$fn: saml_parse_metadata(doc: &XmlDoc, entity_id: &$list[uint8]) -> SamlMetadata {
+    $if (!doc.ok) { $ret _sm_fail("the document is not well formed"); }
+    $var: uint64 n <- saml_find_entity(doc, doc.root, entity_id);
+    $if (n == XML_NONE) { $ret _sm_fail("the entity is not in the metadata"); }
+    $ret saml_parse_entity(doc, n);
+}
+$export: $all;
