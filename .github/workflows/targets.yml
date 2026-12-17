@@ -81,6 +81,17 @@ jobs:
           if [ "$group" = full ]; then echo "full=true" >> "$GITHUB_OUTPUT"; else echo "full=false" >> "$GITHUB_OUTPUT"; fi
           echo "group: $group" >> "$GITHUB_STEP_SUMMARY"
 
+  boundary:
+    name: the host boundary (no raw system calls outside pbc beyond the allowances)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Count
+        run: sh tests/vdk/tools/pbc/host_boundary.sh
+
   build:
     name: write the programs of every target
     needs: plan
