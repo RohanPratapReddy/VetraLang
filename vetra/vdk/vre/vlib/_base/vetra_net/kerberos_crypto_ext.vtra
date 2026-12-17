@@ -1,0 +1,506 @@
+$lang: 6;
+# kerberos_crypto_ext.vtra : the Kerberos encryption types beyond the RFC 3962 pair of kerberos_crypto:
+#   etype 23  rc4-hmac                         (RFC 4757)   MD4 string-to-key, HMAC-MD5 checksums, RC4 with a keyed checksum header
+#   etype 19  aes128-cts-hmac-sha256-128       (RFC 8009)   PBKDF2-HMAC-SHA256, KDF-HMAC-SHA2, HMAC over cipher state and ciphertext
+#   etype 20  aes256-cts-hmac-sha384-192       (RFC 8009)
+# with the digests they need (MD4 RFC 1320, MD5 RFC 1321), RC4, and HMAC over MD5 / SHA-256 / SHA-384. krb_encrypt_etype,
+# krb_decrypt_etype, krb_checksum_etype and krb_string_to_key_etype dispatch over all five encryption types.
+# MD4, MD5 and RC4 are broken or weak; they are here because the protocol still uses them (Windows keys are NT hashes).
+$import: ./kerberos_crypto;
+$import: ../crypto/crypto_hash_mac_kdf;
+$import: ../crypto/ciphers_signatures_rng;
+
+$const: uint64 _KX_MD5 <- 0;
+$const: uint64 _KX_SHA256 <- 1;
+$const: uint64 _KX_SHA384 <- 2;
+$const: int64 KRB_ETYPE_AES128_SHA256 <- 19;
+$const: int64 KRB_ETYPE_AES256_SHA384 <- 20;
+$const: int64 KRB_ETYPE_RC4_HMAC <- 23;
+$const: int64 KRB_CKSUM_HMAC_MD5 <- 0 - 138;
+
+$fn: _m32() -> uint64 { $ret 4294967295; }
+$fn: _rotl(x: uint64, n: uint64) -> uint64 { $ret ((x <&s n) | (x >&s (32 - n))) & 4294967295; }
+$fn: _le_word(d: &$list[uint8], i: uint64) -> uint64 {
+    $ret (d[i] as uint64) | ((d[i + 1] as uint64) <&s 8) | ((d[i + 2] as uint64) <&s 16) | ((d[i + 3] as uint64) <&s 24);
+}
+$fn: _put_le(o: &mut $list[uint8], v: uint64) -> void {
+    o.push((v & 255) as uint8);
+    o.push(((v >&s 8) & 255) as uint8);
+    o.push(((v >&s 16) & 255) as uint8);
+    o.push(((v >&s 24) & 255) as uint8);
+}
+# message padding shared by MD4 and MD5: 0x80, zeros, the bit length as 64 bit little endian
+$fn: _md_pad(data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- data.clone();
+    $var: uint64 bits <- (data.len() as uint64) * 8;
+    m.push(128);
+    $while (m.len() % 64 != 56) { m.push(0); }
+    $var: uint64 k <- 0;
+    $while (k < 8) { m.push(((bits >&s (8 * k)) & 255) as uint8); k <- k + 1; }
+    $ret m;
+}
+$fn: krb_md4(data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- _md_pad(data);
+    $var: uint64 a0 <- 1732584193;
+    $var: uint64 b0 <- 4023233417;
+    $var: uint64 c0 <- 2562383102;
+    $var: uint64 d0 <- 271733878;
+    $var: uint64 off <- 0;
+    $while (off < m.len()) {
+        $var: $list[uint64] x <- [];
+        $var: uint64 i <- 0;
+        $while (i < 16) { x.push(_le_word(&m, off + 4 * i)); i <- i + 1; }
+        $var: uint64 a <- a0;
+        $var: uint64 b <- b0;
+        $var: uint64 c <- c0;
+        $var: uint64 d <- d0;
+        $var: uint64 s <- 0;
+        $while (s < 48) {
+            $var: uint64 f <- 0;
+            $var: uint64 k <- 0;
+            $var: uint64 add <- 0;
+            $var: uint64 sh <- 0;
+            $if (s < 16) {
+                f <- (b & c) | ((b ^ 4294967295) & d);
+                k <- s;
+                sh <- 3;
+                $if (s % 4 == 1) { sh <- 7; } $elif (s % 4 == 2) { sh <- 11; } $elif (s % 4 == 3) { sh <- 19; }
+            } $elif (s < 32) {
+                f <- (b & c) | (b & d) | (c & d);
+                $var: uint64 r <- s - 16;
+                k <- (r // 4) + 4 * (r % 4);
+                add <- 1518500249;
+                sh <- 3;
+                $if (r % 4 == 1) { sh <- 5; } $elif (r % 4 == 2) { sh <- 9; } $elif (r % 4 == 3) { sh <- 13; }
+            } $else {
+                f <- b ^ c ^ d;
+                $var: uint64 r <- s - 32;
+                $var: uint64 q <- r // 4;
+                $var: uint64 pos <- r % 4;
+                $var: uint64 base <- 0;
+                $if (q == 1) { base <- 2; } $elif (q == 2) { base <- 1; } $elif (q == 3) { base <- 3; }
+                k <- base + 4 * 0;
+                $var: uint64 order0 <- 0;
+                $if (pos == 0) { order0 <- 0; } $elif (pos == 1) { order0 <- 8; } $elif (pos == 2) { order0 <- 4; } $else { order0 <- 12; }
+                k <- order0 + base;
+                add <- 1859775393;
+                sh <- 3;
+                $if (pos == 1) { sh <- 9; } $elif (pos == 2) { sh <- 11; } $elif (pos == 3) { sh <- 15; }
+            }
+            $var: uint64 t <- _rotl((a + f + x[k] + add) & 4294967295, sh);
+            a <- d;
+            d <- c;
+            c <- b;
+            b <- t;
+            s <- s + 1;
+        }
+        a0 <- (a0 + a) & 4294967295;
+        b0 <- (b0 + b) & 4294967295;
+        c0 <- (c0 + c) & 4294967295;
+        d0 <- (d0 + d) & 4294967295;
+        off <- off + 64;
+    }
+    $var: $list[uint8] o <- [];
+    _put_le(&mut o, a0);
+    _put_le(&mut o, b0);
+    _put_le(&mut o, c0);
+    _put_le(&mut o, d0);
+    $ret o;
+}
+$fn: _md5_k(i: uint64) -> uint64 {
+    $var: $list[uint64] k <- [3614090360, 3905402710, 606105819, 3250441966, 4118548399, 1200080426, 2821735955, 4249261313, 1770035416, 2336552879, 4294925233, 2304563134, 1804603682, 4254626195, 2792965006, 1236535329, 4129170786, 3225465664, 643717713, 3921069994, 3593408605, 38016083, 3634488961, 3889429448, 568446438, 3275163606, 4107603335, 1163531501, 2850285829, 4243563512, 1735328473, 2368359562, 4294588738, 2272392833, 1839030562, 4259657740, 2763975236, 1272893353, 4139469664, 3200236656, 681279174, 3936430074, 3572445317, 76029189, 3654602809, 3873151461, 530742520, 3299628645, 4096336452, 1126891415, 2878612391, 4237533241, 1700485571, 2399980690, 4293915773, 2240044497, 1873313359, 4264355552, 2734768916, 1309151649, 4149444226, 3174756917, 718787259, 3951481745];
+    $ret k[i];
+}
+$fn: _md5_s(i: uint64) -> uint64 {
+    $var: uint64 r <- i // 16;
+    $var: uint64 p <- i % 4;
+    $if (r == 0) { $if (p == 0) { $ret 7; } $if (p == 1) { $ret 12; } $if (p == 2) { $ret 17; } $ret 22; }
+    $if (r == 1) { $if (p == 0) { $ret 5; } $if (p == 1) { $ret 9; } $if (p == 2) { $ret 14; } $ret 20; }
+    $if (r == 2) { $if (p == 0) { $ret 4; } $if (p == 1) { $ret 11; } $if (p == 2) { $ret 16; } $ret 23; }
+    $if (p == 0) { $ret 6; }
+    $if (p == 1) { $ret 10; }
+    $if (p == 2) { $ret 15; }
+    $ret 21;
+}
+$fn: krb_md5(data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- _md_pad(data);
+    $var: uint64 a0 <- 1732584193;
+    $var: uint64 b0 <- 4023233417;
+    $var: uint64 c0 <- 2562383102;
+    $var: uint64 d0 <- 271733878;
+    $var: uint64 off <- 0;
+    $while (off < m.len()) {
+        $var: $list[uint64] x <- [];
+        $var: uint64 i <- 0;
+        $while (i < 16) { x.push(_le_word(&m, off + 4 * i)); i <- i + 1; }
+        $var: uint64 a <- a0;
+        $var: uint64 b <- b0;
+        $var: uint64 c <- c0;
+        $var: uint64 d <- d0;
+        i <- 0;
+        $while (i < 64) {
+            $var: uint64 f <- 0;
+            $var: uint64 g <- 0;
+            $if (i < 16) { f <- (b & c) | ((b ^ 4294967295) & d); g <- i; }
+            $elif (i < 32) { f <- (d & b) | ((d ^ 4294967295) & c); g <- (5 * i + 1) % 16; }
+            $elif (i < 48) { f <- b ^ c ^ d; g <- (3 * i + 5) % 16; }
+            $else { f <- c ^ (b | (d ^ 4294967295)); g <- (7 * i) % 16; }
+            $var: uint64 ff <- (f + a + _md5_k(i) + x[g]) & 4294967295;
+            a <- d;
+            d <- c;
+            c <- b;
+            b <- (b + _rotl(ff, _md5_s(i))) & 4294967295;
+            i <- i + 1;
+        }
+        a0 <- (a0 + a) & 4294967295;
+        b0 <- (b0 + b) & 4294967295;
+        c0 <- (c0 + c) & 4294967295;
+        d0 <- (d0 + d) & 4294967295;
+        off <- off + 64;
+    }
+    $var: $list[uint8] o <- [];
+    _put_le(&mut o, a0);
+    _put_le(&mut o, b0);
+    _put_le(&mut o, c0);
+    _put_le(&mut o, d0);
+    $ret o;
+}
+# ---------------------------------------------------------------- RC4
+$fn: krb_rc4(key: &$list[uint8], data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] s <- [];
+    $var: uint64 i <- 0;
+    $while (i < 256) { s.push(i as uint8); i <- i + 1; }
+    $var: uint64 j <- 0;
+    i <- 0;
+    $while (i < 256) {
+        j <- (j + (s[i] as uint64) + (key[i % key.len()] as uint64)) & 255;
+        $var: uint8 t <- s[i];
+        s[i] <- s[j];
+        s[j] <- t;
+        i <- i + 1;
+    }
+    $var: $list[uint8] out <- [];
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 n <- 0;
+    $while (n < data.len()) {
+        a <- (a + 1) & 255;
+        b <- (b + (s[a] as uint64)) & 255;
+        $var: uint8 t <- s[a];
+        s[a] <- s[b];
+        s[b] <- t;
+        out.push(data[n] ^ s[(((s[a] as uint64) + (s[b] as uint64)) & 255)]);
+        n <- n + 1;
+    }
+    $ret out;
+}
+# ---------------------------------------------------------------- HMAC and PBKDF2 over MD5 / SHA-256 / SHA-384
+# SHA-384 straight over the compression function of the SHA-512 family (the hasher object is slow for many short messages)
+$fn: _kx_sha512_block(h: &mut $list[uint64], blk: &$list[uint8], off: uint64, k: &$list[uint64]) -> void {
+    $var: $list[uint64] w <- [];
+    $var: uint64 t <- 0;
+    $while (t < 16) { w.push(crypto_load64_be(blk, off + t * 8)); t <- t + 1; }
+    $while (t < 80) {
+        $var: uint64 w15 <- w[t - 15];
+        $var: uint64 w2 <- w[t - 2];
+        $var: uint64 s0 <- crypto_rotr64(w15, 1) ^ crypto_rotr64(w15, 8) ^ (w15 >&s 7);
+        $var: uint64 s1 <- crypto_rotr64(w2, 19) ^ crypto_rotr64(w2, 61) ^ (w2 >&s 6);
+        w.push(wrapping_add(wrapping_add(w[t - 16], s0), wrapping_add(w[t - 7], s1)));
+        t <- t + 1;
+    }
+    $var: uint64 a <- h[0]; $var: uint64 b <- h[1]; $var: uint64 c <- h[2]; $var: uint64 d <- h[3];
+    $var: uint64 e <- h[4]; $var: uint64 f <- h[5]; $var: uint64 g <- h[6]; $var: uint64 hh <- h[7];
+    t <- 0;
+    $while (t < 80) {
+        $var: uint64 s1 <- crypto_rotr64(e, 14) ^ crypto_rotr64(e, 18) ^ crypto_rotr64(e, 41);
+        $var: uint64 ch <- (e & f) ^ ((e ^ 0xFFFFFFFFFFFFFFFF) & g);
+        $var: uint64 t1 <- wrapping_add(wrapping_add(hh, s1), wrapping_add(ch, wrapping_add(k[t], w[t])));
+        $var: uint64 s0 <- crypto_rotr64(a, 28) ^ crypto_rotr64(a, 34) ^ crypto_rotr64(a, 39);
+        $var: uint64 maj <- (a & b) ^ (a & c) ^ (b & c);
+        $var: uint64 t2 <- wrapping_add(s0, maj);
+        hh <- g; g <- f; f <- e; e <- wrapping_add(d, t1);
+        d <- c; c <- b; b <- a; a <- wrapping_add(t1, t2);
+        t <- t + 1;
+    }
+    h[0] <- wrapping_add(h[0], a); h[1] <- wrapping_add(h[1], b); h[2] <- wrapping_add(h[2], c); h[3] <- wrapping_add(h[3], d);
+    h[4] <- wrapping_add(h[4], e); h[5] <- wrapping_add(h[5], f); h[6] <- wrapping_add(h[6], g); h[7] <- wrapping_add(h[7], hh);
+}
+$fn: _kx_k512() -> $list[uint64] {
+    $var: $list[uint64] k <- [
+        0x428A2F98D728AE22,0x7137449123EF65CD,0xB5C0FBCFEC4D3B2F,0xE9B5DBA58189DBBC,
+        0x3956C25BF348B538,0x59F111F1B605D019,0x923F82A4AF194F9B,0xAB1C5ED5DA6D8118,
+        0xD807AA98A3030242,0x12835B0145706FBE,0x243185BE4EE4B28C,0x550C7DC3D5FFB4E2,
+        0x72BE5D74F27B896F,0x80DEB1FE3B1696B1,0x9BDC06A725C71235,0xC19BF174CF692694,
+        0xE49B69C19EF14AD2,0xEFBE4786384F25E3,0x0FC19DC68B8CD5B5,0x240CA1CC77AC9C65,
+        0x2DE92C6F592B0275,0x4A7484AA6EA6E483,0x5CB0A9DCBD41FBD4,0x76F988DA831153B5,
+        0x983E5152EE66DFAB,0xA831C66D2DB43210,0xB00327C898FB213F,0xBF597FC7BEEF0EE4,
+        0xC6E00BF33DA88FC2,0xD5A79147930AA725,0x06CA6351E003826F,0x142929670A0E6E70,
+        0x27B70A8546D22FFC,0x2E1B21385C26C926,0x4D2C6DFC5AC42AED,0x53380D139D95B3DF,
+        0x650A73548BAF63DE,0x766A0ABB3C77B2A8,0x81C2C92E47EDAEE6,0x92722C851482353B,
+        0xA2BFE8A14CF10364,0xA81A664BBC423001,0xC24B8B70D0F89791,0xC76C51A30654BE30,
+        0xD192E819D6EF5218,0xD69906245565A910,0xF40E35855771202A,0x106AA07032BBD1B8,
+        0x19A4C116B8D2D0C8,0x1E376C085141AB53,0x2748774CDF8EEB99,0x34B0BCB5E19B48A8,
+        0x391C0CB3C5C95A63,0x4ED8AA4AE3418ACB,0x5B9CCA4F7763E373,0x682E6FF3D6B2B8A3,
+        0x748F82EE5DEFB2FC,0x78A5636F43172F60,0x84C87814A1F0AB72,0x8CC702081A6439EC,
+        0x90BEFFFA23631E28,0xA4506CEBDE82BDE9,0xBEF9A3F7B2C67915,0xC67178F2E372532B,
+        0xCA273ECEEA26619C,0xD186B8C721C0C207,0xEADA7DD6CDE0EB1E,0xF57D4F7FEE6ED178,
+        0x06F067AA72176FBA,0x0A637DC5A2C898A6,0x113F9804BEF90DAE,0x1B710B35131C471B,
+        0x28DB77F523047D84,0x32CAAB7B40C72493,0x3C9EBE0A15C9BEBC,0x431D67C49C100D4C,
+        0x4CC5D4BECB3E42B6,0x597F299CFC657E2A,0x5FCB6FAB3AD6FAEC,0x6C44198C4A475817
+    ];
+    $ret k;
+}
+$fn: _kx_sha384(d: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- d.clone();
+    $var: uint64 bits <- (d.len() as uint64) * 8;
+    m.push(128);
+    $while (m.len() % 128 != 112) { m.push(0); }
+    $var: uint64 z <- 0;
+    $while (z < 8) { m.push(0); z <- z + 1; }
+    $var: uint64 k <- 8;
+    $while (k > 0) { k <- k - 1; m.push(((bits >&s (8 * k)) & 255) as uint8); }
+    $var: $list[uint64] h <- [0xCBBB9D5DC1059ED8, 0x629A292A367CD507, 0x9159015A3070DD17, 0x152FECD8F70E5939, 0x67332667FFC00B31, 0x8EB44A8768581511, 0xDB0C2E0D64F98FA7, 0x47B5481DBEFA4FA4];
+    $var: uint64 off <- 0;
+    $var: $list[uint64] kk <- _kx_k512();
+    $while (off < m.len()) { _kx_sha512_block(&mut h, &m, off, &kk); off <- off + 128; }
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < 6) {
+        $var: uint64 j <- 8;
+        $while (j > 0) { j <- j - 1; o.push(((h[i] >&s (8 * j)) & 255) as uint8); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _kx_hash(id: uint64, d: &$list[uint8]) -> $list[uint8] {
+    $if (id == 0) { $ret krb_md5(d); }
+    $if (id == 1) { $ret Sha256Hasher::oneshot(d); }
+    $ret _kx_sha384(d);
+}
+$fn: _kx_block(id: uint64) -> uint64 { $if (id == 2) { $ret 128; } $ret 64; }
+$fn: _kx_hlen(id: uint64) -> uint64 { $if (id == 0) { $ret 16; } $if (id == 1) { $ret 32; } $ret 48; }
+$fn: krb_hmac(id: uint64, key: &$list[uint8], msg: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 bs <- _kx_block(id);
+    $var: $list[uint8] k <- key.clone();
+    $if (k.len() > bs) { k <- _kx_hash(id, key); }
+    $while (k.len() < bs) { k.push(0); }
+    $var: $list[uint8] inner <- [];
+    $var: $list[uint8] outer <- [];
+    $var: uint64 i <- 0;
+    $while (i < bs) { inner.push(k[i] ^ 54); outer.push(k[i] ^ 92); i <- i + 1; }
+    i <- 0;
+    $while (i < msg.len()) { inner.push(msg[i]); i <- i + 1; }
+    $var: $list[uint8] ih <- _kx_hash(id, &inner);
+    i <- 0;
+    $while (i < ih.len()) { outer.push(ih[i]); i <- i + 1; }
+    $ret _kx_hash(id, &outer);
+}
+$fn: krb_pbkdf2(id: uint64, password: &$list[uint8], salt: &$list[uint8], iterations: uint64, length: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 block <- 1;
+    $var: uint64 hl <- _kx_hlen(id);
+    $while (out.len() < length) {
+        $var: $list[uint8] msg <- salt.clone();
+        msg.push(((block >&s 24) & 255) as uint8);
+        msg.push(((block >&s 16) & 255) as uint8);
+        msg.push(((block >&s 8) & 255) as uint8);
+        msg.push((block & 255) as uint8);
+        $var: $list[uint8] u <- krb_hmac(id, password, &msg);
+        $var: $list[uint8] t <- u.clone();
+        $var: uint64 i <- 1;
+        $while (i < iterations) {
+            u <- krb_hmac(id, password, &u);
+            $var: uint64 k <- 0;
+            $while (k < hl) { t[k] <- t[k] ^ u[k]; k <- k + 1; }
+            i <- i + 1;
+        }
+        $var: uint64 j <- 0;
+        $while (j < hl && out.len() < length) { out.push(t[j]); j <- j + 1; }
+        block <- block + 1;
+    }
+    $ret out;
+}
+$fn: _kx_text(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _kx_cat(a: &$list[uint8], b: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- a.clone();
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _kx_slice(d: &$list[uint8], from: uint64, to: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- from;
+    $while (i < to) { o.push(d[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: _kx_ct_eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint8 d <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { d <- d | (a[i] ^ b[i]); i <- i + 1; }
+    $ret d == 0;
+}
+
+# ---------------------------------------------------------------- rc4-hmac (RFC 4757)
+# UTF-8 text to UTF-16LE, as Windows hashes it; code points above the basic plane become surrogate pairs
+$fn: krb_utf16le(utf8: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < utf8.len()) {
+        $var: uint64 c <- utf8[i] as uint64;
+        $var: uint64 cp <- c;
+        $var: uint64 extra <- 0;
+        $if (c >= 240) { cp <- c & 7; extra <- 3; } $elif (c >= 224) { cp <- c & 15; extra <- 2; } $elif (c >= 192) { cp <- c & 31; extra <- 1; }
+        $var: uint64 k <- 0;
+        $while (k < extra && i + 1 + k < utf8.len()) { cp <- (cp <&s 6) | ((utf8[i + 1 + k] as uint64) & 63); k <- k + 1; }
+        i <- i + 1 + extra;
+        $if (cp >= 65536) {
+            $var: uint64 v <- cp - 65536;
+            $var: uint64 hi <- 55296 + (v >&s 10);
+            $var: uint64 lo <- 56320 + (v & 1023);
+            o.push((hi & 255) as uint8); o.push((hi >&s 8) as uint8);
+            o.push((lo & 255) as uint8); o.push((lo >&s 8) as uint8);
+        } $else { o.push((cp & 255) as uint8); o.push((cp >&s 8) as uint8); }
+    }
+    $ret o;
+}
+$fn: krb_rc4_string_to_key(password_utf8: &$list[uint8]) -> $list[uint8] { $ret krb_md4(&krb_utf16le(password_utf8)); }
+# the RFC 4120 key usage numbers as the message types of RFC 4757 (section 3)
+$fn: krb_rc4_message_type(usage: uint64) -> uint64 {
+    $if (usage == 3 || usage == 9) { $ret 8; }
+    $if (usage == 23) { $ret 13; }
+    $ret usage;
+}
+$fn: _le4(v: uint64) -> $list[uint8] { $var: $list[uint8] o <- []; _put_le(&mut o, v); $ret o; }
+$fn: krb_rc4_checksum(key: &$list[uint8], usage: uint64, data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] sk <- _kx_text("signaturekey");
+    sk.push(0);
+    $var: $list[uint8] ksign <- krb_hmac(0, key, &sk);
+    $var: $list[uint8] tmp <- krb_md5(&_kx_cat(&_le4(krb_rc4_message_type(usage)), data));
+    $ret krb_hmac(0, &ksign, &tmp);
+}
+# confounder8: 8 random bytes. result: 16 byte checksum, then the RC4 encrypted confounder and data
+$fn: krb_rc4_encrypt(key: &$list[uint8], usage: uint64, plain: &$list[uint8], confounder8: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] k1 <- krb_hmac(0, key, &_le4(krb_rc4_message_type(usage)));
+    $var: $list[uint8] body <- _kx_cat(confounder8, plain);
+    $var: $list[uint8] chk <- krb_hmac(0, &k1, &body);
+    $var: $list[uint8] k3 <- krb_hmac(0, &k1, &chk);
+    $ret _kx_cat(&chk, &krb_rc4(&k3, &body));
+}
+$fn: krb_rc4_decrypt(key: &$list[uint8], usage: uint64, cipher: &$list[uint8]) -> KrbDecrypted {
+    $if (cipher.len() < 24) { $ret KrbDecrypted { ok: false, plain: [] }; }
+    $var: $list[uint8] k1 <- krb_hmac(0, key, &_le4(krb_rc4_message_type(usage)));
+    $var: $list[uint8] chk <- _kx_slice(cipher, 0, 16);
+    $var: $list[uint8] k3 <- krb_hmac(0, &k1, &chk);
+    $var: $list[uint8] body <- krb_rc4(&k3, &_kx_slice(cipher, 16, cipher.len()));
+    $var: $list[uint8] want <- krb_hmac(0, &k1, &body);
+    $if (!_kx_ct_eq(&want, &chk)) { $ret KrbDecrypted { ok: false, plain: [] }; }
+    $ret KrbDecrypted { ok: true, plain: _kx_slice(&body, 8, body.len()) };
+}
+
+# ---------------------------------------------------------------- aes-sha2 (RFC 8009)
+$fn: _sha2_id(etype: int64) -> uint64 { $if (etype == 19) { $ret 1; } $ret 2; }
+$fn: _sha2_etype_name(etype: int64) -> $list[uint8] {
+    $if (etype == 19) { $ret _kx_text("aes128-cts-hmac-sha256-128"); }
+    $ret _kx_text("aes256-cts-hmac-sha384-192");
+}
+# KDF-HMAC-SHA2 with an optional context; bits is the length of the key to produce
+$fn: krb_kdf_sha2(id: uint64, key: &$list[uint8], label: &$list[uint8], context: &$list[uint8], bits: uint64) -> $list[uint8] {
+    $var: $list[uint8] m <- [0, 0, 0, 1];
+    $var: uint64 i <- 0;
+    $while (i < label.len()) { m.push(label[i]); i <- i + 1; }
+    m.push(0);
+    i <- 0;
+    $while (i < context.len()) { m.push(context[i]); i <- i + 1; }
+    m.push(((bits >&s 24) & 255) as uint8);
+    m.push(((bits >&s 16) & 255) as uint8);
+    m.push(((bits >&s 8) & 255) as uint8);
+    m.push((bits & 255) as uint8);
+    $var: $list[uint8] k1 <- krb_hmac(id, key, &m);
+    $ret _kx_slice(&k1, 0, bits // 8);
+}
+$fn: krb_sha2_string_to_key(etype: int64, password: &$list[uint8], salt: &$list[uint8], iterations: uint64) -> $list[uint8] {
+    $var: uint64 id <- _sha2_id(etype);
+    $var: uint64 len <- 16;
+    $if (etype == 20) { len <- 32; }
+    $var: $list[uint8] saltp <- _sha2_etype_name(etype);
+    saltp.push(0);
+    $var: uint64 i <- 0;
+    $while (i < salt.len()) { saltp.push(salt[i]); i <- i + 1; }
+    $var: $list[uint8] tkey <- krb_pbkdf2(id, password, &saltp, iterations, len);
+    $ret krb_kdf_sha2(id, &tkey, &_kx_text("kerberos"), &[], len * 8);
+}
+$fn: _sha2_usage_key(etype: int64, base: &$list[uint8], usage: uint64, tag: uint8) -> $list[uint8] {
+    $var: uint64 id <- _sha2_id(etype);
+    $var: uint64 bits <- 128;
+    $if (etype == 20) { bits <- 192; }
+    $if (etype == 20 && tag == 170) { bits <- 256; }
+    $ret krb_kdf_sha2(id, base, &krb_usage_constant(usage, tag), &[], bits);
+}
+$fn: _sha2_h(etype: int64) -> uint64 { $if (etype == 19) { $ret 16; } $ret 24; }
+$fn: krb_sha2_encrypt(etype: int64, key: &$list[uint8], usage: uint64, plain: &$list[uint8], confounder16: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] ke <- _sha2_usage_key(etype, key, usage, 170);
+    $var: $list[uint8] ki <- _sha2_usage_key(etype, key, usage, 85);
+    $var: $list[uint8] iv <- _kx_slice(&[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], 0, 16);
+    $var: $list[uint8] c <- krb_cts_encrypt(&ke, &iv, &_kx_cat(confounder16, plain));
+    $var: $list[uint8] h <- krb_hmac(_sha2_id(etype), &ki, &_kx_cat(&iv, &c));
+    $ret _kx_cat(&c, &_kx_slice(&h, 0, _sha2_h(etype)));
+}
+$fn: krb_sha2_decrypt(etype: int64, key: &$list[uint8], usage: uint64, cipher: &$list[uint8]) -> KrbDecrypted {
+    $var: uint64 hl <- _sha2_h(etype);
+    $if (cipher.len() < 16 + hl) { $ret KrbDecrypted { ok: false, plain: [] }; }
+    $var: $list[uint8] ke <- _sha2_usage_key(etype, key, usage, 170);
+    $var: $list[uint8] ki <- _sha2_usage_key(etype, key, usage, 85);
+    $var: $list[uint8] iv <- _kx_slice(&[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0], 0, 16);
+    $var: uint64 cl <- cipher.len() - hl;
+    $var: $list[uint8] c <- _kx_slice(cipher, 0, cl);
+    $var: $list[uint8] h <- krb_hmac(_sha2_id(etype), &ki, &_kx_cat(&iv, &c));
+    $if (!_kx_ct_eq(&_kx_slice(&h, 0, hl), &_kx_slice(cipher, cl, cipher.len()))) { $ret KrbDecrypted { ok: false, plain: [] }; }
+    $var: $list[uint8] msg <- krb_cts_decrypt(&ke, &iv, &c);
+    $ret KrbDecrypted { ok: true, plain: _kx_slice(&msg, 16, msg.len()) };
+}
+$fn: krb_sha2_checksum(etype: int64, key: &$list[uint8], usage: uint64, data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] kc <- _sha2_usage_key(etype, key, usage, 153);
+    $var: $list[uint8] h <- krb_hmac(_sha2_id(etype), &kc, data);
+    $ret _kx_slice(&h, 0, _sha2_h(etype));
+}
+
+# pseudo-random function of RFC 8009 section 5: KDF-HMAC-SHA2(input-key, "prf", octet-string, 256 or 384)
+$fn: krb_sha2_prf(etype: int64, key: &$list[uint8], input: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 bits <- 256;
+    $if (etype == 20) { bits <- 384; }
+    $ret krb_kdf_sha2(_sha2_id(etype), key, &_kx_text("prf"), input, bits);
+}
+
+# ---------------------------------------------------------------- one entry point per operation for all encryption types
+# confounder: 16 random bytes for etypes 17 to 20, 8 for etype 23 (extra bytes are ignored)
+$fn: krb_string_to_key_etype(etype: int64, password: &$list[uint8], salt: &$list[uint8], iterations: uint64) -> $list[uint8] {
+    $if (etype == 17 || etype == 18) { $ret krb_string_to_key(etype, password, salt, iterations); }
+    $if (etype == 19 || etype == 20) { $ret krb_sha2_string_to_key(etype, password, salt, iterations); }
+    $if (etype == 23) { $ret krb_rc4_string_to_key(password); }
+    $ret [];
+}
+$fn: krb_encrypt_etype(etype: int64, key: &$list[uint8], usage: uint64, plain: &$list[uint8], confounder: &$list[uint8]) -> $list[uint8] {
+    $if (etype == 17 || etype == 18) { $ret krb_encrypt(key, usage, plain, confounder); }
+    $if (etype == 19 || etype == 20) { $ret krb_sha2_encrypt(etype, key, usage, plain, confounder); }
+    $if (etype == 23) { $ret krb_rc4_encrypt(key, usage, plain, &_kx_slice(confounder, 0, 8)); }
+    $ret [];
+}
+$fn: krb_decrypt_etype(etype: int64, key: &$list[uint8], usage: uint64, cipher: &$list[uint8]) -> KrbDecrypted {
+    $if (etype == 17 || etype == 18) { $ret krb_decrypt(key, usage, cipher); }
+    $if (etype == 19 || etype == 20) { $ret krb_sha2_decrypt(etype, key, usage, cipher); }
+    $if (etype == 23) { $ret krb_rc4_decrypt(key, usage, cipher); }
+    $ret KrbDecrypted { ok: false, plain: [] };
+}
+$fn: krb_checksum_etype(etype: int64, key: &$list[uint8], usage: uint64, data: &$list[uint8]) -> $list[uint8] {
+    $if (etype == 17 || etype == 18) { $ret krb_checksum(key, usage, data); }
+    $if (etype == 19 || etype == 20) { $ret krb_sha2_checksum(etype, key, usage, data); }
+    $if (etype == 23) { $ret krb_rc4_checksum(key, usage, data); }
+    $ret [];
+}
+$export: $all;

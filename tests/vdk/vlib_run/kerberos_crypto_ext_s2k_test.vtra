@@ -1,0 +1,127 @@
+$lang: 6;
+# The two RFC 8009 Appendix A string-to-key vectors at the real 32768 iterations (kept apart: about 30 seconds of work).
+# Kerberos encryption types rc4-hmac (RFC 4757) and aes128/aes256-cts-hmac-sha256/384 (RFC 8009), with the digests they rest on.
+# RFC 8009 Appendix A is parsed out of the RFC text by the generator: string-to-key at 32768 iterations, the derived keys Kc / Ke / Ki,
+# eight sample encryptions, both checksums and both PRF values. The RFC 4757 String2Key("foo") value, the RFC 1320 MD4 vectors and
+# the classic RC4 vectors are included. Random cases come from independent Python code (hashlib, own MD4, RC4, RFC text formulas).
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/kerberos_crypto_ext;
+$import: ../../../vetra/vdk/vre/vlib/_base/vetra_net/kerberos_crypto;
+$var: int64 bad;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: num(n: uint64) -> void {
+    $var: uint64 v <- n;
+    $var: $list[uint8] dg <- [];
+    $if (v == 0) { dg.push('0'); }
+    $while (v > 0) { dg.push(('0' as uint8) + (v % 10) as uint8); v <- v // 10; }
+    $var: uint64 k <- dg.len();
+    $while (k > 0) { k <- k - 1; $var: uint8 c <- dg[k]; $sys_call(1, 1, (&c) as &uint8, 1); }
+}
+$fn: hexval(c: uint8) -> uint8 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $ret c - 'a' + 10;
+}
+$fn: unhex(h: str) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < h.len) { out.push(hexval(h[i]) * 16 + hexval(h[i + 1])); i <- i + 2; }
+    $ret out;
+}
+$fn: nums(h: str) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 v <- 0;
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < h.len) {
+        $if (h[i] == ' ') { $if (any) { out.push(v); } v <- 0; any <- false; }
+        $else { v <- v * 10 + (h[i] - '0') as uint64; any <- true; }
+        i <- i + 1;
+    }
+    $if (any) { out.push(v); }
+    $ret out;
+}
+$fn: add(o: &mut $list[uint64], v: uint64) -> void { o.push(v); }
+$fn: addbytes(o: &mut $list[uint64], b: &$list[uint8]) -> void {
+    add(o, b.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { add(o, b[i] as uint64); i <- i + 1; }
+}
+$fn: eqhex(what: str, got: &$list[uint8], want: str) -> void {
+    $var: $list[uint8] w <- unhex(want);
+    $var: bool eq <- got.len() == w.len();
+    $var: uint64 i <- 0;
+    $while (eq && i < w.len()) { $if (got[i] != w[i]) { eq <- false; } i <- i + 1; }
+    $if (!eq) { bad <- bad + 1; say(what); say(" mismatch "); say(want); say("\n"); }
+}
+$fn: chk_hash(kind: str, d: str, want: str) -> void {
+    $var: $list[uint8] data <- unhex(d);
+    $var: $list[uint8] g <- krb_md5(&data);
+    $if (kind == "md4") { g <- krb_md4(&data); }
+    eqhex(kind, &g, want);
+}
+$fn: chk_hmac(id: uint64, k: str, m: str, want: str) -> void {
+    $var: $list[uint8] key <- unhex(k);
+    $var: $list[uint8] msg <- unhex(m);
+    $var: $list[uint8] g <- krb_hmac(id, &key, &msg);
+    eqhex("hmac", &g, want);
+}
+$fn: chk_pbkdf2(id: uint64, pw: str, salt: str, it: uint64, dl: uint64, want: str) -> void {
+    $var: $list[uint8] p <- unhex(pw);
+    $var: $list[uint8] s <- unhex(salt);
+    $var: $list[uint8] g <- krb_pbkdf2(id, &p, &s, it, dl);
+    eqhex("pbkdf2", &g, want);
+}
+$fn: chk_rc4(k: str, d: str, want: str) -> void {
+    $var: $list[uint8] key <- unhex(k);
+    $var: $list[uint8] data <- unhex(d);
+    $var: $list[uint8] g <- krb_rc4(&key, &data);
+    eqhex("rc4", &g, want);
+}
+$fn: chk_s2k(et: int64, pw: str, salt: str, it: uint64, want: str) -> void {
+    $var: $list[uint8] p <- unhex(pw);
+    $var: $list[uint8] s <- unhex(salt);
+    $var: $list[uint8] g <- krb_string_to_key_etype(et, &p, &s, it);
+    eqhex("string to key", &g, want);
+}
+$fn: chk_usagekeys(et: int64, kb: str, u: uint64, kc: str, ke: str, ki: str) -> void {
+    $var: $list[uint8] base <- unhex(kb);
+    $var: $list[uint8] g1 <- _sha2_usage_key(et, &base, u, 153);
+    $var: $list[uint8] g2 <- _sha2_usage_key(et, &base, u, 170);
+    $var: $list[uint8] g3 <- _sha2_usage_key(et, &base, u, 85);
+    eqhex("Kc", &g1, kc);
+    eqhex("Ke", &g2, ke);
+    eqhex("Ki", &g3, ki);
+}
+$fn: chk_enc(et: int64, k: str, u: uint64, pt: str, conf: str, want: str) -> void {
+    $var: $list[uint8] key <- unhex(k);
+    $var: $list[uint8] p <- unhex(pt);
+    $var: $list[uint8] c <- unhex(conf);
+    $var: $list[uint8] g <- krb_encrypt_etype(et, &key, u, &p, &c);
+    eqhex("encrypt", &g, want);
+    $var: KrbDecrypted d <- krb_decrypt_etype(et, &key, u, &g);
+    $if (!d.ok) { bad <- bad + 1; say("decrypt refused\n"); }
+    $else { eqhex("decrypt", &d.plain, pt); }
+}
+$fn: chk_tamper(et: int64, k: str, u: uint64, ct: str) -> void {
+    $var: $list[uint8] key <- unhex(k);
+    $var: $list[uint8] c <- unhex(ct);
+    $var: KrbDecrypted d <- krb_decrypt_etype(et, &key, u, &c);
+    $if (d.ok) { bad <- bad + 1; say("tampered ciphertext accepted\n"); }
+}
+$fn: chk_sum(et: int64, k: str, u: uint64, d: str, want: str) -> void {
+    $var: $list[uint8] key <- unhex(k);
+    $var: $list[uint8] data <- unhex(d);
+    $var: $list[uint8] g <- krb_checksum_etype(et, &key, u, &data);
+    eqhex("checksum", &g, want);
+}
+$fn: chk_prf(et: int64, k: str, inp: str, want: str) -> void {
+    $var: $list[uint8] key <- unhex(k);
+    $var: $list[uint8] data <- unhex(inp);
+    $var: $list[uint8] g <- krb_sha2_prf(et, &key, &data);
+    eqhex("prf", &g, want);
+}
+$fn: main() -> int64 {
+    chk_s2k(19, "70617373776f7264", "10df9dd783e5bc8acea1730e74355f61415448454e412e4d49542e4544557261656275726e", 32768, "089bca48b105ea6ea77ca5d2f39dc5e7");
+    chk_s2k(20, "70617373776f7264", "10df9dd783e5bc8acea1730e74355f61415448454e412e4d49542e4544557261656275726e", 32768, "45bd806dbf6a833a9cffc1c94589a222367a79bc21c413718906e9f578a78467");
+    $if (bad > 0) { $ret 1; }
+    $ret 0;
+}
