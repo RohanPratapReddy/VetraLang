@@ -129,9 +129,22 @@ $const: uint64 EPOLL_OP_ADD <- 1;
 $const: uint64 EPOLL_OP_DEL <- 2;
 $const: uint64 EPOLL_OP_MOD <- 3;
 
-$struct:Epoll { int64 epfd; uint64 open; }
+# a system with epoll answers with its own descriptor; a system with kqueue answers a kqueue descriptor, and the same calls then go through its
+# change and event records (32 bytes: identifier 8, filter 2, flags 2, filter flags 4, data 8, user data 8)
+$struct:Epoll { int64 epfd; uint64 open; uint64 kq; }
+$const: uint64 KQ_RECORD_BYTES <- 32;
+$const: uint64 KQ_FILTER_READ <- 0xFFFF;
+$const: uint64 KQ_FILTER_WRITE <- 0xFFFE;
+$const: uint64 KQ_ADD_ENABLE <- 5;
+$const: uint64 KQ_DELETE <- 2;
+$const: uint64 KQ_EOF <- 0x8000;
+$const: uint64 KQ_ERROR <- 0x4000;
+$const: uint64 KQ_BATCH <- 32;
 
 $fn:"Epoll_new"(&Epoll e) -> int64 {
+    e.kq <- 0;
+    $var: int64 kfd <- $host_kqueue();
+    $if (kfd >= 0) { e.kq <- 1; e.epfd <- kfd; e.open <- 1; $ret 0; }
     $var: int64 fd <- $host_epoll_create1(EPOLL_CLOEXEC);
     $if (fd < 0) { e.open <- 0; $ret fd; }
     e.epfd <- fd;
@@ -142,14 +155,79 @@ $fn:"Epoll_new"(&Epoll e) -> int64 {
 $fn:"Epoll_from_fd"(&Epoll e, int64 fd) {
     e.epfd <- fd;
     e.open <- 1;
+    e.kq <- 0;
     $ret;
 }
 
 $fn:"Epoll_fileno"(&Epoll e) -> int64 { $ret e.epfd; }
 
+# one change of a kqueue: the descriptor, one of the two filters, add or delete
+$fn:"kq_change"(&Epoll e, int64 fd, uint64 filter, uint64 flags, uint64 data) -> int64 {
+    $var: Arr[uint8:32] k;
+    io_store_u64(k[0:32], 0, fd as uint64);
+    io_store_u16(k[0:32], 8, filter);
+    io_store_u16(k[0:32], 10, flags);
+    io_store_u32(k[0:32], 12, 0);
+    io_store_u64(k[0:32], 16, 0);
+    io_store_u64(k[0:32], 24, data);
+    $ret $host_kevent(e.epfd, k.ptr, 1, 0, 0, 0);
+}
+
+# epoll operations over a kqueue: a wanted direction is added, an unwanted one deleted (a delete of what was never added is not an error)
+$fn:"kq_control"(&Epoll e, uint64 op, int64 fd, uint64 events, uint64 data) -> int64 {
+    $var: int64 failed <- 0;
+    $var: int64 done <- 0;
+    $var: int64 r <- 0;
+    $if (op == EPOLL_OP_DEL) {
+        r <- kq_change(e, fd, KQ_FILTER_READ, KQ_DELETE, 0);
+        $if (r == 0) { done <- done + 1; }
+        r <- kq_change(e, fd, KQ_FILTER_WRITE, KQ_DELETE, 0);
+        $if (r == 0) { done <- done + 1; }
+        $if (done == 0) { $ret r; }
+        $ret 0;
+    }
+    $if ((events & 1) != 0) { r <- kq_change(e, fd, KQ_FILTER_READ, KQ_ADD_ENABLE, data); $if (r < 0) { failed <- r; } }
+    $else $if (op == EPOLL_OP_MOD) { kq_change(e, fd, KQ_FILTER_READ, KQ_DELETE, 0); }
+    $if ((events & 4) != 0) { r <- kq_change(e, fd, KQ_FILTER_WRITE, KQ_ADD_ENABLE, data); $if (r < 0) { failed <- r; } }
+    $else $if (op == EPOLL_OP_MOD) { kq_change(e, fd, KQ_FILTER_WRITE, KQ_DELETE, 0); }
+    $ret failed;
+}
+
+# the events of a kqueue, written as epoll records: readable 1, writable 4, error 8, hang up 16, and the user data
+$fn:"kq_wait"(&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:1024] kev;
+    $var: Arr[uint8:16] ts;
+    $var: uint64 cap <- records.len // EPOLL_RECORD_BYTES;
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    $if (cap > KQ_BATCH) { cap <- KQ_BATCH; }
+    $if (timeout_ms < 0) {
+        r <- $host_kevent(e.epfd, 0, 0, kev.ptr, cap, 0);
+    } $else {
+        io_store_u64(ts[0:16], 0, (timeout_ms as uint64) // 1000);
+        io_store_u64(ts[0:16], 8, ((timeout_ms as uint64) % 1000) * 1000000);
+        r <- $host_kevent(e.epfd, 0, 0, kev.ptr, cap, ts.ptr);
+    }
+    $if (r <= 0) { $ret r; }
+    $while (i < (r as uint64)) {
+        $var: uint64 filter <- io_load_u16(kev[0:1024], i * 32 + 8);
+        $var: uint64 flags <- io_load_u16(kev[0:1024], i * 32 + 10);
+        $var: uint64 ev <- 0;
+        $if (filter == KQ_FILTER_READ) { ev <- 1; }
+        $if (filter == KQ_FILTER_WRITE) { ev <- 4; }
+        $if ((flags & KQ_EOF) != 0) { ev <- ev | 16; }
+        $if ((flags & KQ_ERROR) != 0) { ev <- ev | 8; }
+        io_store_u32(records, i * 12, ev);
+        io_store_u64(records, i * 12 + 4, io_load_u64(kev[0:1024], i * 32 + 24));
+        i <- i + 1;
+    }
+    $ret r;
+}
+
 $fn:"Epoll_control"(&Epoll e, uint64 op, int64 fd, uint64 events, uint64 data) -> int64 {
     $var: Arr[uint8:12] rec;
     $if (e.open == 0) { $ret IO_E_BADF; }
+    $if (e.kq == 1) { $ret kq_control(e, op, fd, events, data); }
     io_store_u32(rec[0:12], 0, events);
     io_store_u64(rec[0:12], 4, data);
     $ret $host_epoll_ctl(e.epfd, op, fd, rec.ptr);
@@ -163,6 +241,7 @@ $fn:"Epoll_unregister"(&Epoll e, int64 fd) -> int64 { $ret Epoll_control(e, EPOL
 $fn:"Epoll_poll"(&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 {
     $if (e.open == 0) { $ret IO_E_BADF; }
     $if (records.len < EPOLL_RECORD_BYTES) { $ret IO_E_INVAL; }
+    $if (e.kq == 1) { $ret kq_wait(e, records, timeout_ms); }
     $ret $host_epoll_wait(e.epfd, records.ptr, records.len // EPOLL_RECORD_BYTES, timeout_ms);
 }
 
