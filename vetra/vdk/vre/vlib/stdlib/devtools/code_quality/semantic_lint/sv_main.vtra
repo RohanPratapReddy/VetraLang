@@ -384,6 +384,10 @@ $fn: semantic_lint_main_ex(argv: &$list[$list[uint8]], names: &$list[$list[uint8
             _uf_cat(err, "semantic_lint: unknown option "); _uf_catl(err, &a); err.push(10); $ret 2;
         } $else { files.push(a); }
     }
+    # the enums of all the files of the run: an arm may name a variant of an enum from another file
+    $var: $list[$list[uint8]] ix_names <- [];
+    $var: $list[$list[uint8]] ix_vars <- [];
+    semantic_lint_enum_index(srcs, &mut ix_names, &mut ix_vars);
     $var: $list[$list[uint8]] bl <- [];
     $var: $list[bool] used <- [];
     $if (use_base) {
@@ -411,14 +415,14 @@ $fn: semantic_lint_main_ex(argv: &$list[$list[uint8]], names: &$list[$list[uint8
             $var: $list[uint8] cur <- _uf_copy(&srcs[fi]);
             $if (fixmode > 0) {
                 $var: $list[uint8] nt <- [];
-                $var: uint64 ap <- semantic_lint_apply_fixes(&srcs[fi], &c, fixmode == 2, &mut nt);
+                $var: uint64 ap <- semantic_lint_apply_fixes(&srcs[fi], &c, &ix_names, &ix_vars, fixmode == 2, &mut nt);
                 $if (ap > 0) {
                     cur <- _uf_copy(&nt);
                     fixed[fi] <- _uf_copy(&nt);
                     _uf_cat(err, "semantic_lint: fixed "); _uf_num(err, ap); _uf_cat(err, " findings in "); _uf_catl(err, &names[fi]); err.push(10);
                 }
             }
-            semantic_lint_check_source(&cur, &c, &mut d);
+            semantic_lint_check_source_in(&cur, &c, &ix_names, &ix_vars, &mut d);
             sv_check_file(&names[fi], &c, &mut d);
             $var: uint64 k <- 0;
             $while (k < d.len() as uint64 && !stopped) {

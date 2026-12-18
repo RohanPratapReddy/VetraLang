@@ -149,6 +149,22 @@ $fn: sv_digit_sep(t: &$list[uint8]) -> bool {
     }
     $ret false;
 }
+# the look of a name: letters that read alike are one (I l 1, O 0, rn m, vv w), case does not count
+$fn: sv_skeleton(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 k <- 0;
+    $while (k < t.len() as uint64) {
+        $var: uint8 c <- t[k];
+        $if (c == 'I' || c == '1' || c == 'L') { c <- 'l'; }
+        $elif (c == '0' || c == 'O') { c <- 'o'; }
+        $elif (sv_uc(c)) { c <- c + 32; }
+        $if (c == 'n' && o.len() > 0 && o[o.len() as uint64 - 1] == 'r') { o.pop(); c <- 'm'; }
+        $elif (c == 'v' && o.len() > 0 && o[o.len() as uint64 - 1] == 'v') { o.pop(); c <- 'w'; }
+        o.push(c);
+        k <- k + 1;
+    }
+    $ret o;
+}
 # the mechanical conversion: a word boundary stands before a capital that follows a lowercase letter or a digit, and before the last capital of a run when a lowercase letter follows it
 $fn: sv_convert(t: &$list[uint8], upper: bool) -> $list[uint8] {
     $var: $list[uint8] o <- [];

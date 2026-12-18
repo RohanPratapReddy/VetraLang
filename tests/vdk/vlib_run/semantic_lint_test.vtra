@@ -4,14 +4,20 @@ $lang: 6;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/semantic_lint/sv_main;
 $fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
 
-$fn: run(tag: str, src: str, args: str, want: str) -> uint64 {
+$fn: run(tag: str, src: str, args: str, want: str) -> uint64 { $ret run_x(tag, src, args, want, ""); }
+# the same with another source of the project, whose enums the first one may name
+$fn: run_x(tag: str, src: str, args: str, want: str, other: str) -> uint64 {
     $var: SvCfg c <- sv_cfg_new();
     $var: $list[uint8] text <- _uf_lit(src);
     $var: $list[uint8] cfgtext <- _uf_lit(args);
     $var: uint64 bad_line <- 0;
     $if (!semantic_lint_load_config(&cfgtext, &mut c, &mut bad_line)) { say(tag); say(": the settings were not understood\n"); $ret 1; }
     $var: $list[SvDiag] d <- [];
-    semantic_lint_check_source(&text, &c, &mut d);
+    $var: $list[$list[uint8]] others <- [_uf_lit(other)];
+    $var: $list[$list[uint8]] ixn <- [];
+    $var: $list[$list[uint8]] ixv <- [];
+    semantic_lint_enum_index(&others, &mut ixn, &mut ixv);
+    semantic_lint_check_source_in(&text, &c, &ixn, &ixv, &mut d);
     $var: $list[uint8] got <- [];
     $var: uint64 i <- 0;
     $while (i < d.len() as uint64) {
@@ -52,7 +58,7 @@ $fn: runf(tag: str, src: str, all: bool, want: str) -> uint64 {
     $var: SvCfg c <- sv_cfg_new();
     $var: $list[uint8] text <- _uf_lit(src);
     $var: $list[uint8] out <- [];
-    $var: uint64 n <- semantic_lint_apply_fixes(&text, &c, all, &mut out);
+    $var: uint64 n <- semantic_lint_apply_fixes(&text, &c, &[], &[], all, &mut out);
     $if (!_uf_eq(&out, want)) {
         say(tag); say(": got "); $sys_call(1, 1, out.ptr, out.len()); say(" want "); say(want); say("\n");
         $ret 1;
@@ -179,8 +185,8 @@ $fn: main() -> int64 {
     bad <- bad + run("a catch-all after some of the variants", "$enum: mode : u8 { fast = 0, slow = 1 }\n$fn: f(m: int64) -> int64 {\n    $switch (m) {\n        case mode::fast: { $ret 1; }\n        else: { $ret 3; }\n    }\n    $ret 0;\n}\n", "", "");
     bad <- bad + run("a catch-all after Some and None", "$fn: f(o: int64) -> int64 {\n    $match (o) {\n        Some(x) => { $ret x; },\n        None => { $ret 0; },\n        _ => { $ret 1; }\n    }\n    $ret 2;\n}\n", "", "5:9 FLOW-L06");
     bad <- bad + run("a guarded arm does not cover", "$fn: f(o: int64) -> int64 {\n    $match (o) {\n        Some(x) if x > 1 => { $ret x; },\n        None => { $ret 0; },\n        _ => { $ret 1; }\n    }\n    $ret 2;\n}\n", "", "");
-    bad <- bad + run("a deadline that is dropped", "$fn: f(deadline: int64) -> int64 {\n    $var: int64 v <- $await g();\n    $ret v;\n}\n", "", "1:8 ASYNC-L01");
-    bad <- bad + run("a deadline that is passed on", "$fn: f(deadline: int64) -> int64 {\n    $var: int64 v <- $await g(deadline);\n    $ret v;\n}\n", "", "");
+    bad <- bad + run("a deadline that is dropped", "$fn: f(deadline: Deadline) -> int64 {\n    $var: int64 v <- $await g();\n    $ret v;\n}\n", "", "1:8 ASYNC-L01");
+    bad <- bad + run("a deadline that is passed on", "$fn: f(deadline: Deadline) -> int64 {\n    $var: int64 v <- $await g(deadline);\n    $ret v;\n}\n", "", "");
     bad <- bad + run("a select without default in a nano routine", "$nano_routine: \"w\"(c: int64) -> int64 {\n    $select {\n        case c <- c: { $ret 1; }\n    }\n    $ret 0;\n}\n", "", "2:5 ASYNC-L02");
     bad <- bad + run("a select with a default", "$nano_routine: \"w\"(c: int64) -> int64 {\n    $select {\n        case c <- c: { $ret 1; }\n        $default: { $ret 2; }\n    }\n    $ret 0;\n}\n", "", "");
     bad <- bad + run("a select in a routine needs no default", "$routine: \"w\"(c: int64) -> int64 {\n    $select {\n        case c <- c: { $ret 1; }\n    }\n    $ret 0;\n}\n", "", "");
@@ -190,6 +196,12 @@ $fn: main() -> int64 {
     bad <- bad + run("a par_for with an add-assign", "$fn: f(n: int64) -> int64 {\n    $var: int64 total <- 0;\n    $par_for: ($idx in 0..n; $pool <- \"p\") {\n        total += 1;\n    }\n    $ret total;\n}\n", "", "4:9 PAR-L01!");
     bad <- bad + run("a par_for with an atomic", "$fn: f(n: int64) -> int64 {\n    $var: $atomic[int64] total <- 0;\n    $par_for: ($idx in 0..n; $pool <- \"p\") {\n        total <- total + 1;\n    }\n    $ret total;\n}\n", "", "");
     bad <- bad + run("a par_for that indexes by something else", "$fn: f(out: &int64, n: int64) -> int64 {\n    $par_for: ($idx in 0..n; $pool <- \"p\") {\n        out[0] <- 2;\n    }\n    $ret 0;\n}\n", "", "3:9 PAR-L01!");
+    bad <- bad + run("a token under another name", "$fn: f(stop: Option[CancelToken]) -> int64 {\n    $var: int64 v <- $await g();\n    $ret v;\n}\n", "", "1:8 ASYNC-L01");
+    bad <- bad + run("a deadline_ns number is not a Deadline", "$fn: f(deadline_ns: uint64) -> int64 {\n    $var: int64 v <- $await g();\n    $ret v;\n}\n", "", "");
+    bad <- bad + run("look-alike names", "$fn: f() -> int64 {\n    $var: int64 l1 <- 1;\n    $var: int64 ll <- 2;\n    $ret l1 + ll;\n}\n", "confusable_ident = warn", "3:17 SUSP-L03");
+    bad <- bad + run("rn and m", "$fn: f() -> int64 {\n    $var: int64 corn <- 1;\n    $var: int64 com <- 2;\n    $ret corn + com;\n}\n", "confusable_ident = warn", "3:17 SUSP-L03");
+    bad <- bad + run_x("a bare variant of an enum of another file", "$fn: f(m: int64) -> int64 {\n    $switch (m) {\n        case fast: { $ret 1; }\n        case slow: { $ret 2; }\n        else: { $ret 3; }\n    }\n    $ret 0;\n}\n", "", "5:9 FLOW-L06", "$enum: mode : u8 { fast = 0, slow = 1 }\n");
+    bad <- bad + run_x("a path with a module in front", "$fn: f(m: int64) -> int64 {\n    $switch (m) {\n        case m::mode::fast: { $ret 1; }\n        case m::mode::slow: { $ret 2; }\n        else: { $ret 3; }\n    }\n    $ret 0;\n}\n", "", "5:9 FLOW-L06", "$enum: mode : u8 { fast = 0, slow = 1 }\n");
     # fixes
     bad <- bad + runf("a variable is renamed", "$fn: f() -> int64 {\n    $var: int64 Count <- 1;\n    $ret Count;\n}\n", false, "$fn: f() -> int64 {\n    $var: int64 count <- 1;\n    $ret count;\n}\n");
     bad <- bad + runf("a parameter is renamed everywhere", "$fn: f(rxBytes: int64) -> int64 { $ret rxBytes; }\n", false, "$fn: f(rx_bytes: int64) -> int64 { $ret rx_bytes; }\n");

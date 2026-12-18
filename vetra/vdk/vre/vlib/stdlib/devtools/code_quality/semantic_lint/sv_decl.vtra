@@ -224,6 +224,14 @@ $fn: sv_note_decl(r: &mut SvRun, seen: &mut $list[uint64], u: uint64) -> void {
             sv_report(r, SV_R_CONFUSABLE, u, &m);
             $break;
         }
+        $if (!_uf_same(&other, &nm) && _uf_same(&sv_skeleton(&other), &sv_skeleton(&nm))) {
+            $var: $list[uint8] m <- _uf_lit("the name ");
+            _uf_catl(&mut m, &nm);
+            _uf_cat(&mut m, " looks like ");
+            _uf_catl(&mut m, &other);
+            sv_report(r, SV_R_CONFUSABLE_IDENT, u, &m);
+            $break;
+        }
         i <- i + 1;
     }
     seen.push(u);

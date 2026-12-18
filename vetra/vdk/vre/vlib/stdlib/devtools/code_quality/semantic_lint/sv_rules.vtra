@@ -210,6 +210,19 @@ $fn: sv_comment_above(s: &SvSrc, line: uint64) -> bool {
 }
 $fn: sv_walk_block(r: &mut SvRun, lo: uint64, hi: uint64, depth: uint64, fm: &mut SvFn, top: bool) -> void;
 
+# does the type of the parameter whose name is unit u say Deadline or CancelToken (also inside Option[..], &..): the words after the colon up to the comma that ends the parameter
+$fn: sv_param_is_cancel(s: &SvSrc, u: uint64, limit: uint64) -> bool {
+    $var: uint64 k <- u + 1;
+    $while (k < limit) {
+        $if (sv_is(s, k, ",") || sv_is(s, k, ")")) { $ret false; }
+        $if (s.kind[k] == SV_WORD) {
+            $var: $list[uint8] w <- sv_text(s, k);
+            $if (_uf_eq(&w, "Deadline") || _uf_eq(&w, "CancelToken") || _uf_eq(&w, "CancelSource") || _uf_eq(&w, "CancellationToken")) { $ret true; }
+        }
+        k <- k + 1;
+    }
+    $ret false;
+}
 $fn: sv_function(r: &mut SvRun, i: uint64, e: uint64) -> uint64 {
     $var: uint64 p <- i + 1;
     $while (p < e && !sv_is(&r.s, p, "(")) { $if (sv_is(&r.s, p, "{")) { $ret SV_NONE; } p <- p + 1; }
@@ -297,7 +310,7 @@ $fn: sv_function(r: &mut SvRun, i: uint64, e: uint64) -> uint64 {
         $var: uint64 z3 <- 0;
         $while (z3 < pnames.len() as uint64) {
             $var: $list[uint8] pn <- sv_text(&r.s, pnames[z3]);
-            $if ((sv_lower_has(&pn, "deadline") || sv_lower_has(&pn, "cancel")) && !sv_read_in(&r.s, body + 1, close, &pn)) {
+            $if (sv_param_is_cancel(&r.s, pnames[z3], close) && !sv_read_in(&r.s, body + 1, close, &pn)) {
                 $var: $list[uint8] m <- _uf_lit("the function awaits and never passes on ");
                 _uf_catl(&mut m, &pn);
                 sv_report_h(r, SV_R_CANCEL_DROPPED, pnames[z3], &m, &_uf_lit("pass it to every operation the function starts"));
@@ -465,24 +478,24 @@ $fn: sv_check_par(r: &mut SvRun, i: uint64, bl: uint64) -> void {
         k <- k + 1;
     }
 }
-# the enums of the source: every variant is an entry
-$fn: sv_pre_enums(r: &mut SvRun) -> void {
-    $var: uint64 n <- sv_n(&r.s);
+# the enums of a source: every variant is an entry (the enum and the variant, both in lower case)
+$fn: sv_collect_enums(s: &SvSrc, names: &mut $list[$list[uint8]], vars: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 n <- sv_n(s);
     $var: uint64 i <- 0;
     $while (i < n) {
-        $if (sv_is(&r.s, i, "$enum") && sv_is(&r.s, i + 1, ":") && i + 2 < n) {
-            $var: uint64 bl <- sv_block_of(&r.s, i, sv_stmt_end(&r.s, i, n));
-            $if (bl != SV_NONE && r.s.mate[bl] != SV_NONE) {
-                $var: uint64 c <- r.s.mate[bl];
+        $if (sv_is(s, i, "$enum") && sv_is(s, i + 1, ":") && i + 2 < n) {
+            $var: uint64 bl <- sv_block_of(s, i, sv_stmt_end(s, i, n));
+            $if (bl != SV_NONE && s.mate[bl] != SV_NONE) {
+                $var: uint64 c <- s.mate[bl];
                 $var: uint64 k <- bl + 1;
                 $var: bool first <- true;
                 $while (k < c) {
-                    $if (first && sv_is(&r.s, k, "@")) { k <- sv_attr_end(&r.s, k); $continue; }
-                    $if (r.s.kind[k] == SV_OPEN && r.s.mate[k] != SV_NONE) { k <- r.s.mate[k] + 1; first <- false; $continue; }
-                    $if (sv_is(&r.s, k, ",")) { first <- true; k <- k + 1; $continue; }
-                    $if (first && r.s.kind[k] == SV_WORD && r.s.src[r.s.start[k]] != '$') {
-                        r.en_name.push(_uf_lower(&sv_name_text(&r.s, i + 2)));
-                        r.en_var.push(_uf_lower(&sv_text(&r.s, k)));
+                    $if (first && sv_is(s, k, "@")) { k <- sv_attr_end(s, k); $continue; }
+                    $if (s.kind[k] == SV_OPEN && s.mate[k] != SV_NONE) { k <- s.mate[k] + 1; first <- false; $continue; }
+                    $if (sv_is(s, k, ",")) { first <- true; k <- k + 1; $continue; }
+                    $if (first && s.kind[k] == SV_WORD && s.src[s.start[k]] != '$') {
+                        names.push(_uf_lower(&sv_name_text(s, i + 2)));
+                        vars.push(_uf_lower(&sv_text(s, k)));
                     }
                     first <- false;
                     k <- k + 1;
@@ -492,8 +505,38 @@ $fn: sv_pre_enums(r: &mut SvRun) -> void {
         i <- i + 1;
     }
 }
-# the variants named by the arm pattern a..b, unless a guard makes the arm partial: pairs of (enum, variant), the enum empty for a bare some, none, ok, err
-$fn: sv_arm_cover(s: &SvSrc, a: uint64, b: uint64, ce: &mut $list[$list[uint8]], cv: &mut $list[$list[uint8]]) -> void {
+$fn: sv_pre_enums(r: &mut SvRun) -> void {
+    $var: $list[$list[uint8]] ns <- [];
+    $var: $list[$list[uint8]] vs <- [];
+    sv_collect_enums(&r.s, &mut ns, &mut vs);
+    $var: uint64 i <- 0;
+    $while (i < ns.len() as uint64) { r.en_name.push(_uf_copy(&ns[i])); r.en_var.push(_uf_copy(&vs[i])); i <- i + 1; }
+}
+# the enums of many sources, for the arms of one of them (the sources of the project and the modules it imports)
+$fn: semantic_lint_enum_index(srcs: &$list[$list[uint8]], names: &mut $list[$list[uint8]], vars: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < srcs.len() as uint64) {
+        $var: SvSrc s <- sv_scan(&srcs[i]);
+        sv_collect_enums(&s, names, vars);
+        i <- i + 1;
+    }
+}
+# the enum that owns a variant name when exactly one enum of the index has it; empty otherwise
+$fn: sv_owner_of(names: &$list[$list[uint8]], vars: &$list[$list[uint8]], v: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] who <- [];
+    $var: uint64 k <- 0;
+    $while (k < vars.len() as uint64) {
+        $if (_uf_same(&vars[k], v)) {
+            $if (who.len() == 0) { who <- _uf_copy(&names[k]); }
+            $elif (!_uf_same(&who, &names[k])) { $ret []; }
+        }
+        k <- k + 1;
+    }
+    $ret who;
+}
+# the variants named by the arm pattern a..b, unless a guard makes the arm partial: pairs of (enum, variant). A path ends in the enum and the variant (m::E::v); a bare name is
+# the variant of the one enum of the index that has it, or Some, None, Ok, Err
+$fn: sv_arm_cover(s: &SvSrc, a: uint64, b: uint64, en: &$list[$list[uint8]], ev: &$list[$list[uint8]], ce: &mut $list[$list[uint8]], cv: &mut $list[$list[uint8]]) -> void {
     $var: uint64 k <- a;
     $while (k < b) {
         $if (sv_is(s, k, "if") || sv_is(s, k, "$if")) { $ret; }
@@ -501,15 +544,21 @@ $fn: sv_arm_cover(s: &SvSrc, a: uint64, b: uint64, ce: &mut $list[$list[uint8]],
     }
     k <- a;
     $while (k < b) {
-        $if (s.kind[k] == SV_WORD && sv_is(s, k + 1, "::") && k + 2 < b && s.kind[k + 2] == SV_WORD) {
-            ce.push(_uf_lower(&sv_text(s, k)));
-            cv.push(_uf_lower(&sv_text(s, k + 2)));
-            k <- k + 3;
-            $continue;
-        }
-        $if (s.kind[k] == SV_WORD) {
+        $if (s.kind[k] == SV_WORD && !(k > a && sv_is(s, k - 1, "::")) && !(s.src[s.start[k]] == '$')) {
+            $var: uint64 j <- k;
+            $while (j + 2 < b && sv_is(s, j + 1, "::") && s.kind[j + 2] == SV_WORD) { j <- j + 2; }
+            $if (j > k) {
+                ce.push(_uf_lower(&sv_text(s, j - 2)));
+                cv.push(_uf_lower(&sv_text(s, j)));
+                k <- j + 1;
+                $continue;
+            }
             $var: $list[uint8] w <- _uf_lower(&sv_text(s, k));
             $if (_uf_eq(&w, "some") || _uf_eq(&w, "none") || _uf_eq(&w, "ok") || _uf_eq(&w, "err")) { ce.push(_uf_lit("")); cv.push(w); }
+            $else {
+                $var: $list[uint8] who <- sv_owner_of(en, ev, &w);
+                $if (who.len() > 0) { ce.push(who); cv.push(w); }
+            }
         }
         k <- k + 1;
     }
@@ -543,7 +592,7 @@ $fn: sv_check_arms(r: &mut SvRun, bl: uint64) -> void {
             $while (q < close && !sv_is(&r.s, q, ":")) {
                 $if (r.s.kind[q] == SV_OPEN && r.s.mate[q] != SV_NONE) { q <- r.s.mate[q] + 1; } $else { q <- q + 1; }
             }
-            sv_arm_cover(&r.s, k + 1, q, &mut ce, &mut cv);
+            sv_arm_cover(&r.s, k + 1, q, &r.en_name, &r.en_var, &mut ce, &mut cv);
             k <- q + 1;
             ps <- k;
             $continue;
@@ -555,7 +604,7 @@ $fn: sv_check_arms(r: &mut SvRun, bl: uint64) -> void {
         }
         $if (sv_is(&r.s, k, "=>")) {
             $if (k == ps + 1 && sv_is(&r.s, ps, "_")) { $if (catch == SV_NONE) { catch <- ps; } }
-            $else { sv_arm_cover(&r.s, ps, k, &mut ce, &mut cv); }
+            $else { sv_arm_cover(&r.s, ps, k, &r.en_name, &r.en_var, &mut ce, &mut cv); }
             ps <- k + 1;
         }
         $if (sv_is(&r.s, k, ",")) { ps <- k + 1; }
@@ -775,11 +824,17 @@ $fn: sv_cfg_copy(cfg: &SvCfg) -> SvCfg {
 }
 # checks one source; the findings come in the order of the lines, the same finding twice once with a repeat count
 $fn: semantic_lint_check_source(src: &$list[uint8], cfg: &SvCfg, out: &mut $list[SvDiag]) -> int64 {
+    $ret semantic_lint_check_source_in(src, cfg, &[], &[], out);
+}
+# the same with the enums of other sources: the names of the enums and their variants, entry for entry (see semantic_lint_enum_index)
+$fn: semantic_lint_check_source_in(src: &$list[uint8], cfg: &SvCfg, ix_names: &$list[$list[uint8]], ix_vars: &$list[$list[uint8]], out: &mut $list[SvDiag]) -> int64 {
     $var: uint64 base <- out.len() as uint64;
     $var: SvRun r <- SvRun { s: sv_scan(src), cfg: sv_cfg_copy(cfg), out: [], exported: [], sc_lo: [], sc_hi: [], sc_sel: [], sc_kind: [], sc_at: [], sc_fired: [], in_extern: false, generated: false, labels: [], label_base: 0, fn_kind: 0, en_name: [], en_var: [] };
     $var: uint64 i <- 0;
     sv_pre_exports(&mut r);
     sv_pre_enums(&mut r);
+    $var: uint64 xi <- 0;
+    $while (xi < ix_names.len() as uint64) { r.en_name.push(_uf_copy(&ix_names[xi])); r.en_var.push(_uf_copy(&ix_vars[xi])); xi <- xi + 1; }
     sv_pass_attrs(&mut r);
     sv_pass_idents(&mut r);
     sv_pass_imports(&mut r);

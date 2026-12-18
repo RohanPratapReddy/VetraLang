@@ -12,7 +12,7 @@ $const: uint64 SV_LV_ALLOW <- 0;
 $const: uint64 SV_LV_WARN <- 1;
 $const: uint64 SV_LV_DENY <- 2;
 $const: uint64 SV_LV_FORBID <- 3;
-$const: uint64 SV_RULES <- 47;
+$const: uint64 SV_RULES <- 48;
 $const: uint64 SV_R_UNREACHABLE <- 0;
 $const: uint64 SV_R_SWITCH <- 1;
 $const: uint64 SV_R_UNUSED_VAR <- 2;
@@ -60,6 +60,7 @@ $const: uint64 SV_R_SELECT_NO_DEFAULT <- 43;
 $const: uint64 SV_R_YIELD_OUTSIDE <- 44;
 $const: uint64 SV_R_PAR_MUT <- 45;
 $const: uint64 SV_R_RAW_IDENT <- 46;
+$const: uint64 SV_R_CONFUSABLE_IDENT <- 47;
 # the kinds of function that a declaration keyword opens
 $const: uint64 SV_FK_FN <- 0;
 $const: uint64 SV_FK_ROUTINE <- 1;
@@ -95,7 +96,7 @@ $fn: sv_rule_id(r: uint64) -> str {
     $var: $list[str] t <- ["FLOW-L01", "FLOW-L04", "UNUSED-L01", "UNUSED-L04", "BUG-L04", "BUG-L05", "BUG-L06", "IMPORT-L02", "SAFE-L03", "DOC-L01", "CPLX-L01", "CPLX-L03", "CPLX-L04", "CPLX-L05", "CPLX-L06",
         "NAME-L01", "NAME-L02", "NAME-L03", "NAME-L04", "NAME-L05", "NAME-L06", "NAME-L07", "NAME-L08", "NAME-L09", "NAME-L10", "NAME-L11", "NAME-L12", "NAME-L13",
         "LOOP-L01", "LOOP-L02", "LOOP-L03", "SUSP-L01", "SUSP-L02", "E0816", "E0817", "E0818", "LINT-L01",
-        "NAME-L14", "LOOP-L04", "LABEL-L01", "LABEL-L02", "FLOW-L06", "ASYNC-L01", "ASYNC-L02", "ASYNC-L03", "PAR-L01", "RAW-L01"];
+        "NAME-L14", "LOOP-L04", "LABEL-L01", "LABEL-L02", "FLOW-L06", "ASYNC-L01", "ASYNC-L02", "ASYNC-L03", "PAR-L01", "RAW-L01", "SUSP-L03"];
     $ret t[r];
 }
 $fn: sv_rule_name(r: uint64) -> str {
@@ -104,14 +105,14 @@ $fn: sv_rule_name(r: uint64) -> str {
         "non_snake_case", "non_upper_case_globals", "non_snake_case_types", "non_snake_case_variants", "non_snake_case_type_params", "acronym_run", "trailing_underscore_misuse",
         "identifier_length", "shadows_builtin", "confusable_case", "foreign_name_unmapped", "generated_code_naming", "non_snake_case_file",
         "shadow_loop_var", "always_true_cond", "spin_wait", "shadows_keyword_alias", "float_equality", "ident_non_ascii", "ident_too_long", "ident_reserved_form", "unfulfilled_lint_expectation",
-        "digit_separated", "label_shadow", "undeclared_label", "label_across_fn", "unreachable_arm", "cancel_dropped", "select_no_default", "yield_outside_routine", "par_for_mut_capture", "invalid_raw_identifier"];
+        "digit_separated", "label_shadow", "undeclared_label", "label_across_fn", "unreachable_arm", "cancel_dropped", "select_no_default", "yield_outside_routine", "par_for_mut_capture", "invalid_raw_identifier", "confusable_ident"];
     $ret t[r];
 }
 $fn: sv_rule_group(r: uint64) -> str {
     $var: $list[str] t <- ["correctness", "pedantic", "style", "pedantic", "suspicious", "suspicious", "suspicious", "style", "unsafe", "docs", "complexity", "pedantic", "complexity", "complexity", "complexity",
         "naming", "naming", "naming", "naming", "naming", "naming", "naming", "pedantic", "suspicious", "suspicious", "naming", "naming", "naming",
         "suspicious", "suspicious", "suspicious", "suspicious", "suspicious", "lexical", "lexical", "lexical", "suspicious",
-        "naming", "suspicious", "correctness", "correctness", "correctness", "suspicious", "suspicious", "suspicious", "correctness", "lexical"];
+        "naming", "suspicious", "correctness", "correctness", "correctness", "suspicious", "suspicious", "suspicious", "correctness", "lexical", "suspicious"];
     $ret t[r];
 }
 # what the rule says, for --explain
@@ -163,7 +164,8 @@ $fn: sv_rule_doc(r: uint64) -> str {
         "A $select in a $nano_routine has no $default and no $timeout arm, so it blocks forever.",
         "A $yield stands in a plain $fn: it belongs in a routine (a generator yields a value with $yld).",
         "A $par_for body writes a variable declared outside it, or indexes an outside array with something other than the loop index, and the write is not atomic: a data race.",
-        "A raw identifier r#name is not allowed: r#self, r#Self, r#super, r#_ and a $-sigil after r# are rejected."];
+        "A raw identifier r#name is not allowed: r#self, r#Self, r#super, r#_ and a $-sigil after r# are rejected.",
+        "Two names declared in one scope look alike: I, l and 1, O and 0, rn and m, vv and w (L_CONFUSABLE_IDENT). Names are ASCII only, so look-alikes of other scripts are E0816 already."];
     $ret t[r];
 }
 # the tag of a lint in the output: L_ and the upper-case name; the lexical errors keep their code
@@ -192,7 +194,7 @@ $fn: sv_cfg_new() -> SvCfg {
     $var: $list[uint64] d <- [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
         1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
         1, 1, 1, 1, 1, 3, 3, 3, 1,
-        0, 1, 2, 2, 1, 1, 1, 1, 2, 3];
+        0, 1, 2, 2, 1, 1, 1, 1, 2, 3, 1];
     $var: uint64 i <- 0;
     $while (i < SV_RULES) { c.level.push(d[i]); i <- i + 1; }
     $ret c;
