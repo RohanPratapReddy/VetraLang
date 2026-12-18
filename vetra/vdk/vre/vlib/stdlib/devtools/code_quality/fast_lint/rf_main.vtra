@@ -20,6 +20,7 @@ $import: ./rf_rules_f;
 $import: ./rf_rules_t;
 $import: ./rf_rules_a;
 $import: ./rf_rules_n;
+$import: ./rf_rules_i;
 
 $struct: RfOpts {
     $list[$list[uint8]] select; bool has_select; $list[$list[uint8]] extend_select;
@@ -28,13 +29,14 @@ $struct: RfOpts {
     $list[uint8] format; bool exit_zero; bool statistics; bool quiet; bool no_noqa;
     $list[$list[uint8]] files; $list[$list[uint8]] exclude; $list[$list[uint8]] extend_exclude;
     bool isolated;
+    $list[$list[uint8]] first_party;
 }
 # one diagnostic of a file
 $struct: RfDiag { $list[uint8] code; $list[uint8] text; uint64 row; uint64 col; uint64 seq; bool fix; bool unsafe; uint64 alt_row; }
 
 $fn: rf_opts_new() -> RfOpts {
     $ret RfOpts { select: [], has_select: false, extend_select: [], ignore: [], extend_ignore: [], line_length: 88, tab_size: 4, max_complexity: 10,
-        format: _uf_lit("concise"), exit_zero: false, statistics: false, quiet: false, no_noqa: false, files: [], exclude: [], extend_exclude: [], isolated: false };
+        format: _uf_lit("concise"), exit_zero: false, statistics: false, quiet: false, no_noqa: false, files: [], exclude: [], extend_exclude: [], isolated: false, first_party: [] };
 }
 
 # ---------------------------------------------------------------- rule selection
@@ -502,6 +504,7 @@ $fn: rf_check_file(o: &RfOpts, name: &$list[uint8], src: &$list[uint8], ds: &mut
         rf_rules_t(&a, &cx, &mut hits);
         rf_rules_a(&a, &cx, &mut hits);
         rf_rules_n(&a, &cx, &mut hits);
+        rf_rules_i(&a, &cx, &o.first_party, o.line_length as uint64, &mut hits);
         $var: uint64 hi <- 0;
         $while (hi < hits.len() as uint64) {
             rf_push(&mut raw, &hits[hi].code, &hits[hi].text, rf_row(&a, hits[hi].off), rf_col(&a, hits[hi].off));
@@ -569,8 +572,34 @@ $fn: fast_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], so
     $var: RfOpts o <- rf_opts_new();
     $var: $list[uint8] emsg <- [];
     $if (!rf_parse_args(argv, &mut o, &mut emsg)) { _uf_cat(err, "error: "); _uf_catl(err, &emsg); err.push(10); $ret 2; }
-    $var: uint64 bad <- 0;
-    $while (bad < 0) { bad <- bad + 1; }
+    # the modules of the project: the entries of the working directory and of its src directory
+    $var: uint64 fq <- 0;
+    $while (fq < names.len() as uint64) {
+        $var: $list[uint8] pn <- names[fq];
+        fq <- fq + 1;
+        $if (pn.len() > cwd.len() as uint64 + 1 && is_prefix(&pn, cwd) && pn[cwd.len() as uint64] == '/') {
+            $var: $list[uint8] rel <- [];
+            $var: uint64 z <- cwd.len() as uint64 + 1;
+            $while (z < pn.len() as uint64) { rel.push(pn[z]); z <- z + 1; }
+            $var: uint64 skip <- 0;
+            $if (_uf_starts(&rel, "src/")) { skip <- 4; }
+            $var: $list[uint8] top <- [];
+            z <- skip;
+            $var: bool is_dir <- false;
+            $while (z < rel.len() as uint64 && rel[z] != '/') { top.push(rel[z]); z <- z + 1; }
+            $if (z < rel.len() as uint64) { is_dir <- true; }
+            $if (!is_dir) {
+                $if (_uf_ends(&top, ".py")) { top.pop(); top.pop(); top.pop(); }
+                $elif (_uf_ends(&top, ".pyi")) { top.pop(); top.pop(); top.pop(); top.pop(); }
+                $else { $continue; }
+            }
+            $if (top.len() == 0) { $continue; }
+            $var: bool have <- false;
+            z <- 0;
+            $while (z < o.first_party.len() as uint64) { $if (_uf_same(&o.first_party[z], &top)) { have <- true; } z <- z + 1; }
+            $if (!have) { o.first_party.push(top); }
+        }
+    }
     # the files
     $var: SlOpts so <- sl_opts_new();
     so.exclude <- rf_ruff_exclude();

@@ -1,0 +1,650 @@
+$lang: 6;
+# rf_rules_i.vtra : isort (I001) as ruff implements it with its default settings: an import block is reported when it differs from the sorted and formatted form.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ./rf_ast;
+$import: ./rf_msg;
+$import: ./rf_rules_e;
+$import: ./rf_rules_b;
+
+$fn: is_stdlib_names() -> $list[str] {
+    $ret ["__future__", "__main__", "__phello__", "_abc", "_aix_support", "_ast", "_asyncio", "_bisect", "_blake2", "_bootsubprocess", "_bz2", "_codecs",
+        "_codecs_cn", "_codecs_hk", "_codecs_iso2022", "_codecs_jp", "_codecs_kr", "_codecs_tw", "_collections", "_collections_abc", "_compat_pickle",
+        "_contextvars", "_csv", "_ctypes", "_curses", "_curses_panel", "_datetime", "_dbm", "_decimal", "_elementtree", "_frozen_importlib",
+        "_frozen_importlib_external", "_functools", "_gdbm", "_hashlib", "_heapq", "_imp", "_io", "_json", "_locale", "_lsprof", "_lzma", "_markupbase",
+        "_md5", "_multibytecodec", "_multiprocessing", "_opcode", "_operator", "_osx_support", "_overlapped", "_pickle", "_posixshmem", "_posixsubprocess",
+        "_py_abc", "_pydecimal", "_pyio", "_queue", "_random", "_scproxy", "_sha1", "_sha3", "_signal", "_sitebuiltins", "_socket", "_sqlite3", "_sre", "_ssl",
+        "_stat", "_statistics", "_string", "_strptime", "_struct", "_symtable", "_thread", "_threading_local", "_tkinter", "_tokenize", "_tracemalloc",
+        "_typing", "_uuid", "_warnings", "_weakref", "_weakrefset", "_winapi", "_zoneinfo", "abc", "aifc", "antigravity", "argparse", "array", "ast",
+        "asynchat", "asyncio", "asyncore", "atexit", "audioop", "base64", "bdb", "binascii", "bisect", "builtins", "bz2", "cProfile", "calendar", "cgi",
+        "cgitb", "chunk", "cmath", "cmd", "code", "codecs", "codeop", "collections", "colorsys", "compileall", "concurrent", "configparser", "contextlib",
+        "contextvars", "copy", "copyreg", "crypt", "csv", "ctypes", "curses", "dataclasses", "datetime", "dbm", "decimal", "difflib", "dis", "distutils",
+        "doctest", "email", "encodings", "ensurepip", "enum", "errno", "faulthandler", "fcntl", "filecmp", "fileinput", "fnmatch", "fractions", "ftplib",
+        "functools", "gc", "genericpath", "getopt", "getpass", "gettext", "glob", "graphlib", "grp", "gzip", "hashlib", "heapq", "hmac", "html", "http",
+        "idlelib", "imaplib", "imghdr", "imp", "importlib", "inspect", "io", "ipaddress", "itertools", "json", "keyword", "lib2to3", "linecache", "locale",
+        "logging", "lzma", "mailbox", "mailcap", "marshal", "math", "mimetypes", "mmap", "modulefinder", "msilib", "msvcrt", "multiprocessing", "netrc", "nis",
+        "nntplib", "nt", "ntpath", "nturl2path", "numbers", "opcode", "operator", "optparse", "os", "ossaudiodev", "pathlib", "pdb", "pickle", "pickletools",
+        "pipes", "pkgutil", "platform", "plistlib", "poplib", "posix", "posixpath", "pprint", "profile", "pstats", "pty", "pwd", "py_compile", "pyclbr",
+        "pydoc", "pydoc_data", "pyexpat", "queue", "quopri", "random", "re", "readline", "reprlib", "resource", "rlcompleter", "runpy", "sched", "secrets",
+        "select", "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtpd", "smtplib", "sndhdr", "socket", "socketserver", "spwd", "sqlite3",
+        "sre_compile", "sre_constants", "sre_parse", "ssl", "stat", "statistics", "string", "stringprep", "struct", "subprocess", "sunau", "symtable", "sys",
+        "sysconfig", "syslog", "tabnanny", "tarfile", "telnetlib", "tempfile", "termios", "textwrap", "this", "threading", "time", "timeit", "tkinter",
+        "token", "tokenize", "tomllib", "trace", "traceback", "tracemalloc", "tty", "turtle", "turtledemo", "types", "typing", "unicodedata", "unittest",
+        "urllib", "uu", "uuid", "venv", "warnings", "wave", "weakref", "webbrowser", "winreg", "winsound", "wsgiref", "xdrlib", "xml", "xmlrpc", "zipapp",
+        "zipfile", "zipimport", "zlib", "zoneinfo"];
+}
+
+$struct: IsMem { $list[uint8] name; $list[uint8] asn; $list[$list[uint8]] atop; $list[$list[uint8]] inl; }
+# an import statement as isort sees it: a straight import (one alias) or a from import (members)
+$struct: IsSt {
+    bool is_from; uint64 level; $list[uint8] module; uint64 sect;
+    $list[IsMem] mem; $list[$list[uint8]] atop; $list[$list[uint8]] inl; bool tcomma;
+}
+
+$fn: is_lower(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] >= 'A' && t[i] <= 'Z') { r.push(t[i] + 32); } $else { r.push(t[i]); } i <- i + 1; }
+    $ret r;
+}
+$fn: is_digit(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+# natural order of two names
+$fn: is_nat(x: &$list[uint8], y: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 nx <- x.len() as uint64;
+    $var: uint64 ny <- y.len() as uint64;
+    $while (i < nx && j < ny) {
+        $if (is_digit(x[i]) && is_digit(y[j])) {
+            $var: uint64 si <- i;
+            $var: uint64 sj <- j;
+            $while (i < nx && is_digit(x[i])) { i <- i + 1; }
+            $while (j < ny && is_digit(y[j])) { j <- j + 1; }
+            $var: uint64 zi <- si;
+            $var: uint64 zj <- sj;
+            $while (zi + 1 < i && x[zi] == '0') { zi <- zi + 1; }
+            $while (zj + 1 < j && y[zj] == '0') { zj <- zj + 1; }
+            $var: uint64 li <- i - zi;
+            $var: uint64 lj <- j - zj;
+            $if (li != lj) { $if (li < lj) { $ret -1; } $ret 1; }
+            $var: uint64 q <- 0;
+            $while (q < li) {
+                $if (x[zi + q] != y[zj + q]) { $if (x[zi + q] < y[zj + q]) { $ret -1; } $ret 1; }
+                q <- q + 1;
+            }
+        } $else {
+            $if (x[i] != y[j]) { $if (x[i] < y[j]) { $ret -1; } $ret 1; }
+            i <- i + 1;
+            j <- j + 1;
+        }
+    }
+    $if (i < nx) { $ret 1; }
+    $if (j < ny) { $ret -1; }
+    $ret 0;
+}
+$fn: is_nat_ci(x: &$list[uint8], y: &$list[uint8]) -> int64 {
+    $var: $list[uint8] lx <- is_lower(x);
+    $var: $list[uint8] ly <- is_lower(y);
+    $var: int64 r <- is_nat(&lx, &ly);
+    $if (r != 0) { $ret r; }
+    $ret is_nat(x, y);
+}
+$fn: is_has_up(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] >= 'A' && t[i] <= 'Z') { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: is_has_lo(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] >= 'a' && t[i] <= 'z') { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# 0 constant, 1 class, 2 variable
+$fn: is_mtype(t: &$list[uint8]) -> uint64 {
+    $if (t.len() > 1 && is_has_up(t) && !is_has_lo(t)) { $ret 0; }
+    $if (t.len() > 0 && t[0] >= 'A' && t[0] <= 'Z') { $ret 1; }
+    $ret 2;
+}
+# the order of two members
+$fn: is_mcmp(an: &$list[uint8], aa: &$list[uint8], bn: &$list[uint8], ba: &$list[uint8]) -> int64 {
+    $var: bool sa <- _uf_eq(an, "*");
+    $var: bool sb <- _uf_eq(bn, "*");
+    $if (sa != sb) { $if (sa) { $ret -1; } $ret 1; }
+    $var: uint64 ta <- is_mtype(an);
+    $var: uint64 tb <- is_mtype(bn);
+    $if (ta != tb) { $if (ta < tb) { $ret -1; } $ret 1; }
+    $var: int64 r <- is_nat_ci(an, bn);
+    $if (r != 0) { $ret r; }
+    $if (aa.len() == 0 && ba.len() > 0) { $ret -1; }
+    $if (aa.len() > 0 && ba.len() == 0) { $ret 1; }
+    $ret is_nat(aa, ba);
+}
+# the order of two statements of one section of the same kind
+$fn: is_scmp(a: &IsSt, b: &IsSt) -> int64 {
+    $if (a.level != b.level) { $if (a.level > b.level) { $ret -1; } $ret 1; }
+    $if (a.module.len() == 0 && b.module.len() > 0) { $ret -1; }
+    $if (a.module.len() > 0 && b.module.len() == 0) { $ret 1; }
+    $var: $list[uint8] la <- is_lower(&a.module);
+    $var: $list[uint8] lb <- is_lower(&b.module);
+    $var: int64 r <- is_nat(&la, &lb);
+    $if (r != 0) { $ret r; }
+    r <- is_nat(&a.module, &b.module);
+    $if (r != 0) { $ret r; }
+    $if (a.is_from) {
+        $ret is_mcmp(&a.mem[0].name, &a.mem[0].asn, &b.mem[0].name, &b.mem[0].asn);
+    }
+    $if (a.mem[0].asn.len() == 0 && b.mem[0].asn.len() > 0) { $ret -1; }
+    $if (a.mem[0].asn.len() > 0 && b.mem[0].asn.len() == 0) { $ret 1; }
+    $ret is_nat(&a.mem[0].asn, &b.mem[0].asn);
+}
+
+# the section of a module: 0 future, 1 standard library, 2 third party, 3 first party, 4 local folder
+$fn: is_section(module: &$list[uint8], level: uint64, fp: &$list[$list[uint8]]) -> uint64 {
+    $if (level > 0) { $ret 4; }
+    $var: $list[uint8] base <- [];
+    $var: uint64 i <- 0;
+    $while (i < module.len() as uint64 && module[i] != '.') { base.push(module[i]); i <- i + 1; }
+    $if (_uf_eq(&base, "__future__")) { $ret 0; }
+    $var: $list[str] sl <- is_stdlib_names();
+    i <- 0;
+    $while (i < sl.len) { $if (_uf_eq(&base, sl[i])) { $ret 1; } i <- i + 1; }
+    i <- 0;
+    $while (i < fp.len() as uint64) { $if (_uf_same(&base, &fp[i])) { $ret 3; } i <- i + 1; }
+    $ret 2;
+}
+$fn: is_prefix(t: &$list[uint8], p: &$list[uint8]) -> bool {
+    $if (t.len() < p.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < p.len() as uint64) { $if (t[i] != p[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: is_width(t: &$list[uint8]) -> uint64 {
+    $var: uint64 w <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] < 128 || t[i] >= 192) { w <- w + 1; } i <- i + 1; }
+    $ret w;
+}
+
+# ---------------------------------------------------------------- source helpers
+$fn: is_ls(a: &PyAst, off: uint64) -> uint64 {
+    $var: uint64 i <- off;
+    $while (i > 0 && a.src[i - 1] != 10) { i <- i - 1; }
+    $ret i;
+}
+# the offset of the newline that ends the line holding off, or the end of the source
+$fn: is_le(a: &PyAst, off: uint64) -> uint64 {
+    $var: uint64 i <- off;
+    $while (i < a.src.len() as uint64 && a.src[i] != 10) { i <- i + 1; }
+    $ret i;
+}
+$fn: is_blank(a: &PyAst, s: uint64, e: uint64) -> bool {
+    $var: uint64 i <- s;
+    $while (i < e) { $if (!(a.src[i] == ' ' || a.src[i] == 9 || a.src[i] == 13 || a.src[i] == 12)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the comment that starts at off (a '#') up to the end of its line without trailing blanks
+$fn: is_comment_at(a: &PyAst, off: uint64) -> $list[uint8] {
+    $var: uint64 e <- is_le(a, off);
+    $while (e > off && (a.src[e - 1] == ' ' || a.src[e - 1] == 9 || a.src[e - 1] == 13)) { e <- e - 1; }
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- off;
+    $while (i < e) { r.push(a.src[i]); i <- i + 1; }
+    $ret r;
+}
+$fn: is_row(a: &PyAst, off: uint64) -> uint64 { $ret py_line_of(a, off); }
+
+# the own line comments in [s, e) (whole lines); false when some other text is there
+$fn: is_atop(a: &PyAst, s: uint64, e: uint64, out: &mut $list[$list[uint8]]) -> bool {
+    $var: uint64 i <- s;
+    $while (i < e) {
+        $var: uint64 le <- is_le(a, i);
+        $var: uint64 j <- i;
+        $while (j < le && (a.src[j] == ' ' || a.src[j] == 9 || a.src[j] == 13 || a.src[j] == 12)) { j <- j + 1; }
+        $if (j < le) {
+            $if (a.src[j] != '#') { $ret false; }
+            out.push(is_comment_at(a, j));
+        }
+        i <- le + 1;
+    }
+    $ret true;
+}
+
+# the isort directive of a comment: 1 split, 2 off, 3 on, 4 skip, 5 skip_file, 0 none
+$fn: is_directive(t: &$list[uint8]) -> uint64 {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64 && (t[i] == '#' || t[i] == ' ')) { i <- i + 1; }
+    $while (i < t.len() as uint64) { $if (t[i] != ' ') { r.push(t[i]); } i <- i + 1; }
+    r <- is_lower(&r);
+    $if (_uf_eq(&r, "isort:split")) { $ret 1; }
+    $if (_uf_eq(&r, "isort:off")) { $ret 2; }
+    $if (_uf_eq(&r, "isort:on")) { $ret 3; }
+    $if (_uf_eq(&r, "isort:skip")) { $ret 4; }
+    $if (_uf_eq(&r, "isort:skip_file")) { $ret 5; }
+    $ret 0;
+}
+# does a whole line comment in [s, e) carry the directive
+$fn: is_has_directive(a: &PyAst, s: uint64, e: uint64, d: uint64) -> bool {
+    $var: $list[$list[uint8]] cs <- [];
+    $if (!is_atop(a, s, e, &mut cs)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < cs.len() as uint64) { $if (is_directive(&cs[i]) == d) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: is_mem_find(m: &$list[IsMem], name: &$list[uint8], asn: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < m.len() as uint64) { $if (_uf_same(&m[i].name, name) && _uf_same(&m[i].asn, asn)) { $ret i; } i <- i + 1; }
+    $ret m.len() as uint64;
+}
+$fn: is_cat(d: &mut $list[$list[uint8]], s: &$list[$list[uint8]]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) { d.push(_uf_copy(&s[i])); i <- i + 1; }
+}
+
+# the statements of one import statement node; false when its shape is not handled
+$fn: is_parse(a: &PyAst, n: uint64, atop: &$list[$list[uint8]], fp: &$list[$list[uint8]], res: &mut $list[IsSt]) -> bool {
+    $var: bool from <- py_kind(a, n) == PYK_IMPORTFROM;
+    $var: uint64 fld <- 0;
+    $if (from) { fld <- 1; }
+    $var: uint64 na <- rf_count(a, n, fld);
+    # the comments inside and after the statement
+    $var: $list[uint64] co <- [];
+    $var: $list[$list[uint8]] ct <- [];
+    $var: uint64 i <- a.nb[n];
+    $while (i < a.ne[n]) {
+        $if (a.src[i] == '#') { co.push(i); ct.push(is_comment_at(a, i)); i <- is_le(a, i); } $else { i <- i + 1; }
+    }
+    $var: uint64 t <- a.ne[n];
+    $while (t < a.src.len() as uint64 && (a.src[t] == ' ' || a.src[t] == 9)) { t <- t + 1; }
+    $if (t < a.src.len() as uint64 && a.src[t] == '#') { co.push(t); ct.push(is_comment_at(a, t)); }
+    $elif (t < a.src.len() as uint64 && !(a.src[t] == 10 || a.src[t] == 13)) { $ret false; }
+    $var: bool single_row <- is_row(a, a.nb[n]) == is_row(a, a.ne[n]);
+    $var: $list[$list[uint8]] stmt_inl <- [];
+    $var: $list[uint64] owner <- [];
+    $var: uint64 k <- 0;
+    $while (k < co.len() as uint64) {
+        $var: uint64 own <- 1000000;
+        $if (single_row) {
+            $if (na == 1 && from) { own <- 0; }
+        } $else {
+            $var: uint64 r <- is_row(a, co[k]);
+            $var: uint64 fr <- is_row(a, a.nb[rf_item(a, n, fld, 0)]);
+            $if (r >= fr) {
+                $var: uint64 q <- 0;
+                $while (q < na && own == 1000000) {
+                    $var: uint64 al <- rf_item(a, n, fld, q);
+                    $if (is_row(a, a.ne[al]) == r && a.ne[al] <= co[k]) { own <- q; }
+                    q <- q + 1;
+                }
+                $if (own == 1000000) {
+                    # an own line comment: above the next alias
+                    q <- 0;
+                    $while (q < na && own == 1000000) { $if (a.nb[rf_item(a, n, fld, q)] > co[k]) { own <- q + 2000000; } q <- q + 1; }
+                }
+            }
+        }
+        owner.push(own);
+        k <- k + 1;
+    }
+    $if (!from) {
+        $var: $list[$list[uint8]] first_inl <- [];
+        k <- 0;
+        $while (k < ct.len() as uint64) { first_inl.push(_uf_copy(&ct[k])); k <- k + 1; }
+        $var: uint64 q <- 0;
+        $while (q < na) {
+            $var: uint64 al <- rf_item(a, n, fld, q);
+            $var: $list[uint8] nm <- rf_s(a, al, 0);
+            $var: $list[uint8] asn <- rf_s(a, al, 1);
+            $var: IsSt s <- IsSt { is_from: false, level: 0, module: nm, sect: is_section(&nm, 0, fp), mem: [IsMem { name: [], asn: asn, atop: [], inl: [] }], atop: [], inl: [], tcomma: false };
+            $if (q == 0) { is_cat(&mut s.atop, atop); is_cat(&mut s.inl, &first_inl); }
+            res.push(s);
+            q <- q + 1;
+        }
+        $ret true;
+    }
+    $var: $list[uint8] md <- rf_s(a, n, 0);
+    $var: uint64 lv <- py_get_val(a, n, 2);
+    $var: IsSt s <- IsSt { is_from: true, level: lv, module: md, sect: is_section(&md, lv, fp), mem: [], atop: [], inl: [], tcomma: false };
+    is_cat(&mut s.atop, atop);
+    $var: uint64 q <- 0;
+    $while (q < na) {
+        $var: uint64 al <- rf_item(a, n, 1, q);
+        $var: IsMem m <- IsMem { name: rf_s(a, al, 0), asn: rf_s(a, al, 1), atop: [], inl: [] };
+        k <- 0;
+        $while (k < co.len() as uint64) {
+            $if (owner[k] == q) { m.inl.push(_uf_copy(&ct[k])); }
+            $if (owner[k] == q + 2000000) { m.atop.push(_uf_copy(&ct[k])); }
+            k <- k + 1;
+        }
+        s.mem.push(m);
+        q <- q + 1;
+    }
+    k <- 0;
+    $while (k < co.len() as uint64) { $if (owner[k] == 1000000) { s.inl.push(_uf_copy(&ct[k])); } k <- k + 1; }
+    # a trailing comma before the closing parenthesis
+    $var: uint64 e <- a.ne[n];
+    $while (e > a.nb[n] && (a.src[e - 1] == ' ' || a.src[e - 1] == 9 || a.src[e - 1] == 10 || a.src[e - 1] == 13)) { e <- e - 1; }
+    $if (e > a.nb[n] && a.src[e - 1] == ')') {
+        e <- e - 1;
+        $while (e > a.nb[n] && (a.src[e - 1] == ' ' || a.src[e - 1] == 9 || a.src[e - 1] == 10 || a.src[e - 1] == 13)) { e <- e - 1; }
+        $if (e > a.nb[n] && a.src[e - 1] == ',') { s.tcomma <- true; }
+        $else {
+            # a comment between the comma and the parenthesis
+            k <- 0;
+            $while (k < co.len() as uint64) { k <- k + 1; }
+        }
+    }
+    res.push(s);
+    $ret true;
+}
+
+# ---------------------------------------------------------------- output
+$fn: is_put(out: &mut $list[uint8], t: &$list[uint8]) -> void { _uf_catl(out, t); }
+$fn: is_nl(out: &mut $list[uint8], ind: &$list[uint8]) -> void { out.push(10); }
+$fn: is_comments(out: &mut $list[uint8], cs: &$list[$list[uint8]], ind: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < cs.len() as uint64) { _uf_catl(out, ind); _uf_catl(out, &cs[i]); out.push(10); i <- i + 1; }
+}
+$fn: is_mem_text(m: &IsMem) -> $list[uint8] {
+    $var: $list[uint8] t <- _uf_copy(&m.name);
+    $if (m.asn.len() > 0) { _uf_cat(&mut t, " as "); _uf_catl(&mut t, &m.asn); }
+    $ret t;
+}
+$fn: is_from_head(s: &IsSt) -> $list[uint8] {
+    $var: $list[uint8] t <- _uf_lit("from ");
+    $var: uint64 i <- 0;
+    $while (i < s.level) { t.push('.'); i <- i + 1; }
+    _uf_catl(&mut t, &s.module);
+    _uf_cat(&mut t, " import ");
+    $ret t;
+}
+$fn: is_emit(out: &mut $list[uint8], s: &IsSt, ind: &$list[uint8], ll: uint64) -> void {
+    is_comments(out, &s.atop, ind);
+    $if (!s.is_from) {
+        _uf_catl(out, ind);
+        _uf_cat(out, "import ");
+        _uf_catl(out, &s.module);
+        $if (s.mem[0].asn.len() > 0) { _uf_cat(out, " as "); _uf_catl(out, &s.mem[0].asn); }
+        $var: uint64 i <- 0;
+        $while (i < s.inl.len() as uint64) { _uf_cat(out, "  "); _uf_catl(out, &s.inl[i]); i <- i + 1; }
+        out.push(10);
+        $ret;
+    }
+    $var: bool mc <- false;
+    $var: uint64 i <- 0;
+    $while (i < s.mem.len() as uint64) { $if (s.mem[i].atop.len() > 0 || (s.mem[i].inl.len() > 0 && s.mem.len() > 1)) { mc <- true; } i <- i + 1; }
+    $var: $list[uint8] one <- _uf_copy(ind);
+    _uf_catl(&mut one, &is_from_head(s));
+    i <- 0;
+    $while (i < s.mem.len() as uint64) { $if (i > 0) { _uf_cat(&mut one, ", "); } _uf_catl(&mut one, &is_mem_text(&s.mem[i])); i <- i + 1; }
+    i <- 0;
+    $while (i < s.inl.len() as uint64) { _uf_cat(&mut one, "  "); _uf_catl(&mut one, &s.inl[i]); i <- i + 1; }
+    $if (s.mem.len() == 1) {
+        i <- 0;
+        $while (i < s.mem[0].inl.len() as uint64) { _uf_cat(&mut one, "  "); _uf_catl(&mut one, &s.mem[0].inl[i]); i <- i + 1; }
+    }
+    $if (!s.tcomma && !mc && is_width(&one) <= ll) { _uf_catl(out, &one); out.push(10); $ret; }
+    _uf_catl(out, ind);
+    _uf_catl(out, &is_from_head(s));
+    out.push('(');
+    i <- 0;
+    $while (i < s.inl.len() as uint64) { _uf_cat(out, "  "); _uf_catl(out, &s.inl[i]); i <- i + 1; }
+    out.push(10);
+    $var: $list[uint8] ind2 <- _uf_copy(ind);
+    _uf_cat(&mut ind2, "    ");
+    i <- 0;
+    $while (i < s.mem.len() as uint64) {
+        is_comments(out, &s.mem[i].atop, &ind2);
+        _uf_catl(out, &ind2);
+        _uf_catl(out, &is_mem_text(&s.mem[i]));
+        out.push(',');
+        $var: uint64 q <- 0;
+        $while (q < s.mem[i].inl.len() as uint64) { _uf_cat(out, "  "); _uf_catl(out, &s.mem[i].inl[q]); q <- q + 1; }
+        out.push(10);
+        i <- i + 1;
+    }
+    _uf_catl(out, ind);
+    _uf_cat(out, ")\n");
+}
+
+$fn: is_sort(l: &mut $list[IsSt]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < l.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && is_scmp(&l[j], &l[j - 1]) < 0) {
+            $var: IsSt t <- l[j];
+            l[j] <- l[j - 1];
+            l[j - 1] <- t;
+            j <- j - 1;
+        }
+        i <- i + 1;
+    }
+}
+$fn: is_sort_mem(l: &mut $list[IsMem]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < l.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && is_mcmp(&l[j].name, &l[j].asn, &l[j - 1].name, &l[j - 1].asn) < 0) {
+            $var: IsMem t <- l[j];
+            l[j] <- l[j - 1];
+            l[j - 1] <- t;
+            j <- j - 1;
+        }
+        i <- i + 1;
+    }
+}
+
+# the expected text of a block of statements
+$fn: is_format(sts: &$list[IsSt], ind: &$list[uint8], ll: uint64, after: uint64, out: &mut $list[uint8]) -> void {
+    # merge equal statements
+    $var: $list[IsSt] straight <- [];
+    $var: $list[IsSt] groups <- [];
+    $var: uint64 i <- 0;
+    $while (i < sts.len() as uint64) {
+        $var: IsSt s <- sts[i];
+        i <- i + 1;
+        $var: uint64 g <- 0;
+        $if (!s.is_from) {
+            $while (g < straight.len() as uint64 && !(_uf_same(&straight[g].module, &s.module) && _uf_same(&straight[g].mem[0].asn, &s.mem[0].asn))) { g <- g + 1; }
+            $if (g == straight.len() as uint64) { straight.push(s); }
+            $else { is_cat(&mut straight[g].atop, &s.atop); is_cat(&mut straight[g].inl, &s.inl); }
+        } $else {
+            $while (g < groups.len() as uint64 && !(_uf_same(&groups[g].module, &s.module) && groups[g].level == s.level)) { g <- g + 1; }
+            $if (g == groups.len() as uint64) { groups.push(s); }
+            $else {
+                is_cat(&mut groups[g].atop, &s.atop);
+                is_cat(&mut groups[g].inl, &s.inl);
+                $if (s.tcomma) { groups[g].tcomma <- true; }
+                $var: uint64 q <- 0;
+                $while (q < s.mem.len() as uint64) {
+                    $var: uint64 f <- is_mem_find(&groups[g].mem, &s.mem[q].name, &s.mem[q].asn);
+                    $if (f == groups[g].mem.len() as uint64) { groups[g].mem.push(s.mem[q]); }
+                    $else { is_cat(&mut groups[g].mem[f].atop, &s.mem[q].atop); is_cat(&mut groups[g].mem[f].inl, &s.mem[q].inl); }
+                    q <- q + 1;
+                }
+            }
+        }
+    }
+    # one statement per group of plain members, and one per renamed member
+    $var: $list[IsSt] froms <- [];
+    i <- 0;
+    $while (i < groups.len() as uint64) {
+        $var: IsSt g <- groups[i];
+        i <- i + 1;
+        $var: IsSt star <- IsSt { is_from: true, level: g.level, module: g.module, sect: g.sect, mem: [], atop: [], inl: [], tcomma: false };
+        $var: IsSt plain <- IsSt { is_from: true, level: g.level, module: g.module, sect: g.sect, mem: [], atop: [], inl: [], tcomma: g.tcomma };
+        $var: $list[IsSt] renamed <- [];
+        $var: uint64 q <- 0;
+        $while (q < g.mem.len() as uint64) {
+            $if (_uf_eq(&g.mem[q].name, "*")) { star.mem.push(g.mem[q]); }
+            $elif (g.mem[q].asn.len() > 0) {
+                renamed.push(IsSt { is_from: true, level: g.level, module: g.module, sect: g.sect, mem: [g.mem[q]], atop: [], inl: [], tcomma: false });
+            } $else { plain.mem.push(g.mem[q]); }
+            q <- q + 1;
+        }
+        is_sort_mem(&mut plain.mem);
+        $if (star.mem.len() > 0) { is_cat(&mut star.atop, &g.atop); is_cat(&mut star.inl, &g.inl); }
+        $elif (plain.mem.len() > 0) { is_cat(&mut plain.atop, &g.atop); is_cat(&mut plain.inl, &g.inl); }
+        $elif (renamed.len() > 0) { is_cat(&mut renamed[0].atop, &g.atop); is_cat(&mut renamed[0].inl, &g.inl); }
+        $if (star.mem.len() > 0) { froms.push(star); }
+        $if (plain.mem.len() > 0) { froms.push(plain); }
+        q <- 0;
+        $while (q < renamed.len() as uint64) { froms.push(renamed[q]); q <- q + 1; }
+    }
+    is_sort(&mut straight);
+    is_sort(&mut froms);
+    $var: bool any <- false;
+    $var: uint64 sect <- 0;
+    $while (sect < 5) {
+        $var: bool have <- false;
+        $var: uint64 pass <- 0;
+        $var: uint64 emitted <- 0;
+        $while (pass < 2) {
+            $var: uint64 j <- 0;
+            $var: uint64 cnt <- straight.len() as uint64;
+            $if (pass == 1) { cnt <- froms.len() as uint64; }
+            $while (j < cnt) {
+                $var: IsSt s <- IsSt { is_from: false, level: 0, module: [], sect: 9, mem: [], atop: [], inl: [], tcomma: false };
+                $if (pass == 0) { s <- straight[j]; } $else { s <- froms[j]; }
+                j <- j + 1;
+                $if (s.sect != sect) { $continue; }
+                $if (!have) { $if (any) { out.push(10); } have <- true; any <- true; }
+                $elif (s.atop.len() > 0 && emitted > 0) { out.push(10); }
+                is_emit(out, &s, ind, ll);
+                emitted <- emitted + 1;
+            }
+            pass <- pass + 1;
+        }
+        sect <- sect + 1;
+    }
+    $var: uint64 b <- 0;
+    $while (b < after) { out.push(10); b <- b + 1; }
+}
+
+$fn: is_block(a: &PyAst, c: &RfCtx, blk: &$list[uint64], top: bool, next: uint64, fp: &$list[$list[uint8]], ll: uint64, h: &mut $list[RfHit]) -> void {
+    $var: uint64 first <- blk[0];
+    $var: uint64 fls <- is_ls(a, a.nb[first]);
+    $if (!is_blank(a, fls, a.nb[first])) { $ret; }
+    $var: $list[uint8] ind <- [];
+    $var: uint64 q <- fls;
+    $while (q < a.nb[first]) { ind.push(a.src[q]); q <- q + 1; }
+    $var: $list[IsSt] sts <- [];
+    $var: uint64 i <- 0;
+    $while (i < blk.len() as uint64) {
+        $var: uint64 n <- blk[i];
+        $var: uint64 ls <- is_ls(a, a.nb[n]);
+        $if (!is_blank(a, ls, a.nb[n]) || ls + ind.len() as uint64 != a.nb[n]) {
+            $if (i > 0) { rf_hit_s(h, "I001", "Import block is un-sorted or un-formatted", a.nb[first]); }
+            $ret;
+        }
+        $var: $list[$list[uint8]] atop <- [];
+        $if (i > 0) {
+            $var: uint64 pe <- is_le(a, a.ne[blk[i - 1]]) + 1;
+            $if (!is_atop(a, pe, ls, &mut atop)) { $ret; }
+        }
+        $if (!is_parse(a, n, &atop, fp, &mut sts)) { rf_hit_s(h, "I001", "Import block is un-sorted or un-formatted", a.nb[first]); $ret; }
+        i <- i + 1;
+    }
+    $var: uint64 last <- blk[blk.len() as uint64 - 1];
+    $var: uint64 end <- is_le(a, a.ne[last]);
+    $if (end < a.src.len() as uint64) { end <- end + 1; }
+    $var: uint64 after <- 0;
+    $if (top && next != PY_NIL) {
+        after <- 1;
+        $var: uint64 nk <- py_kind(a, next);
+        $if (nk == PYK_FUNCTIONDEF || nk == PYK_ASYNCFUNCTIONDEF || nk == PYK_CLASSDEF) { after <- 2; }
+        # a comment above the statement, separated from it by a blank line, stands alone
+        $var: uint64 gs <- end;
+        $var: uint64 ge <- is_ls(a, a.nb[next]);
+        $var: bool has_comment <- false;
+        $var: bool last_blank <- false;
+        $var: uint64 p <- gs;
+        $while (p < ge) {
+            $var: uint64 le <- is_le(a, p);
+            $if (is_blank(a, p, le)) { last_blank <- true; } $else { last_blank <- false; has_comment <- true; }
+            p <- le + 1;
+        }
+        $if (has_comment && last_blank) { after <- 1; }
+        # the blank lines after the block
+        $var: uint64 te <- end;
+        $while (te < a.src.len() as uint64) {
+            $var: uint64 le <- is_le(a, te);
+            $if (!is_blank(a, te, le)) { $break; }
+            te <- le + 1;
+        }
+        end <- te;
+    }
+    $var: $list[uint8] expected <- [];
+    is_format(&sts, &ind, ll, after, &mut expected);
+    $var: $list[uint8] actual <- [];
+    q <- fls;
+    $while (q < end) { actual.push(a.src[q]); q <- q + 1; }
+    $if (!_uf_same(&expected, &actual)) { rf_hit_s(h, "I001", "Import block is un-sorted or un-formatted", a.nb[first]); }
+}
+
+# the statements inside an isort: off region or marked isort: skip are left alone
+$fn: is_excluded(a: &PyAst, n: uint64, offs: &$list[uint64]) -> bool {
+    $var: uint64 q <- 0;
+    $while (q + 1 < offs.len() as uint64) { $if (a.nb[n] >= offs[q] && a.nb[n] < offs[q + 1]) { $ret true; } q <- q + 2; }
+    $var: uint64 t <- a.ne[n];
+    $while (t < a.src.len() as uint64 && (a.src[t] == ' ' || a.src[t] == 9)) { t <- t + 1; }
+    $if (t < a.src.len() as uint64 && a.src[t] == '#' && is_directive(&is_comment_at(a, t)) == 4) { $ret true; }
+    $ret false;
+}
+$fn: rf_rules_i(a: &PyAst, c: &RfCtx, fp: &$list[$list[uint8]], ll: uint64, h: &mut $list[RfHit]) -> void {
+    $var: $list[uint64] offs <- [];
+    $var: uint64 p <- 0;
+    $var: bool in_off <- false;
+    $while (p < a.src.len() as uint64) {
+        $var: uint64 le <- is_le(a, p);
+        $var: uint64 j <- p;
+        $while (j < le && (a.src[j] == ' ' || a.src[j] == 9)) { j <- j + 1; }
+        $if (j < le && a.src[j] == '#') {
+            $var: uint64 d <- is_directive(&is_comment_at(a, j));
+            $if (d == 5) { $ret; }
+            $if (d == 2 && !in_off) { offs.push(p); in_off <- true; }
+            $if (d == 3 && in_off) { offs.push(p); in_off <- false; }
+        }
+        p <- le + 1;
+    }
+    $if (in_off) { offs.push(a.src.len() as uint64 + 1); }
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $var: uint64 nf <- py_kind_nfields(k);
+        $var: uint64 f <- 0;
+        $while (f < nf) {
+            $if (py_get_tag(a, n, f) == PYV_LIST && py_field_kind(k, f) <= 1) {
+                $var: uint64 l <- py_get_val(a, n, f);
+                $var: uint64 cnt <- rf_ln(a, l);
+                $if (cnt > 0 && rf_li(a, l, 0) != PY_NIL && rf_is_stmt_kind(py_kind(a, rf_li(a, l, 0)))) {
+                    $var: uint64 j <- 0;
+                    $while (j < cnt) {
+                        $var: uint64 s <- rf_li(a, l, j);
+                        $var: uint64 sk <- py_kind(a, s);
+                        $if ((sk == PYK_IMPORT || sk == PYK_IMPORTFROM) && !is_excluded(a, s, &offs)) {
+                            $var: $list[uint64] blk <- [];
+                            blk.push(s);
+                            j <- j + 1;
+                            $while (j < cnt) {
+                                $var: uint64 t <- rf_li(a, l, j);
+                                $if (!(py_kind(a, t) == PYK_IMPORT || py_kind(a, t) == PYK_IMPORTFROM) || is_excluded(a, t, &offs)) { $break; }
+                                $if (is_has_directive(a, is_le(a, a.ne[blk[blk.len() as uint64 - 1]]) + 1, is_ls(a, a.nb[t]), 1)) { $break; }
+                                blk.push(t);
+                                j <- j + 1;
+                            }
+                            $var: uint64 nx <- PY_NIL;
+                            $if (j < cnt) { nx <- rf_li(a, l, j); }
+                            is_block(a, c, &blk, k == PYK_MODULE, nx, fp, ll, h);
+                        } $else { j <- j + 1; }
+                    }
+                }
+            }
+            f <- f + 1;
+        }
+    }
+}
