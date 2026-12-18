@@ -429,3 +429,192 @@ poll_all:
 .Lpoll_done:
     mov eax, ebx
     EPILOGUE
+
+# ---- signals ----
+# The handler words of the portable signal numbers (the numbers of Linux) are in the table at state+2112, 65 words: 0 the default action, 1 ignore, else the address of a
+# function that takes the number. What the system itself sends is Ctrl-C (number 2) and Ctrl-Break (number 3) through a console handler, and faults (access violation 11,
+# illegal instruction 4, arithmetic 8, breakpoint and single step 5) through the unhandled exception filter; every other number is only delivered by a program to itself.
+# The words state+2640 and state+2644 remember that the console handler and the filter are installed.
+.globl sig_ctrl
+sig_ctrl:
+    PROLOGUE
+    xor eax, eax
+    mov edi, 2
+    test ecx, ecx
+    jz 1f
+    mov edi, 3
+    cmp ecx, 1
+    jne .Lctrl_out
+1:  lea rax, [rip + state + 2112]
+    mov rax, [rax + rdi * 8]
+    cmp rax, 1
+    je .Lctrl_true
+    test rax, rax
+    jz .Lctrl_false
+    call rax
+.Lctrl_true:
+    mov eax, 1
+    jmp .Lctrl_out
+.Lctrl_false:
+    xor eax, eax
+.Lctrl_out:
+    EPILOGUE
+
+.globl sig_filter
+sig_filter:
+    PROLOGUE
+    mov rax, [rcx]
+    mov eax, [rax]
+    mov edi, 11
+    cmp eax, 0xc0000005
+    je 1f
+    mov edi, 4
+    cmp eax, 0xc000001d
+    je 1f
+    mov edi, 8
+    cmp eax, 0xc0000094
+    je 1f
+    cmp eax, 0xc0000090
+    je 1f
+    cmp eax, 0xc000008e
+    je 1f
+    cmp eax, 0xc0000095
+    je 1f
+    mov edi, 5
+    cmp eax, 0x80000003
+    je 1f
+    cmp eax, 0x80000004
+    je 1f
+    jmp .Lfilter_search
+1:  lea rax, [rip + state + 2112]
+    mov rax, [rax + rdi * 8]
+    cmp rax, 1
+    jbe .Lfilter_search
+    call rax
+    mov rax, -1
+    jmp .Lfilter_out
+.Lfilter_search:
+    xor eax, eax
+.Lfilter_out:
+    EPILOGUE
+
+# ---- signal_set(number, handler) ----
+.globl signal_set
+signal_set:
+    PROLOGUE
+    mov r12, rdi
+    mov r13, rsi
+    test rdi, rdi
+    jz .Lset_inval
+    cmp rdi, 64
+    ja .Lset_inval
+    cmp rdi, 9
+    je .Lset_inval
+    cmp rdi, 19
+    je .Lset_inval
+    lea rax, [rip + state + 2112]
+    mov [rax + rdi * 8], rsi
+    cmp rsi, 1
+    jbe .Lset_ok
+    cmp r12, 2
+    je .Lset_console
+    cmp r12, 3
+    je .Lset_console
+    cmp r12, 4
+    je .Lset_fault
+    cmp r12, 5
+    je .Lset_fault
+    cmp r12, 8
+    je .Lset_fault
+    cmp r12, 11
+    je .Lset_fault
+    jmp .Lset_ok
+.Lset_console:
+    lea rbx, [rip + state + 2640]
+    cmp dword ptr [rbx], 0
+    jne .Lset_ok
+    mov dword ptr [rbx], 1
+    lea rcx, [rip + routine_45]
+    mov edx, 1
+    call qword ptr [rip + imp_Q]
+    jmp .Lset_ok
+.Lset_fault:
+    lea rbx, [rip + state + 2644]
+    cmp dword ptr [rbx], 0
+    jne .Lset_ok
+    mov dword ptr [rbx], 1
+    lea rcx, [rip + routine_46]
+    call qword ptr [rip + imp_R]
+.Lset_ok:
+    xor eax, eax
+    jmp .Lset_out
+.Lset_inval:
+    mov rax, -22
+.Lset_out:
+    EPILOGUE
+
+# ---- signal_get(number, where) ----
+.globl signal_get
+signal_get:
+    PROLOGUE
+    test rdi, rdi
+    jz .Lget_inval
+    cmp rdi, 64
+    ja .Lget_inval
+    lea rax, [rip + state + 2112]
+    mov rax, [rax + rdi * 8]
+    mov [rsi], rax
+    xor eax, eax
+    jmp .Lget_out
+.Lget_inval:
+    mov rax, -22
+.Lget_out:
+    EPILOGUE
+
+# ---- kill(pid, number): a signal to the process itself runs its handler now ----
+.globl signal_kill
+signal_kill:
+    PROLOGUE
+    mov r12, rdi
+    mov r13, rsi
+    cmp rsi, 64
+    ja .Lkill_inval
+    test r12, r12
+    jz .Lkill_self
+    call qword ptr [rip + imp_k]
+    cmp r12d, eax
+    jne .Lkill_perm
+.Lkill_self:
+    test r13, r13
+    jz .Lkill_ok
+    lea rax, [rip + state + 2112]
+    mov rax, [rax + r13 * 8]
+    cmp rax, 1
+    je .Lkill_ok
+    test rax, rax
+    jnz .Lkill_call
+    # the default action: nothing for the signals that are ignored by default, else the process ends with the status 128 and the number
+    cmp r13, 17
+    je .Lkill_ok
+    cmp r13, 18
+    je .Lkill_ok
+    cmp r13, 23
+    je .Lkill_ok
+    cmp r13, 28
+    je .Lkill_ok
+    lea ecx, [r13 + 128]
+    call qword ptr [rip + imp_a]
+    jmp .Lkill_ok
+.Lkill_call:
+    mov rdi, r13
+    call rax
+.Lkill_ok:
+    xor eax, eax
+    jmp .Lkill_out
+.Lkill_inval:
+    mov rax, -22
+    jmp .Lkill_out
+.Lkill_perm:
+    mov rax, -1
+.Lkill_out:
+    EPILOGUE

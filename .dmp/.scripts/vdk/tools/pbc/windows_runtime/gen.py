@@ -21,12 +21,12 @@ for line in subprocess.check_output(['readelf', '-rW', obj]).decode().split('\n'
         off = int(m.group(1), 16); typ = m.group(2); name = m.group(3); add = int(m.group(5), 16) * (1 if m.group(4) == '+' else -1)
         rel[off] = (typ, name, add)
 # the routines in the order of their entry symbols
-entries = [n for n in ('read_pipe', 'write_pipe', 'close_pipe', 'pipe_make', 'poll_all') if n in syms]
+entries = [n for n in ('read_pipe', 'write_pipe', 'close_pipe', 'pipe_make', 'poll_all', 'sig_ctrl', 'sig_filter', 'signal_set', 'signal_get', 'signal_kill') if n in syms]
 entries += [n for n in syms if n not in entries and not n.startswith('.L') and n.startswith('rt_')]
 order = sorted(entries, key=lambda n: syms[n])
 number = {n: first + i for i, n in enumerate(order)}
 def letter(idx): return chr(97 + idx) if idx < 26 else chr(65 + idx - 26)
-imp = {'c': 2, 'd': 3, 'e': 4, 'f': 5, 'k': 10, 'm': 12, 'p': 15, 's': 18, 'J': 35, 'M': 38, 'N': 39, 'O': 40, 'P': 41, 'Q': 42, 'R': 43}
+imp = {'a': 0, 'c': 2, 'd': 3, 'e': 4, 'f': 5, 'k': 10, 'm': 12, 'p': 15, 's': 18, 'J': 35, 'M': 38, 'N': 39, 'O': 40, 'P': 41, 'Q': 42, 'R': 43}
 def text(lo, hi):
     s = []; i = lo
     while i < hi:

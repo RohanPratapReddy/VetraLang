@@ -2,7 +2,7 @@
 # (from a record at the top of the memory the caller names), then clears the id word; waiting is done by looking at the word again and again with a sleep of one millisecond between
 # the looks (the callers re-check after every wake, so no wake call is needed: it does nothing); a wait with a limit gives up after that many looks and answers -110. The count of
 # processors comes from the process block. Not here: names, the affinity and the priority of one thread (they answer "no such call", -38), the end of one's own thread (refused by
-# name), the signal operations (refused by name), and Windows on ARM64 (refused by name).
+# name), and Windows on ARM64 (refused by name). The signal operations are in the runtime routines (windows_runtime.vtra).
 $fn: win_x_call_aligned(ptr cx, int64 idx) -> void {
     eb(cx, 0x53);
     ebytes3(cx, 0x48, 0x89, 0xE3);
@@ -125,6 +125,17 @@ $fn: win_x_host(ptr cx, ptr r, int64 imm) -> void {
     }
     $if (imm == HOST_THREAD_ID) { win_x_call_aligned(cx, 11); ebytes2(cx, 0x89, 0xC0); $ret; }
     $if (imm == HOST_YIELD) { win_x_call_aligned(cx, 9); ebytes2(cx, 0x31, 0xC0); $ret; }
+    # the signals: the handler words live in the runtime state; the numbers are the portable ones, so the number a handler gets needs no change
+    $if (imm == HOST_SIGNAL_SET || imm == HOST_SIGNAL_GET) {
+        mov_load(cx, 7, temp_off(cx, rd(args, 0)));
+        mov_load(cx, 6, temp_off(cx, rd(args, 8)));
+        eb(cx, 0xE8);
+        $var: int64 sk <- 47;
+        $if (imm == HOST_SIGNAL_GET) { sk <- 48; }
+        e32(cx, rd(win_state(cx), WS_ROUTINE + sk * 8) - (x_pos(cx) + 4));
+        $ret;
+    }
+    $if (imm == HOST_SIGNAL_NUMBER) { mov_load(cx, 0, temp_off(cx, rd(args, 0))); $ret; }
     $if (imm == HOST_THREAD_SET_NAME || imm == HOST_THREAD_GET_NAME || imm == HOST_THREAD_AFFINITY || imm == HOST_THREAD_PRIORITY) {
         ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 38); $ret;
     }
