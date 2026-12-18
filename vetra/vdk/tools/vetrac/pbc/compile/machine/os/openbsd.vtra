@@ -146,6 +146,25 @@ $fn: ob_call(ptr cx, int64 nr, int64 pos) -> void {
         bsd_x_dirent_shift5(cx, false);
         $ret;
     }
+    # select(nd, in, out, except, timeval): this system answers pselect, whose timeout is a timespec (microseconds become nanoseconds) and which takes a mask
+    $if (nr == 23) {
+        # sub rsp,16; test r8,r8; jz over; mov rax,[r8]; mov rcx,[r8+8]; imul rcx,rcx,1000; mov [rsp],rax; mov [rsp+8],rcx; mov r8,rsp; over: xor r9d,r9d
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x10);
+        ebytes3(cx, 0x4D, 0x85, 0xC0);
+        ebytes2(cx, 0x74, 0x1A);
+        ebytes3(cx, 0x49, 0x8B, 0x00);
+        ebytes4(cx, 0x49, 0x8B, 0x48, 0x08);
+        ebytes3(cx, 0x48, 0x69, 0xC9); e32(cx, 1000);
+        ebytes4(cx, 0x48, 0x89, 0x04, 0x24);
+        ebytes4(cx, 0x48, 0x89, 0x4C, 0x24); eb(cx, 0x08);
+        ebytes3(cx, 0x49, 0x89, 0xE0);
+        ebytes3(cx, 0x45, 0x31, 0xC9);
+        ob_syscall(cx, 109);
+        eb(cx, 0xE8);
+        e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x10);
+        $ret;
+    }
     $var: int64 n <- ob_number(nr);
     $if (n < 0) { bsd_unsupported_call(cx, pos, "this system call on x86_64-openbsd (its structures or values differ and no translation is written)"); $ret; }
     $var: int64 bad <- 0 - 1;
