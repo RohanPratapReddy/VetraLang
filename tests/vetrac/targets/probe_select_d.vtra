@@ -1,0 +1,25 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/selectors;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/byte_words;
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: Arr[uint8:8] pa;
+    $var: Arr[uint8:8] pb;
+    $var: Arr[uint8:1] one;
+    $var: Arr[uint8:128] rs;
+    $var: Arr[uint8:128] ws;
+    $var: Arr[uint8:128] es;
+    one[0] <- 7;
+    $if ($host_pipe(pa.ptr) != 0 || $host_pipe(pb.ptr) != 0) { $ret 1; }
+    $var: int64 ra <- io_load_u32(pa[0:8], 0) as int64;
+    $var: int64 wa <- io_load_u32(pa[0:8], 4) as int64;
+    $var: int64 rb <- io_load_u32(pb[0:8], 0) as int64;
+    $var: int64 wb <- io_load_u32(pb[0:8], 4) as int64;
+    $if ($host_write(wa, one.ptr, 1) != 1) { $ret 3; }
+    $if ($host_write(wb, one.ptr, 1) != 1) { $ret 5; }
+    fd_set_zero(rs[0:128]); fd_set_zero(ws[0:128]); fd_set_zero(es[0:128]);
+    fd_set_add(rs[0:128], ra as uint64);
+    fd_set_add(rs[0:128], rb as uint64);
+    $var: int64 r <- select((rb as uint64) + 1, rs[0:128], ws[0:128], es[0:128], (1000000000));
+    $ret 100 + r;
+}
