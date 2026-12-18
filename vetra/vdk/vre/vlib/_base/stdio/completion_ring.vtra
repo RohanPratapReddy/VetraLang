@@ -1,4 +1,5 @@
 $lang: 6;
+$import: ../os/services/host_map;
 # stdio/completion_ring : the kernel completion queue of std-io-library section 4 over io_uring_setup (425), io_uring_enter (426) and the three shared mappings.
 # Submissions are written into the submission entry array and published through the ring tail; completions are consumed from the completion ring.
 # Every function answers a count or 0 on success and the negated errno on failure. The head and tail words are shared with the kernel: they are read after a
@@ -50,7 +51,7 @@ $struct:AsyncIoRing {
 }
 
 $fn:"ring_map"(int64 fd, uint64 bytes, uint64 offset) -> int64 {
-    $ret $host_mmap(0, bytes, 3, 0x8001, fd, offset);
+    $ret $host_mmap(0, bytes, HOST_PROT_READ_WRITE, HOST_MAP_SHARED | HOST_MAP_POPULATE, fd, offset);
 }
 
 $fn:"AsyncIoRing_close"(&AsyncIoRing r) -> int64 {

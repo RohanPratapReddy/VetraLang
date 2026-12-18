@@ -2,7 +2,7 @@
 $lang: 6;
 # ============================================================================
 # spawn_windows: Windows subprocess spawner for vetra-installer (x86_64 & ARM64)
-# Self-contained; formats argv into a CreateProcessA command line and invokes syscall 500.
+# Self-contained; formats argv into a CreateProcessA command line and asks the host to start the process.
 # Injected via `compl --with=.../platform/spawn_windows.vtra`.
 # ============================================================================
 
@@ -50,7 +50,7 @@ $fn: in_spawn_os(ptr bin, ptr argv, ptr envp, ptr cwd, ptr log_path) -> int64 {
         idx <- idx + 1;
     }
     store_u8(buf + pos, 0);
-    $var: int64 rc <- $sys_call(500, bin, buf, cwd, log_path);
+    $var: int64 rc <- $host_process_spawn(bin, buf, cwd, log_path);
     $sys_munmap(buf, cap);
     $ret rc;
 }

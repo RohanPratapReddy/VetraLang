@@ -1,4 +1,5 @@
 $lang: 6;
+$import: ../../os/services/host_map;
 # pages.vtra : control of mapped pages. Addresses and lengths are in bytes; the address of lock, advise, flush and residency requests must be page aligned.
 # Every function returns 0 or the negated kernel error.
 #   pages_lock(uint64 at, uint64 len), pages_unlock(uint64 at, uint64 len), pages_lock_all(bool current, bool future), pages_unlock_all()
@@ -39,6 +40,6 @@ $fn:"pages_residency"(uint64 at, uint64 len, &[uint8] vector) -> int64 {
 $fn:"pages_map_huge"(uint64 len, uint64 page_shift) -> int64 {
     $if (page_shift != 21 && page_shift != 30) { $ret -22; }
     # private, anonymous, huge pages, with the size class in the bits from 26 up
-    $ret $host_mmap(0, len, 3, 0x40022 | (page_shift <&s 26), -1, 0);
+    $ret $host_mmap(0, len, HOST_PROT_READ_WRITE, HOST_MAP_PRIVATE_ANONYMOUS | HOST_MAP_HUGE_PAGES | ((page_shift <&s (HOST_MAP_HUGE_SHIFT as uint64)) as int64), -1, 0);
 }
 $fn:"pages_unmap"(uint64 at, uint64 len) -> int64 { $ret $sys_munmap((at) as ptr, len); }

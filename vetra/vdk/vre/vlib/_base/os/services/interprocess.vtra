@@ -1,4 +1,5 @@
 $lang: 6;
+$import: ./host_map;
 # interprocess.vtra : message queues, the older keyed queues, semaphore sets and shared segments, and named counting semaphores. Results or the negated errno.
 #   os_mq_open(str name, uint64 flags, uint64 mode, uint64 max_messages, uint64 message_size) -> descriptor    name without '/'; sizes 0 keep the system defaults
 #   os_mq_send(int64 q, &[uint8] message, uint64 priority, uint64 timeout_ns), os_mq_receive(int64 q, &[uint8] out, &uint32 priority, uint64 timeout_ns) -> length
@@ -127,7 +128,7 @@ $fn:"NamedSemaphore_open"(&NamedSemaphore s, str name, uint64 initial, bool crea
             sync_yield(); tries += 1;
         }
     }
-    r <- $host_mmap(0, 4096, 3, 1, fd, 0);
+    r <- $host_mmap(0, 4096, HOST_PROT_READ_WRITE, HOST_MAP_SHARED, fd, 0);
     io_close(fd);
     $if (r < 0) { $ret r; }
     s.at <- r as uint64;

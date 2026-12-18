@@ -1,4 +1,5 @@
 $lang: 6;
+$import: ../os/services/host_map;
 # ============================================================================
 # ERRORS, EXCEPTIONS & DIAGNOSTICS STANDARD LIBRARY (errors.vtra — $std::errors)
 # Master Spec: /root/projects/Vetra/docs/std/core/std-errors-library.md (§1..§34)
@@ -1692,7 +1693,7 @@ $fn: _err_alt_stack_failure() -> Result[void, SystemError] {
 $fn: install_alt_stack(uint64 bytes) -> Result[void, SystemError] {
     $var: Arr[uint64:3] record;
     $if (bytes < 4096 || bytes > 0x40000000) { $ret _err_alt_stack_failure(); }
-    $var: int64 base <- $host_mmap(0, bytes, 3, 0x22, 0 - 1, 0);
+    $var: int64 base <- $host_mmap(0, bytes, HOST_PROT_READ_WRITE, HOST_MAP_PRIVATE_ANONYMOUS, 0 - 1, 0);
     $if (base < 0 && base > 0 - 4096) { $ret _err_alt_stack_failure(); }
     record[0] <- base as uint64;
     record[1] <- 0;
