@@ -1,7 +1,7 @@
 # The signal host operations (shared/container/vir.vtra) on the 4.4BSD family and Darwin, which number a few signals differently from Linux. The number a caller gives is the
 # Linux one; it is turned into the system's own before the call, and a handler runs under the system's own number (signal_number turns it back). The record the system
 # reads is the one of "sigaction": FreeBSD takes the handler, the flags and a 16 byte mask; OpenBSD and Darwin the handler, a 4 byte mask and the flags. No return stub is
-# written: the system (or its C library, on Darwin) provides the path back. Not here: NetBSD (it asks for the program's own return stub; the operations are refused by name).
+# written: the system (or its C library, on Darwin) provides the path back. NetBSD asks for the program's own return path (written here beside the call).
 # the number the system uses for a Linux signal (255: none)
 $fn: bsd_sig_host_of(int64 n) -> int64 {
     $if (n == 0 || n == 16 || n == 30 || n > 31) { $ret 255; }
@@ -43,6 +43,20 @@ $fn: bsd_x_to_host(ptr cx) -> int64 {
 $fn: bsd_x_sigaction(ptr cx, int64 pos) -> void {
     $if (target_mac(cx)) { mac_x_call(cx, 498, pos); $ret; }
     $if (target_fbsd(cx)) { fb_raw(cx, 416); $ret; }
+    $if (target_nbsd(cx)) {
+        # the return path of a handler is the program's own: it hands the saved context (r15) to setcontext, and ends the process if that returns
+        eb(cx, 0xE9); $var: int64 over <- x_pos(cx); e32(cx, 0);
+        $var: int64 tramp <- x_pos(cx);
+        ebytes3(cx, 0x4C, 0x89, 0xFF);
+        eb(cx, 0xB8); e32(cx, 308); ebytes2(cx, 0x0F, 0x05);
+        ebytes3(cx, 0x48, 0xC7, 0xC7); e32(cx, 0 - 1);
+        eb(cx, 0xB8); e32(cx, 1); ebytes2(cx, 0x0F, 0x05);
+        patch32(cx, over, x_pos(cx) - (over + 4));
+        ebytes3(cx, 0x4C, 0x8D, 0x15); e32(cx, tramp - (x_pos(cx) + 4));
+        ebytes2(cx, 0x41, 0xB8); e32(cx, 2);
+        fb_raw(cx, 340);
+        $ret;
+    }
     fb_raw(cx, 46);
 }
 $fn: bsd_x_signal(ptr cx, ptr r, int64 imm) -> void {
@@ -58,7 +72,7 @@ $fn: bsd_x_signal(ptr cx, ptr r, int64 imm) -> void {
         ebytes3(cx, 0x48, 0xC7, 0x44); ebytes2(cx, 0x24, 0x08); e32(cx, 0);
         ebytes3(cx, 0x48, 0xC7, 0x44); ebytes2(cx, 0x24, 0x10); e32(cx, 0);
         ebytes3(cx, 0x48, 0xC7, 0x44); ebytes2(cx, 0x24, 0x18); e32(cx, 0);
-        $if (target_fbsd(cx)) { ebytes4(cx, 0xC7, 0x44, 0x24, 0x08); e32(cx, 2); } $else { ebytes4(cx, 0xC7, 0x44, 0x24, 0x0C); e32(cx, 2); }
+        $if (target_fbsd(cx)) { ebytes4(cx, 0xC7, 0x44, 0x24, 0x08); e32(cx, 2); } $else $if (target_nbsd(cx)) { ebytes4(cx, 0xC7, 0x44, 0x24, 0x18); e32(cx, 2); } $else { ebytes4(cx, 0xC7, 0x44, 0x24, 0x0C); e32(cx, 2); }
         ebytes3(cx, 0x48, 0x89, 0xE6);
         ebytes2(cx, 0x31, 0xD2);
         bsd_x_sigaction(cx, pos);
