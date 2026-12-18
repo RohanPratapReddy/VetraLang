@@ -1,0 +1,447 @@
+$lang: 6;
+# rf_rules_u.vtra : the rules of pyupgrade (UP0xx) as ruff implements them for its default target version, written on the syntax tree.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_unparse;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ./rf_ast;
+$import: ./rf_msg;
+$import: ./rf_rules_e;
+$import: ./rf_rules_b;
+
+$fn: rf_un(a: &PyAst, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (!py_unparse(a, n, &mut o)) { o <- rf_node_src(a, n); }
+    $ret o;
+}
+# the offset of the first ( at or after the offset (skipping white space), or the offset itself
+$fn: rf_paren_at(a: &PyAst, off: uint64) -> uint64 {
+    $var: uint64 i <- off;
+    $while (i < a.src.len() as uint64 && (a.src[i] == ' ' || a.src[i] == 9 || a.src[i] == 10 || a.src[i] == 13)) { i <- i + 1; }
+    $ret i;
+}
+$fn: rf_ascii(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] >= 128) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the keyword argument node with the name, or PY_NIL
+$fn: rf_kwnode(a: &PyAst, call: uint64, name: str) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < rf_count(a, call, 2)) {
+        $var: uint64 kw <- rf_item(a, call, 2, i);
+        $if (rf_has_s(a, kw, 0) && _uf_eq(&rf_s(a, kw, 0), name)) { $ret kw; }
+        i <- i + 1;
+    }
+    $ret PY_NIL;
+}
+$fn: rf_str_const(a: &PyAst, n: uint64) -> bool { $ret rf_is(a, n, PYK_CONSTANT) && py_get_tag(a, n, 0) == PYV_STR; }
+$fn: rf_lower_norm(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 ch <- t[i];
+        $if (ch >= 'A' && ch <= 'Z') { ch <- ch + 32; }
+        $if (ch == '_') { ch <- '-'; }
+        r.push(ch);
+        i <- i + 1;
+    }
+    $ret r;
+}
+$fn: rf_is_utf8_name(t: &$list[uint8]) -> bool {
+    $var: $list[uint8] l <- rf_lower_norm(t);
+    $ret _uf_eq(&l, "utf-8") || _uf_eq(&l, "utf8");
+}
+# the replacement of a redundant open mode: 0 none, 1 remove it, 2 replace it (the text goes to rep)
+$fn: rf_mode_fix(m: &$list[uint8], rep: &mut $list[uint8]) -> uint64 {
+    $var: $list[$list[uint8]] rm <- [];
+    $var: $list[str] rem <- ["r", "rt", "tr", "U", "Ut", "tU", "Ur", "rU", "Urt", "Utr", "rUt", "rtU", "tUr", "trU"];
+    $var: uint64 i <- 0;
+    $while (i < rem.len) { $if (_uf_eq(m, rem[i])) { $ret 1; } i <- i + 1; }
+    $var: $list[str] rb <- ["rbU", "Urb", "bU", "Ub", "rUb", "brU", "bUr", "Ubr"];
+    i <- 0;
+    $while (i < rb.len) { $if (_uf_eq(m, rb[i])) { *rep <- _uf_lit("rb"); $ret 2; } i <- i + 1; }
+    $if (_uf_eq(m, "wt") || _uf_eq(m, "tw")) { *rep <- _uf_lit("w"); $ret 2; }
+    $if (_uf_eq(m, "xt") || _uf_eq(m, "tx")) { *rep <- _uf_lit("x"); $ret 2; }
+    $if (_uf_eq(m, "at") || _uf_eq(m, "ta")) { *rep <- _uf_lit("a"); $ret 2; }
+    $ret 0;
+}
+$fn: rf_alias_error(a: &PyAst, c: &RfCtx, n: uint64) -> uint64 {
+    $var: $list[uint8] q <- rf_qualified(a, c, n);
+    $if (rf_is(a, n, PYK_NAME) && (_uf_eq(&q, "IOError") || _uf_eq(&q, "EnvironmentError") || _uf_eq(&q, "WindowsError"))) { $ret 1; }
+    $if (_uf_eq(&q, "mmap.error") || _uf_eq(&q, "select.error") || _uf_eq(&q, "socket.error") || _uf_eq(&q, "os.error")) { $ret 1; }
+    $if (_uf_eq(&q, "socket.timeout") || _uf_eq(&q, "asyncio.TimeoutError") || _uf_eq(&q, "concurrent.futures.TimeoutError")) { $ret 2; }
+    $ret 0;
+}
+
+# true when the ( at open is closed by the ) at close (strings and comments skipped)
+$fn: rf_parens_match(a: &PyAst, open: uint64, close: uint64) -> bool {
+    $var: uint64 i <- open;
+    $var: uint64 depth <- 0;
+    $var: uint64 n <- a.src.len() as uint64;
+    $while (i < n) {
+        $var: uint8 ch <- a.src[i];
+        $if (ch == '#') { $while (i < n && a.src[i] != 10) { i <- i + 1; } $continue; }
+        $if (ch == '\'' || ch == '"') {
+            $var: uint64 j <- i + 1;
+            $if (i + 2 < n && a.src[i + 1] == ch && a.src[i + 2] == ch) {
+                j <- i + 3;
+                $while (j + 2 < n && !(a.src[j] == ch && a.src[j + 1] == ch && a.src[j + 2] == ch)) { $if (a.src[j] == '\\') { j <- j + 1; } j <- j + 1; }
+                j <- j + 3;
+            } $else {
+                $while (j < n && a.src[j] != ch) { $if (a.src[j] == '\\') { j <- j + 1; } j <- j + 1; }
+                j <- j + 1;
+            }
+            i <- j;
+            $continue;
+        }
+        $if (ch == '(' || ch == '[' || ch == '{') { depth <- depth + 1; }
+        $if (ch == ')' || ch == ']' || ch == '}') {
+            depth <- depth - 1;
+            $if (depth == 0) { $ret i == close; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: rf_alias_msg(code: str, which: uint64) -> $list[uint8] {
+    $if (which == 1) { $ret _uf_lit("Replace aliased errors with `OSError`"); }
+    $ret _uf_lit("Replace aliased errors with `TimeoutError`");
+}
+# the string tokens with a u prefix inside a constant
+$fn: rf_u_prefix(a: &PyAst, n: uint64, h: &mut $list[RfHit]) -> void {
+    $var: uint64 i <- a.nb[n];
+    $var: uint64 e <- a.ne[n];
+    $while (i < e && i < a.src.len() as uint64) {
+        $var: uint8 ch <- a.src[i];
+        $if (ch == '#') { $while (i < e && a.src[i] != 10) { i <- i + 1; } $continue; }
+        $if (ch == '\'' || ch == '"') {
+            $var: uint64 j <- i + 1;
+            $if (i + 2 < e && a.src[i + 1] == ch && a.src[i + 2] == ch) {
+                j <- i + 3;
+                $while (j + 2 < e && !(a.src[j] == ch && a.src[j + 1] == ch && a.src[j + 2] == ch)) { $if (a.src[j] == '\\') { j <- j + 1; } j <- j + 1; }
+                j <- j + 3;
+            } $else {
+                $while (j < e && a.src[j] != ch) { $if (a.src[j] == '\\') { j <- j + 1; } j <- j + 1; }
+                j <- j + 1;
+            }
+            i <- j;
+            $continue;
+        }
+        $if ((ch == 'u' || ch == 'U') && i + 1 < e && (a.src[i + 1] == '\'' || a.src[i + 1] == '"') && (i == a.nb[n] || a.src[i - 1] == ' ' || a.src[i - 1] == 9 || a.src[i - 1] == 10 || a.src[i - 1] == '(')) {
+            rf_hit_s(h, "UP025", "Remove unicode literals from strings", i);
+        }
+        i <- i + 1;
+    }
+}
+$fn: rf_find_encoding_comment(a: &PyAst, h: &mut $list[RfHit]) -> void {
+    $var: uint64 line <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 n <- a.src.len() as uint64;
+    $while (line < 2 && pos < n) {
+        $var: uint64 e <- pos;
+        $while (e < n && a.src[e] != 10) { e <- e + 1; }
+        $var: uint64 j <- pos;
+        $while (j < e && (a.src[j] == ' ' || a.src[j] == 9 || a.src[j] == 12)) { j <- j + 1; }
+        $if (j < e && a.src[j] == '#') {
+            $var: $list[uint8] l <- [];
+            $var: uint64 q <- j;
+            $while (q < e) { l.push(a.src[q]); q <- q + 1; }
+            $var: $list[uint8] lo <- rf_lower_norm(&l);
+            $var: uint64 ci <- 0;
+            $var: bool found <- false;
+            $while (ci + 7 <= lo.len() as uint64 && !found) {
+                $var: bool m <- true;
+                $var: str cs <- "coding";
+                $var: uint64 z <- 0;
+                $while (z < 6) { $if (lo[ci + z] != cs[z]) { m <- false; } z <- z + 1; }
+                $if (m && ci + 6 < lo.len() as uint64 && (lo[ci + 6] == ':' || lo[ci + 6] == '=')) {
+                    $var: uint64 w <- ci + 7;
+                    $while (w < lo.len() as uint64 && (lo[w] == ' ' || lo[w] == 9)) { w <- w + 1; }
+                    $if ((w + 5 <= lo.len() as uint64 && lo[w] == 'u' && lo[w + 1] == 't' && lo[w + 2] == 'f' && lo[w + 3] == '-' && lo[w + 4] == '8') || (w + 4 <= lo.len() as uint64 && lo[w] == 'u' && lo[w + 1] == 't' && lo[w + 2] == 'f' && lo[w + 3] == '8')) { found <- true; }
+                }
+                ci <- ci + 1;
+            }
+            $if (found) { rf_hit_s(h, "UP009", "UTF-8 encoding declaration is unnecessary", pos); $ret; }
+        }
+        pos <- e + 1;
+        line <- line + 1;
+    }
+}
+$fn: rf_rules_u(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit]) -> void {
+    rf_find_encoding_comment(a, h);
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_ASSIGN) {
+            $if (rf_count(a, n, 0) == 1 && rf_is_name(a, rf_item(a, n, 0, 0), "__metaclass__") && rf_is_name(a, rf_nd(a, n, 1), "type")) {
+                $var: bool ok <- true;
+                $var: uint64 p <- c.parent[n];
+                $while (p != PY_NIL) { $if (rf_is_func(a, p)) { ok <- false; } p <- c.parent[p]; }
+                $if (ok) { rf_hit_s(h, "UP001", "`__metaclass__ = type` is implied", a.nb[n]); }
+            }
+        } $elif (k == PYK_CLASSDEF) {
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, n, 1)) {
+                $var: uint64 b <- rf_item(a, n, 1, j);
+                $if (rf_is_builtin_call(a, c, b, "") == false && rf_is(a, b, PYK_NAME) && _uf_eq(&rf_qualified(a, c, b), "object")) {
+                    $var: $list[uint8] m <- _uf_lit("Class "); rf_bt(&mut m, &rf_s(a, n, 0)); _uf_cat(&mut m, " inherits from `object`");
+                    rf_hit(h, "UP004", &m, a.nb[b]);
+                }
+                j <- j + 1;
+            }
+            j <- 0;
+            $while (j < rf_count(a, n, 2)) {
+                $var: uint64 kw <- rf_item(a, n, 2, j);
+                $if (rf_has_s(a, kw, 0) && _uf_eq(&rf_s(a, kw, 0), "metaclass") && rf_is_name(a, rf_nd(a, kw, 1), "type") && _uf_eq(&rf_qualified(a, c, rf_nd(a, kw, 1)), "type")) {
+                    $var: $list[uint8] m <- _uf_lit("Class "); rf_bt(&mut m, &rf_s(a, n, 0)); _uf_cat(&mut m, " uses `metaclass=type`, which is redundant");
+                    rf_hit(h, "UP050", &m, a.nb[kw]);
+                }
+                j <- j + 1;
+            }
+            $if (rf_count(a, n, 1) == 0 && rf_count(a, n, 2) == 0) {
+                $var: uint64 nm <- rf_def_name_off(a, n);
+                $var: uint64 pp <- rf_paren_at(a, nm + rf_s(a, n, 0).len() as uint64);
+                $if (pp < a.src.len() as uint64 && a.src[pp] == '(') { rf_hit_s(h, "UP039", "Unnecessary parentheses after class definition", pp); }
+            }
+        } $elif (k == PYK_CALL) {
+            $var: uint64 f <- rf_nd(a, n, 0);
+            $var: uint64 na <- rf_count(a, n, 1);
+            $var: uint64 nk <- rf_count(a, n, 2);
+            # UP003
+            $if (na == 1 && nk == 0 && rf_is_builtin_call(a, c, n, "type")) {
+                $var: uint64 x <- rf_item(a, n, 1, 0);
+                $if (rf_is(a, x, PYK_CONSTANT)) {
+                    $var: uint64 tg <- py_get_tag(a, x, 0);
+                    $var: $list[uint8] t <- [];
+                    $if (tg == PYV_STR) { t <- _uf_lit("str"); } $elif (tg == PYV_BYTES) { t <- _uf_lit("bytes"); } $elif (tg == PYV_INT || tg == PYV_BIGINT) { t <- _uf_lit("int"); }
+                    $elif (tg == PYV_FLOAT) { t <- _uf_lit("float"); } $elif (tg == PYV_BOOL) { t <- _uf_lit("bool"); } $elif (tg == PYV_COMPLEX) { t <- _uf_lit("complex"); }
+                    $if (t.len() > 0) { $var: $list[uint8] m <- _uf_lit("Use `"); _uf_catl(&mut m, &t); _uf_cat(&mut m, "` instead of `type(...)`"); rf_hit(h, "UP003", &m, a.nb[n]); }
+                }
+            }
+            # UP008
+            $if (rf_is_builtin_call(a, c, n, "super") && na == 2 && nk == 0 && rf_is(a, rf_item(a, n, 1, 0), PYK_NAME) && rf_is(a, rf_item(a, n, 1, 1), PYK_NAME)) {
+                $var: uint64 fn2 <- c.parent[n];
+                $while (fn2 != PY_NIL && !rf_is_func(a, fn2)) { fn2 <- c.parent[fn2]; }
+                $if (fn2 != PY_NIL && c.parent[fn2] != PY_NIL && py_kind(a, c.parent[fn2]) == PYK_CLASSDEF && !rf_has_decorator(a, fn2, "classmethod") && !rf_has_decorator(a, fn2, "staticmethod")) {
+                    $var: uint64 cl <- c.parent[fn2];
+                    $var: uint64 ar <- rf_nd(a, fn2, 1);
+                    $var: $list[uint8] first <- [];
+                    $if (rf_count(a, ar, 0) > 0) { first <- rf_s(a, rf_item(a, ar, 0, 0), 0); } $elif (rf_count(a, ar, 1) > 0) { first <- rf_s(a, rf_item(a, ar, 1, 0), 0); }
+                    $if (first.len() > 0 && _uf_same(&rf_s(a, rf_item(a, n, 1, 0), 0), &rf_s(a, cl, 0)) && _uf_same(&rf_s(a, rf_item(a, n, 1, 1), 0), &first)) {
+                        rf_hit_s(h, "UP008", "Use `super()` instead of `super(__class__, self)`", rf_paren_at(a, a.ne[f]));
+                    }
+                }
+            }
+            # UP012
+            $if (rf_is(a, f, PYK_ATTRIBUTE) && _uf_eq(&rf_s(a, f, 1), "encode") && (rf_str_const(a, rf_nd(a, f, 0)) || rf_is(a, rf_nd(a, f, 0), PYK_JOINEDSTR))) {
+                $var: uint64 rv <- rf_nd(a, f, 0);
+                $var: bool lit <- rf_str_const(a, rv) && rf_ascii(&rf_s(a, rv, 0));
+                $var: uint64 ea <- PY_NIL;
+                $if (na == 1 && nk == 0) { ea <- rf_item(a, n, 1, 0); }
+                $if (na == 0 && nk == 1 && rf_kwnode(a, n, "encoding") != PY_NIL) { ea <- rf_nd(a, rf_kwnode(a, n, "encoding"), 1); }
+                $if (na == 0 && nk == 0 && lit) { rf_hit_s(h, "UP012", "Unnecessary call to `encode` as UTF-8", a.nb[n]); }
+                $elif (ea != PY_NIL && rf_str_const(a, ea) && rf_is_utf8_name(&rf_s(a, ea, 0))) {
+                    $if (lit) { rf_hit_s(h, "UP012", "Unnecessary call to `encode` as UTF-8", a.nb[n]); }
+                    $else { rf_hit_s(h, "UP012", "Unnecessary UTF-8 `encoding` argument to `encode`", a.nb[n]); }
+                }
+            }
+            # UP015
+            $if (rf_is_builtin_call(a, c, n, "open")) {
+                $var: uint64 ma <- PY_NIL;
+                $if (na >= 2) { ma <- rf_item(a, n, 1, 1); }
+                $if (rf_kwnode(a, n, "mode") != PY_NIL) { ma <- rf_nd(a, rf_kwnode(a, n, "mode"), 1); }
+                $if (ma != PY_NIL && rf_str_const(a, ma)) {
+                    $var: $list[uint8] rep <- [];
+                    $var: uint64 fx <- rf_mode_fix(&rf_s(a, ma, 0), &mut rep);
+                    $if (fx == 1) { rf_hit_s(h, "UP015", "Unnecessary mode argument", a.nb[ma]); }
+                    $elif (fx == 2) { $var: $list[uint8] m <- _uf_lit("Unnecessary modes, use "); rf_bt(&mut m, &rep); rf_hit(h, "UP015", &m, a.nb[ma]); }
+                }
+            }
+            # UP018
+            $if (rf_is_builtin_call(a, c, n, "str") || rf_is_builtin_call(a, c, n, "bytes") || rf_is_builtin_call(a, c, n, "int") || rf_is_builtin_call(a, c, n, "float") || rf_is_builtin_call(a, c, n, "bool")) {
+                $var: $list[uint8] nm <- rf_s(a, f, 0);
+                $var: bool hit <- false;
+                $if (na == 0 && nk == 0) { hit <- true; }
+                $if (na == 1 && nk == 0 && rf_is(a, rf_item(a, n, 1, 0), PYK_CONSTANT)) {
+                    $var: uint64 tg <- py_get_tag(a, rf_item(a, n, 1, 0), 0);
+                    $if (_uf_eq(&nm, "str") && tg == PYV_STR) { hit <- true; }
+                    $if (_uf_eq(&nm, "bytes") && tg == PYV_BYTES) { hit <- true; }
+                    $if (_uf_eq(&nm, "int") && (tg == PYV_INT || tg == PYV_BIGINT)) { hit <- true; }
+                    $if (_uf_eq(&nm, "float") && tg == PYV_FLOAT) { hit <- true; }
+                    $if (_uf_eq(&nm, "bool") && tg == PYV_BOOL) { hit <- true; }
+                }
+                $if (hit) { $var: $list[uint8] m <- _uf_lit("Unnecessary `"); _uf_catl(&mut m, &nm); _uf_cat(&mut m, "` call (rewrite as a literal)"); rf_hit(h, "UP018", &m, a.nb[n]); }
+            }
+            # UP020
+            $if (rf_q_is(a, c, f, "io.open")) { rf_hit_s(h, "UP020", "Use builtin `open`", a.nb[n]); }
+            # UP021 / UP022
+            $if (rf_q_is(a, c, f, "subprocess.run")) {
+                $var: uint64 un <- rf_kwnode(a, n, "universal_newlines");
+                $if (un != PY_NIL) { rf_hit_s(h, "UP021", "`universal_newlines` is deprecated, use `text`", a.nb[un]); }
+                $var: uint64 so <- rf_kwnode(a, n, "stdout");
+                $var: uint64 se <- rf_kwnode(a, n, "stderr");
+                $if (so != PY_NIL && se != PY_NIL && rf_kwnode(a, n, "capture_output") == PY_NIL && rf_q_is(a, c, rf_nd(a, so, 1), "subprocess.PIPE") && rf_q_is(a, c, rf_nd(a, se, 1), "subprocess.PIPE")) {
+                    rf_hit_s(h, "UP022", "Prefer `capture_output` over sending `stdout` and `stderr` to `PIPE`", a.nb[n]);
+                }
+            }
+            # UP034
+            $if (na == 1 && nk == 0 && !rf_is(a, rf_item(a, n, 1, 0), PYK_TUPLE) && !rf_is(a, rf_item(a, n, 1, 0), PYK_STARRED) && !rf_is(a, rf_item(a, n, 1, 0), PYK_YIELD) && !rf_is(a, rf_item(a, n, 1, 0), PYK_YIELDFROM)) {
+                $var: uint64 ar0 <- rf_item(a, n, 1, 0);
+                $var: uint64 op <- rf_paren_at(a, a.ne[f]);
+                $if (op < a.src.len() as uint64 && a.src[op] == '(') {
+                    $var: uint64 ip <- rf_paren_at(a, op + 1);
+                    $var: uint64 cp <- a.ne[n];
+                    $while (cp > 0 && (a.src[cp - 1] == ' ' || a.src[cp - 1] == 9 || a.src[cp - 1] == 10 || a.src[cp - 1] == 13)) { cp <- cp - 1; }
+                    $if (ip < a.src.len() as uint64 && a.src[ip] == '(' && cp >= 2 && a.src[cp - 1] == ')') {
+                        $var: uint64 ic <- cp - 1;
+                        $while (ic > 0 && (a.src[ic - 1] == ' ' || a.src[ic - 1] == 9 || a.src[ic - 1] == 10 || a.src[ic - 1] == 13)) { ic <- ic - 1; }
+                        $if (ic >= 1 && a.src[ic - 1] == ')' && rf_parens_match(a, ip, ic - 1)) { rf_hit_s(h, "UP034", "Avoid extraneous parentheses", ip); }
+                    }
+                }
+            }
+        } $elif (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) {
+            $var: uint64 df <- 3;
+            $if (k == PYK_CLASSDEF) { df <- 4; }
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, n, df)) {
+                $var: uint64 d <- rf_item(a, n, df, j);
+                j <- j + 1;
+                $if (rf_is(a, d, PYK_CALL) && rf_q_is(a, c, rf_nd(a, d, 0), "functools.lru_cache")) {
+                    $var: uint64 pp <- rf_paren_at(a, a.ne[rf_nd(a, d, 0)]);
+                    $if (rf_count(a, d, 1) == 0 && rf_count(a, d, 2) == 0) { rf_hit_s(h, "UP011", "Unnecessary parentheses to `functools.lru_cache`", pp); }
+                    $elif (rf_count(a, d, 1) == 0 && rf_count(a, d, 2) == 1 && rf_kwnode(a, d, "maxsize") != PY_NIL && rf_is(a, rf_nd(a, rf_kwnode(a, d, "maxsize"), 1), PYK_CONSTANT)
+                        && py_get_tag(a, rf_nd(a, rf_kwnode(a, d, "maxsize"), 1), 0) == PYV_NULL) {
+                        rf_hit_s(h, "UP033", "Use `@functools.cache` instead of `@functools.lru_cache(maxsize=None)`", pp);
+                    }
+                    $elif (rf_count(a, d, 1) == 1 && rf_count(a, d, 2) == 0 && rf_is(a, rf_item(a, d, 1, 0), PYK_CONSTANT) && py_get_tag(a, rf_item(a, d, 1, 0), 0) == PYV_NULL) {
+                        rf_hit_s(h, "UP033", "Use `@functools.cache` instead of `@functools.lru_cache(maxsize=None)`", pp);
+                    }
+                }
+            }
+        } $elif (k == PYK_EXCEPTHANDLER) {
+            $var: uint64 t <- rf_nd(a, n, 0);
+            $if (t != PY_NIL) {
+                $var: uint64 w <- rf_alias_error(a, c, t);
+                $if (rf_is(a, t, PYK_TUPLE)) {
+                    $var: uint64 q <- 0;
+                    $while (q < rf_count(a, t, 0) && w == 0) { w <- rf_alias_error(a, c, rf_item(a, t, 0, q)); q <- q + 1; }
+                }
+                $if (w != 0) { rf_hit(h, "UP024", &rf_alias_msg("", w), a.nb[t]); h[h.len() - 1].code <- _uf_lit("UP024"); $if (w == 2) { h[h.len() - 1].code <- _uf_lit("UP041"); } }
+            }
+        } $elif (k == PYK_RAISE) {
+            $var: uint64 e <- rf_nd(a, n, 0);
+            $if (e != PY_NIL) {
+                $var: uint64 t <- e;
+                $if (rf_is(a, e, PYK_CALL)) { t <- rf_nd(a, e, 0); }
+                $var: uint64 w <- rf_alias_error(a, c, t);
+                $if (w != 0) { rf_hit(h, "UP024", &rf_alias_msg("", w), a.nb[t]); $if (w == 2) { h[h.len() - 1].code <- _uf_lit("UP041"); } }
+            }
+        } $elif (k == PYK_CONSTANT) {
+            $if (py_get_tag(a, n, 0) == PYV_STR && a.nb[n] < a.src.len() as uint64) { rf_u_prefix(a, n, h); }
+        } $elif (k == PYK_IMPORTFROM) {
+            $var: $list[uint8] md <- rf_s(a, n, 0);
+            $var: uint64 lv <- py_get_val(a, n, 2);
+            $if (lv == 0 && _uf_eq(&md, "__future__")) {
+                $var: $list[$list[uint8]] bad <- [];
+                $var: uint64 j <- 0;
+                $while (j < rf_count(a, n, 1)) {
+                    $var: $list[uint8] nm <- rf_s(a, rf_item(a, n, 1, j), 0);
+                    $if (_uf_eq(&nm, "nested_scopes") || _uf_eq(&nm, "generators") || _uf_eq(&nm, "with_statement") || _uf_eq(&nm, "division") || _uf_eq(&nm, "absolute_import")
+                        || _uf_eq(&nm, "print_function") || _uf_eq(&nm, "unicode_literals") || _uf_eq(&nm, "generator_stop")) { bad.push(nm); }
+                    j <- j + 1;
+                }
+                $if (bad.len() > 0) {
+                    $var: $list[uint8] m <- _uf_lit("Unnecessary `__future__` import");
+                    $if (bad.len() > 1) { _uf_cat(&mut m, "s"); }
+                    m.push(' ');
+                    j <- 0;
+                    $while (j < bad.len() as uint64) { $if (j > 0) { _uf_cat(&mut m, ", "); } rf_bt(&mut m, &bad[j]); j <- j + 1; }
+                    _uf_cat(&mut m, " for target Python version");
+                    rf_hit(h, "UP010", &m, a.nb[n]);
+                }
+            }
+            $if (lv == 0 && _uf_eq(&md, "builtins")) {
+                $var: $list[$list[uint8]] bad <- [];
+                $var: uint64 j <- 0;
+                $while (j < rf_count(a, n, 1)) {
+                    $var: uint64 al <- rf_item(a, n, 1, j);
+                    $var: $list[uint8] nm <- rf_s(a, al, 0);
+                    $var: $list[str] bn <- ["ascii", "bytes", "chr", "dict", "filter", "hex", "input", "int", "isinstance", "list", "map", "max", "min", "next", "object", "oct", "open", "pow", "range", "round", "str", "super", "zip"];
+                    $var: uint64 q <- 0;
+                    $while (q < bn.len) { $if (_uf_eq(&nm, bn[q]) && rf_s(a, al, 1).len() == 0) { bad.push(nm); } q <- q + 1; }
+                    j <- j + 1;
+                }
+                $if (bad.len() > 0) {
+                    $var: uint64 x <- 0;
+                    $while (x < bad.len() as uint64) {
+                        $var: uint64 y <- x + 1;
+                        $while (y < bad.len() as uint64) { $if (_uf_cmp(&bad[y], &bad[x]) < 0) { $var: $list[uint8] t <- bad[x]; bad[x] <- bad[y]; bad[y] <- t; } y <- y + 1; }
+                        x <- x + 1;
+                    }
+                    $var: $list[uint8] m <- _uf_lit("Unnecessary builtin import");
+                    $if (bad.len() > 1) { _uf_cat(&mut m, "s"); }
+                    _uf_cat(&mut m, ": ");
+                    x <- 0;
+                    $while (x < bad.len() as uint64) { $if (x > 0) { _uf_cat(&mut m, ", "); } rf_bt(&mut m, &bad[x]); x <- x + 1; }
+                    rf_hit(h, "UP029", &m, a.nb[n]);
+                }
+            }
+            $if (lv == 0 && _uf_eq(&md, "xml.etree.cElementTree")) { rf_hit_s(h, "UP023", "`cElementTree` is deprecated, use `ElementTree`", a.nb[n]); }
+            $if (lv == 0 && _uf_eq(&md, "mock")) { rf_hit_s(h, "UP026", "`mock` is deprecated, use `unittest.mock`", a.nb[n]); }
+        } $elif (k == PYK_IMPORT) {
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, n, 0)) {
+                $var: uint64 al <- rf_item(a, n, 0, j);
+                $var: $list[uint8] nm <- rf_s(a, al, 0);
+                $if (_uf_eq(&nm, "xml.etree.cElementTree")) { rf_hit_s(h, "UP023", "`cElementTree` is deprecated, use `ElementTree`", a.nb[al]); }
+                $if (_uf_eq(&nm, "mock")) { rf_hit_s(h, "UP026", "`mock` is deprecated, use `unittest.mock`", a.nb[al]); }
+                j <- j + 1;
+            }
+        } $elif (k == PYK_ATTRIBUTE) {
+            $if (rf_q_is(a, c, n, "datetime.timezone.utc")) { rf_hit_s(h, "UP017", "Use `datetime.UTC` alias", a.nb[n]); }
+        } $elif (k == PYK_FOR) {
+            # UP028
+            $var: uint64 fb <- rf_ls(a, n, 2);
+            $if (rf_ln(a, rf_ls(a, n, 3)) == 0 && rf_ln(a, fb) == 1 && rf_is(a, rf_li(a, fb, 0), PYK_EXPR) && rf_is(a, rf_nd(a, rf_li(a, fb, 0), 0), PYK_YIELD)) {
+                $var: uint64 y <- rf_nd(a, rf_li(a, fb, 0), 0);
+                $var: uint64 yv <- rf_nd(a, y, 0);
+                $if (yv != PY_NIL && _uf_same(&rf_un(a, yv), &rf_un(a, rf_nd(a, n, 0)))) {
+                    $var: uint64 fn2 <- c.parent[n];
+                    $while (fn2 != PY_NIL && !rf_is_func(a, fn2)) { fn2 <- c.parent[fn2]; }
+                    $var: bool ok <- fn2 != PY_NIL && !rf_is(a, fn2, PYK_ASYNCFUNCTIONDEF);
+                    $if (ok) {
+                        $var: $list[uint64] tn <- [];
+                        rf_target_names(a, rf_nd(a, n, 0), &mut tn);
+                        $var: uint64 q <- 0;
+                        $while (q < c.order.len() as uint64 && ok) {
+                            $var: uint64 m <- c.order[q];
+                            q <- q + 1;
+                            $if (py_kind(a, m) == PYK_NAME && py_get_val(a, m, 1) == PYE_LOAD && a.nb[m] >= a.ne[n] && a.ne[m] <= a.ne[fn2]) {
+                                $var: uint64 t <- 0;
+                                $while (t < tn.len() as uint64) { $if (_uf_same(&rf_s(a, m, 0), &rf_s(a, tn[t], 0))) { ok <- false; } t <- t + 1; }
+                            }
+                        }
+                    }
+                    $if (ok) { rf_hit_s(h, "UP028", "Replace `yield` over `for` loop with `yield from`", a.nb[n]); }
+                }
+            }
+        }
+        $if (k == PYK_CALL && rf_is(a, rf_nd(a, n, 0), PYK_ATTRIBUTE) && rf_is_name(a, rf_nd(a, rf_nd(a, n, 0), 0), "self")) {
+            $var: $list[uint8] at <- rf_s(a, rf_nd(a, n, 0), 1);
+            $var: $list[str] from <- ["assertEquals", "failUnlessEqual", "assert_", "failUnless", "assertNotEquals", "failIfEqual", "assertAlmostEquals", "failUnlessAlmostEqual", "assertNotAlmostEquals", "failIfAlmostEqual", "assertRegexpMatches", "assertNotRegexpMatches", "assertRaisesRegexp", "failUnlessRaises", "failIf"];
+            $var: $list[str] to <- ["assertEqual", "assertEqual", "assertTrue", "assertTrue", "assertNotEqual", "assertNotEqual", "assertAlmostEqual", "assertAlmostEqual", "assertNotAlmostEqual", "assertNotAlmostEqual", "assertRegex", "assertNotRegex", "assertRaisesRegex", "assertRaises", "assertFalse"];
+            $var: uint64 q <- 0;
+            $while (q < from.len) {
+                $if (_uf_eq(&at, from[q])) {
+                    $var: $list[uint8] m <- _uf_lit(""); rf_bt(&mut m, &at); _uf_cat(&mut m, " is deprecated, use "); rf_bt(&mut m, &_uf_lit(to[q]));
+                    rf_hit(h, "UP005", &m, a.nb[rf_nd(a, n, 0)]);
+                }
+                q <- q + 1;
+            }
+        }
+    }
+}

@@ -1,0 +1,302 @@
+$lang: 6;
+# rf_rules_f.vtra : the string formatting rules of pyupgrade (UP030, UP031, UP032) as ruff implements them.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ../style_lint/sl_opts;
+$import: ./rf_ast;
+$import: ./rf_msg;
+$import: ./rf_rules_e;
+$import: ./rf_rules_b;
+
+# true for a str constant (not bytes, not an f-string)
+$fn: rf_plain_str(a: &PyAst, n: uint64) -> bool { $ret rf_is(a, n, PYK_CONSTANT) && py_get_tag(a, n, 0) == PYV_STR; }
+
+# ---------------------------------------------------------------- printf style formats
+# true when the text is a valid printf format (the conversions of CFormatString)
+# a conversion that makes ruff report a printf format even for a computed right operand: d i u c, or a string conversion with a plain width
+$fn: rf_printf_strong(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $while (i < n) {
+        $if (t[i] != '%') { i <- i + 1; $continue; }
+        i <- i + 1;
+        $if (i < n && t[i] == '(') {
+            $var: uint64 depth <- 1;
+            i <- i + 1;
+            $while (i < n && depth > 0) { $if (t[i] == '(') { depth <- depth + 1; } $if (t[i] == ')') { depth <- depth - 1; } i <- i + 1; }
+        }
+        $var: bool zero <- false;
+        $var: bool flags <- false;
+        $while (i < n && (t[i] == '#' || t[i] == '0' || t[i] == '-' || t[i] == ' ' || t[i] == '+')) { $if (t[i] == '0') { zero <- true; } flags <- true; i <- i + 1; }
+        $var: bool width <- false;
+        $while (i < n && ((t[i] >= '0' && t[i] <= '9') || t[i] == '*')) { width <- true; i <- i + 1; }
+        $var: bool prec <- false;
+        $if (i < n && t[i] == '.') { prec <- true; i <- i + 1; $while (i < n && ((t[i] >= '0' && t[i] <= '9') || t[i] == '*')) { i <- i + 1; } }
+        $while (i < n && (t[i] == 'h' || t[i] == 'l' || t[i] == 'L')) { i <- i + 1; }
+        $if (i >= n) { $ret false; }
+        $var: uint8 ch <- t[i];
+        i <- i + 1;
+        $if (ch == 'd' || ch == 'i' || ch == 'u' || ch == 'c') { $ret true; }
+        $if ((ch == 's' || ch == 'r' || ch == 'a') && width && !prec && !zero) { $ret true; }
+    }
+    $ret false;
+}
+$fn: rf_printf_valid(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $while (i < n) {
+        $if (t[i] != '%') { i <- i + 1; $continue; }
+        i <- i + 1;
+        $if (i >= n) { $ret false; }
+        $if (t[i] == '(') {
+            $var: uint64 depth <- 1;
+            i <- i + 1;
+            $while (i < n && depth > 0) {
+                $if (t[i] == '(') { depth <- depth + 1; }
+                $if (t[i] == ')') { depth <- depth - 1; }
+                i <- i + 1;
+            }
+            $if (depth > 0) { $ret false; }
+        }
+        $while (i < n && (t[i] == '#' || t[i] == '0' || t[i] == '-' || t[i] == ' ' || t[i] == '+')) { i <- i + 1; }
+        $if (i < n && t[i] == '*') { i <- i + 1; } $else { $while (i < n && t[i] >= '0' && t[i] <= '9') { i <- i + 1; } }
+        $if (i < n && t[i] == '.') {
+            i <- i + 1;
+            $if (i < n && t[i] == '*') { i <- i + 1; } $else { $while (i < n && t[i] >= '0' && t[i] <= '9') { i <- i + 1; } }
+        }
+        $while (i < n && (t[i] == 'h' || t[i] == 'l' || t[i] == 'L')) { i <- i + 1; }
+        $if (i >= n) { $ret false; }
+        $var: uint8 ch <- t[i];
+        $if (!(ch == 'd' || ch == 'i' || ch == 'o' || ch == 'u' || ch == 'x' || ch == 'X' || ch == 'e' || ch == 'E' || ch == 'f' || ch == 'F' || ch == 'g' || ch == 'G' || ch == 'c' || ch == 'r' || ch == 's' || ch == 'a' || ch == '%')) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- str.format fields
+$struct: RfFields { $list[uint64] kind; $list[uint64] num; $list[$list[uint8]] name; bool nested; bool mixed; }
+$fn: rf_is_digit(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+$fn: rf_ident_char(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (c >= '0' && c <= '9') || c >= 128; }
+# parses a format string; false when it is not valid; kind 0 auto, 1 index, 2 name
+$fn: rf_fmt_parse(t: &$list[uint8], f: &mut RfFields) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 auto <- 0;
+    $var: bool has_auto <- false;
+    $var: bool has_idx <- false;
+    $while (i < n) {
+        $var: uint8 ch <- t[i];
+        $if (ch == '}') {
+            $if (i + 1 < n && t[i + 1] == '}') { i <- i + 2; $continue; }
+            $ret false;
+        }
+        $if (ch != '{') { i <- i + 1; $continue; }
+        $if (i + 1 < n && t[i + 1] == '{') { i <- i + 2; $continue; }
+        i <- i + 1;
+        $var: uint64 st <- i;
+        $var: uint64 depth <- 0;
+        # the field name
+        $while (i < n && t[i] != '!' && t[i] != ':' && t[i] != '}') {
+            $if (t[i] == '[') { $while (i < n && t[i] != ']') { i <- i + 1; } }
+            $if (i < n) { i <- i + 1; }
+        }
+        $if (i >= n) { $ret false; }
+        $var: uint64 nm_end <- i;
+        $if (t[i] == '!') {
+            $if (i + 2 >= n) { $ret false; }
+            $if (!(t[i + 1] == 'r' || t[i + 1] == 's' || t[i + 1] == 'a')) { $ret false; }
+            i <- i + 2;
+            $if (t[i] != ':' && t[i] != '}') { $ret false; }
+        }
+        $if (t[i] == ':') {
+            i <- i + 1;
+            depth <- 1;
+            $while (i < n && depth > 0) {
+                $if (t[i] == '{') { depth <- depth + 1; f.nested <- true; }
+                $if (t[i] == '}') { depth <- depth - 1; }
+                i <- i + 1;
+            }
+            $if (depth > 0) { $ret false; }
+        } $else {
+            $if (t[i] != '}') { $ret false; }
+            i <- i + 1;
+        }
+        # classify the name part up to the first . or [
+        $var: uint64 e <- st;
+        $while (e < nm_end && t[e] != '.' && t[e] != '[') { e <- e + 1; }
+        $var: $list[uint8] first <- [];
+        $var: uint64 q <- st;
+        $while (q < e) { first.push(t[q]); q <- q + 1; }
+        $if (first.len() == 0) {
+            f.kind.push(0); f.num.push(auto); f.name.push([]);
+            auto <- auto + 1;
+            has_auto <- true;
+        } $else {
+            $var: bool alld <- true;
+            q <- 0;
+            $while (q < first.len() as uint64) { $if (!rf_is_digit(first[q])) { alld <- false; } q <- q + 1; }
+            $if (alld) {
+                $var: int64 iv <- 0;
+                $if (!sl_parse_int(&first, &mut iv)) { $ret false; }
+                f.kind.push(1); f.num.push(iv as uint64); f.name.push([]);
+                has_idx <- true;
+            } $else {
+                f.kind.push(2); f.num.push(0); f.name.push(first);
+            }
+        }
+        # the attribute and index parts must be well formed
+        q <- e;
+        $while (q < nm_end) {
+            $if (t[q] == '.') {
+                q <- q + 1;
+                $var: uint64 s2 <- q;
+                $while (q < nm_end && t[q] != '.' && t[q] != '[') { q <- q + 1; }
+                $if (q == s2) { $ret false; }
+            } $elif (t[q] == '[') {
+                q <- q + 1;
+                $while (q < nm_end && t[q] != ']') { q <- q + 1; }
+                $if (q >= nm_end) { $ret false; }
+                q <- q + 1;
+            } $else { $ret false; }
+        }
+    }
+    $if (has_auto && has_idx) { f.mixed <- true; }
+    $ret true;
+}
+# does the source text contain any of the quote characters the string tokens use
+$fn: rf_quotes_of(a: &PyAst, n: uint64, q: &mut $list[uint8]) -> void {
+    $var: uint64 i <- a.nb[n];
+    $var: uint64 e <- a.ne[n];
+    $while (i < e && i < a.src.len() as uint64) {
+        $var: uint8 ch <- a.src[i];
+        $if (ch == '\'' || ch == '"') {
+            $var: bool have <- false;
+            $var: uint64 z <- 0;
+            $while (z < q.len() as uint64) { $if (q[z] == ch) { have <- true; } z <- z + 1; }
+            $if (!have) { q.push(ch); }
+            $var: uint64 j <- i + 1;
+            $if (i + 2 < e && a.src[i + 1] == ch && a.src[i + 2] == ch) {
+                j <- i + 3;
+                $while (j + 2 < e && !(a.src[j] == ch && a.src[j + 1] == ch && a.src[j + 2] == ch)) { $if (a.src[j] == '\\') { j <- j + 1; } j <- j + 1; }
+                j <- j + 3;
+            } $else {
+                $while (j < e && a.src[j] != ch) { $if (a.src[j] == '\\') { j <- j + 1; } j <- j + 1; }
+                j <- j + 1;
+            }
+            i <- j;
+            $continue;
+        }
+        i <- i + 1;
+    }
+}
+$fn: rf_text_has(a: &PyAst, n: uint64, q: &$list[uint8]) -> bool {
+    $var: uint64 i <- a.nb[n];
+    $while (i < a.ne[n] && i < a.src.len() as uint64) {
+        $var: uint64 z <- 0;
+        $while (z < q.len() as uint64) { $if (a.src[i] == q[z]) { $ret true; } z <- z + 1; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: rf_rules_f(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_BINOP && py_get_val(a, n, 1) == PYE_MOD) {
+            $var: uint64 l <- rf_nd(a, n, 0);
+            $var: uint64 r <- rf_nd(a, n, 2);
+            $if (rf_plain_str(a, l) && rf_printf_valid(&rf_s(a, l, 0))) {
+                $var: uint64 rk <- py_kind(a, r);
+                $var: bool skip <- rk == PYK_LIST || rk == PYK_SET || rk == PYK_LISTCOMP || rk == PYK_SETCOMP || rk == PYK_DICTCOMP || rk == PYK_GENERATOREXP || rk == PYK_UNARYOP
+                    || rk == PYK_BINOP || rk == PYK_BOOLOP || rk == PYK_COMPARE || rk == PYK_IFEXP || rk == PYK_LAMBDA || rk == PYK_YIELD || rk == PYK_YIELDFROM || rk == PYK_NAMEDEXPR || rk == PYK_AWAIT;
+                $if (skip && rf_printf_strong(&rf_s(a, l, 0))) { skip <- false; }
+                $if (!skip) { rf_hit_s(h, "UP031", "Use format specifiers instead of percent format", a.nb[n]); }
+            }
+        } $elif (k == PYK_CALL) {
+            $var: uint64 f <- rf_nd(a, n, 0);
+            $if (!rf_is(a, f, PYK_ATTRIBUTE) || !_uf_eq(&rf_s(a, f, 1), "format") || !rf_plain_str(a, rf_nd(a, f, 0))) { $continue; }
+            $var: uint64 np <- rf_count(a, n, 1);
+            $var: uint64 nk <- rf_count(a, n, 2);
+            $if (np + nk == 0) { $continue; }
+            $var: bool stars <- false;
+            $var: uint64 q <- 0;
+            $while (q < np) { $if (rf_is(a, rf_item(a, n, 1, q), PYK_STARRED)) { stars <- true; } q <- q + 1; }
+            q <- 0;
+            $while (q < nk) { $if (!rf_has_s(a, rf_item(a, n, 2, q), 0)) { stars <- true; } q <- q + 1; }
+            $if (stars) { $continue; }
+            $var: RfFields fl <- RfFields { kind: [], num: [], name: [], nested: false, mixed: false };
+            $if (!rf_fmt_parse(&rf_s(a, rf_nd(a, f, 0), 0), &mut fl) || fl.mixed) { $continue; }
+            # UP030: explicit numbers that could be implicit
+            $if (fl.kind.len() > 0 && !fl.nested) {
+                $var: bool all_idx <- true;
+                q <- 0;
+                $while (q < fl.kind.len() as uint64) { $if (fl.kind[q] != 1) { all_idx <- false; } q <- q + 1; }
+                $if (all_idx) {
+                    $var: bool dense <- true;
+                    $var: uint64 want <- 0;
+                    $while (want < fl.kind.len() as uint64) {
+                        $var: uint64 cnt <- 0;
+                        q <- 0;
+                        $while (q < fl.kind.len() as uint64) { $if (fl.num[q] == want) { cnt <- cnt + 1; } q <- q + 1; }
+                        $if (cnt != 1) { dense <- false; }
+                        want <- want + 1;
+                    }
+                    $if (dense) { rf_hit_s(h, "UP030", "Use implicit references for positional format fields", a.nb[n]); }
+                }
+            }
+            $if (fl.nested) { $continue; }
+            # every field needs its argument
+            $var: bool ok <- true;
+            q <- 0;
+            $while (q < fl.kind.len() as uint64) {
+                $if (fl.kind[q] != 2) { $if (fl.num[q] >= np) { ok <- false; } }
+                $else {
+                    $var: bool found <- false;
+                    $var: uint64 z <- 0;
+                    $while (z < nk) { $if (_uf_same(&rf_s(a, rf_item(a, n, 2, z), 0), &fl.name[q])) { found <- true; } z <- z + 1; }
+                    $if (!found) { ok <- false; }
+                }
+                q <- q + 1;
+            }
+            $if (!ok) { $continue; }
+            # an argument used twice must be a plain name or attribute
+            q <- 0;
+            $while (q < fl.kind.len() as uint64 && ok) {
+                $var: uint64 z <- q + 1;
+                $while (z < fl.kind.len() as uint64) {
+                    $var: bool same <- false;
+                    $if (fl.kind[q] != 2 && fl.kind[z] != 2 && fl.num[q] == fl.num[z]) {
+                        $var: uint64 ar0 <- rf_item(a, n, 1, fl.num[q]);
+                        $if (!(rf_is(a, ar0, PYK_NAME) || rf_is(a, ar0, PYK_ATTRIBUTE) || rf_is(a, ar0, PYK_CONSTANT))) { ok <- false; }
+                    }
+                    $if (fl.kind[q] == 2 && fl.kind[z] == 2 && _uf_same(&fl.name[q], &fl.name[z])) {
+                        $var: uint64 z2 <- 0;
+                        $while (z2 < nk) {
+                            $if (_uf_same(&rf_s(a, rf_item(a, n, 2, z2), 0), &fl.name[q])) {
+                                $var: uint64 av <- rf_nd(a, rf_item(a, n, 2, z2), 1);
+                                $if (!(rf_is(a, av, PYK_NAME) || rf_is(a, av, PYK_ATTRIBUTE) || rf_is(a, av, PYK_CONSTANT))) { ok <- false; }
+                            }
+                            z2 <- z2 + 1;
+                        }
+                    }
+                    z <- z + 1;
+                }
+                q <- q + 1;
+            }
+            $if (!ok) { $continue; }
+            # the arguments must not hold the quote of the string
+            $var: $list[uint8] qs <- [];
+            qs.push('\''); qs.push('"');
+            q <- 0;
+            $while (q < np && ok) { $if (rf_text_has(a, rf_item(a, n, 1, q), &qs)) { ok <- false; } q <- q + 1; }
+            q <- 0;
+            $while (q < nk && ok) { $if (rf_text_has(a, rf_nd(a, rf_item(a, n, 2, q), 1), &qs)) { ok <- false; } q <- q + 1; }
+            $if (ok) { rf_hit_s(h, "UP032", "Use f-string instead of `format` call", a.nb[n]); }
+        }
+    }
+}

@@ -1,0 +1,236 @@
+$lang: 6;
+# rf_rules_c.vtra : the rules of flake8-comprehensions (C4xx) as ruff implements them, written on the syntax tree.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_unparse;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ./rf_ast;
+$import: ./rf_msg;
+$import: ./rf_rules_e;
+$import: ./rf_rules_b;
+
+# the expression text the way a generator prints it
+$fn: rf_cu(a: &PyAst, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (!py_unparse(a, n, &mut o)) { o <- rf_node_src(a, n); }
+    $ret o;
+}
+# a call of a builtin with exactly one positional argument and no keyword (the argument is returned)
+$fn: rf_one_arg(a: &PyAst, c: &RfCtx, n: uint64, name: str) -> uint64 {
+    $if (!rf_is_builtin_call(a, c, n, name) || rf_count(a, n, 1) != 1 || rf_count(a, n, 2) != 0) { $ret PY_NIL; }
+    $var: uint64 x <- rf_item(a, n, 1, 0);
+    $if (rf_is(a, x, PYK_STARRED)) { $ret PY_NIL; }
+    $ret x;
+}
+# a comprehension with one plain generator (no if, not async): returns the generator node
+$fn: rf_plain_gen(a: &PyAst, gens: uint64) -> uint64 {
+    $if (rf_ln(a, gens) != 1) { $ret PY_NIL; }
+    $var: uint64 g <- rf_li(a, gens, 0);
+    $if (rf_count(a, g, 2) != 0 || py_get_val(a, g, 3) != 0) { $ret PY_NIL; }
+    $ret g;
+}
+$fn: rf_is_comp(a: &PyAst, n: uint64) -> bool {
+    $var: uint64 k <- py_kind(a, n);
+    $ret k == PYK_LISTCOMP || k == PYK_SETCOMP || k == PYK_DICTCOMP || k == PYK_GENERATOREXP;
+}
+# the element of a comprehension is the target
+$fn: rf_elt_is_target(a: &PyAst, n: uint64, g: uint64) -> bool {
+    $ret _uf_same(&rf_cu(a, rf_nd(a, n, 0)), &rf_cu(a, rf_nd(a, g, 0)));
+}
+$fn: rf_tuple2(a: &PyAst, n: uint64) -> bool { $ret rf_is(a, n, PYK_TUPLE) && rf_count(a, n, 0) == 2; }
+$fn: rf_msg2(pre: str, mid: &$list[uint8], post: str) -> $list[uint8] {
+    $var: $list[uint8] m <- _uf_lit(pre);
+    _uf_catl(&mut m, mid);
+    _uf_cat(&mut m, post);
+    $ret m;
+}
+# lambda that map() can turn into a comprehension: returns true with the lambda node
+$fn: rf_map_lambda(a: &PyAst, c: &RfCtx, m: uint64, lam: &mut uint64) -> bool {
+    $if (!rf_is_builtin_call(a, c, m, "map") || rf_count(a, m, 2) != 0 || rf_count(a, m, 1) < 2) { $ret false; }
+    $var: uint64 l <- rf_item(a, m, 1, 0);
+    $if (!rf_is(a, l, PYK_LAMBDA)) { $ret false; }
+    $var: uint64 i <- 1;
+    $while (i < rf_count(a, m, 1)) { $if (rf_is(a, rf_item(a, m, 1, i), PYK_STARRED)) { $ret false; } i <- i + 1; }
+    $var: uint64 ar <- rf_nd(a, l, 0);
+    $if (rf_count(a, ar, 0) + rf_count(a, ar, 1) == 0) { $ret false; }
+    $if (rf_nd(a, ar, 2) != PY_NIL || rf_nd(a, ar, 5) != PY_NIL || rf_count(a, ar, 3) > 0) { $ret false; }
+    $var: uint64 body <- rf_nd(a, l, 1);
+    $var: uint64 k <- 0;
+    $var: uint64 q <- 0;
+    $while (q < c.order.len() as uint64) {
+        $var: uint64 d <- c.order[q];
+        q <- q + 1;
+        $if (a.nb[d] >= a.nb[body] && a.ne[d] <= a.ne[body]) {
+            k <- py_kind(a, d);
+            $if (k == PYK_YIELD || k == PYK_YIELDFROM || k == PYK_AWAIT) { $ret false; }
+        }
+    }
+    *lam <- l;
+    $ret true;
+}
+
+# a node that is the only argument of a dict() call
+$fn: rf_in_dict_call(a: &PyAst, c: &RfCtx, n: uint64) -> bool {
+    $var: uint64 p <- c.parent[n];
+    $ret p != PY_NIL && py_kind(a, p) == PYK_CALL && rf_count(a, p, 1) == 1 && rf_item(a, p, 1, 0) == n && rf_is_builtin_call(a, c, p, "dict");
+}
+$fn: rf_rules_c(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_LISTCOMP || k == PYK_SETCOMP || k == PYK_DICTCOMP) {
+            $var: uint64 gens <- rf_ls(a, n, 1);
+            $if (k == PYK_DICTCOMP) { gens <- rf_ls(a, n, 2); }
+            $var: uint64 g <- rf_plain_gen(a, gens);
+            $if (g != PY_NIL) {
+                # C416
+                $if (k == PYK_DICTCOMP) {
+                    $var: uint64 tg <- rf_nd(a, g, 0);
+                    $if (rf_tuple2(a, tg) && _uf_same(&rf_cu(a, rf_nd(a, n, 0)), &rf_cu(a, rf_item(a, tg, 0, 0))) && _uf_same(&rf_cu(a, rf_nd(a, n, 1)), &rf_cu(a, rf_item(a, tg, 0, 1)))) {
+                        rf_hit_s(h, "C416", "Unnecessary dict comprehension (rewrite using `dict()`)", a.nb[n]);
+                    }
+                    # C420: constant value for an iterable of keys
+                    $var: uint64 kt <- rf_nd(a, g, 0);
+                    $if (rf_is(a, kt, PYK_NAME) && _uf_same(&rf_cu(a, rf_nd(a, n, 0)), &rf_cu(a, kt))) {
+                        $var: bool uses <- false;
+                        $var: uint64 vq <- rf_nd(a, n, 1);
+                        $var: uint64 q <- 0;
+                        $while (q < c.order.len() as uint64) {
+                            $var: uint64 d <- c.order[q];
+                            q <- q + 1;
+                            $if (py_kind(a, d) == PYK_NAME && a.nb[d] >= a.nb[vq] && a.ne[d] <= a.ne[vq] && _uf_same(&rf_s(a, d, 0), &rf_s(a, kt, 0))) { uses <- true; }
+                        }
+                        $var: uint64 vk <- py_kind(a, vq);
+                        $if (vk == PYK_CALL || vk == PYK_LIST || vk == PYK_DICT || vk == PYK_SET || vk == PYK_LISTCOMP || vk == PYK_DICTCOMP || vk == PYK_SETCOMP || vk == PYK_GENERATOREXP || vk == PYK_LAMBDA) { uses <- true; }
+                        $if (!uses) { rf_hit_s(h, "C420", "Unnecessary dict comprehension for iterable; use `dict.fromkeys` instead", a.nb[n]); }
+                    }
+                } $elif (rf_elt_is_target(a, n, g) && !rf_in_dict_call(a, c, n)) {
+                    $if (k == PYK_LISTCOMP) { rf_hit_s(h, "C416", "Unnecessary list comprehension (rewrite using `list()`)", a.nb[n]); }
+                    $else { rf_hit_s(h, "C416", "Unnecessary set comprehension (rewrite using `set()`)", a.nb[n]); }
+                }
+            }
+        } $elif (k == PYK_CALL) {
+            $var: uint64 f <- rf_nd(a, n, 0);
+            $if (!rf_is(a, f, PYK_NAME)) { $continue; }
+            $var: $list[uint8] fn <- rf_s(a, f, 0);
+            $var: uint64 na <- rf_count(a, n, 1);
+            $var: uint64 nk <- rf_count(a, n, 2);
+            # C408
+            $if (na == 0 && nk == 0 && (rf_is_builtin_call(a, c, n, "list") || rf_is_builtin_call(a, c, n, "tuple"))) {
+                rf_hit(h, "C408", &rf_msg2("Unnecessary `", &fn, "()` call (rewrite as a literal)"), a.nb[n]);
+            }
+            $if (na == 0 && rf_is_builtin_call(a, c, n, "dict")) {
+                $var: bool dstar <- false;
+                $var: uint64 q <- 0;
+                $while (q < nk) { $if (!rf_has_s(a, rf_item(a, n, 2, q), 0)) { dstar <- true; } q <- q + 1; }
+                $if (!dstar) { rf_hit_s(h, "C408", "Unnecessary `dict()` call (rewrite as a literal)", a.nb[n]); }
+            }
+            # C419: any / all of a list or set comprehension
+            $if ((rf_is_builtin_call(a, c, n, "any") || rf_is_builtin_call(a, c, n, "all")) && na >= 1) {
+                $var: uint64 a0 <- rf_item(a, n, 1, 0);
+                $if (rf_is(a, a0, PYK_LISTCOMP)) { rf_hit_s(h, "C419", "Unnecessary list comprehension", a.nb[a0]); }
+                $elif (rf_is(a, a0, PYK_SETCOMP)) { rf_hit_s(h, "C419", "Unnecessary set comprehension", a.nb[a0]); }
+            }
+            # C417 on a bare map
+            $var: uint64 lam0 <- 0;
+            $if (rf_map_lambda(a, c, n, &mut lam0)) {
+                $var: uint64 pp <- c.parent[n];
+                $var: bool wrapped <- false;
+                $if (pp != PY_NIL && py_kind(a, pp) == PYK_CALL && rf_count(a, pp, 1) == 1 && rf_count(a, pp, 2) == 0 && rf_is(a, rf_nd(a, pp, 0), PYK_NAME)) {
+                    $if (rf_item(a, pp, 1, 0) == n && (rf_is_builtin_call(a, c, pp, "list") || rf_is_builtin_call(a, c, pp, "set")
+                        || (rf_is_builtin_call(a, c, pp, "dict") && rf_tuple2(a, rf_nd(a, lam0, 1))))) { wrapped <- true; }
+                }
+                $if (!wrapped) { rf_hit_s(h, "C417", "Unnecessary `map()` usage (rewrite using a generator expression)", a.nb[n]); }
+            }
+            $var: uint64 x <- PY_NIL;
+            $if (rf_is_builtin_call(a, c, n, "list") || rf_is_builtin_call(a, c, n, "set") || rf_is_builtin_call(a, c, n, "dict") || rf_is_builtin_call(a, c, n, "tuple")
+                || rf_is_builtin_call(a, c, n, "sorted") || rf_is_builtin_call(a, c, n, "reversed")) {
+                $if (na == 1 && !rf_is(a, rf_item(a, n, 1, 0), PYK_STARRED) && (nk == 0 || _uf_eq(&fn, "sorted"))) { x <- rf_item(a, n, 1, 0); }
+            }
+            $if (x == PY_NIL) { $continue; }
+            $var: uint64 xk <- py_kind(a, x);
+            $var: bool xlit <- xk == PYK_LIST || xk == PYK_TUPLE;
+            $var: bool xlist <- xk == PYK_LIST;
+            # generators
+            $if (xk == PYK_GENERATOREXP && nk == 0) {
+                $var: uint64 g <- rf_plain_gen(a, rf_ls(a, x, 1));
+                $if (_uf_eq(&fn, "list") || _uf_eq(&fn, "set")) {
+                    $var: $list[uint8] m <- [];
+                    $if (g != PY_NIL && rf_elt_is_target(a, x, g)) { m <- rf_msg2("Unnecessary generator (rewrite using `", &fn, "()`)"); }
+                    $else { m <- rf_msg2("Unnecessary generator (rewrite as a ", &fn, " comprehension)"); }
+                    $if (_uf_eq(&fn, "list")) { rf_hit(h, "C400", &m, a.nb[n]); } $else { rf_hit(h, "C401", &m, a.nb[n]); }
+                } $elif (_uf_eq(&fn, "dict") && rf_tuple2(a, rf_nd(a, x, 0))) {
+                    rf_hit_s(h, "C402", "Unnecessary generator (rewrite as a dict comprehension)", a.nb[n]);
+                }
+            }
+            $if (xk == PYK_LISTCOMP && nk == 0) {
+                $if (_uf_eq(&fn, "set")) { rf_hit_s(h, "C403", "Unnecessary list comprehension (rewrite as a set comprehension)", a.nb[n]); }
+                $elif (_uf_eq(&fn, "dict") && rf_tuple2(a, rf_nd(a, x, 0))) { rf_hit_s(h, "C404", "Unnecessary list comprehension (rewrite as a dict comprehension)", a.nb[n]); }
+                $elif (_uf_eq(&fn, "list")) { rf_hit_s(h, "C411", "Unnecessary `list()` call (remove the outer call to `list()`)", a.nb[n]); }
+            }
+            # literals
+            $if (xlit && nk == 0) {
+                $var: $list[uint8] kind <- _uf_lit("tuple");
+                $if (xlist) { kind <- _uf_lit("list"); }
+                $if (_uf_eq(&fn, "set")) { rf_hit(h, "C405", &rf_msg2("Unnecessary ", &kind, " literal (rewrite as a set literal)"), a.nb[n]); }
+                $elif (_uf_eq(&fn, "dict")) { rf_hit(h, "C406", &rf_msg2("Unnecessary ", &kind, " literal (rewrite as a dict literal)"), a.nb[n]); }
+                $elif (_uf_eq(&fn, "tuple")) {
+                    $if (xlist) { rf_hit_s(h, "C409", "Unnecessary list literal passed to `tuple()` (rewrite as a tuple literal)", a.nb[n]); }
+                    $else { rf_hit_s(h, "C409", "Unnecessary tuple literal passed to `tuple()` (remove the outer call to `tuple()`)", a.nb[n]); }
+                } $elif (_uf_eq(&fn, "list")) {
+                    $if (xlist) { rf_hit_s(h, "C410", "Unnecessary list literal passed to `list()` (remove the outer call to `list()`)", a.nb[n]); }
+                    $else { rf_hit_s(h, "C410", "Unnecessary tuple literal passed to `list()` (rewrite as a single list literal)", a.nb[n]); }
+                }
+            }
+            # dict(dict literal / comprehension)
+            $if (_uf_eq(&fn, "dict") && nk == 0) {
+                $if (xk == PYK_DICT) { rf_hit_s(h, "C418", "Unnecessary dict literal passed to `dict()` (remove the outer call to `dict()`)", a.nb[n]); }
+                $elif (xk == PYK_DICTCOMP) { rf_hit_s(h, "C418", "Unnecessary dict comprehension passed to `dict()` (remove the outer call to `dict()`)", a.nb[n]); }
+            }
+            # C413 / C414: a conversion around a conversion
+            $if (xk == PYK_CALL && rf_is(a, rf_nd(a, x, 0), PYK_NAME) && rf_count(a, x, 1) >= 1) {
+                $var: $list[uint8] inn <- rf_s(a, rf_nd(a, x, 0), 0);
+                $var: bool iname <- rf_is_builtin_call(a, c, x, "list") || rf_is_builtin_call(a, c, x, "tuple") || rf_is_builtin_call(a, c, x, "set") || rf_is_builtin_call(a, c, x, "sorted")
+                    || rf_is_builtin_call(a, c, x, "reversed");
+                $if (iname) {
+                    $var: bool il <- _uf_eq(&inn, "list");
+                    $var: bool it <- _uf_eq(&inn, "tuple");
+                    $var: bool is <- _uf_eq(&inn, "set");
+                    $var: bool iso <- _uf_eq(&inn, "sorted");
+                    $var: bool ir <- _uf_eq(&inn, "reversed");
+                    $var: bool c413 <- iso && (_uf_eq(&fn, "list") || _uf_eq(&fn, "reversed"));
+                    $var: bool c414 <- false;
+                    $if (_uf_eq(&fn, "list")) { c414 <- il || it; }
+                    $elif (_uf_eq(&fn, "tuple")) { c414 <- il || it; }
+                    $elif (_uf_eq(&fn, "set")) { c414 <- il || it || is || iso || ir; }
+                    $elif (_uf_eq(&fn, "sorted")) { c414 <- il || it || iso || ir; }
+                    $if (c413) {
+                        $var: $list[uint8] m <- rf_msg2("Unnecessary `", &fn, "()` call around `sorted()`");
+                        rf_hit(h, "C413", &m, a.nb[n]);
+                    } $elif (c414) {
+                        $var: $list[uint8] m <- _uf_lit("Unnecessary `"); _uf_catl(&mut m, &inn); _uf_cat(&mut m, "()` call within `"); _uf_catl(&mut m, &fn); _uf_cat(&mut m, "()`");
+                        rf_hit(h, "C414", &m, a.nb[n]);
+                    }
+                }
+            }
+            # C415: reversing subscript inside set / sorted / reversed
+            $if ((_uf_eq(&fn, "set") || _uf_eq(&fn, "sorted") || _uf_eq(&fn, "reversed")) && xk == PYK_SUBSCRIPT && rf_is(a, rf_nd(a, x, 1), PYK_SLICE)) {
+                $var: uint64 sl <- rf_nd(a, x, 1);
+                $if (rf_nd(a, sl, 0) == PY_NIL && rf_nd(a, sl, 1) == PY_NIL && rf_nd(a, sl, 2) != PY_NIL && _uf_eq(&rf_cu(a, rf_nd(a, sl, 2)), "-1")) {
+                    $var: $list[uint8] m <- rf_msg2("Unnecessary subscript reversal of iterable within `", &fn, "()`");
+                    rf_hit(h, "C415", &m, a.nb[n]);
+                }
+            }
+            # C417 on a wrapped map
+            $var: uint64 lam <- 0;
+            $if (rf_is(a, x, PYK_CALL) && (_uf_eq(&fn, "list") || _uf_eq(&fn, "set") || _uf_eq(&fn, "dict")) && nk == 0 && rf_map_lambda(a, c, x, &mut lam)) {
+                $if (_uf_eq(&fn, "list")) { rf_hit_s(h, "C417", "Unnecessary `map()` usage (rewrite using a list comprehension)", a.nb[n]); }
+                $elif (_uf_eq(&fn, "set")) { rf_hit_s(h, "C417", "Unnecessary `map()` usage (rewrite using a set comprehension)", a.nb[n]); }
+                $elif (rf_tuple2(a, rf_nd(a, lam, 1))) { rf_hit_s(h, "C417", "Unnecessary `map()` usage (rewrite using a dict comprehension)", a.nb[n]); }
+            }
+        }
+    }
+}

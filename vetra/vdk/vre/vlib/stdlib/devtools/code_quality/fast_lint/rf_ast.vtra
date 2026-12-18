@@ -116,7 +116,7 @@ $fn: rf_at(a: &PyAst, order: &$list[uint64], kind: uint64, off: uint64) -> uint6
 # bn / bo: every name the file binds (parameters, stores, defs, imports) and where; in_name / in_qual: the import bindings (the name and the qualified name it stands for)
 $struct: RfCtx {
     $list[uint64] order; $list[uint64] parent;
-    $list[$list[uint8]] bn; $list[uint64] bo; $list[bool] bi;
+    $list[$list[uint8]] bn; $list[uint64] bo; $list[bool] bi; $list[uint64] bs;
     $list[$list[uint8]] in_name; $list[$list[uint8]] in_qual;
 }
 $fn: rf_dotted_first(nm: &$list[uint8]) -> $list[uint8] {
@@ -138,6 +138,16 @@ $fn: rf_in_class_scope(a: &PyAst, c: &RfCtx, n: uint64) -> bool {
     }
     $ret false;
 }
+# the function or lambda that holds a binding (PY_NIL for the module scope); an argument belongs to its own function
+$fn: rf_scope_of(a: &PyAst, c: &RfCtx, n: uint64) -> uint64 {
+    $var: uint64 p <- c.parent[n];
+    $while (p != PY_NIL) {
+        $var: uint64 k <- py_kind(a, p);
+        $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_LAMBDA) { $ret p; }
+        p <- c.parent[p];
+    }
+    $ret PY_NIL;
+}
 $fn: rf_ctx_build(a: &PyAst, c: &mut RfCtx) -> void {
     rf_walk(a, &mut c.order, &mut c.parent);
     $var: uint64 i <- 0;
@@ -145,9 +155,9 @@ $fn: rf_ctx_build(a: &PyAst, c: &mut RfCtx) -> void {
         $var: uint64 n <- c.order[i];
         i <- i + 1;
         $var: uint64 k <- py_kind(a, n);
-        $if (k == PYK_ARG || ((k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) && !rf_in_class_scope(a, c, n))) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); c.bi.push(false); }
-        $elif (k == PYK_NAME && py_get_val(a, n, 1) == PYE_STORE && !rf_in_class_scope(a, c, n)) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); c.bi.push(false); }
-        $elif (k == PYK_EXCEPTHANDLER && rf_has_s(a, n, 1)) { c.bn.push(rf_s(a, n, 1)); c.bo.push(a.nb[n]); c.bi.push(false); }
+        $if (k == PYK_ARG || ((k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) && !rf_in_class_scope(a, c, n))) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); c.bi.push(false); c.bs.push(rf_scope_of(a, c, n)); }
+        $elif (k == PYK_NAME && py_get_val(a, n, 1) == PYE_STORE && !rf_in_class_scope(a, c, n)) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); c.bi.push(false); c.bs.push(rf_scope_of(a, c, n)); }
+        $elif (k == PYK_EXCEPTHANDLER && rf_has_s(a, n, 1)) { c.bn.push(rf_s(a, n, 1)); c.bo.push(a.nb[n]); c.bi.push(false); c.bs.push(rf_scope_of(a, c, n)); }
         $elif (k == PYK_IMPORT || k == PYK_IMPORTFROM) {
             $var: uint64 fld <- 0;
             $if (k == PYK_IMPORTFROM) { fld <- 1; }
@@ -172,7 +182,7 @@ $fn: rf_ctx_build(a: &PyAst, c: &mut RfCtx) -> void {
                     _uf_catl(&mut qual, &nm);
                 }
                 c.in_name.push(_uf_copy(&bound)); c.in_qual.push(qual);
-                c.bn.push(bound); c.bo.push(a.nb[al]); c.bi.push(true);
+                c.bn.push(bound); c.bo.push(a.nb[al]); c.bi.push(true); c.bs.push(rf_scope_of(a, c, n));
             }
         }
     }
@@ -184,6 +194,18 @@ $fn: rf_import_qual(c: &RfCtx, w: &$list[uint8]) -> $list[uint8] {
     $ret [];
 }
 # true when the name is bound by something other than an import (a parameter, a store, a def) anywhere in the file
+# true when a binding of the name that is not an import is visible at the node: at module level or in a function around it
+$fn: rf_bound_visible(a: &PyAst, c: &RfCtx, n: uint64, w: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < c.bn.len() as uint64) {
+        $if (!c.bi[i] && _uf_same(&c.bn[i], w)) {
+            $var: uint64 sc <- c.bs[i];
+            $if (sc == PY_NIL || (a.nb[sc] <= a.nb[n] && a.ne[n] <= a.ne[sc])) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
 $fn: rf_bound_other(c: &RfCtx, w: &$list[uint8]) -> bool {
     $var: uint64 cnt <- 0;
     $var: uint64 i <- 0;
@@ -235,7 +257,7 @@ $fn: rf_qualified(a: &PyAst, c: &RfCtx, n: uint64) -> $list[uint8] {
         _uf_catl(&mut q, &rest);
         $ret q;
     }
-    $if (rf_bound_other(c, &first)) { $ret []; }
+    $if (rf_bound_visible(a, c, n, &first)) { $ret []; }
     $ret d;
 }
 $fn: rf_q_is(a: &PyAst, c: &RfCtx, n: uint64, s: str) -> bool { $ret _uf_eq(&rf_qualified(a, c, n), s); }

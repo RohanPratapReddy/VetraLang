@@ -58,7 +58,10 @@ $fn: rf_has_double_star(a: &PyAst, call: uint64) -> bool {
     $ret false;
 }
 $fn: rf_is_builtin_call(a: &PyAst, c: &RfCtx, n: uint64, name: str) -> bool {
-    $ret rf_is(a, n, PYK_CALL) && rf_is_name(a, rf_nd(a, n, 0), name) && rf_q_is(a, c, rf_nd(a, n, 0), name);
+    $if (!rf_is(a, n, PYK_CALL) || !rf_is_name(a, rf_nd(a, n, 0), name)) { $ret false; }
+    $if (rf_q_is(a, c, rf_nd(a, n, 0), name)) { $ret true; }
+    $var: $list[uint8] bq <- _uf_lit("builtins."); _uf_cat(&mut bq, name);
+    $ret _uf_same(&rf_qualified(a, c, rf_nd(a, n, 0)), &bq);
 }
 # nodes inside the range of n (descendants and n)
 $fn: rf_inside(a: &PyAst, n: uint64, m: uint64) -> bool { $ret a.nb[m] >= a.nb[n] && a.ne[m] <= a.ne[n]; }
