@@ -150,7 +150,7 @@ $fn:"host_signal_stream_close"(&HostSignalStream s) -> int64 {
 # ---- installed handlers: the top half ----
 # the host calls this when a handled signal arrives: bit sig-1 of the pending word is set (signals coalesce like the kernel's)
 $fn:"proc_host_sig_top"(int64 sig) -> void {
-    atomic_fetch_or_u64(&proc_host_sig_word[0], 1 <&s ((sig - 1) as uint64));
+    atomic_fetch_or_u64(&proc_host_sig_word[0], 1 <&s (($host_signal_number(sig) - 1) as uint64));
     $ret;
 }
 # installs the top half for sig: later deliveries set bit sig-1 of the pending word (coalescing like the kernel); fault signals and SIGKILL/SIGSTOP are refused

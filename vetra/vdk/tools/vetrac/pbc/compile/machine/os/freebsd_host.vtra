@@ -17,6 +17,7 @@ $fn: fb_raw(ptr cx, int64 n) -> void {
 $fn: fb_zero_slot(ptr cx, int64 off) -> void { ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, off); e32(cx, 0); }
 $fn: fb_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == HOST_SIGNAL_NUMBER || ((imm == HOST_SIGNAL_SET || imm == HOST_SIGNAL_GET) && !target_nbsd(cx))) { bsd_x_signal(cx, r, imm); $ret; }
     $if (target_nbsd(cx)) { nb_host(cx, r, imm); $ret; }
     $if (target_obsd(cx)) { ob_host(cx, r, imm); $ret; }
     $if (imm == HOST_THREAD_START) {

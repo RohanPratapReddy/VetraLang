@@ -1,0 +1,198 @@
+# The signal host operations (shared/container/vir.vtra) on the 4.4BSD family and Darwin, which number a few signals differently from Linux. The number a caller gives is the
+# Linux one; it is turned into the system's own before the call, and a handler runs under the system's own number (signal_number turns it back). The record the system
+# reads is the one of "sigaction": FreeBSD takes the handler, the flags and a 16 byte mask; OpenBSD and Darwin the handler, a 4 byte mask and the flags. No return stub is
+# written: the system (or its C library, on Darwin) provides the path back. Not here: NetBSD (it asks for the program's own return stub; the operations are refused by name).
+# the number the system uses for a Linux signal (255: none)
+$fn: bsd_sig_host_of(int64 n) -> int64 {
+    $if (n == 0 || n == 16 || n == 30 || n > 31) { $ret 255; }
+    $if (n == 7) { $ret 10; } $if (n == 10) { $ret 30; } $if (n == 12) { $ret 31; } $if (n == 17) { $ret 20; } $if (n == 18) { $ret 19; }
+    $if (n == 19) { $ret 17; } $if (n == 20) { $ret 18; } $if (n == 23) { $ret 16; } $if (n == 29) { $ret 23; } $if (n == 31) { $ret 12; }
+    $ret n;
+}
+# the Linux number of a signal under the system's number (255: none)
+$fn: bsd_sig_linux_of(int64 n) -> int64 {
+    $var: int64 m <- 0;
+    $while (m <= 31) { $if (bsd_sig_host_of(m) == n) { $ret m; } m <- m + 1; }
+    $ret 255;
+}
+# a jump over a table of 33 bytes (index 0 to 32; index 32 and above are "none"), then the place of the table
+$fn: bsd_sig_table(ptr cx, int64 to_host) -> int64 {
+    eb(cx, 0xE9); $var: int64 over <- x_pos(cx); e32(cx, 0);
+    $var: int64 at <- x_pos(cx);
+    $var: int64 i <- 0;
+    $while (i <= 32) {
+        $if (i == 32) { eb(cx, 255); } $else $if (to_host == 1) { eb(cx, bsd_sig_host_of(i)); } $else { eb(cx, bsd_sig_linux_of(i)); }
+        i <- i + 1;
+    }
+    patch32(cx, over, x_pos(cx) - (over + 4));
+    $ret at;
+}
+# x86-64: eax = the system's number for the Linux signal in eax; a signal with none sends the code to the place that the returned position patches
+$fn: bsd_x_to_host(ptr cx) -> int64 {
+    $var: int64 tbl <- bsd_sig_table(cx, 1);
+    ebytes3(cx, 0x83, 0xF8, 32);
+    ebytes2(cx, 0x76, 0x05);
+    eb(cx, 0xB8); e32(cx, 32);
+    ebytes3(cx, 0x48, 0x8D, 0x0D); e32(cx, tbl - (x_pos(cx) + 4));
+    ebytes4(cx, 0x0F, 0xB6, 0x04, 0x01);
+    ebytes2(cx, 0x3C, 0xFF);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 none <- x_pos(cx); e32(cx, 0);
+    $ret none;
+}
+# x86-64: the sigaction call of the target with edi = number, rsi = new record or 0, rdx = old record or 0
+$fn: bsd_x_sigaction(ptr cx, int64 pos) -> void {
+    $if (target_mac(cx)) { mac_x_call(cx, 498, pos); $ret; }
+    $if (target_fbsd(cx)) { fb_raw(cx, 416); $ret; }
+    fb_raw(cx, 46);
+}
+$fn: bsd_x_signal(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: int64 pos <- rd(r, 48);
+    $if (imm == HOST_SIGNAL_SET) {
+        mov_load(cx, 0, temp_off(cx, rd(args, 0)));
+        $var: int64 none <- bsd_x_to_host(cx);
+        ebytes2(cx, 0x89, 0xC7);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x30);
+        mov_load(cx, 1, temp_off(cx, rd(args, 8)));
+        ebytes4(cx, 0x48, 0x89, 0x0C, 0x24);
+        ebytes3(cx, 0x48, 0xC7, 0x44); ebytes2(cx, 0x24, 0x08); e32(cx, 0);
+        ebytes3(cx, 0x48, 0xC7, 0x44); ebytes2(cx, 0x24, 0x10); e32(cx, 0);
+        ebytes3(cx, 0x48, 0xC7, 0x44); ebytes2(cx, 0x24, 0x18); e32(cx, 0);
+        $if (target_fbsd(cx)) { ebytes4(cx, 0xC7, 0x44, 0x24, 0x08); e32(cx, 2); } $else { ebytes4(cx, 0xC7, 0x44, 0x24, 0x0C); e32(cx, 2); }
+        ebytes3(cx, 0x48, 0x89, 0xE6);
+        ebytes2(cx, 0x31, 0xD2);
+        bsd_x_sigaction(cx, pos);
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x30);
+        eb(cx, 0xE9); $var: int64 done <- x_pos(cx); e32(cx, 0);
+        patch32(cx, none, x_pos(cx) - (none + 4));
+        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 22);
+        patch32(cx, done, x_pos(cx) - (done + 4));
+        $ret;
+    }
+    $if (imm == HOST_SIGNAL_GET) {
+        mov_load(cx, 0, temp_off(cx, rd(args, 0)));
+        $var: int64 none <- bsd_x_to_host(cx);
+        ebytes2(cx, 0x89, 0xC7);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x30);
+        ebytes2(cx, 0x31, 0xF6);
+        ebytes3(cx, 0x48, 0x89, 0xE2);
+        bsd_x_sigaction(cx, pos);
+        ebytes3(cx, 0x48, 0x85, 0xC0);
+        ebytes2(cx, 0x0F, 0x85); $var: int64 bad <- x_pos(cx); e32(cx, 0);
+        ebytes4(cx, 0x48, 0x8B, 0x0C, 0x24);
+        mov_load(cx, 2, temp_off(cx, rd(args, 8)));
+        ebytes3(cx, 0x48, 0x89, 0x0A);
+        ebytes2(cx, 0x31, 0xC0);
+        patch32(cx, bad, x_pos(cx) - (bad + 4));
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x30);
+        eb(cx, 0xE9); $var: int64 done <- x_pos(cx); e32(cx, 0);
+        patch32(cx, none, x_pos(cx) - (none + 4));
+        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 22);
+        patch32(cx, done, x_pos(cx) - (done + 4));
+        $ret;
+    }
+    $if (imm == HOST_SIGNAL_NUMBER) {
+        mov_load(cx, 0, temp_off(cx, rd(args, 0)));
+        $var: int64 tbl <- bsd_sig_table(cx, 0);
+        ebytes4(cx, 0x48, 0x83, 0xF8, 32);
+        ebytes2(cx, 0x77, 0x12);
+        ebytes3(cx, 0x48, 0x8D, 0x0D); e32(cx, tbl - (x_pos(cx) + 4));
+        ebytes4(cx, 0x0F, 0xB6, 0x14, 0x01);
+        ebytes3(cx, 0x80, 0xFA, 0xFF);
+        ebytes2(cx, 0x74, 0x02);
+        ebytes2(cx, 0x89, 0xD0);
+        $ret;
+    }
+    host_refuse(cx, imm, pos);
+}
+# ARM64 Darwin: the same, with the table lookup and the call written for that machine
+$fn: bsd_a_to_host(ptr cx) -> int64 {
+    $var: int64 over <- a_fwd(cx, 0x14000000);
+    $var: int64 tbl <- x_pos(cx);
+    $var: int64 i <- 0;
+    $while (i < 36) {
+        $var: int64 w <- 0;
+        $var: int64 k <- 0;
+        $while (k < 4) {
+            $var: int64 idx <- i + k;
+            $var: int64 b <- 255;
+            $if (idx < 32) { b <- bsd_sig_host_of(idx); }
+            w <- w | (b <&s (k * 8));
+            k <- k + 1;
+        }
+        ai(cx, w);
+        i <- i + 4;
+    }
+    a_here(cx, over);
+    ai(cx, 0xF100801F);
+    $var: int64 ok <- a_fwd(cx, 0x54000009);
+    a_const(cx, 0, 32);
+    a_here(cx, ok);
+    $var: int64 off <- tbl - x_pos(cx);
+    ai(cx, 0x10000001 | ((off & 3) <&s 29) | (((off >&s 2) & 0x7FFFF) <&s 5));
+    ai(cx, 0x38606820);
+    ai(cx, 0x7103FC1F);
+    $ret a_fwd(cx, 0x54000000);
+}
+$fn: mac_a_signal(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: int64 pos <- rd(r, 48);
+    $if (imm == HOST_SIGNAL_SET || imm == HOST_SIGNAL_GET) {
+        a_ld(cx, 0, rd(args, 0));
+        $var: int64 none <- bsd_a_to_host(cx);
+        ai(cx, 0xD10083FF);
+        $if (imm == HOST_SIGNAL_SET) {
+            a_ld(cx, 9, rd(args, 8));
+            ai(cx, 0xF90003E9); ai(cx, 0xF90007FF);
+            ai(cx, 0x5280004A); ai(cx, 0xB9000FEA);
+            ai(cx, 0x910003E1); a_const(cx, 2, 0);
+        } $else {
+            ai(cx, 0xF90003FF); ai(cx, 0xF90007FF);
+            a_const(cx, 1, 0); ai(cx, 0x910003E2);
+        }
+        mac_a_do(cx, 498);
+        $if (imm == HOST_SIGNAL_GET) {
+            $var: int64 failed <- a_fwd(cx, 0xB5000000);
+            ai(cx, 0xF94003E9); a_ld(cx, 10, rd(args, 8)); ai(cx, 0xF9000149);
+            a_here(cx, failed);
+        }
+        ai(cx, 0x910083FF);
+        $var: int64 done <- a_fwd(cx, 0x14000000);
+        a_here(cx, none);
+        a_const(cx, 0, 0 - 22);
+        a_here(cx, done);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_SIGNAL_NUMBER) {
+        $var: int64 over <- a_fwd(cx, 0x14000000);
+        $var: int64 tbl <- x_pos(cx);
+        $var: int64 i <- 0;
+        $while (i < 36) {
+            $var: int64 w <- 0;
+            $var: int64 k <- 0;
+            $while (k < 4) {
+                $var: int64 idx <- i + k;
+                $var: int64 b <- 255;
+                $if (idx < 32) { b <- bsd_sig_linux_of(idx); }
+                w <- w | (b <&s (k * 8));
+                k <- k + 1;
+            }
+            ai(cx, w);
+            i <- i + 4;
+        }
+        a_here(cx, over);
+        a_ld(cx, 0, rd(args, 0));
+        ai(cx, 0xF100801F);
+        $var: int64 keep <- a_fwd(cx, 0x54000008);
+        $var: int64 off <- tbl - x_pos(cx);
+        ai(cx, 0x10000001 | ((off & 3) <&s 29) | (((off >&s 2) & 0x7FFFF) <&s 5));
+        ai(cx, 0x38606821);
+        ai(cx, 0x7103FC3F);
+        $var: int64 same <- a_fwd(cx, 0x54000000);
+        ai(cx, 0xAA0103E0);
+        a_here(cx, keep);
+        a_here(cx, same);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    host_refuse(cx, imm, pos);
+}

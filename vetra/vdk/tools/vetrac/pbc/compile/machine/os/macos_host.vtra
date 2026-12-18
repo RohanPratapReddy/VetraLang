@@ -7,6 +7,7 @@ $fn: mac_a_do(ptr cx, int64 nr) -> void { mac_note_call(cx, x_pos(cx), nr); ai(c
 
 $fn: mac_x_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == HOST_SIGNAL_SET || imm == HOST_SIGNAL_GET || imm == HOST_SIGNAL_NUMBER) { bsd_x_signal(cx, r, imm); $ret; }
     $var: int64 pos <- rd(r, 48);
     $if (imm == HOST_THREAD_START) {
         # the start routine, a C function of one argument, the record (entry, argument, id word)
@@ -123,6 +124,7 @@ $fn: mac_x_host(ptr cx, ptr r, int64 imm) -> void {
 
 $fn: mac_a_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == HOST_SIGNAL_SET || imm == HOST_SIGNAL_GET || imm == HOST_SIGNAL_NUMBER) { mac_a_signal(cx, r, imm); $ret; }
     $var: int64 pos <- rd(r, 48);
     $if (imm == HOST_THREAD_START) {
         $var: int64 over <- a_fwd(cx, 0x14000000);
