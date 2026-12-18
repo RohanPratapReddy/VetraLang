@@ -643,6 +643,7 @@ $const: int64 E_ICE <- 11300;
 $const: int64 E_VERIFY <- 11301;
 $const: int64 E_UNSUPPORTED <- 11302;
 $const: int64 E_RELOC <- 11303;
+$const: int64 E_UNSUPPORTED_RUN <- 11304;
 $const: int64 E_UNDEFINED_SYMBOL <- 11304;
 $const: int64 E_ENTRY_MISSING <- 11305;
 $const: int64 E_CODE_TOO_LARGE <- 11306;
@@ -736,6 +737,7 @@ $fn: diag_text(int64 code) -> ptr {
         11301 => { $ret "intermediate code failed verification"; }
         11302 => { $ret "construct not supported by this target"; }
         11303 => { $ret "relocation out of range"; }
+        11304 => { $ret "no translation of this system call on this target: the program stops with an illegal instruction if it runs this call"; }
         11304 => { $ret "undefined symbol"; }
         11305 => { $ret "entry function `main` is missing"; }
         11306 => { $ret "generated code too large"; }
@@ -843,7 +845,7 @@ $fn: diag_emit(ptr cx, int64 code, int64 off, ptr detail) -> void {
     $var: int64 is_warn <- 0;
     $var: int64 is_note <- 0;
     $if ((rd(cx, C_FLAGS) & F_NOPRIV) != 0 && code >= 11330 && code <= 11332) { is_warn <- 1; }
-    $if (code == E_SYNC_MARK_NATIVE || code == E_HINT_UNUSED) { is_warn <- 1; }
+    $if (code == E_SYNC_MARK_NATIVE || code == E_HINT_UNUSED || code == E_UNSUPPORTED_RUN) { is_warn <- 1; }
     # the inheritance lints: on unless --warn=no-inherit, and never counted as errors. inherit_depth and inherit_mutable_attr and
     # inherit_premature_abstract and inherit_prefer_composition are warnings; inherit_devirtualizable and inherit_impact are notes
     # (inheritance-and-composition.md 9), so they inform the build without asking for a change

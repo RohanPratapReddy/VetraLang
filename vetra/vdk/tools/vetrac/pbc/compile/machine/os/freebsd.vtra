@@ -147,6 +147,12 @@ $fn: bsd_x_wait_opts(ptr cx, int64 wcont) -> int64 {
     ebytes2(cx, 0x89, 0xC2);
     $ret bad;
 }
+# a system call that has no translation on the target: a warning that names it, and an instruction that stops the program if it is ever run
+# (a function nothing reaches is not lowered at all, so this is only for calls the program can make)
+$fn: bsd_unsupported_call(ptr cx, int64 pos, ptr detail) -> void {
+    diag_emit(cx, E_UNSUPPORTED_RUN, pos, detail);
+    $if (target_a64(cx)) { ai(cx, 0xD4200000); } $else { ebytes2(cx, 0x0F, 0x0B); }
+}
 # one Linux -> 4.4BSD/Darwin signal remap: if ecx == from, esi = to
 $fn: bsd_x_sig_one(ptr cx, int64 from, int64 to) -> void {
     ebytes3(cx, 0x83, 0xF9, from);
@@ -354,7 +360,7 @@ $fn: fb_call(ptr cx, int64 nr, int64 pos) -> void {
         $ret;
     }
     $var: int64 n <- fb_number(nr);
-    $if (n < 0) { diag_emit(cx, E_UNSUPPORTED, pos, "this system call on x86_64-freebsd (its structures or values differ and no translation is written)"); $ret; }
+    $if (n < 0) { bsd_unsupported_call(cx, pos, "this system call on x86_64-freebsd (its structures or values differ and no translation is written)"); $ret; }
     $var: int64 bad <- 0 - 1;
     $if (nr == 2) {
         ebytes2(cx, 0x89, 0xF1);

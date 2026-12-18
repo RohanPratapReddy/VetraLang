@@ -2647,6 +2647,55 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
     $var: int64 nf <- rd(cx, RD_NF);
     $var: int64 total <- rd(cx, RD_TOTAL);
     $var: int64 k <- 0;
+    # the functions the program can reach: the entry, every function whose address a global or the pool holds, and what those call or take the address of
+    $var: ptr reach <- perm_alloc(cx, (total + 2) * 8);
+    $var: int64 prune <- 0;
+    $if (!target_ptx(cx) && !target_amd(cx) && !target_spirv(cx)) { prune <- 1; }
+    $if (prune == 1) {
+        $var: int64 q0 <- 0;
+        $while (q0 < rd(cx, Y_NRELOC)) {
+            $var: int64 rt0 <- rd(rd(cx, Y_RELOC) as ptr, q0 * 16 + 8);
+            $if (rt0 >= RELOC_FN && rt0 < RELOC_DATA && rt0 - RELOC_FN < total) { wr(reach, (rt0 - RELOC_FN) * 8, 1); }
+            q0 <- q0 + 1;
+        }
+        $var: int64 en0 <- rd(cx, B_ENTRY) - 1;
+        $if (en0 >= 0 && en0 < total) { wr(reach, en0 * 8, 1); }
+        $var: ptr esrc <- perm_alloc(cx, REACH_EDGES * 8);
+        $var: ptr edst <- perm_alloc(cx, REACH_EDGES * 8);
+        $var: int64 ne <- 0;
+        wr(cx, B_RPOS, rd(cx, RD_BODY)); wr(cx, B_REND, window); wr(cx, B_RERR, 0);
+        k <- 0;
+        $while (k < nf) {
+            $var: int64 mark1 <- vir_begin(cx, 0);
+            $var: int64 uid1 <- virb_function(cx, total);
+            $if (uid1 < 0) { $ret 1; }
+            $var: int64 nv <- rd(cx, V_COUNT);
+            $var: int64 vi <- 0;
+            $while (vi < nv) {
+                $var: ptr vrec <- vir_rec(cx, vi);
+                $var: int64 vop <- rd(vrec, 0);
+                $if (vop == VO_CALL || vop == VO_FNADDR) {
+                    $var: int64 tgt <- rd(vrec, 40);
+                    $if (tgt >= 0 && tgt < total) {
+                        $if (ne >= REACH_EDGES) { fatal(cx, "too many calls to follow", 25); }
+                        wr(esrc, ne * 8, uid1); wr(edst, ne * 8, tgt); ne <- ne + 1;
+                    }
+                }
+                vi <- vi + 1;
+            }
+            vir_end(cx, mark1);
+            k <- k + 1;
+        }
+        $var: int64 spread <- 1;
+        $while (spread == 1) {
+            spread <- 0;
+            $var: int64 ei <- 0;
+            $while (ei < ne) {
+                $if (rd(reach, rd(esrc, ei * 8) * 8) != 0 && rd(reach, rd(edst, ei * 8) * 8) == 0) { wr(reach, rd(edst, ei * 8) * 8, 1); spread <- 1; }
+                ei <- ei + 1;
+            }
+        }
+    }
     # pass 2: verify, generate
     wr(cx, B_RPOS, rd(cx, RD_BODY)); wr(cx, B_REND, window); wr(cx, B_RERR, 0);
     be_begin(cx);
@@ -2656,6 +2705,7 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
         $var: int64 uid2 <- virb_function(cx, total);
         $if (uid2 < 0) { $ret 1; }
         $if (vir_verify(cx, uid2) != 0) { $ret 1; }
+        $if (prune == 1 && rd(reach, uid2 * 8) == 0) { vir_end(cx, mark2); k <- k + 1; $continue; }
         $if (rd(cx, C_OPT) != 1) { vir_simplify(cx); }
         vir_expand_bits(cx, 1);
         be_function(cx, uid2);

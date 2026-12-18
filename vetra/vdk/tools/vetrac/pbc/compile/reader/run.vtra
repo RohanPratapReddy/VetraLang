@@ -313,6 +313,8 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
     # the function table and the string pool
     fn_table_clear(cx);
     wr(cx, Y_FN_COUNT, nloc);
+    # the functions the program can reach: marked from the entry, from every function whose address a global or the pool holds, and along calls and address uses
+    $var: ptr reach <- perm_alloc(cx, (nloc + 2) * 8);
     $var: int64 f <- 0;
     r <- nimp;
     $while (r < nrows) {
@@ -349,7 +351,7 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
             $var: int64 ga <- rd(grel, gq * 32 + 16);
             $var: int64 gb <- rd(grel, gq * 32 + 24);
             $var: int64 where <- RELOC_GLOBAL + rd(grel, gq * 32);
-            $if (gk != 0) { reloc_add(cx, where, RELOC_FN + (ga - nimp)); }
+            $if (gk != 0) { reloc_add(cx, where, RELOC_FN + (ga - nimp)); $if (ga - nimp >= 0 && ga - nimp < nloc) { wr(reach, (ga - nimp) * 8, 1); } }
             $else $if (ga == gblob) { reloc_add(cx, where, RELOC_DATA + gb); }
             $else {
                 $if (pblob < 0) { pblob <- ga; }
@@ -371,7 +373,7 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
             $if (rtk == 0) {
                 $if (rta != pblob) { fatal(cx, "relocation to a blob other than the pool", 40); }
                 reloc_add(cx, rd(rel0, rq * 32), rtb);
-            } $else { reloc_add(cx, rd(rel0, rq * 32), 8589934592 + (rta - nimp)); }
+            } $else { reloc_add(cx, rd(rel0, rq * 32), 8589934592 + (rta - nimp)); $if (rta - nimp >= 0 && rta - nimp < nloc) { wr(reach, (rta - nimp) * 8, 1); } }
             rq <- rq + 1;
         }
     }
@@ -391,12 +393,82 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
     $var: ptr tpls <- 0 as ptr;
     $if (rd(cx, C_OPT) != 1) { tpls <- tp_build(cx, vx, nat, nimp, nrows); }
     wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+    $var: int64 prune <- 0;
+    $if (!target_ptx(cx) && !target_amd(cx) && !target_spirv(cx)) { prune <- 1; }
+    $if (prune == 1) {
+        # pass one: the calls and address uses of every function, as the back end will see them
+        $var: ptr fstart <- perm_alloc(cx, (nloc + 2) * 8);
+        $var: ptr edges <- perm_alloc(cx, REACH_EDGES * 8);
+        $var: int64 ne <- 0;
+        f <- 0;
+        r <- nimp;
+        $while (r < nrows) {
+            $var: int64 bl1 <- br_uleb(cx, 5) as int64;
+            $var: ptr bp1 <- rd(cx, B_RPOS) as ptr;
+            $var: int64 after1 <- rd(cx, B_RPOS) + bl1;
+            $var: int64 mark1 <- lw_function(cx, vx, nat, r, bp1, bl1);
+            $if (mark1 < 0) { $ret 1; }
+            $if (rd(cx, C_OPT) != 1) {
+                vir_simplify(cx);
+                $if (tpls as int64 != 0 && vir_inline(cx, tpls, nrows - nimp)) { vir_simplify(cx); }
+            }
+            vir_expand_bits(cx, 1);
+            wr(fstart, f * 8, ne);
+            $var: int64 nv <- rd(cx, V_COUNT);
+            $var: int64 vi <- 0;
+            $while (vi < nv) {
+                $var: ptr vrec <- vir_rec(cx, vi);
+                $var: int64 vop <- rd(vrec, 0);
+                $if (vop == VO_CALL || vop == VO_FNADDR) {
+                    $var: int64 tgt <- rd(vrec, 40);
+                    $if (tgt >= 0 && tgt < nloc) {
+                        $if (ne >= REACH_EDGES) { fatal(cx, "too many calls to follow", 25); }
+                        wr(edges, ne * 8, tgt); ne <- ne + 1;
+                    }
+                }
+                vi <- vi + 1;
+            }
+            vir_end(cx, mark1);
+            wr(cx, B_RPOS, after1); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+            f <- f + 1; r <- r + 1;
+        }
+        wr(fstart, f * 8, ne);
+        $var: int64 en <- rd(cx, B_ENTRY);
+        $if (en >= 0 && en < nloc) { wr(reach, en * 8, 1); }
+        $if (en >= 1 && en <= nloc) { wr(reach, (en - 1) * 8, 1); }
+        # the marks spread along the edges until nothing new is marked
+        $var: int64 spread <- 1;
+        $while (spread == 1) {
+            spread <- 0;
+            $var: int64 fi2 <- 0;
+            $while (fi2 < nloc) {
+                $if (rd(reach, fi2 * 8) == 1) {
+                    wr(reach, fi2 * 8, 2);
+                    $var: int64 ei <- rd(fstart, fi2 * 8);
+                    $var: int64 ee <- rd(fstart, fi2 * 8 + 8);
+                    $while (ei < ee) {
+                        $var: int64 ct <- rd(edges, ei * 8);
+                        $if (rd(reach, ct * 8) == 0) { wr(reach, ct * 8, 1); }
+                        ei <- ei + 1;
+                    }
+                    spread <- 1;
+                }
+                fi2 <- fi2 + 1;
+            }
+        }
+        wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+    }
     f <- 0;
     r <- nimp;
     $while (r < nrows) {
         $var: int64 bl <- br_uleb(cx, 5) as int64;
         $var: ptr bp <- rd(cx, B_RPOS) as ptr;
         $var: int64 after <- rd(cx, B_RPOS) + bl;
+        $if (prune == 1 && rd(reach, f * 8) == 0) {
+            wr(cx, B_RPOS, after); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+            f <- f + 1; r <- r + 1;
+            $continue;
+        }
         $var: int64 mark <- lw_function(cx, vx, nat, r, bp, bl);
         $if (mark < 0) { $ret 1; }
         $if (rd(cx, C_OPT) != 1) {
