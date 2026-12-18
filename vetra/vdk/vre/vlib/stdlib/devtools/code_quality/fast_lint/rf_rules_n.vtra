@@ -1,0 +1,376 @@
+$lang: 6;
+# rf_rules_n.vtra : pep8-naming (N801-N818) as ruff implements it with its default settings.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ./rf_ast;
+$import: ./rf_msg;
+$import: ./rf_rules_e;
+$import: ./rf_rules_b;
+
+# ---------------------------------------------------------------- characters
+$fn: rf_cps(t: &$list[uint8]) -> $list[uint64] {
+    $var: $list[uint64] r <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $while (i < n) {
+        $var: uint64 b <- t[i] as uint64;
+        $if (b < 128) { r.push(b); i <- i + 1; }
+        $elif (b >= 0xC0 && b < 0xE0 && i + 1 < n) { r.push((b - 0xC0) * 64 + (t[i + 1] as uint64 - 128)); i <- i + 2; }
+        $elif (b >= 0xE0 && b < 0xF0 && i + 2 < n) { r.push((b - 0xE0) * 4096 + (t[i + 1] as uint64 - 128) * 64 + (t[i + 2] as uint64 - 128)); i <- i + 3; }
+        $else { r.push(0x10000); i <- i + 1; }
+    }
+    $ret r;
+}
+$fn: rf_cp_up(c: uint64) -> bool {
+    $if (c >= 'A' as uint64 && c <= 'Z' as uint64) { $ret true; }
+    $if (c < 128) { $ret false; }
+    $if (c >= 0xC0 && c <= 0xDE) { $ret c != 0xD7; }
+    $if (c >= 0x100 && c <= 0x137) { $ret c % 2 == 0 && c != 0x130 + 1; }
+    $if (c >= 0x139 && c <= 0x148) { $ret c % 2 == 1; }
+    $if (c >= 0x14A && c <= 0x177) { $ret c % 2 == 0; }
+    $if (c == 0x178) { $ret true; }
+    $if (c >= 0x179 && c <= 0x17E) { $ret c % 2 == 1; }
+    $if (c >= 0x386 && c <= 0x38F) { $ret c == 0x386 || c >= 0x388; }
+    $if (c >= 0x391 && c <= 0x3A9) { $ret c != 0x3A2; }
+    $if (c >= 0x400 && c <= 0x42F) { $ret true; }
+    $ret false;
+}
+$fn: rf_cp_lo(c: uint64) -> bool {
+    $if (c >= 'a' as uint64 && c <= 'z' as uint64) { $ret true; }
+    $if (c < 128) { $ret false; }
+    $if (c == 0xB5 || c == 0xAA || c == 0xBA) { $ret true; }
+    $if (c >= 0xDF && c <= 0xFF) { $ret c != 0xF7; }
+    $if (c >= 0x100 && c <= 0x137) { $ret c % 2 == 1 || c == 0x131; }
+    $if (c == 0x138) { $ret true; }
+    $if (c >= 0x139 && c <= 0x148) { $ret c % 2 == 0; }
+    $if (c == 0x149) { $ret true; }
+    $if (c >= 0x14A && c <= 0x177) { $ret c % 2 == 1; }
+    $if (c >= 0x179 && c <= 0x17E) { $ret c % 2 == 0; }
+    $if (c == 0x17F) { $ret true; }
+    $if (c == 0x390 || (c >= 0x3AC && c <= 0x3CE)) { $ret true; }
+    $if (c >= 0x430 && c <= 0x45F) { $ret true; }
+    $ret false;
+}
+$fn: rf_has_up(t: &$list[uint8]) -> bool {
+    $var: $list[uint64] c <- rf_cps(t);
+    $var: uint64 i <- 0;
+    $while (i < c.len() as uint64) { $if (rf_cp_up(c[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: rf_has_lo(t: &$list[uint8]) -> bool {
+    $var: $list[uint64] c <- rf_cps(t);
+    $var: uint64 i <- 0;
+    $while (i < c.len() as uint64) { $if (rf_cp_lo(c[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# a name with a lowercase letter and no uppercase letter
+$fn: rf_n_lower(t: &$list[uint8]) -> bool { $ret !rf_has_up(t) && rf_has_lo(t); }
+$fn: rf_n_upper(t: &$list[uint8]) -> bool { $ret rf_has_up(t) && !rf_has_lo(t); }
+$fn: rf_n_camel(t: &$list[uint8]) -> bool {
+    $if (rf_n_lower(t) || rf_n_upper(t)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == '_') { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: rf_n_mixed(t: &$list[uint8]) -> bool {
+    $var: uint64 s <- 0;
+    $while (s < t.len() as uint64 && t[s] == '_') { s <- s + 1; }
+    $var: $list[uint8] r <- [];
+    $while (s < t.len() as uint64) { r.push(t[s]); s <- s + 1; }
+    $var: $list[uint64] c <- rf_cps(&r);
+    $if (c.len() == 0 || !rf_cp_lo(c[0])) { $ret false; }
+    $var: uint64 i <- 1;
+    $while (i < c.len() as uint64) { $if (rf_cp_up(c[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: rf_n_ignored(t: &$list[uint8]) -> bool {
+    $var: $list[str] ig <- ["setUp", "tearDown", "setUpClass", "tearDownClass", "setUpModule", "tearDownModule", "asyncSetUp", "asyncTearDown", "setUpTestData", "failureException", "longMessage", "maxDiff"];
+    $var: uint64 i <- 0;
+    $while (i < ig.len) { $if (_uf_eq(t, ig[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: rf_n_acronym(name: &$list[uint8], asn: &$list[uint8]) -> bool {
+    $var: $list[uint8] u <- [];
+    $var: uint64 i <- 0;
+    $while (i < name.len() as uint64) { $if (name[i] >= 'A' && name[i] <= 'Z') { u.push(name[i]); } i <- i + 1; }
+    $ret _uf_same(&u, asn);
+}
+$fn: rf_n_msg(pre: str, a1: &$list[uint8], mid: str, a2: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- _uf_lit(pre);
+    $if (a1.len() > 0 || mid.len > 0) { rf_bt(&mut m, a1); }
+    _uf_cat(&mut m, mid);
+    $if (a2.len() > 0) { rf_bt(&mut m, a2); }
+    $ret m;
+}
+$fn: rf_n_trim(t: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- t.len() as uint64;
+    $while (s < e && t[s] == '_') { s <- s + 1; }
+    $while (e > s && t[e - 1] == '_') { e <- e - 1; }
+    $var: $list[uint8] r <- [];
+    $while (s < e) { r.push(t[s]); s <- s + 1; }
+    $ret r;
+}
+
+# ---------------------------------------------------------------- decorators and classes
+$fn: rf_n_decorated(a: &PyAst, c: &RfCtx, fn: uint64, q1: str, q2: str) -> bool {
+    $var: uint64 fld <- 3;
+    $if (rf_is(a, fn, PYK_CLASSDEF)) { fld <- 4; }
+    $var: uint64 i <- 0;
+    $while (i < rf_count(a, fn, fld)) {
+        $var: uint64 d <- rf_item(a, fn, fld, i);
+        $if (rf_is(a, d, PYK_CALL)) { d <- rf_nd(a, d, 0); }
+        $var: $list[uint8] q <- rf_qualified(a, c, d);
+        $if (_uf_eq(&q, q1) || _uf_eq(&q, q2)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: rf_n_meta_base(a: &PyAst, c: &RfCtx, b: uint64, metas: &$list[$list[uint8]]) -> bool {
+    $var: $list[uint8] q <- rf_qualified(a, c, b);
+    $if (_uf_eq(&q, "type") || _uf_eq(&q, "builtins.type") || _uf_eq(&q, "abc.ABCMeta") || _uf_eq(&q, "enum.EnumMeta") || _uf_eq(&q, "enum.EnumType")) { $ret true; }
+    $if (rf_is(a, b, PYK_NAME)) {
+        $var: $list[uint8] id <- rf_name_id(a, b);
+        $var: uint64 i <- 0;
+        $while (i < metas.len() as uint64) { $if (_uf_same(&metas[i], &id)) { $ret true; } i <- i + 1; }
+    }
+    $ret false;
+}
+$fn: rf_n_is_meta(a: &PyAst, c: &RfCtx, cl: uint64, metas: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < rf_count(a, cl, 1)) { $if (rf_n_meta_base(a, c, rf_item(a, cl, 1, i), metas)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# does a base of the class resolve to one of the qualified names, or to an earlier class in the list
+$fn: rf_n_base_in(a: &PyAst, c: &RfCtx, cl: uint64, qs: &$list[str], prior: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < rf_count(a, cl, 1)) {
+        $var: uint64 b <- rf_item(a, cl, 1, i);
+        i <- i + 1;
+        $var: $list[uint8] q <- rf_qualified(a, c, b);
+        $var: uint64 z <- 0;
+        $while (z < qs.len) { $if (_uf_eq(&q, qs[z])) { $ret true; } z <- z + 1; }
+        $if (rf_is(a, b, PYK_NAME)) {
+            $var: $list[uint8] id <- rf_name_id(a, b);
+            z <- 0;
+            $while (z < prior.len() as uint64) { $if (_uf_same(&prior[z], &id)) { $ret true; } z <- z + 1; }
+        }
+    }
+    $ret false;
+}
+$fn: rf_n_dunder_known(t: &$list[uint8]) -> bool {
+    $var: $list[str] k <- ["__abs__", "__add__", "__aenter__", "__aexit__", "__aiter__", "__and__", "__anext__", "__await__", "__bool__", "__buffer__", "__bytes__", "__call__", "__ceil__", "__class__", "__class_getitem__", "__complex__", "__contains__", "__copy__", "__deepcopy__", "__del__", "__delattr__", "__delete__", "__delitem__", "__dict__", "__dir__", "__divmod__", "__doc__", "__enter__", "__eq__", "__exit__", "__float__", "__floor__", "__floordiv__", "__format__", "__fspath__", "__ge__", "__get__", "__getattr__", "__getattribute__", "__getitem__", "__getnewargs__", "__getnewargs_ex__", "__getstate__", "__gt__", "__hash__", "__iadd__", "__iand__", "__ifloordiv__", "__ilshift__", "__imatmul__", "__imod__", "__imul__", "__index__", "__init__", "__init_subclass__", "__instancecheck__", "__int__", "__invert__", "__ior__", "__ipow__", "__irshift__", "__isub__", "__iter__", "__itruediv__", "__ixor__", "__le__", "__len__", "__length_hint__", "__lshift__", "__lt__", "__matmul__", "__missing__", "__mod__", "__module__", "__mro_entries__", "__mul__", "__ne__", "__neg__", "__new__", "__next__", "__or__", "__pos__", "__post_init__", "__pow__", "__prepare__", "__radd__", "__rand__", "__rdivmod__", "__reduce__", "__reduce_ex__", "__release_buffer__", "__repr__", "__reversed__", "__rfloordiv__", "__rlshift__", "__rmatmul__", "__rmod__", "__rmul__", "__ror__", "__round__", "__rpow__", "__rrshift__", "__rshift__", "__rsub__", "__rtruediv__", "__rxor__", "__set__", "__set_name__", "__setattr__", "__setitem__", "__setstate__", "__sizeof__", "__str__", "__sub__", "__subclasscheck__", "__subclasses__", "__subclasshook__", "__truediv__", "__trunc__", "__weakref__", "__xor__"];
+    $var: uint64 i <- 0;
+    $while (i < k.len) { $if (_uf_eq(t, k[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# a call that creates a named type, which is not a variable to name in lower case
+$fn: rf_n_type_call(a: &PyAst, c: &RfCtx, st: uint64) -> bool {
+    $var: uint64 v <- PY_NIL;
+    $if (rf_is(a, st, PYK_ASSIGN)) { v <- rf_nd(a, st, 1); }
+    $if (rf_is(a, st, PYK_ANNASSIGN)) {
+        $var: $list[uint8] qa <- rf_qualified(a, c, rf_nd(a, st, 1));
+        $if (_uf_eq(&qa, "typing.TypeAlias") || _uf_eq(&qa, "typing_extensions.TypeAlias")) { $ret true; }
+        v <- rf_nd(a, st, 2);
+    }
+    $if (v == PY_NIL || !rf_is(a, v, PYK_CALL)) { $ret false; }
+    $var: $list[uint8] q <- rf_qualified(a, c, rf_nd(a, v, 0));
+    $var: $list[str] ok <- ["collections.namedtuple", "typing.NamedTuple", "typing.TypedDict", "typing.TypeVar", "typing.NewType", "typing.ParamSpec", "typing.TypeVarTuple",
+        "typing_extensions.NamedTuple", "typing_extensions.TypedDict", "typing_extensions.TypeVar", "typing_extensions.NewType", "typing_extensions.ParamSpec", "typing_extensions.TypeVarTuple"];
+    $var: uint64 i <- 0;
+    $while (i < ok.len) { $if (_uf_eq(&q, ok[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# the class whose body holds the function (through if/try/with blocks), or nil
+$fn: rf_n_class_of(a: &PyAst, c: &RfCtx, fn: uint64) -> uint64 {
+    $var: uint64 p <- c.parent[fn];
+    $while (p != PY_NIL) {
+        $var: uint64 k <- py_kind(a, p);
+        $if (k == PYK_CLASSDEF) { $ret p; }
+        $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_LAMBDA) { $ret PY_NIL; }
+        p <- c.parent[p];
+    }
+    $ret PY_NIL;
+}
+$fn: rf_n_arg(a: &PyAst, g: uint64, h: &mut $list[RfHit]) -> void {
+    $var: $list[uint8] nm <- rf_s(a, g, 0);
+    $var: uint64 off <- a.nb[g];
+    $while (off > 0 && a.src[off - 1] == '*') { off <- off - 1; }
+    $if (rf_has_up(&nm) && !rf_n_ignored(&nm)) { rf_hit(h, "N803", &rf_n_msg("Argument name ", &nm, " should be lowercase", &[]), off); }
+}
+$fn: rf_n_args(a: &PyAst, args: uint64, h: &mut $list[RfHit]) -> void {
+    $var: uint64 fl <- 0;
+    $while (fl < 6) {
+        $if (fl == 4) { fl <- fl + 1; $continue; }
+        $if (fl == 2 || fl == 5) {
+            $var: uint64 x <- rf_nd(a, args, fl);
+            $if (x != PY_NIL) { rf_n_arg(a, x, h); }
+        } $else {
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, args, fl)) { rf_n_arg(a, rf_item(a, args, fl, j), h); j <- j + 1; }
+        }
+        fl <- fl + 1;
+    }
+}
+
+$fn: rf_rules_n(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit]) -> void {
+    $var: $list[$list[uint8]] metas <- [];
+    $var: $list[$list[uint8]] visitors <- [];
+    $var: $list[$list[uint8]] handlers <- [];
+    $var: $list[str] visitor_q <- ["ast.NodeVisitor", "ast.NodeTransformer"];
+    $var: $list[str] handler_q <- ["http.server.BaseHTTPRequestHandler", "http.server.SimpleHTTPRequestHandler", "http.server.CGIHTTPRequestHandler"];
+    $var: $list[uint64] gscope <- [];
+    $var: $list[$list[uint8]] gname <- [];
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_GLOBAL || k == PYK_NONLOCAL) {
+            $var: uint64 sc <- rf_scope_of(a, c, n);
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, n, 0)) { gscope.push(sc); gname.push(_uf_copy(&a.strs[rf_item(a, n, 0, j)])); j <- j + 1; }
+        }
+    }
+    i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_CLASSDEF) {
+            $var: $list[uint8] nm <- rf_s(a, n, 0);
+            $var: $list[uint8] st <- rf_n_trim(&nm);
+            $var: bool bad <- st.len() == 0 || !rf_cp_up(rf_cps(&st)[0]);
+            $var: uint64 q <- 0;
+            $while (q < st.len() as uint64) { $if (st[q] == '_') { bad <- true; } q <- q + 1; }
+            $if (bad) { rf_hit(h, "N801", &rf_n_msg("Class name ", &nm, " should use CapWords convention", &[]), rf_def_name_off(a, n)); }
+            $if (!_uf_ends(&nm, "Error")) {
+                $var: bool exc <- false;
+                q <- 0;
+                $while (q < rf_count(a, n, 1)) {
+                    $var: uint64 b <- rf_item(a, n, 1, q);
+                    $if (rf_is(a, b, PYK_NAME)) {
+                        $var: $list[uint8] id <- rf_name_id(a, b);
+                        $if (_uf_eq(&id, "Exception") || _uf_ends(&id, "Error")) { exc <- true; }
+                    }
+                    q <- q + 1;
+                }
+                $if (exc) { rf_hit(h, "N818", &rf_n_msg("Exception name ", &nm, " should be named with an Error suffix", &[]), rf_def_name_off(a, n)); }
+            }
+            $if (rf_n_is_meta(a, c, n, &metas)) { metas.push(_uf_copy(&nm)); }
+            $if (rf_n_base_in(a, c, n, &visitor_q, &visitors)) { visitors.push(_uf_copy(&nm)); }
+            $if (rf_n_base_in(a, c, n, &handler_q, &handlers)) { handlers.push(_uf_copy(&nm)); }
+        } $elif (rf_is_func(a, n)) {
+            $var: $list[uint8] nm <- rf_s(a, n, 0);
+            $var: bool over <- rf_n_decorated(a, c, n, "typing.override", "typing_extensions.override");
+            $var: uint64 par <- rf_n_class_of(a, c, n);
+            $var: bool in_class <- par != PY_NIL;
+            $if (!in_class && nm.len() > 4 && _uf_starts(&nm, "__") && _uf_ends(&nm, "__") && !_uf_eq(&nm, "__getattr__") && !_uf_eq(&nm, "__dir__")) {
+                rf_hit_s(h, "N807", "Function name should not start and end with `__`", rf_def_name_off(a, n));
+            }
+            $if (!over) {
+                $var: bool skip802 <- false;
+                $if (in_class && _uf_starts(&nm, "visit_") && rf_n_base_in(a, c, par, &visitor_q, &visitors)) { skip802 <- true; }
+                $if (in_class && _uf_starts(&nm, "do_") && rf_n_base_in(a, c, par, &handler_q, &handlers)) { skip802 <- true; }
+                $if (!skip802 && rf_has_up(&nm) && !rf_n_ignored(&nm)) { rf_hit(h, "N802", &rf_n_msg("Function name ", &nm, " should be lowercase", &[]), rf_def_name_off(a, n)); }
+                rf_n_args(a, rf_nd(a, n, 1), h);
+            }
+            $if (in_class) {
+                $var: bool is_static <- rf_n_decorated(a, c, n, "staticmethod", "builtins.staticmethod") || _uf_eq(&nm, "__new__");
+                $var: bool is_cm <- rf_n_decorated(a, c, n, "classmethod", "builtins.classmethod") || _uf_eq(&nm, "__init_subclass__") || _uf_eq(&nm, "__class_getitem__");
+                $var: bool meta <- rf_n_is_meta(a, c, par, &metas);
+                $var: uint64 args <- rf_nd(a, n, 1);
+                $var: uint64 first <- PY_NIL;
+                $if (rf_count(a, args, 0) > 0) { first <- rf_item(a, args, 0, 0); }
+                $elif (rf_count(a, args, 1) > 0) { first <- rf_item(a, args, 1, 0); }
+                $if (!is_static && first != PY_NIL) {
+                    $var: $list[uint8] fnm <- rf_s(a, first, 0);
+                    $if (is_cm || meta) {
+                        $if (!_uf_eq(&fnm, "cls")) { rf_hit_s(h, "N804", "First argument of a class method should be named `cls`", a.nb[first]); }
+                    } $elif (!_uf_eq(&fnm, "self")) {
+                        rf_hit_s(h, "N805", "First argument of a method should be named `self`", a.nb[first]);
+                    }
+                }
+            }
+        } $elif (k == PYK_LAMBDA) {
+            rf_n_args(a, rf_nd(a, n, 0), h);
+        } $elif (k == PYK_NAME && py_get_val(a, n, 1) == PYE_STORE) {
+            $var: $list[uint8] nm <- rf_name_id(a, n);
+            $var: uint64 p <- c.parent[n];
+            $while (p != PY_NIL && (py_kind(a, p) == PYK_TUPLE || py_kind(a, p) == PYK_LIST || py_kind(a, p) == PYK_STARRED)) { p <- c.parent[p]; }
+            $var: bool exempt <- p != PY_NIL && rf_n_type_call(a, c, p);
+            $if (exempt) { $continue; }
+            # the scope that holds the name
+            $var: uint64 sc <- c.parent[n];
+            $var: uint64 sk <- 0;
+            $while (sc != PY_NIL && sk == 0) {
+                $var: uint64 q <- py_kind(a, sc);
+                $if (q == PYK_FUNCTIONDEF || q == PYK_ASYNCFUNCTIONDEF || q == PYK_LAMBDA) { sk <- 1; }
+                $elif (q == PYK_CLASSDEF) { sk <- 2; }
+                $elif (q == PYK_LISTCOMP || q == PYK_SETCOMP || q == PYK_DICTCOMP || q == PYK_GENERATOREXP) { sk <- 3; }
+                $else { sc <- c.parent[sc]; }
+            }
+            $if (sk == 0) {
+                $if (rf_n_mixed(&nm) && !rf_n_ignored(&nm)) { rf_hit(h, "N816", &rf_n_msg("Variable ", &nm, " in global scope should not be mixedCase", &[]), a.nb[n]); }
+            } $elif (sk == 2) {
+                $if (rf_n_mixed(&nm) && !rf_n_ignored(&nm)) { rf_hit(h, "N815", &rf_n_msg("Variable ", &nm, " in class scope should not be mixedCase", &[]), a.nb[n]); }
+            } $elif (sk == 1) {
+                $if (rf_has_up(&nm) && !rf_n_ignored(&nm)) {
+                    $var: bool glob <- false;
+                    $var: uint64 g <- 0;
+                    $while (g < gname.len() as uint64) { $if (gscope[g] == sc && _uf_same(&gname[g], &nm)) { glob <- true; } g <- g + 1; }
+                    $if (!glob) { rf_hit(h, "N806", &rf_n_msg("Variable ", &nm, " in function should be lowercase", &[]), a.nb[n]); }
+                }
+            }
+        } $elif (k == PYK_IMPORT || k == PYK_IMPORTFROM) {
+            $var: uint64 fld <- 0;
+            $if (k == PYK_IMPORTFROM) { fld <- 1; }
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, n, fld)) {
+                $var: uint64 al <- rf_item(a, n, fld, j);
+                j <- j + 1;
+                $var: $list[uint8] asn <- rf_s(a, al, 1);
+                $if (asn.len() == 0) { $continue; }
+                $var: $list[uint8] full <- rf_s(a, al, 0);
+                $var: $list[uint8] nm <- [];
+                $var: uint64 q <- 0;
+                $while (q < full.len() as uint64) { $if (full[q] == '.') { nm <- []; } $else { nm.push(full[q]); } q <- q + 1; }
+                $var: $list[uint8] code <- [];
+                $var: $list[uint8] m <- [];
+                $if (rf_n_upper(&nm) && !rf_n_upper(&asn)) { code <- _uf_lit("N811"); m <- rf_n_msg("Constant ", &nm, " imported as non-constant ", &asn); }
+                $elif (rf_n_lower(&nm) && !rf_n_lower(&asn) && (rf_has_up(&asn) || rf_has_lo(&asn))) { code <- _uf_lit("N812"); m <- rf_n_msg("Lowercase ", &nm, " imported as non-lowercase ", &asn); }
+                $elif (rf_n_camel(&nm) && rf_n_acronym(&nm, &asn)) { code <- _uf_lit("N817"); m <- rf_n_msg("CamelCase ", &nm, " imported as acronym ", &asn); }
+                $elif (rf_n_camel(&nm) && rf_n_lower(&asn)) { code <- _uf_lit("N813"); m <- rf_n_msg("Camelcase ", &nm, " imported as lowercase ", &asn); }
+                $elif (rf_n_camel(&nm) && rf_n_upper(&asn)) { code <- _uf_lit("N814"); m <- rf_n_msg("Camelcase ", &nm, " imported as constant ", &asn); }
+                $if (code.len() > 0) { h.push(RfHit { code: code, text: m, off: a.nb[al] }); }
+            }
+        }
+    }
+}
+
+# N999: the module name of a file, from its base name
+$fn: rf_n_module_name_bad(base: &$list[uint8]) -> bool {
+    $var: $list[uint8] stem <- [];
+    $var: uint64 dot <- base.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < base.len() as uint64) { $if (base[i] == '.') { dot <- i; } i <- i + 1; }
+    $if (dot == base.len() as uint64) { $ret false; }
+    i <- 0;
+    $while (i < dot) { stem.push(base[i]); i <- i + 1; }
+    $if (_uf_eq(&stem, "__init__") || _uf_eq(&stem, "__main__") || stem.len() == 0) { $ret false; }
+    $if (stem[0] >= '0' && stem[0] <= '9') { $ret true; }
+    i <- 0;
+    $while (i < stem.len() as uint64) {
+        $var: uint8 ch <- stem[i];
+        $if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_')) { $ret true; }
+        i <- i + 1;
+    }
+    $var: $list[str] kw <- ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"];
+    i <- 0;
+    $while (i < kw.len) { $if (_uf_eq(&stem, kw[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}

@@ -19,6 +19,7 @@ $import: ./rf_rules_u;
 $import: ./rf_rules_f;
 $import: ./rf_rules_t;
 $import: ./rf_rules_a;
+$import: ./rf_rules_n;
 
 $struct: RfOpts {
     $list[$list[uint8]] select; bool has_select; $list[$list[uint8]] extend_select;
@@ -405,6 +406,20 @@ $fn: rf_check_file(o: &RfOpts, name: &$list[uint8], src: &$list[uint8], ds: &mut
     $var: RfCtx cx <- RfCtx { order: [], parent: [], bn: [], bo: [], bi: [], bs: [], in_name: [], in_qual: [] };
     $if (a.ok) { rf_ctx_build(&a, &mut cx); }
     $var: $list[RfDiag] raw <- [];
+    $var: $list[uint8] base <- sl_basename(name);
+    $if (rf_n_module_name_bad(&base)) {
+        $var: $list[uint8] stem <- [];
+        $var: uint64 dt <- base.len() as uint64;
+        $var: uint64 q <- 0;
+        $while (q < base.len() as uint64) { $if (base[q] == '.') { dt <- q; } q <- q + 1; }
+        q <- 0;
+        $while (q < dt) { stem.push(base[q]); q <- q + 1; }
+        $var: $list[uint8] mm <- _uf_lit("Invalid module name: ");
+        mm.push('\'');
+        _uf_catl(&mut mm, &stem);
+        mm.push('\'');
+        rf_push(&mut raw, &_uf_lit("N999"), &mm, 1, 1);
+    }
     $var: uint64 i <- 0;
     $while (i < f.res.len() as uint64) {
         $var: $list[uint8] code <- _uf_copy(&f.res[i].code);
@@ -486,6 +501,7 @@ $fn: rf_check_file(o: &RfOpts, name: &$list[uint8], src: &$list[uint8], ds: &mut
         rf_rules_f(&a, &cx, &mut hits);
         rf_rules_t(&a, &cx, &mut hits);
         rf_rules_a(&a, &cx, &mut hits);
+        rf_rules_n(&a, &cx, &mut hits);
         $var: uint64 hi <- 0;
         $while (hi < hits.len() as uint64) {
             rf_push(&mut raw, &hits[hi].code, &hits[hi].text, rf_row(&a, hits[hi].off), rf_col(&a, hits[hi].off));
