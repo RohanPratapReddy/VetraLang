@@ -116,7 +116,7 @@ $fn: rf_at(a: &PyAst, order: &$list[uint64], kind: uint64, off: uint64) -> uint6
 # bn / bo: every name the file binds (parameters, stores, defs, imports) and where; in_name / in_qual: the import bindings (the name and the qualified name it stands for)
 $struct: RfCtx {
     $list[uint64] order; $list[uint64] parent;
-    $list[$list[uint8]] bn; $list[uint64] bo;
+    $list[$list[uint8]] bn; $list[uint64] bo; $list[bool] bi;
     $list[$list[uint8]] in_name; $list[$list[uint8]] in_qual;
 }
 $fn: rf_dotted_first(nm: &$list[uint8]) -> $list[uint8] {
@@ -127,6 +127,17 @@ $fn: rf_dotted_first(nm: &$list[uint8]) -> $list[uint8] {
     $while (i < d) { o.push(nm[i]); i <- i + 1; }
     $ret o;
 }
+# true when the innermost scope that holds the node is a class body
+$fn: rf_in_class_scope(a: &PyAst, c: &RfCtx, n: uint64) -> bool {
+    $var: uint64 p <- c.parent[n];
+    $while (p != PY_NIL) {
+        $var: uint64 k <- py_kind(a, p);
+        $if (k == PYK_CLASSDEF) { $ret true; }
+        $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_LAMBDA) { $ret false; }
+        p <- c.parent[p];
+    }
+    $ret false;
+}
 $fn: rf_ctx_build(a: &PyAst, c: &mut RfCtx) -> void {
     rf_walk(a, &mut c.order, &mut c.parent);
     $var: uint64 i <- 0;
@@ -134,9 +145,9 @@ $fn: rf_ctx_build(a: &PyAst, c: &mut RfCtx) -> void {
         $var: uint64 n <- c.order[i];
         i <- i + 1;
         $var: uint64 k <- py_kind(a, n);
-        $if (k == PYK_ARG || k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); }
-        $elif (k == PYK_NAME && py_get_val(a, n, 1) == PYE_STORE) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); }
-        $elif (k == PYK_EXCEPTHANDLER && rf_has_s(a, n, 1)) { c.bn.push(rf_s(a, n, 1)); c.bo.push(a.nb[n]); }
+        $if (k == PYK_ARG || ((k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) && !rf_in_class_scope(a, c, n))) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); c.bi.push(false); }
+        $elif (k == PYK_NAME && py_get_val(a, n, 1) == PYE_STORE && !rf_in_class_scope(a, c, n)) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); c.bi.push(false); }
+        $elif (k == PYK_EXCEPTHANDLER && rf_has_s(a, n, 1)) { c.bn.push(rf_s(a, n, 1)); c.bo.push(a.nb[n]); c.bi.push(false); }
         $elif (k == PYK_IMPORT || k == PYK_IMPORTFROM) {
             $var: uint64 fld <- 0;
             $if (k == PYK_IMPORTFROM) { fld <- 1; }
@@ -161,7 +172,7 @@ $fn: rf_ctx_build(a: &PyAst, c: &mut RfCtx) -> void {
                     _uf_catl(&mut qual, &nm);
                 }
                 c.in_name.push(_uf_copy(&bound)); c.in_qual.push(qual);
-                c.bn.push(bound); c.bo.push(a.nb[al]);
+                c.bn.push(bound); c.bo.push(a.nb[al]); c.bi.push(true);
             }
         }
     }
@@ -195,11 +206,28 @@ $fn: rf_dotted(a: &PyAst, n: uint64) -> $list[uint8] {
     $ret [];
 }
 # the qualified name an expression stands for: an imported name or attribute of one resolves through the import, a builtin that is not rebound stays as it is
+# true when a function around the node binds the name by a parameter, an assignment or a def
+$fn: rf_local_rebind(a: &PyAst, c: &RfCtx, n: uint64, w: &$list[uint8]) -> bool {
+    $var: uint64 p <- c.parent[n];
+    $while (p != PY_NIL) {
+        $var: uint64 k <- py_kind(a, p);
+        $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_LAMBDA) {
+            $var: uint64 i <- 0;
+            $while (i < c.bn.len() as uint64) {
+                $if (!c.bi[i] && c.bo[i] >= a.nb[p] && c.bo[i] < a.ne[p] && _uf_same(&c.bn[i], w)) { $ret true; }
+                i <- i + 1;
+            }
+        }
+        p <- c.parent[p];
+    }
+    $ret false;
+}
 $fn: rf_qualified(a: &PyAst, c: &RfCtx, n: uint64) -> $list[uint8] {
     $var: $list[uint8] d <- rf_dotted(a, n);
     $if (d.len() == 0) { $ret []; }
     $var: $list[uint8] first <- rf_dotted_first(&d);
     $var: $list[uint8] q <- rf_import_qual(c, &first);
+    $if (q.len() > 0 && rf_local_rebind(a, c, n, &first)) { $ret []; }
     $if (q.len() > 0) {
         $var: $list[uint8] rest <- [];
         $var: uint64 i <- first.len() as uint64;

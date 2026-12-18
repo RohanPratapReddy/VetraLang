@@ -12,6 +12,8 @@ $import: ./rf_table;
 $import: ./rf_msg;
 $import: ./rf_ast;
 $import: ./rf_rules_e;
+$import: ./rf_rules_b;
+$import: ./rf_rules_s;
 
 $struct: RfOpts {
     $list[$list[uint8]] select; bool has_select; $list[$list[uint8]] extend_select;
@@ -395,9 +397,8 @@ $fn: rf_check_file(o: &RfOpts, name: &$list[uint8], src: &$list[uint8], ds: &mut
     $if (all_off) { $ret; }
     $var: bool is_init <- _uf_eq(&sl_basename(name), "__init__.py");
     $var: PyAst a <- py_parse(src, 0);
-    $var: $list[uint64] order <- [];
-    $var: $list[uint64] parent <- [];
-    $if (a.ok) { rf_walk(&a, &order, &parent); }
+    $var: RfCtx cx <- RfCtx { order: [], parent: [], bn: [], bo: [], bi: [], in_name: [], in_qual: [] };
+    $if (a.ok) { rf_ctx_build(&a, &mut cx); }
     $var: $list[RfDiag] raw <- [];
     $var: uint64 i <- 0;
     $while (i < f.res.len() as uint64) {
@@ -411,19 +412,19 @@ $fn: rf_check_file(o: &RfOpts, name: &$list[uint8], src: &$list[uint8], ds: &mut
             $var: uint64 col <- f.res[i].col + 1;
             $if (a.ok) {
                 $var: uint64 off <- rf_off(&a, row, col);
-                $var: uint64 no <- rf_remap(&a, &order, &code, &f.res[i].text, off);
+                $var: uint64 no <- rf_remap(&a, &cx.order, &code, &f.res[i].text, off);
                 $if (no != off) { row <- rf_row(&a, no); col <- rf_col(&a, no); }
             }
             $var: bool keep <- true;
             $if (a.ok) {
                 $var: uint64 so_off <- rf_off(&a, row, col);
                 $var: uint64 so_new <- so_off;
-                $if (!rf_special(&a, &order, &parent, &code, &f.res[i].text, so_off, &mut t, &mut so_new)) { keep <- false; }
+                $if (!rf_special(&a, &cx.order, &cx.parent, &code, &f.res[i].text, so_off, &mut t, &mut so_new)) { keep <- false; }
                 $if (so_new != so_off) { row <- rf_row(&a, so_new); col <- rf_col(&a, so_new); }
             }
             $if (a.ok && _uf_eq(&code, "F401")) {
                 $var: uint64 no2 <- rf_off(&a, row, col);
-                $if (rf_try_import(&a, &order, &parent, no2)) {
+                $if (rf_try_import(&a, &cx.order, &cx.parent, no2)) {
                     $var: uint64 cut <- 0;
                     $while (cut < t.len() as uint64 && t[cut] != ';') { cut <- cut + 1; }
                     t <- sl_slice(&t, 0, cut);
@@ -449,20 +450,20 @@ $fn: rf_check_file(o: &RfOpts, name: &$list[uint8], src: &$list[uint8], ds: &mut
                 $var: $list[uint8] ln <- rf_line_of_text(&f.res[i].text);
                 $var: uint64 z2 <- 0;
                 $while (z2 < ln.len() as uint64) { fr <- fr * 10 + (ln[z2] as uint64 - 48); z2 <- z2 + 1; }
-                $var: uint64 first <- rf_def_on_line(&a, &order, fr);
-                $var: uint64 second <- rf_stmt_around(&a, &order, PYK_IMPORT, PYK_IMPORTFROM, rf_off(&a, row, col));
-                $if (second == PY_NIL) { second <- rf_def_on_line(&a, &order, row); }
-                $if (first != PY_NIL && second != PY_NIL && rf_different_branches(&a, &parent, first, second)) { keep <- false; }
-                $if (second != PY_NIL && rf_try_import(&a, &order, &parent, a.nb[second])) { keep <- false; }
-                $var: uint64 anyst <- rf_innermost_stmt(&a, &order, rf_off(&a, row, col));
-                $if (anyst != PY_NIL && rf_node_in_import_try(&a, &parent, anyst)) { keep <- false; }
-                $if (first != PY_NIL && rf_node_in_import_try(&a, &parent, first)) { keep <- false; }
+                $var: uint64 first <- rf_def_on_line(&a, &cx.order, fr);
+                $var: uint64 second <- rf_stmt_around(&a, &cx.order, PYK_IMPORT, PYK_IMPORTFROM, rf_off(&a, row, col));
+                $if (second == PY_NIL) { second <- rf_def_on_line(&a, &cx.order, row); }
+                $if (first != PY_NIL && second != PY_NIL && rf_different_branches(&a, &cx.parent, first, second)) { keep <- false; }
+                $if (second != PY_NIL && rf_try_import(&a, &cx.order, &cx.parent, a.nb[second])) { keep <- false; }
+                $var: uint64 anyst <- rf_innermost_stmt(&a, &cx.order, rf_off(&a, row, col));
+                $if (anyst != PY_NIL && rf_node_in_import_try(&a, &cx.parent, anyst)) { keep <- false; }
+                $if (first != PY_NIL && rf_node_in_import_try(&a, &cx.parent, first)) { keep <- false; }
                 $if (first != PY_NIL && rf_has_decorator(&a, first, "overload")) { keep <- false; }
             }
             $if (keep) {
                 $var: uint64 alt <- 0;
                 $if (a.ok && _uf_eq(&code, "F401")) {
-                    $var: uint64 ist <- rf_stmt_around(&a, &order, PYK_IMPORT, PYK_IMPORTFROM, rf_off(&a, row, col));
+                    $var: uint64 ist <- rf_stmt_around(&a, &cx.order, PYK_IMPORT, PYK_IMPORTFROM, rf_off(&a, row, col));
                     $if (ist != PY_NIL) { alt <- rf_row(&a, a.nb[ist]); }
                 }
                 rf_push_alt(&mut raw, &code, &t, row, col, alt);
@@ -472,7 +473,9 @@ $fn: rf_check_file(o: &RfOpts, name: &$list[uint8], src: &$list[uint8], ds: &mut
     }
     $if (a.ok) {
         $var: $list[RfHit] hits <- [];
-        rf_rules_e(&a, &order, &parent, o.max_complexity, &mut hits);
+        rf_rules_e(&a, &cx.order, &cx.parent, o.max_complexity, &mut hits);
+        rf_rules_b(&a, &cx, &mut hits);
+        rf_rules_s(&a, &cx, o.line_length as uint64, &mut hits);
         $var: uint64 hi <- 0;
         $while (hi < hits.len() as uint64) {
             rf_push(&mut raw, &hits[hi].code, &hits[hi].text, rf_row(&a, hits[hi].off), rf_col(&a, hits[hi].off));

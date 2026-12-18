@@ -1,0 +1,756 @@
+$lang: 6;
+# rf_rules_s.vtra : the rules of flake8-simplify (SIM) as ruff implements them, written on the syntax tree.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ../../source_parsing/syntax_tree/py_unparse;
+$import: ./rf_ast;
+$import: ./rf_msg;
+$import: ./rf_rules_e;
+$import: ./rf_rules_b;
+
+# the statement that directly follows a statement in the same block, or PY_NIL
+# the generated text of an expression (what ast unparsing prints); a tuple gets its parentheses
+$fn: rf_up(a: &PyAst, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (!py_unparse(a, n, &mut o)) { o <- rf_node_src(a, n); }
+    $ret rf_strip_not(&rf_restore_strings(&o, &rf_node_src(a, n)));
+}
+
+# single-quoted string tokens rewritten with double quotes when no escape or double quote is inside
+# the quote character of the first single-line string of the file ('"' when there is none)
+$fn: rf_file_quote(a: &PyAst) -> uint8 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- a.src.len() as uint64;
+    $while (i < n) {
+        $var: uint8 ch <- a.src[i];
+        $if (ch == '#') { $while (i < n && a.src[i] != 10) { i <- i + 1; } $continue; }
+        $if (ch == '\'' || ch == '"') {
+            $if (i + 2 < n && a.src[i + 1] == ch && a.src[i + 2] == ch) {
+                i <- i + 3;
+                $while (i + 2 < n && !(a.src[i] == ch && a.src[i + 1] == ch && a.src[i + 2] == ch)) { $if (a.src[i] == '\\') { i <- i + 1; } i <- i + 1; }
+                i <- i + 3;
+                $continue;
+            }
+            $ret ch;
+        }
+        i <- i + 1;
+    }
+    $ret '"';
+}
+# the byte ranges of the string literals of a text (prefix letters included)
+$fn: rf_str_tokens(t: &$list[uint8], lo: &mut $list[uint64], hi: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $while (i < n) {
+        $var: uint8 ch <- t[i];
+        $if (ch == '#') { $while (i < n && t[i] != 10) { i <- i + 1; } $continue; }
+        $if (ch == '\'' || ch == '"') {
+            $var: uint64 st <- i;
+            $while (st > 0 && ((t[st - 1] >= 'a' && t[st - 1] <= 'z') || (t[st - 1] >= 'A' && t[st - 1] <= 'Z')) && i - st < 3 && (st < 2 || !((t[st - 2] >= 'a' && t[st - 2] <= 'z') || (t[st - 2] >= 'A' && t[st - 2] <= 'Z') || t[st - 2] == '_' || (t[st - 2] >= '0' && t[st - 2] <= '9')))) { st <- st - 1; }
+            $var: uint64 j <- i + 1;
+            $if (i + 2 < n && t[i + 1] == ch && t[i + 2] == ch) {
+                j <- i + 3;
+                $while (j + 2 < n && !(t[j] == ch && t[j + 1] == ch && t[j + 2] == ch)) { $if (t[j] == '\\') { j <- j + 1; } j <- j + 1; }
+                j <- j + 3;
+            } $else {
+                $while (j < n && t[j] != ch) { $if (t[j] == '\\') { j <- j + 1; } j <- j + 1; }
+                j <- j + 1;
+            }
+            lo.push(st); hi.push(j);
+            i <- j;
+            $continue;
+        }
+        i <- i + 1;
+    }
+}
+$fn: rf_restore_strings(o: &$list[uint8], src: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint64] l1 <- [];
+    $var: $list[uint64] h1 <- [];
+    $var: $list[uint64] l2 <- [];
+    $var: $list[uint64] h2 <- [];
+    rf_str_tokens(o, &mut l1, &mut h1);
+    rf_str_tokens(src, &mut l2, &mut h2);
+    $if (l1.len() != l2.len() || l1.len() == 0) { $ret _uf_copy(o); }
+    $var: $list[uint8] r <- [];
+    $var: uint64 pos <- 0;
+    $var: uint64 q <- 0;
+    $while (q < l1.len() as uint64) {
+        $while (pos < l1[q]) { r.push(o[pos]); pos <- pos + 1; }
+        $var: uint64 z <- l2[q];
+        $while (z < h2[q] && z < src.len() as uint64) { r.push(src[z]); z <- z + 1; }
+        pos <- h1[q];
+        q <- q + 1;
+    }
+    $while (pos < o.len() as uint64) { r.push(o[pos]); pos <- pos + 1; }
+    $ret r;
+}
+$fn: rf_requote(t: &$list[uint8], want: uint8) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 ch <- t[i];
+        $if (ch == '\'' || ch == '"') {
+            $var: uint64 j <- i + 1;
+            $var: bool plain <- true;
+            $while (j < t.len() as uint64 && t[j] != ch) {
+                $if (t[j] == '\\') { plain <- false; j <- j + 1; }
+                $if (t[j] == '"' || t[j] == '\'') { plain <- false; }
+                j <- j + 1;
+            }
+            $if (ch != want && plain && j < t.len() as uint64) {
+                r.push(want);
+                $var: uint64 q <- i + 1;
+                $while (q < j) { r.push(t[q]); q <- q + 1; }
+                r.push(want);
+            } $else {
+                $var: uint64 q <- i;
+                $while (q <= j && q < t.len() as uint64) { r.push(t[q]); q <- q + 1; }
+            }
+            i <- j + 1;
+        } $else { r.push(ch); i <- i + 1; }
+    }
+    $ret r;
+}
+$fn: rf_up_p(a: &PyAst, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- rf_up(a, n);
+    $if (rf_is(a, n, PYK_TUPLE) && (o.len() == 0 || o[0] != '(')) { $var: $list[uint8] w <- _uf_lit("("); _uf_catl(&mut w, &o); w.push(')'); $ret w; }
+    $ret o;
+}
+$fn: rf_sys_check(t: &$list[uint8]) -> bool { $ret _uf_contains(t, "sys.platform") || _uf_contains(t, "sys.version_info"); }
+# true when both nodes sit in one statement list of the parent
+$fn: rf_same_list(a: &PyAst, p: uint64, x: uint64, y: uint64) -> bool {
+    $var: uint64 f <- 0;
+    $while (f < 8) {
+        $if (py_get_tag(a, p, f) == PYV_LIST) {
+            $var: uint64 l <- py_get_val(a, p, f);
+            $var: bool hx <- false;
+            $var: bool hy <- false;
+            $var: uint64 i <- 0;
+            $while (i < rf_ln(a, l)) { $if (rf_li(a, l, i) == x) { hx <- true; } $if (rf_li(a, l, i) == y) { hy <- true; } i <- i + 1; }
+            $if (hx && hy) { $ret true; }
+        }
+        f <- f + 1;
+    }
+    $ret false;
+}
+# removes the parentheses py_unparse puts around a not operand of and / or
+$fn: rf_strip_not(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- 0;
+    $var: $list[uint64] closes <- [];
+    $var: $list[uint64] stack <- [];
+    $var: $list[bool] strip <- [];
+    $while (i < t.len() as uint64) {
+        $var: uint8 ch <- t[i];
+        $if (ch == '(') {
+            $var: bool sp <- i + 5 <= t.len() as uint64 && t[i + 1] == 'n' && t[i + 2] == 'o' && t[i + 3] == 't' && t[i + 4] == ' ' && i >= 4
+                && ((t[i - 1] == ' ' && t[i - 2] == 'd' && t[i - 3] == 'n' && t[i - 4] == 'a') || (i >= 3 && t[i - 1] == ' ' && t[i - 2] == 'r' && t[i - 3] == 'o'));
+            strip.push(sp);
+            $if (!sp) { r.push(ch); }
+        } $elif (ch == ')') {
+            $if (strip.len() > 0) {
+                $var: bool sp <- strip[strip.len() - 1];
+                strip.pop();
+                $if (!sp) { r.push(ch); }
+            } $else { r.push(ch); }
+        } $else { r.push(ch); }
+        i <- i + 1;
+    }
+    $ret r;
+}
+$fn: rf_next_stmt(a: &PyAst, c: &RfCtx, n: uint64) -> uint64 {
+    $var: uint64 best <- PY_NIL;
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 m <- c.order[i];
+        i <- i + 1;
+        $if (c.parent[m] == c.parent[n] && rf_is_stmt_kind(py_kind(a, m)) && a.nb[m] >= a.ne[n] && rf_same_list(a, c.parent[n], n, m) && (best == PY_NIL || a.nb[m] < a.nb[best])) { best <- m; }
+    }
+    $ret best;
+}
+# two statement lists with the same source text
+$fn: rf_same_body(a: &PyAst, x: uint64, y: uint64) -> bool {
+    $if (rf_ln(a, x) != rf_ln(a, y)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < rf_ln(a, x)) { $if (!_uf_same(&rf_up(a, rf_li(a, x, i)), &rf_up(a, rf_li(a, y, i)))) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# true when every binding of the name in the file assigns a dict display, comprehension or dict() call
+$fn: rf_is_dict_name(a: &PyAst, c: &RfCtx, n: uint64) -> bool {
+    $if (!rf_is(a, n, PYK_NAME)) { $ret false; }
+    $var: $list[uint8] nm <- rf_s(a, n, 0);
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 m <- c.order[i];
+        i <- i + 1;
+        $if (py_kind(a, m) == PYK_NAME && py_get_val(a, m, 1) == PYE_STORE && _uf_same(&rf_s(a, m, 0), &nm)) {
+            $var: uint64 p <- c.parent[m];
+            $var: bool ok <- false;
+            $if (p != PY_NIL && py_kind(a, p) == PYK_ASSIGN && rf_count(a, p, 0) == 1) {
+                $var: uint64 v <- rf_nd(a, p, 1);
+                $if (rf_is(a, v, PYK_DICT) || rf_is(a, v, PYK_DICTCOMP)) { ok <- true; }
+                $if (rf_is(a, v, PYK_CALL) && rf_is(a, rf_nd(a, v, 0), PYK_NAME) && _uf_eq(&rf_s(a, rf_nd(a, v, 0), 0), "dict")) { ok <- true; }
+            }
+            $if (!ok) { $ret false; }
+            any <- true;
+        }
+    }
+    $ret any;
+}
+# true when the source between two offsets holds a # character
+# the comments of a source range, each followed by a line break
+$fn: rf_comments(a: &PyAst, lo: uint64, hi: uint64) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- lo;
+    $while (i < hi && i < a.src.len() as uint64) {
+        $if (a.src[i] == '#') {
+            $while (i < hi && i < a.src.len() as uint64 && a.src[i] != 10) { r.push(a.src[i]); i <- i + 1; }
+            r.push(10);
+        } $else { i <- i + 1; }
+    }
+    $ret r;
+}
+$fn: rf_has_hash(a: &PyAst, lo: uint64, hi: uint64) -> bool {
+    $var: uint64 i <- lo;
+    $while (i < hi && i < a.src.len() as uint64) { $if (a.src[i] == '#') { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: rf_def_name_of(a: &PyAst, c: &RfCtx, n: uint64) -> $list[uint8] {
+    $var: uint64 p <- c.parent[n];
+    $while (p != PY_NIL) {
+        $if (rf_is_func(a, p)) { $ret rf_s(a, p, 0); }
+        p <- c.parent[p];
+    }
+    $ret [];
+}
+$fn: rf_prev_stmt(a: &PyAst, c: &RfCtx, n: uint64) -> uint64 {
+    $var: uint64 best <- PY_NIL;
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 m <- c.order[i];
+        i <- i + 1;
+        $if (c.parent[m] == c.parent[n] && rf_is_stmt_kind(py_kind(a, m)) && a.ne[m] <= a.nb[n] && rf_same_list(a, c.parent[n], n, m) && (best == PY_NIL || a.nb[m] > a.nb[best])) { best <- m; }
+    }
+    $ret best;
+}
+# the negated form of a condition the way the simplify rules print it
+$fn: rf_negated_src(a: &PyAst, t: uint64) -> $list[uint8] {
+    $var: $list[uint8] m <- [];
+    $if (rf_is(a, t, PYK_UNARYOP) && py_get_val(a, t, 0) == PYE_NOT) { _uf_catl(&mut m, &rf_up(a, rf_nd(a, t, 1))); $ret m; }
+    $if (rf_is(a, t, PYK_COMPARE) && rf_count(a, t, 1) == 1) {
+        $var: uint64 cop <- rf_item(a, t, 1, 0);
+        $var: $list[uint8] sym <- [];
+        $if (cop == PYE_EQ) { sym <- _uf_lit("!="); } $elif (cop == PYE_NOTEQ) { sym <- _uf_lit("=="); } $elif (cop == PYE_IS) { sym <- _uf_lit("is not"); }
+        $elif (cop == PYE_ISNOT) { sym <- _uf_lit("is"); } $elif (cop == PYE_IN) { sym <- _uf_lit("not in"); } $elif (cop == PYE_NOTIN) { sym <- _uf_lit("in"); }
+        $if (sym.len() > 0) {
+            _uf_catl(&mut m, &rf_up(a, rf_nd(a, t, 0))); m.push(' '); _uf_catl(&mut m, &sym); m.push(' '); _uf_catl(&mut m, &rf_up(a, rf_item(a, t, 2, 0)));
+            $ret m;
+        }
+    }
+    _uf_cat(&mut m, "not "); _uf_catl(&mut m, &rf_up(a, t));
+    $ret m;
+}
+$fn: rf_const_like(a: &PyAst, n: uint64) -> bool {
+    $if (rf_is(a, n, PYK_CONSTANT)) { $ret true; }
+    $if (rf_is(a, n, PYK_TUPLE)) {
+        $var: uint64 i <- 0;
+        $while (i < rf_count(a, n, 0)) { $if (!rf_const_like(a, rf_item(a, n, 0, i))) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $ret false;
+}
+$fn: rf_single_assign(a: &PyAst, l: uint64, name: &mut $list[uint8], val: &mut uint64) -> bool {
+    $if (rf_ln(a, l) != 1) { $ret false; }
+    $var: uint64 s <- rf_li(a, l, 0);
+    $if (!rf_is(a, s, PYK_ASSIGN) || rf_count(a, s, 0) != 1) { $ret false; }
+    $var: uint64 t <- rf_item(a, s, 0, 0);
+    $if (!rf_is(a, t, PYK_NAME)) { $ret false; }
+    *name <- rf_s(a, t, 0);
+    *val <- rf_nd(a, s, 1);
+    $ret true;
+}
+$fn: rf_open_like(a: &PyAst, c: &RfCtx, f: uint64) -> bool {
+    $var: $list[uint8] q <- rf_qualified(a, c, f);
+    $ret _uf_eq(&q, "builtins.open") || _uf_eq(&q, "io.open") || _uf_eq(&q, "codecs.open") || _uf_eq(&q, "bz2.open") || _uf_eq(&q, "gzip.open") || _uf_eq(&q, "lzma.open")
+        || _uf_eq(&q, "tarfile.open") || _uf_eq(&q, "dbm.open") || _uf_eq(&q, "shelve.open") || _uf_eq(&q, "tempfile.NamedTemporaryFile") || _uf_eq(&q, "tempfile.TemporaryFile")
+        || _uf_eq(&q, "tempfile.SpooledTemporaryFile") || _uf_eq(&q, "fileinput.input") || _uf_eq(&q, "io.open_code") || _uf_eq(&q, "tokenize.open");
+}
+# the truth value of a constant operand
+$fn: rf_truth_const(a: &PyAst, n: uint64, v: &mut bool) -> bool {
+    $if (!rf_is(a, n, PYK_CONSTANT)) { $ret false; }
+    $var: uint64 tg <- py_get_tag(a, n, 0);
+    $if (tg == PYV_BOOL) { *v <- py_get_val(a, n, 0) == 1; $ret true; }
+    $if (tg == PYV_NULL) { *v <- false; $ret true; }
+    $if (tg == PYV_INT) { *v <- py_get_val(a, n, 0) != 0; $ret true; }
+    $if (tg == PYV_STR) { *v <- rf_s(a, n, 0).len() > 0; $ret true; }
+    $ret false;
+}
+$fn: rf_is_elif(a: &PyAst, n: uint64) -> bool { $ret a.src[a.nb[n]] == 'e'; }
+$fn: rf_bool_const(a: &PyAst, n: uint64, v: &mut bool) -> bool {
+    $if (rf_is(a, n, PYK_CONSTANT) && py_get_tag(a, n, 0) == PYV_BOOL) { *v <- py_get_val(a, n, 0) == 1; $ret true; }
+    $ret false;
+}
+# a Return statement of a bool constant
+$fn: rf_return_bool(a: &PyAst, s: uint64, v: &mut bool) -> bool {
+    $ret rf_is(a, s, PYK_RETURN) && rf_nd(a, s, 0) != PY_NIL && rf_bool_const(a, rf_nd(a, s, 0), v);
+}
+$fn: rf_is_bool_expr(a: &PyAst, n: uint64) -> bool {
+    $var: uint64 k <- py_kind(a, n);
+    $ret k == PYK_COMPARE || k == PYK_BOOLOP || (k == PYK_UNARYOP && py_get_val(a, n, 0) == PYE_NOT);
+}
+
+$fn: rf_env_key(a: &PyAst, k: uint64, h: &mut $list[RfHit]) -> void {
+    $var: $list[uint8] t <- rf_s(a, k, 0);
+    $var: $list[uint8] u <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $var: uint8 ch <- t[i]; $if (ch >= 'a' && ch <= 'z') { ch <- ch - 32; } u.push(ch); i <- i + 1; }
+    $if (!_uf_same(&t, &u)) {
+        $var: $list[uint8] m <- _uf_lit("Use capitalized environment variable "); rf_bt(&mut m, &u); _uf_cat(&mut m, " instead of "); rf_bt(&mut m, &t);
+        rf_hit(h, "SIM112", &m, a.nb[k]);
+    }
+}
+$fn: rf_rules_s(a: &PyAst, c: &RfCtx, maxw: uint64, h: &mut $list[RfHit]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_BOOLOP) {
+            $var: uint64 op <- py_get_val(a, n, 0);
+            $var: uint64 vs <- rf_ls(a, n, 1);
+            $var: uint64 j <- 0;
+            $if (op == PYE_OR) {
+                # SIM101: several isinstance calls on one expression
+                $var: $list[$list[uint8]] seen <- [];
+                $var: $list[bool] done <- [];
+                $while (j < rf_ln(a, vs)) {
+                    $var: uint64 v <- rf_li(a, vs, j);
+                    $if (rf_is_builtin_call(a, c, v, "isinstance") && rf_count(a, v, 1) == 2 && rf_count(a, v, 2) == 0) {
+                        $var: $list[uint8] src <- rf_up(a, rf_item(a, v, 1, 0));
+                        $var: uint64 q <- 0;
+                        $var: bool found <- false;
+                        $while (q < seen.len() as uint64) {
+                            $if (_uf_same(&seen[q], &src)) {
+                                found <- true;
+                                $if (!done[q]) {
+                                    done[q] <- true;
+                                    $var: $list[uint8] m <- _uf_lit("Multiple `isinstance` calls for ");
+                                    $if (rf_is(a, rf_item(a, v, 1, 0), PYK_NAME)) { rf_bt(&mut m, &src); } $else { _uf_cat(&mut m, "expression"); }
+                                    _uf_cat(&mut m, ", merge into a single call");
+                                    rf_hit(h, "SIM101", &m, a.nb[n]);
+                                }
+                            }
+                            q <- q + 1;
+                        }
+                        $if (!found) { seen.push(src); done.push(false); }
+                    }
+                    j <- j + 1;
+                }
+            }
+            # SIM220 / SIM221 / SIM222 / SIM223
+            $var: uint64 x <- 0;
+            $while (x < rf_ln(a, vs)) {
+                $var: uint64 v <- rf_li(a, vs, x);
+                $if (rf_is(a, v, PYK_UNARYOP) && py_get_val(a, v, 0) == PYE_NOT && rf_is(a, rf_nd(a, v, 1), PYK_NAME)) {
+                    $var: $list[uint8] nm <- rf_s(a, rf_nd(a, v, 1), 0);
+                    $var: uint64 y <- 0;
+                    $var: bool hit <- false;
+                    $while (y < rf_ln(a, vs)) {
+                        $var: uint64 w <- rf_li(a, vs, y);
+                        $if (rf_is(a, w, PYK_NAME) && _uf_same(&rf_s(a, w, 0), &nm)) { hit <- true; }
+                        y <- y + 1;
+                    }
+                    $if (hit) {
+                        $var: $list[uint8] m <- [];
+                        $if (op == PYE_AND) { _uf_cat(&mut m, "Use `False` instead of `"); _uf_catl(&mut m, &nm); _uf_cat(&mut m, " and not "); _uf_catl(&mut m, &nm); m.push('`'); rf_hit(h, "SIM220", &m, a.nb[n]); }
+                        $else { _uf_cat(&mut m, "Use `True` instead of `"); _uf_catl(&mut m, &nm); _uf_cat(&mut m, " or not "); _uf_catl(&mut m, &nm); m.push('`'); rf_hit(h, "SIM221", &m, a.nb[n]); }
+                        $break;
+                    }
+                }
+                x <- x + 1;
+            }
+            # a constant operand that decides the result
+            $var: uint64 cn <- PY_NIL;
+            $var: uint64 ci <- 0;
+            $var: uint64 q2 <- 0;
+            $while (q2 < rf_ln(a, vs) && cn == PY_NIL) {
+                $var: uint64 cv <- rf_li(a, vs, q2);
+                $var: bool tr <- false;
+                $if (rf_truth_const(a, cv, &mut tr) && ((op == PYE_OR && tr) || (op == PYE_AND && !tr))) { cn <- cv; ci <- q2; }
+                q2 <- q2 + 1;
+            }
+            $if (cn != PY_NIL) {
+                $var: $list[uint8] lit <- rf_up(a, cn);
+                $var: bool lastc <- ci + 1 == rf_ln(a, vs);
+                $var: uint64 pn <- c.parent[n];
+                $var: bool testctx <- false;
+                $if (pn != PY_NIL) {
+                    $var: uint64 pk <- py_kind(a, pn);
+                    $if ((pk == PYK_IF || pk == PYK_WHILE || pk == PYK_ASSERT || pk == PYK_IFEXP) && rf_nd(a, pn, 0) == n) { testctx <- true; }
+                }
+                $if (testctx) { $var: bool tv2 <- false; $if (rf_truth_const(a, cn, &mut tv2)) { $if (tv2) { lit <- _uf_lit("True"); } $else { lit <- _uf_lit("False"); } } }
+                $var: $list[uint8] m <- _uf_lit("Use `");
+                $if (!lastc) {
+                    _uf_catl(&mut m, &lit); _uf_cat(&mut m, "` instead of `"); _uf_catl(&mut m, &lit);
+                    $if (op == PYE_OR) { _uf_cat(&mut m, " or ...`"); } $else { _uf_cat(&mut m, " and ...`"); }
+                    $if (op == PYE_OR) { rf_hit(h, "SIM222", &m, a.nb[cn]); } $else { rf_hit(h, "SIM223", &m, a.nb[cn]); }
+                } $elif (testctx) {
+                    _uf_catl(&mut m, &lit); _uf_cat(&mut m, "` instead of `...");
+                    $if (op == PYE_OR) { _uf_cat(&mut m, " or "); } $else { _uf_cat(&mut m, " and "); }
+                    _uf_catl(&mut m, &lit); m.push('`');
+                    $if (op == PYE_OR) { rf_hit(h, "SIM222", &m, a.nb[n]); } $else { rf_hit(h, "SIM223", &m, a.nb[n]); }
+                }
+            }
+        } $elif (k == PYK_UNARYOP && py_get_val(a, n, 0) == PYE_NOT) {
+            $var: uint64 o <- rf_nd(a, n, 1);
+            $if (rf_is(a, o, PYK_COMPARE) && rf_count(a, o, 1) == 1) {
+                $var: uint64 op <- rf_item(a, o, 1, 0);
+                $var: $list[uint8] l <- rf_up(a, rf_nd(a, o, 0));
+                $var: $list[uint8] r <- rf_up(a, rf_item(a, o, 2, 0));
+                $if (op == PYE_EQ || op == PYE_NOTEQ) {
+                    $var: $list[uint8] m <- _uf_lit("Use `");
+                    _uf_catl(&mut m, &l); $if (op == PYE_EQ) { _uf_cat(&mut m, " != "); } $else { _uf_cat(&mut m, " == "); } _uf_catl(&mut m, &r);
+                    _uf_cat(&mut m, "` instead of `not "); _uf_catl(&mut m, &l); $if (op == PYE_EQ) { _uf_cat(&mut m, " == "); } $else { _uf_cat(&mut m, " != "); } _uf_catl(&mut m, &r); m.push('`');
+                    $var: $list[uint8] dn <- rf_def_name_of(a, c, n);
+                    $var: uint64 gp <- c.parent[n];
+                    $if (gp != PY_NIL && py_kind(a, gp) == PYK_IF && rf_nd(a, gp, 0) == n && rf_ln(a, rf_ls(a, gp, 1)) > 0 && rf_is(a, rf_li(a, rf_ls(a, gp, 1), 0), PYK_RAISE)) { dn <- _uf_lit("__ne__"); op <- PYE_NOTEQ; $continue; }
+                    $if (op == PYE_EQ && !_uf_eq(&dn, "__ne__")) { rf_hit(h, "SIM201", &m, a.nb[n]); }
+                    $if (op == PYE_NOTEQ && !_uf_eq(&dn, "__eq__")) { rf_hit(h, "SIM202", &m, a.nb[n]); }
+                }
+            }
+            $if (rf_is(a, o, PYK_UNARYOP) && py_get_val(a, o, 0) == PYE_NOT) {
+                $var: $list[uint8] ex <- rf_up(a, rf_nd(a, o, 1));
+                $var: $list[uint8] m <- _uf_lit("Use `"); _uf_catl(&mut m, &ex); _uf_cat(&mut m, "` instead of `not (not "); _uf_catl(&mut m, &ex); _uf_cat(&mut m, ")`");
+                rf_hit(h, "SIM208", &m, a.nb[n]);
+            }
+        } $elif (k == PYK_IFEXP) {
+            $var: uint64 tq <- rf_nd(a, n, 0);
+            $if (rf_is(a, tq, PYK_COMPARE) && rf_count(a, tq, 1) == 1 && (rf_item(a, tq, 1, 0) == PYE_IN || rf_item(a, tq, 1, 0) == PYE_NOTIN) && rf_is(a, rf_item(a, tq, 2, 0), PYK_NAME)) {
+                $var: uint64 dd <- rf_item(a, tq, 2, 0);
+                $var: uint64 sub <- rf_nd(a, n, 1);
+                $var: uint64 dflt <- rf_nd(a, n, 2);
+                $if (rf_item(a, tq, 1, 0) == PYE_NOTIN) { sub <- rf_nd(a, n, 2); dflt <- rf_nd(a, n, 1); }
+                $if (rf_is(a, sub, PYK_SUBSCRIPT) && _uf_same(&rf_up(a, rf_nd(a, sub, 0)), &rf_up(a, dd)) && _uf_same(&rf_up(a, rf_nd(a, sub, 1)), &rf_up(a, rf_nd(a, tq, 0)))
+                    && (rf_is(a, dflt, PYK_CONSTANT) || rf_is(a, dflt, PYK_NAME) || rf_is(a, dflt, PYK_ATTRIBUTE))) {
+                    $var: $list[uint8] m <- _uf_lit("Use `"); _uf_catl(&mut m, &rf_up(a, dd)); _uf_cat(&mut m, ".get("); _uf_catl(&mut m, &rf_up(a, rf_nd(a, tq, 0)));
+                    _uf_cat(&mut m, ", "); _uf_catl(&mut m, &rf_up(a, dflt)); _uf_cat(&mut m, ")` instead of an `if` block");
+                    rf_hit(h, "SIM401", &m, a.nb[n]);
+                }
+            }
+            $var: uint64 tt <- rf_nd(a, n, 0);
+            $if (rf_is(a, tt, PYK_UNARYOP) && py_get_val(a, tt, 0) == PYE_NOT && rf_is(a, rf_nd(a, n, 2), PYK_NAME) && _uf_same(&rf_up(a, rf_nd(a, tt, 1)), &rf_up(a, rf_nd(a, n, 2)))) {
+                $var: $list[uint8] ee <- rf_up(a, rf_nd(a, n, 2));
+                $var: $list[uint8] eb <- rf_up(a, rf_nd(a, n, 1));
+                $var: $list[uint8] m <- _uf_lit("Use `"); _uf_catl(&mut m, &ee); _uf_cat(&mut m, " if "); _uf_catl(&mut m, &ee); _uf_cat(&mut m, " else "); _uf_catl(&mut m, &eb);
+                _uf_cat(&mut m, "` instead of `"); _uf_catl(&mut m, &eb); _uf_cat(&mut m, " if not "); _uf_catl(&mut m, &ee); _uf_cat(&mut m, " else "); _uf_catl(&mut m, &ee); m.push('`');
+                rf_hit(h, "SIM212", &m, a.nb[n]);
+            }
+            $var: bool b1 <- false;
+            $var: bool b2 <- false;
+            $if (rf_bool_const(a, rf_nd(a, n, 1), &mut b1) && rf_bool_const(a, rf_nd(a, n, 2), &mut b2)) {
+                $if (b1 && !b2) {
+                    $if (rf_is_bool_expr(a, rf_nd(a, n, 0))) { rf_hit_s(h, "SIM210", "Remove unnecessary `True if ... else False`", a.nb[n]); }
+                    $else { rf_hit_s(h, "SIM210", "Use `bool(...)` instead of `True if ... else False`", a.nb[n]); }
+                } $elif (!b1 && b2) { rf_hit_s(h, "SIM211", "Use `not ...` instead of `False if ... else True`", a.nb[n]); }
+            }
+        } $elif (k == PYK_IF) {
+            $var: uint64 body <- rf_ls(a, n, 1);
+            $var: uint64 orl <- rf_ls(a, n, 2);
+            # SIM102: nested if statements that can be one
+            $if (rf_ln(a, orl) == 0 && rf_ln(a, body) == 1 && rf_is(a, rf_li(a, body, 0), PYK_IF) && rf_ln(a, rf_ls(a, rf_li(a, body, 0), 2)) == 0
+                && !rf_sys_check(&rf_node_src(a, rf_nd(a, n, 0)))) {
+                rf_hit_s(h, "SIM102", "Use a single `if` statement instead of nested `if` statements", a.nb[n]);
+            }
+            # SIM103: return the condition
+            $var: bool r1 <- false;
+            $var: bool r2 <- false;
+            $var: bool s103 <- false;
+            $if (rf_ln(a, body) == 1 && rf_return_bool(a, rf_li(a, body, 0), &mut r1)) {
+                $if (rf_ln(a, orl) == 1 && rf_return_bool(a, rf_li(a, orl, 0), &mut r2) && r1 != r2) { s103 <- true; }
+                $elif (rf_ln(a, orl) == 0) {
+                    $var: uint64 nx2 <- rf_next_stmt(a, c, n);
+                    $if (nx2 != PY_NIL && rf_return_bool(a, nx2, &mut r2) && r1 != r2) { s103 <- true; }
+                }
+            }
+            $if (s103) {
+                $var: uint64 t <- rf_nd(a, n, 0);
+                $var: $list[uint8] src <- rf_up(a, t);
+                $var: $list[uint8] cond <- [];
+                $if (r1) {
+                    $if (rf_is(a, t, PYK_COMPARE)) { cond <- _uf_copy(&src); } $else { _uf_cat(&mut cond, "bool("); _uf_catl(&mut cond, &src); cond.push(')'); }
+                } $else {
+                    $var: bool done <- false;
+                    $if (rf_is(a, t, PYK_UNARYOP) && py_get_val(a, t, 0) == PYE_NOT) { cond <- rf_up(a, rf_nd(a, t, 1)); done <- true; }
+                    $if (!done && rf_is(a, t, PYK_COMPARE) && rf_count(a, t, 1) == 1) {
+                        $var: uint64 cop <- rf_item(a, t, 1, 0);
+                        $var: $list[uint8] sym <- [];
+                        $if (cop == PYE_EQ) { sym <- _uf_lit("!="); } $elif (cop == PYE_NOTEQ) { sym <- _uf_lit("=="); } $elif (cop == PYE_IS) { sym <- _uf_lit("is not"); }
+                        $elif (cop == PYE_ISNOT) { sym <- _uf_lit("is"); } $elif (cop == PYE_IN) { sym <- _uf_lit("not in"); } $elif (cop == PYE_NOTIN) { sym <- _uf_lit("in"); }
+                        $if (sym.len() > 0) {
+                            _uf_catl(&mut cond, &rf_up(a, rf_nd(a, t, 0))); cond.push(' '); _uf_catl(&mut cond, &sym); cond.push(' '); _uf_catl(&mut cond, &rf_up(a, rf_item(a, t, 2, 0)));
+                            done <- true;
+                        }
+                    }
+                    $if (!done) {
+                        _uf_cat(&mut cond, "not ");
+                        $if (rf_is(a, t, PYK_BOOLOP)) { cond.push('('); _uf_catl(&mut cond, &src); cond.push(')'); } $else { _uf_catl(&mut cond, &src); }
+                    }
+                }
+                $var: $list[uint8] m <- [];
+                $var: uint64 span_end <- a.ne[n];
+                $if (rf_ln(a, orl) == 0) { $var: uint64 nx4 <- rf_next_stmt(a, c, n); $if (nx4 != PY_NIL) { span_end <- a.ne[nx4]; } }
+                $if (cond.len() > 50 || rf_has_hash(a, a.nb[n], span_end)) {
+                    $if (r1) { _uf_cat(&mut m, "Return the condition directly"); } $else { _uf_cat(&mut m, "Return the negated condition directly"); }
+                } $else {
+                    _uf_cat(&mut m, "Return the condition "); rf_bt(&mut m, &cond); _uf_cat(&mut m, " directly");
+                }
+                rf_hit(h, "SIM103", &m, a.nb[n]);
+            }
+            # SIM114: branches with the same body
+            $if (!rf_is_elif(a, n) || true) {
+                $if (rf_ln(a, orl) == 1 && rf_is(a, rf_li(a, orl, 0), PYK_IF) && rf_is_elif(a, rf_li(a, orl, 0))) {
+                    $var: uint64 nx <- rf_li(a, orl, 0);
+                    $if (rf_same_body(a, body, rf_ls(a, nx, 1)) && _uf_same(&rf_comments(a, a.ne[rf_nd(a, n, 0)], a.ne[rf_li(a, body, rf_ln(a, body) - 1)]), &rf_comments(a, a.ne[rf_nd(a, nx, 0)], a.ne[rf_li(a, rf_ls(a, nx, 1), rf_ln(a, rf_ls(a, nx, 1)) - 1)]))) { rf_hit_s(h, "SIM114", "Combine `if` branches using logical `or` operator", a.nb[n]); }
+                }
+            }
+            # SIM108 and SIM401: both branches assign one name
+            $var: $list[uint8] n1 <- [];
+            $var: $list[uint8] n2 <- [];
+            $var: uint64 v1 <- PY_NIL;
+            $var: uint64 v2 <- PY_NIL;
+            $if (!rf_is_elif(a, n) && rf_single_assign(a, body, &mut n1, &mut v1) && rf_single_assign(a, orl, &mut n2, &mut v2) && _uf_same(&n1, &n2)) {
+                $var: uint64 tst <- rf_nd(a, n, 0);
+                $var: bool dget <- false;
+                $if (rf_is(a, tst, PYK_COMPARE) && rf_count(a, tst, 1) == 1 && (rf_item(a, tst, 1, 0) == PYE_IN || rf_item(a, tst, 1, 0) == PYE_NOTIN)) {
+                    $var: uint64 dd <- rf_item(a, tst, 2, 0);
+                    $var: uint64 sub <- v1;
+                    $var: uint64 dflt <- v2;
+                    $if (rf_item(a, tst, 1, 0) == PYE_NOTIN) { sub <- v2; dflt <- v1; }
+                    $if (rf_is_dict_name(a, c, dd) && rf_is(a, sub, PYK_SUBSCRIPT) && _uf_same(&rf_up(a, rf_nd(a, sub, 0)), &rf_up(a, dd))
+                        && _uf_same(&rf_up(a, rf_nd(a, sub, 1)), &rf_up(a, rf_nd(a, tst, 0)))
+                        && (rf_is(a, dflt, PYK_CONSTANT) || rf_is(a, dflt, PYK_NAME) || rf_is(a, dflt, PYK_ATTRIBUTE))) {
+                        $var: $list[uint8] m <- _uf_lit("Use `"); _uf_catl(&mut m, &n1); _uf_cat(&mut m, " = "); _uf_catl(&mut m, &rf_up(a, dd)); _uf_cat(&mut m, ".get(");
+                        _uf_catl(&mut m, &rf_up(a, rf_nd(a, tst, 0))); _uf_cat(&mut m, ", "); _uf_catl(&mut m, &rf_up(a, dflt)); _uf_cat(&mut m, ")` instead of an `if` block");
+                        rf_hit(h, "SIM401", &m, a.nb[n]);
+                        dget <- true;
+                    }
+                }
+                $if (!dget && !rf_is(a, v1, PYK_IFEXP) && !rf_is(a, v1, PYK_AWAIT) && !rf_is(a, v2, PYK_AWAIT) && !rf_sys_check(&rf_up(a, tst))) {
+                    $var: $list[uint8] m <- _uf_lit("");
+                    $var: $list[uint8] ex <- [];
+                    _uf_catl(&mut ex, &n1); _uf_cat(&mut ex, " = ");
+                    $if (_uf_same(&rf_up(a, tst), &rf_up(a, v1))) {
+                        _uf_catl(&mut ex, &rf_up(a, tst)); _uf_cat(&mut ex, " or "); _uf_catl(&mut ex, &rf_up(a, v2));
+                        _uf_cat(&mut m, "Use binary operator `");
+                    } $else {
+                        _uf_catl(&mut ex, &rf_up_p(a, v1)); _uf_cat(&mut ex, " if "); _uf_catl(&mut ex, &rf_strip_not(&rf_up(a, tst))); _uf_cat(&mut ex, " else "); _uf_catl(&mut ex, &rf_up_p(a, v2));
+                        _uf_cat(&mut m, "Use ternary operator `");
+                    }
+                    $var: uint64 ls <- a.nb[n];
+                    $while (ls > 0 && a.src[ls - 1] != 10) { ls <- ls - 1; }
+                    $if ((a.nb[n] - ls) + ex.len() as uint64 <= maxw) {
+                        _uf_catl(&mut m, &ex); _uf_cat(&mut m, "` instead of `if`-`else`-block");
+                        rf_hit(h, "SIM108", &m, a.nb[n]);
+                    }
+                }
+            }
+        } $elif (k == PYK_TRY || k == PYK_TRYSTAR) {
+            $var: uint64 hs <- rf_ls(a, n, 1);
+            $var: uint64 tb <- rf_ls(a, n, 0);
+            $var: bool simple <- false;
+            $if (rf_ln(a, tb) == 1) {
+                $var: uint64 tk <- py_kind(a, rf_li(a, tb, 0));
+                simple <- !(tk == PYK_IF || tk == PYK_FOR || tk == PYK_ASYNCFOR || tk == PYK_WHILE || tk == PYK_WITH || tk == PYK_ASYNCWITH || tk == PYK_TRY || tk == PYK_TRYSTAR
+                    || tk == PYK_FUNCTIONDEF || tk == PYK_ASYNCFUNCTIONDEF || tk == PYK_CLASSDEF || tk == PYK_MATCH || tk == PYK_RETURN || tk == PYK_RAISE || tk == PYK_BREAK || tk == PYK_CONTINUE);
+            }
+            $if (simple && rf_ln(a, hs) == 1 && !rf_is(a, rf_nd(a, rf_li(a, hs, 0), 0), PYK_CALL) && rf_ln(a, rf_ls(a, n, 3)) == 0 && rf_ln(a, rf_ls(a, n, 2)) == 0) {
+                $var: uint64 hd <- rf_li(a, hs, 0);
+                $var: uint64 hb <- rf_ls(a, hd, 2);
+                $if (rf_ln(a, hb) == 1 && (rf_is(a, rf_li(a, hb, 0), PYK_PASS) || (rf_is(a, rf_li(a, hb, 0), PYK_EXPR) && rf_is(a, rf_nd(a, rf_li(a, hb, 0), 0), PYK_CONSTANT)
+                    && py_get_tag(a, rf_nd(a, rf_li(a, hb, 0), 0), 0) == PYV_ELLIPSIS))) {
+                    $var: $list[uint8] ex <- [];
+                    $var: uint64 ty <- rf_nd(a, hd, 0);
+                    $if (ty == PY_NIL) { _uf_cat(&mut ex, "BaseException"); }
+                    $elif (rf_is(a, ty, PYK_TUPLE)) {
+                        $var: uint64 q <- 0;
+                        $while (q < rf_count(a, ty, 0)) { $if (q > 0) { _uf_cat(&mut ex, ", "); } _uf_catl(&mut ex, &rf_up(a, rf_item(a, ty, 0, q))); q <- q + 1; }
+                    } $else { _uf_catl(&mut ex, &rf_up(a, ty)); }
+                    $var: $list[uint8] m <- _uf_lit("Use `contextlib.suppress("); _uf_catl(&mut m, &ex); _uf_cat(&mut m, ")` instead of `try`-`except`-`pass`");
+                    rf_hit(h, "SIM105", &m, a.nb[n]);
+                }
+            }
+            $var: uint64 fb <- rf_ls(a, n, 3);
+            $var: uint64 fr <- PY_NIL;
+            $var: uint64 j <- 0;
+            $while (j < rf_ln(a, fb)) { $if (rf_is(a, rf_li(a, fb, j), PYK_RETURN)) { fr <- rf_li(a, fb, j); } j <- j + 1; }
+            $if (fr != PY_NIL) {
+                $var: bool inret <- false;
+                $var: uint64 bl <- rf_ls(a, n, 0);
+                j <- 0;
+                $while (j < rf_ln(a, bl)) { $if (rf_is(a, rf_li(a, bl, j), PYK_RETURN)) { inret <- true; } j <- j + 1; }
+                $var: uint64 hl <- rf_ls(a, n, 1);
+                j <- 0;
+                $while (j < rf_ln(a, hl)) {
+                    $var: uint64 hb <- rf_ls(a, rf_li(a, hl, j), 2);
+                    $var: uint64 q <- 0;
+                    $while (q < rf_ln(a, hb)) { $if (rf_is(a, rf_li(a, hb, q), PYK_RETURN)) { inret <- true; } q <- q + 1; }
+                    j <- j + 1;
+                }
+                $if (inret) { rf_hit_s(h, "SIM107", "Don't use `return` in `try`-`except` and `finally`", a.nb[fr]); }
+            }
+        } $elif (k == PYK_WITH || k == PYK_ASYNCWITH) {
+            $var: uint64 bl <- rf_ls(a, n, 1);
+            $if (rf_ln(a, bl) == 1) {
+                $var: uint64 in <- rf_li(a, bl, 0);
+                $if (py_kind(a, in) == k) { rf_hit_s(h, "SIM117", "Use a single `with` statement with multiple contexts instead of nested `with` statements", a.nb[n]); }
+            }
+        } $elif (k == PYK_COMPARE) {
+            $if (rf_count(a, n, 1) == 1 && rf_const_like(a, rf_nd(a, n, 0)) && !rf_const_like(a, rf_item(a, n, 2, 0))) {
+                $var: uint64 yo <- rf_item(a, n, 1, 0);
+                $if (yo == PYE_EQ || yo == PYE_NOTEQ || yo == PYE_LT || yo == PYE_LTE || yo == PYE_GT || yo == PYE_GTE) { rf_hit_s(h, "SIM300", "Yoda condition detected", a.nb[n]); }
+            }
+            $var: uint64 ops <- rf_ls(a, n, 1);
+            $var: uint64 cs <- rf_ls(a, n, 2);
+            $var: uint64 j <- 0;
+            $while (j < rf_ln(a, ops)) {
+                $var: uint64 op <- rf_li(a, ops, j);
+                $var: uint64 cm <- rf_li(a, cs, j);
+                $if ((op == PYE_IN || op == PYE_NOTIN) && rf_is(a, cm, PYK_CALL) && rf_count(a, cm, 1) == 0 && rf_count(a, cm, 2) == 0 && rf_is(a, rf_nd(a, cm, 0), PYK_ATTRIBUTE) && _uf_eq(&rf_s(a, rf_nd(a, cm, 0), 1), "keys")) {
+                    $var: $list[uint8] m <- _uf_lit("Use `key ");
+                    $if (op == PYE_IN) { _uf_cat(&mut m, "in"); } $else { _uf_cat(&mut m, "not in"); }
+                    _uf_cat(&mut m, " dict` instead of `key "); $if (op == PYE_IN) { _uf_cat(&mut m, "in"); } $else { _uf_cat(&mut m, "not in"); }
+                    _uf_cat(&mut m, " dict.keys()`");
+                    rf_hit(h, "SIM118", &m, a.nb[n]);
+                }
+                j <- j + 1;
+            }
+        } $elif (k == PYK_FOR) {
+            $var: uint64 fb <- rf_ls(a, n, 2);
+            $var: uint64 fo <- rf_ls(a, n, 3);
+            $if (rf_ln(a, fb) == 1 && rf_is(a, rf_li(a, fb, 0), PYK_IF) && rf_ln(a, rf_ls(a, rf_li(a, fb, 0), 2)) == 0) {
+                $var: uint64 ifs <- rf_li(a, fb, 0);
+                $var: uint64 ib <- rf_ls(a, ifs, 1);
+                $var: bool r1 <- false;
+                $var: bool r2 <- false;
+                $if (rf_ln(a, ib) == 1 && rf_return_bool(a, rf_li(a, ib, 0), &mut r1)) {
+                    $var: bool hit <- false;
+                    $if (rf_ln(a, fo) == 1 && rf_return_bool(a, rf_li(a, fo, 0), &mut r2) && r1 != r2) { hit <- true; }
+                    $if (rf_ln(a, fo) == 0) {
+                        $var: uint64 nx3 <- rf_next_stmt(a, c, n);
+                        $if (nx3 != PY_NIL && rf_return_bool(a, nx3, &mut r2) && r1 != r2) { hit <- true; }
+                    }
+                    $if (hit) {
+                        $var: $list[uint8] m <- _uf_lit("Use `return ");
+                        $if (r1) { _uf_cat(&mut m, "any("); _uf_catl(&mut m, &rf_up(a, rf_nd(a, ifs, 0))); }
+                        $else { _uf_cat(&mut m, "all("); _uf_catl(&mut m, &rf_negated_src(a, rf_nd(a, ifs, 0))); }
+                        _uf_cat(&mut m, " for "); _uf_catl(&mut m, &rf_node_src(a, rf_nd(a, n, 0))); _uf_cat(&mut m, " in "); _uf_catl(&mut m, &rf_up(a, rf_nd(a, n, 1)));
+                        _uf_cat(&mut m, ")` instead of `for` loop");
+                        $var: uint64 ls3 <- a.nb[n];
+                        $while (ls3 > 0 && a.src[ls3 - 1] != 10) { ls3 <- ls3 - 1; }
+                        $if ((a.nb[n] - ls3) + m.len() as uint64 - 28 <= maxw) { rf_hit(h, "SIM110", &m, a.nb[n]); }
+                    }
+                }
+            }
+            # SIM113: a counter that enumerate() could keep
+            $var: uint64 q <- 0;
+            $while (q < rf_ln(a, fb)) {
+                $var: uint64 st <- rf_li(a, fb, q);
+                q <- q + 1;
+                $if (rf_is(a, st, PYK_AUGASSIGN) && py_get_val(a, st, 1) == PYE_ADD && rf_is(a, rf_nd(a, st, 0), PYK_NAME)
+                    && rf_is(a, rf_nd(a, st, 2), PYK_CONSTANT) && py_get_tag(a, rf_nd(a, st, 2), 0) == PYV_INT && py_get_val(a, rf_nd(a, st, 2), 0) == 1) {
+                    $var: $list[uint8] cn2 <- rf_s(a, rf_nd(a, st, 0), 0);
+                    # an earlier assignment of an integer to the counter in the same block
+                    $var: bool init <- false;
+                    $var: uint64 pv <- rf_prev_stmt(a, c, n);
+                    $while (pv != PY_NIL && !init) {
+                        $var: bool stop <- false;
+                        $if (rf_is(a, pv, PYK_ASSIGN) && rf_count(a, pv, 0) == 1 && rf_is(a, rf_item(a, pv, 0, 0), PYK_NAME) && _uf_same(&rf_s(a, rf_item(a, pv, 0, 0), 0), &cn2)) {
+                            stop <- true;
+                            $if (rf_is(a, rf_nd(a, pv, 1), PYK_CONSTANT) && py_get_tag(a, rf_nd(a, pv, 1), 0) == PYV_INT) { init <- true; }
+                        }
+                        $if (stop) { $break; }
+                        pv <- rf_prev_stmt(a, c, pv);
+                    }
+                    $var: bool other <- false;
+                    $var: uint64 oi <- 0;
+                    $var: uint64 scope_lo <- 0;
+                    $var: uint64 scope_end <- a.src.len() as uint64;
+                    $var: uint64 sp <- c.parent[n];
+                    $while (sp != PY_NIL) { $if (rf_is_func(a, sp)) { scope_lo <- a.nb[sp]; scope_end <- a.ne[sp]; $break; } sp <- c.parent[sp]; }
+                    $while (oi < c.order.len() as uint64) {
+                        $var: uint64 om <- c.order[oi];
+                        oi <- oi + 1;
+                        $if (py_kind(a, om) == PYK_NAME && _uf_same(&rf_s(a, om, 0), &cn2)) {
+                            $if (py_get_val(a, om, 1) == PYE_STORE && a.nb[om] >= a.nb[n] && a.ne[om] <= a.ne[n] && om != rf_nd(a, st, 0)) { other <- true; }
+                            $if (py_get_val(a, om, 1) == PYE_LOAD && a.nb[om] >= scope_lo && a.ne[om] <= scope_end) { other <- true; }
+                        }
+                    }
+                    $if (init && !other) {
+                        $var: $list[uint8] m <- _uf_lit("Use `enumerate()` for index variable "); rf_bt(&mut m, &cn2); _uf_cat(&mut m, " in `for` loop");
+                        rf_hit(h, "SIM113", &m, a.nb[st]);
+                    }
+                }
+            }
+            $var: uint64 it0 <- rf_nd(a, n, 1);
+            $if (rf_is(a, it0, PYK_CALL) && rf_count(a, it0, 1) == 0 && rf_count(a, it0, 2) == 0 && rf_is(a, rf_nd(a, it0, 0), PYK_ATTRIBUTE) && _uf_eq(&rf_s(a, rf_nd(a, it0, 0), 1), "keys") && !rf_is_name(a, rf_nd(a, rf_nd(a, it0, 0), 0), "self")) {
+                rf_hit_s(h, "SIM118", "Use `key in dict` instead of `key in dict.keys()`", a.nb[rf_nd(a, n, 0)]);
+            }
+        } $elif (k == PYK_ASYNCFOR || k == PYK_COMPREHENSION) {
+            $var: uint64 it <- rf_nd(a, n, 1);
+            $if (k != PYK_COMPREHENSION) { it <- rf_nd(a, n, 1); }
+            $if (rf_is(a, it, PYK_CALL) && rf_count(a, it, 1) == 0 && rf_count(a, it, 2) == 0 && rf_is(a, rf_nd(a, it, 0), PYK_ATTRIBUTE) && _uf_eq(&rf_s(a, rf_nd(a, it, 0), 1), "keys") && !rf_is_name(a, rf_nd(a, rf_nd(a, it, 0), 0), "self")) {
+                rf_hit_s(h, "SIM118", "Use `key in dict` instead of `key in dict.keys()`", a.nb[rf_nd(a, n, 0)]);
+            }
+        } $elif (k == PYK_SUBSCRIPT) {
+            $var: uint64 sk <- rf_nd(a, n, 1);
+            $if (rf_q_is(a, c, rf_nd(a, n, 0), "os.environ") && rf_is(a, sk, PYK_CONSTANT) && py_get_tag(a, sk, 0) == PYV_STR) { rf_env_key(a, sk, h); }
+        } $elif (k == PYK_CALL) {
+            $var: uint64 f <- rf_nd(a, n, 0);
+            $var: uint64 na <- rf_count(a, n, 1);
+            $if (na >= 1 && rf_is(a, rf_item(a, n, 1, 0), PYK_CONSTANT) && py_get_tag(a, rf_item(a, n, 1, 0), 0) == PYV_STR) {
+                $var: $list[uint8] qq <- rf_qualified(a, c, f);
+                $if (_uf_eq(&qq, "os.environ.get") || _uf_eq(&qq, "os.getenv")) { rf_env_key(a, rf_item(a, n, 1, 0), h); }
+            }
+            $if (na == 2 && rf_count(a, n, 2) == 0 && rf_is(a, f, PYK_ATTRIBUTE) && _uf_eq(&rf_s(a, f, 1), "get") && rf_is(a, rf_item(a, n, 1, 1), PYK_CONSTANT)
+                && py_get_tag(a, rf_item(a, n, 1, 1), 0) == PYV_NULL && rf_is_dict_name(a, c, rf_nd(a, f, 0))) {
+                $var: $list[uint8] rv <- rf_up(a, rf_nd(a, f, 0));
+                $var: $list[uint8] ky <- rf_up(a, rf_item(a, n, 1, 0));
+                $var: $list[uint8] m <- _uf_lit("Use `"); _uf_catl(&mut m, &rv); _uf_cat(&mut m, ".get("); _uf_catl(&mut m, &ky); _uf_cat(&mut m, ")` instead of `");
+                _uf_catl(&mut m, &rv); _uf_cat(&mut m, ".get("); _uf_catl(&mut m, &ky); _uf_cat(&mut m, ", None)`");
+                rf_hit(h, "SIM910", &m, a.nb[n]);
+            }
+            $if (rf_is_builtin_call(a, c, n, "open") || rf_open_like(a, c, f)) {
+                $var: uint64 p <- c.parent[n];
+                $var: bool ok <- false;
+                $while (p != PY_NIL && !rf_is_stmt_kind(py_kind(a, p))) { $var: uint64 pk <- py_kind(a, p); $if (pk == PYK_WITHITEM || pk == PYK_YIELD || pk == PYK_AWAIT) { ok <- true; } p <- c.parent[p]; }
+                $if (p != PY_NIL && py_kind(a, p) == PYK_RETURN) { ok <- true; }
+                $if (!ok) { rf_hit_s(h, "SIM115", "Use a context manager for opening files", a.nb[n]); }
+            }
+            $if (rf_is(a, f, PYK_ATTRIBUTE) && (_uf_eq(&rf_s(a, f, 1), "split") || _uf_eq(&rf_s(a, f, 1), "rsplit")) && rf_is(a, rf_nd(a, f, 0), PYK_CONSTANT) && py_get_tag(a, rf_nd(a, f, 0), 0) == PYV_STR) {
+                $var: bool okc <- true;
+                $var: uint64 q <- 0;
+                $while (q < na) { $if (!rf_is(a, rf_item(a, n, 1, q), PYK_CONSTANT)) { okc <- false; } q <- q + 1; }
+                q <- 0;
+                $while (q < rf_count(a, n, 2)) { $if (!rf_is(a, rf_nd(a, rf_item(a, n, 2, q), 1), PYK_CONSTANT)) { okc <- false; } q <- q + 1; }
+                $if (okc && na + rf_count(a, n, 2) <= 2) {
+                    $var: $list[uint8] m <- _uf_lit("Consider using a list literal instead of `str."); _uf_catl(&mut m, &rf_s(a, f, 1)); m.push('`');
+                    rf_hit(h, "SIM905", &m, a.nb[n]);
+                }
+            }
+            $if (rf_is_builtin_call(a, c, n, "zip") && na == 2 && rf_count(a, n, 2) == 0) {
+                $var: uint64 k1 <- rf_item(a, n, 1, 0);
+                $var: uint64 k2 <- rf_item(a, n, 1, 1);
+                $if (rf_is(a, k1, PYK_CALL) && rf_is(a, k2, PYK_CALL) && rf_is(a, rf_nd(a, k1, 0), PYK_ATTRIBUTE) && rf_is(a, rf_nd(a, k2, 0), PYK_ATTRIBUTE)
+                    && rf_is_dict_name(a, c, rf_nd(a, rf_nd(a, k1, 0), 0)) && _uf_eq(&rf_s(a, rf_nd(a, k1, 0), 1), "keys") && _uf_eq(&rf_s(a, rf_nd(a, k2, 0), 1), "values")
+                    && _uf_same(&rf_up(a, rf_nd(a, rf_nd(a, k1, 0), 0)), &rf_up(a, rf_nd(a, rf_nd(a, k2, 0), 0)))) {
+                    $var: $list[uint8] d <- rf_up(a, rf_nd(a, rf_nd(a, k1, 0), 0));
+                    $var: $list[uint8] m <- _uf_lit("Use `"); _uf_catl(&mut m, &d); _uf_cat(&mut m, ".items()` instead of `zip("); _uf_catl(&mut m, &d); _uf_cat(&mut m, ".keys(), "); _uf_catl(&mut m, &d); _uf_cat(&mut m, ".values())`");
+                    rf_hit(h, "SIM911", &m, a.nb[n]);
+                }
+            }
+        }
+    }
+}
