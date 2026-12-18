@@ -1,0 +1,212 @@
+# The host operations (shared/container/vir.vtra) on macOS, x86-64 and ARM64, over the functions of libSystem: a thread is a pthread (made with the default stack: the stack the
+# caller names is not used, only a record at its top that the start routine reads), waiting is the user space lock call (__ulock_wait and __ulock_wake: the comparison is
+# on 32 bits, a wake wakes every waiter, which the callers allow by re-checking). The routines are the numbers 490 to 497 of the routine table of macos.vtra, which turn the
+# answer of a function into a negative error. Not here: the affinity and the priority of one thread answer "no such call" (-38) at run time; the signal operations are
+# refused by name.
+$fn: mac_a_do(ptr cx, int64 nr) -> void { mac_note_call(cx, x_pos(cx), nr); ai(cx, 0x94000000); }
+
+$fn: mac_x_host(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: int64 pos <- rd(r, 48);
+    $if (imm == HOST_THREAD_START) {
+        # the start routine, a C function of one argument, the record (entry, argument, id word)
+        eb(cx, 0xE9); $var: int64 over <- x_pos(cx); e32(cx, 0);
+        $var: int64 stub <- x_pos(cx);
+        eb(cx, 0x53);
+        ebytes4(cx, 0x48, 0x8B, 0x5F, 0x10);
+        ebytes3(cx, 0x48, 0x8B, 0x07);
+        ebytes4(cx, 0x48, 0x8B, 0x7F, 0x08);
+        ebytes2(cx, 0xFF, 0xD0);
+        ebytes3(cx, 0x48, 0xC7, 0x03); e32(cx, 0);
+        eb(cx, 0xBF); e32(cx, 0x101);
+        ebytes3(cx, 0x48, 0x89, 0xDE);
+        ebytes2(cx, 0x31, 0xD2);
+        mac_got_call(cx, "___ulock_wake");
+        ebytes2(cx, 0x31, 0xC0);
+        eb(cx, 0x5B);
+        eb(cx, 0xC3);
+        patch32(cx, over, x_pos(cx) - (over + 4));
+        mov_load(cx, 1, temp_off(cx, rd(args, 16)));
+        ebytes4(cx, 0x48, 0x83, 0xE9, 0x20);
+        mov_load(cx, 0, temp_off(cx, rd(args, 0))); ebytes3(cx, 0x48, 0x89, 0x01);
+        mov_load(cx, 0, temp_off(cx, rd(args, 8))); ebytes4(cx, 0x48, 0x89, 0x41, 0x08);
+        mov_load(cx, 0, temp_off(cx, rd(args, 24))); ebytes4(cx, 0x48, 0x89, 0x41, 0x10);
+        ebytes4(cx, 0x48, 0x8D, 0x79, 0x18);
+        ebytes2(cx, 0x31, 0xF6);
+        ebytes3(cx, 0x48, 0x8D, 0x15); e32(cx, stub - (x_pos(cx) + 4));
+        ebytes3(cx, 0x49, 0x89, 0xCA);
+        mac_x_call(cx, 490, pos);
+        ebytes3(cx, 0x48, 0x85, 0xC0);
+        ebytes2(cx, 0x0F, 0x85); $var: int64 failed <- x_pos(cx); e32(cx, 0);
+        mov_load(cx, 1, temp_off(cx, rd(args, 16)));
+        ebytes4(cx, 0x48, 0x83, 0xE9, 0x20);
+        ebytes4(cx, 0x48, 0x8B, 0x79, 0x18);
+        mac_x_call(cx, 491, pos);
+        eb(cx, 0xB8); e32(cx, 1);
+        patch32(cx, failed, x_pos(cx) - (failed + 4));
+        $ret;
+    }
+    $if (imm == HOST_THREAD_EXIT) { host_refuse(cx, imm, pos); $ret; }
+    $if (imm == HOST_WAIT) {
+        # the wait in microseconds from the limit (two words, seconds and nanoseconds), at least one, 0 without a limit
+        mov_load(cx, 1, temp_off(cx, rd(args, 16)));
+        ebytes3(cx, 0x45, 0x31, 0xD2);
+        ebytes3(cx, 0x48, 0x85, 0xC9);
+        ebytes2(cx, 0x74, 0x2A);
+        ebytes4(cx, 0x48, 0x8B, 0x41, 0x08);
+        ebytes2(cx, 0x31, 0xD2);
+        ebytes2(cx, 0x41, 0xBB); e32(cx, 1000);
+        ebytes3(cx, 0x49, 0xF7, 0xF3);
+        ebytes3(cx, 0x49, 0x89, 0xC2);
+        ebytes3(cx, 0x48, 0x8B, 0x01);
+        ebytes3(cx, 0x48, 0x69, 0xC0); e32(cx, 1000000);
+        ebytes3(cx, 0x49, 0x01, 0xC2);
+        ebytes3(cx, 0x4D, 0x85, 0xD2);
+        ebytes2(cx, 0x75, 0x06);
+        ebytes2(cx, 0x41, 0xBA); e32(cx, 1);
+        mov_load(cx, 6, temp_off(cx, rd(args, 0))); mov_load(cx, 2, temp_off(cx, rd(args, 8)));
+        eb(cx, 0xBF); e32(cx, 1);
+        mac_x_call(cx, 492, pos); $ret;
+    }
+    $if (imm == HOST_WAKE) {
+        mov_load(cx, 6, temp_off(cx, rd(args, 0)));
+        eb(cx, 0xBF); e32(cx, 0x101);
+        ebytes2(cx, 0x31, 0xD2);
+        mac_x_call(cx, 493, pos);
+        ebytes4(cx, 0x48, 0x83, 0xF8, 0xFE);
+        ebytes2(cx, 0x75, 0x02);
+        ebytes2(cx, 0x31, 0xC0);
+        $ret;
+    }
+    $if (imm == HOST_CPU_MASK) {
+        # the count of the processors (sysctl hw.ncpu) gives a mask of that many low bits, in one word
+        ebytes2(cx, 0xEB, 0x08);
+        $var: int64 name <- x_pos(cx);
+        e32(cx, 0x6E2E7768); e32(cx, 0x00757063);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x20);
+        ebytes3(cx, 0x48, 0x8D, 0x3D); e32(cx, name - (x_pos(cx) + 4));
+        ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 0x08); e32(cx, 4);
+        ebytes3(cx, 0x48, 0x89, 0xE6);
+        ebytes4(cx, 0x48, 0x8D, 0x54, 0x24); eb(cx, 0x08);
+        ebytes3(cx, 0x45, 0x31, 0xD2); ebytes3(cx, 0x45, 0x31, 0xC0);
+        mac_x_call(cx, 494, pos);
+        ebytes3(cx, 0x8B, 0x0C, 0x24);
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x20);
+        eb(cx, 0xBA); e32(cx, 1);
+        ebytes3(cx, 0x48, 0xD3, 0xE2);
+        ebytes3(cx, 0x48, 0xFF, 0xCA);
+        ebytes3(cx, 0x83, 0xF9, 0x3F);
+        ebytes2(cx, 0x76, 0x07);
+        ebytes3(cx, 0x48, 0xC7, 0xC2); e32(cx, 0 - 1);
+        mov_load(cx, 0, temp_off(cx, rd(args, 0)));
+        ebytes3(cx, 0x48, 0x89, 0x10);
+        eb(cx, 0xB8); e32(cx, 8);
+        $ret;
+    }
+    $if (imm == HOST_THREAD_SET_NAME) { mov_load(cx, 7, temp_off(cx, rd(args, 0))); mac_x_call(cx, 495, pos); $ret; }
+    $if (imm == HOST_THREAD_GET_NAME) {
+        mac_x_call(cx, 496, pos);
+        ebytes3(cx, 0x48, 0x89, 0xC7);
+        mov_load(cx, 6, temp_off(cx, rd(args, 0)));
+        eb(cx, 0xBA); e32(cx, 16);
+        mac_x_call(cx, 497, pos); $ret;
+    }
+    $if (imm == HOST_THREAD_AFFINITY || imm == HOST_THREAD_PRIORITY) { ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 38); $ret; }
+    $if (imm == HOST_THREAD_ID) { mac_x_call(cx, 186, pos); $ret; }
+    $if (imm == HOST_YIELD) { mac_x_call(cx, 24, pos); $ret; }
+    host_refuse(cx, imm, pos);
+}
+
+$fn: mac_a_host(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: int64 pos <- rd(r, 48);
+    $if (imm == HOST_THREAD_START) {
+        $var: int64 over <- a_fwd(cx, 0x14000000);
+        $var: int64 stub <- x_pos(cx);
+        ai(cx, 0xA9BE7BFD); ai(cx, 0xA9014FF3);
+        ai(cx, 0xAA0003F3);
+        ai(cx, 0xF9400261); ai(cx, 0xF9400660); ai(cx, 0xF9400A74);
+        ai(cx, 0xD63F0020);
+        ai(cx, 0xF900029F);
+        ai(cx, 0x52802020); ai(cx, 0xAA1403E1); ai(cx, 0xD2800002);
+        mac_got_call(cx, "___ulock_wake");
+        ai(cx, 0x52800000);
+        ai(cx, 0xA9414FF3); ai(cx, 0xA8C27BFD); ai(cx, 0xD65F03C0);
+        a_here(cx, over);
+        a_ld(cx, 9, rd(args, 16)); ai(cx, 0xD1008129);
+        a_ld(cx, 0, rd(args, 0)); ai(cx, 0xF9000120);
+        a_ld(cx, 0, rd(args, 8)); ai(cx, 0xF9000520);
+        a_ld(cx, 0, rd(args, 24)); ai(cx, 0xF9000920);
+        ai(cx, 0x91006120);
+        a_const(cx, 1, 0);
+        $var: int64 off <- stub - x_pos(cx);
+        ai(cx, 0x10000002 | ((off & 3) <&s 29) | (((off >&s 2) & 0x7FFFF) <&s 5));
+        ai(cx, 0xAA0903E3);
+        mac_a_do(cx, 490);
+        $var: int64 failed <- a_fwd(cx, 0xB5000000);
+        a_ld(cx, 9, rd(args, 16)); ai(cx, 0xD1008129);
+        ai(cx, 0xF9400D20);
+        mac_a_do(cx, 491);
+        a_const(cx, 0, 1);
+        a_here(cx, failed);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_EXIT) { host_refuse(cx, imm, pos); $ret; }
+    $if (imm == HOST_WAIT) {
+        a_ld(cx, 9, rd(args, 16));
+        a_const(cx, 3, 0);
+        $var: int64 nolimit <- a_fwd(cx, 0xB4000000 | 9);
+        ai(cx, 0xF940052A); ai(cx, 0xF940012B);
+        a_const(cx, 12, 1000); ai(cx, 0x9ACC094A);
+        a_const(cx, 12, 1000000); ai(cx, 0x9B0C7D6B);
+        ai(cx, 0x8B0B0143);
+        $var: int64 some <- a_fwd(cx, 0xB5000000 | 3);
+        a_const(cx, 3, 1);
+        a_here(cx, some);
+        a_here(cx, nolimit);
+        a_ld(cx, 1, rd(args, 0)); a_ld(cx, 2, rd(args, 8)); a_const(cx, 0, 1);
+        mac_a_do(cx, 492);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_WAKE) {
+        a_ld(cx, 1, rd(args, 0)); a_const(cx, 0, 0x101); a_const(cx, 2, 0);
+        mac_a_do(cx, 493);
+        ai(cx, 0xB100081F);
+        a_bcond(cx, 1, 2);
+        a_const(cx, 0, 0);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_CPU_MASK) {
+        $var: int64 skip <- a_fwd(cx, 0x14000000);
+        $var: int64 name <- x_pos(cx);
+        ai(cx, 0x6E2E7768); ai(cx, 0x00757063);
+        a_here(cx, skip);
+        ai(cx, 0xD10083FF);
+        $var: int64 off <- name - x_pos(cx);
+        ai(cx, 0x10000000 | ((off & 3) <&s 29) | (((off >&s 2) & 0x7FFFF) <&s 5));
+        ai(cx, 0x52800089); ai(cx, 0xF90007E9);
+        ai(cx, 0x910003E1); ai(cx, 0x910023E2);
+        a_const(cx, 3, 0); a_const(cx, 4, 0);
+        mac_a_do(cx, 494);
+        ai(cx, 0xB94003E9);
+        ai(cx, 0x910083FF);
+        a_const(cx, 10, 1); ai(cx, 0x9AC92140); ai(cx, 0xD100054A);
+        ai(cx, 0x7100FD3F);
+        a_bcond(cx, 9, 2);
+        ai(cx, 0x9280000A);
+        a_ld(cx, 11, rd(args, 0)); ai(cx, 0xF900016A);
+        a_const(cx, 0, 8);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_SET_NAME) { a_ld(cx, 0, rd(args, 0)); mac_a_do(cx, 495); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_GET_NAME) {
+        mac_a_do(cx, 496);
+        a_ld(cx, 1, rd(args, 0)); a_const(cx, 2, 16);
+        mac_a_do(cx, 497);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_AFFINITY || imm == HOST_THREAD_PRIORITY) { a_const(cx, 0, 0 - 38); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_ID) { mac_a_do(cx, 186); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_YIELD) { mac_a_do(cx, 24); a_st(cx, rd(r, 16)); $ret; }
+    host_refuse(cx, imm, pos);
+}

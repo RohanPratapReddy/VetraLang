@@ -11,6 +11,7 @@ $lang: 6;
 #   conc_this_thread_set_name(str name) -> int64 (at most 15 bytes), conc_this_thread_name(&[uint8] out) -> int64 (bytes written),
 #   conc_hardware_concurrency() -> uint64 (the logical cpus this process may run on: sched_getaffinity), conc_thread_set_affinity(&ConcThread t, uint64 mask) -> int64,
 #   conc_thread_set_priority(&ConcThread t, uint64 level) -> int64   level 0 idle (nice 19), 1 low (10), 2 normal (0), 3 high (-10), 4 realtime (ERR_CONC_UNSUPPORTED: needs privilege and a scheduling class)
+$import: ../../os/services/host_map;
 $import: ./errors;
 $import: ../../sync/primitives/base;
 
@@ -50,7 +51,7 @@ $fn:"conc_thread_spawn"(&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, u
     $if (len == 0) { len <- CONC_DEFAULT_STACK; }
     $if (len < 16384) { $ret CONC_E_INVALID_ARGUMENT; }
     len <- ((len + CONC_PAGE - 1) // CONC_PAGE) * CONC_PAGE + CONC_PAGE;
-    base <- $sys_mmap(len as int64);
+    base <- $host_mmap(0, len as int64, HOST_PROT_READ_WRITE, HOST_MAP_PRIVATE_ANONYMOUS | HOST_MAP_STACK, 0 - 1, 0);
     $if (base < 0 && base > -4096) { $ret CONC_E_THREAD_SPAWN_FAILED; }
     $sys_mprotect(base as ptr, CONC_PAGE as int64, 0);
     top <- ((((base as uint64) + len) - 128) & ~15);

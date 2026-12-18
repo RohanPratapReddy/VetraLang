@@ -72,6 +72,8 @@ $fn: mac_function(int64 nr) -> ptr {
         107 => { $ret "_geteuid"; } 108 => { $ret "_getegid"; } 110 => { $ret "_getppid"; } 186 => { $ret "_pthread_threadid_np"; }
         201 => { $ret "_clock_gettime"; } 217 => { $ret "___getdirentries64"; } 228 => { $ret "_clock_gettime"; } 231 => { $ret "__exit"; } 257 => { $ret "_openat"; } 262 => { $ret "_fstatat"; }
         318 => { $ret "_getentropy"; }
+        490 => { $ret "_pthread_create"; } 491 => { $ret "_pthread_detach"; } 492 => { $ret "___ulock_wait"; } 493 => { $ret "___ulock_wake"; }
+        494 => { $ret "_sysctlbyname"; } 495 => { $ret "_pthread_setname_np"; } 496 => { $ret "_pthread_self"; } 497 => { $ret "_pthread_getname_np"; }
         _ => { }
     }
     $ret 0 as ptr;
@@ -79,6 +81,8 @@ $fn: mac_function(int64 nr) -> ptr {
 # how the result comes back: 0 a 32 bit integer, -1 with "errno" on failure; 1 the same in 64 bits; 2 an unsigned 32 bit value that cannot fail
 $fn: mac_result_kind(int64 nr) -> int64 {
     $if (nr == 0 || nr == 1 || nr == 8 || nr == 9 || nr == 17 || nr == 18 || nr == 19 || nr == 20 || nr == 44 || nr == 45 || nr == 89 || nr == 217) { $ret 1; }
+    $if (nr == 490 || nr == 491 || nr == 495 || nr == 497) { $ret 3; }
+    $if (nr == 496) { $ret 1; }
     $if (nr == 39 || nr == 95 || nr == 102 || nr == 104 || nr == 107 || nr == 108 || nr == 110) { $ret 2; }
     $ret 0;
 }
@@ -291,6 +295,13 @@ $fn: mac_x_routine(ptr cx, int64 nr) -> void {
         mac_x_here(cx, over);
     } $else $if (kind == 2) {
         ebytes2(cx, 0x89, 0xC0);
+    } $else $if (kind == 3) {
+        # a function that answers the error itself: 0 is success, another number the (positive) error
+        ebytes2(cx, 0x89, 0xC0);
+        ebytes3(cx, 0x48, 0x85, 0xC0);
+        $var: int64 ok3 <- mac_x_jcc(cx, 0x84);
+        eb(cx, 0xE8); e32(cx, rd(mac_state(cx), MS_ERRNO) - (x_pos(cx) + 4));
+        mac_x_here(cx, ok3);
     } $else {
         $if (kind == 0) { ebytes3(cx, 0x48, 0x63, 0xC0); }
         # cmp rax, -1; jne fine
@@ -531,6 +542,11 @@ $fn: mac_a_routine(ptr cx, int64 nr) -> void {
         a_here(cx, over);
     } $else $if (kind == 2) {
         ai(cx, 0x2A0003E0);
+    } $else $if (kind == 3) {
+        ai(cx, 0x2A0003E0);
+        $var: int64 ok3 <- a_fwd(cx, 0xB4000000);
+        ai(cx, 0x94000000 | (((rd(mac_state(cx), MS_ERRNO) - x_pos(cx)) / 4) & 0x3FFFFFF));
+        a_here(cx, ok3);
     } $else {
         $if (kind == 0) { ai(cx, 0x93407C00); }
         # cmn x0, #1; b.ne fine
