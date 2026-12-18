@@ -51,7 +51,7 @@ $fn: rf_translate(code: &$list[uint8], text: &$list[uint8], is_init: bool, o_cod
         $while (asp + 4 <= q.len() as uint64 && !_uf_same(&sl_slice(&q, asp, asp + 4), &_uf_lit(" as "))) { asp <- asp + 1; }
         $if (asp + 4 <= q.len() as uint64) { q <- sl_slice(&q, 0, asp); }
         rf_bt(&mut m, &q); _uf_cat(&mut m, " imported but unused");
-        $if (is_init) { _uf_cat(&mut m, "; consider removing, adding to `__all__`, or using a redundant alias"); }
+        $if (is_init && q.len() > 0 && q[0] == '.') { _uf_cat(&mut m, "; consider removing, adding to `__all__`, or using a redundant alias"); }
     } $elif (_uf_eq(code, "F402")) {
         _uf_cat(&mut m, "Import "); rf_bt(&mut m, &q); _uf_cat(&mut m, " from line "); _uf_catl(&mut m, &rf_line_of_text(text)); _uf_cat(&mut m, " shadowed by loop variable");
     } $elif (_uf_eq(code, "F403")) {

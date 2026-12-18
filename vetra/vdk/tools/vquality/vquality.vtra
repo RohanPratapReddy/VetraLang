@@ -9,6 +9,7 @@ $lang: 6;
 #   vquality dead [-C <folder>] [--fix] [--dry] [options] PATH...           dead code report and fixes (see devtools/code_quality/dead/remove); --fix rewrites the files
 #   vquality security [-C <folder>] [bandit options] TARGET...              the security checks of bandit 1.9.4 (see devtools/code_quality/security_lint); -c, --ini, -b name files of the project, -o a file written
 #   vquality style [-C <folder>] [flake8 options] FILE|FOLDER...             flake8 7.5: pycodestyle E/W, pyflakes F, mccabe C901, E999 (see devtools/code_quality/style_lint); reads setup.cfg, tox.ini, .flake8 of the project
+#   vquality fast [-C <folder>] [ruff check options] FILE|FOLDER...         ruff 0.17 check: pyflakes, pycodestyle, mccabe, bugbear, simplify, comprehensions, pyupgrade, pep8-naming, isort (see devtools/code_quality/fast_lint)
 # A PATH that is a folder stands for every .py file below it.
 # -C names the project folder (default: the working folder); every file of the project that a check reads is loaded first, the checks themselves never touch the disk.
 # --site names a folder of installed distributions (a site-packages) for deps: the *.dist-info folders give the names, top level modules and RECORD files of the packages.
@@ -24,12 +25,13 @@ $import: ../../vre/vlib/stdlib/devtools/code_quality/complexity/gate/api;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/dead/remove/api;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/security_lint/api;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/style_lint/driver;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/fast_lint/rf_main;
 
 $const: uint64 VQ_FILE_LIMIT <- 16777216;
 $const: uint64 VQ_DIR_LIMIT <- 200000;
 
 $fn: vq_usage() -> int64 {
-    h_err("usage: vquality deps|imports|unused|complexity|gate|dead|security|style [-C <folder>] ... (see the header of vquality.vtra)\n");
+    h_err("usage: vquality deps|imports|unused|complexity|gate|dead|security|style|fast [-C <folder>] ... (see the header of vquality.vtra)\n");
     $ret 2;
 }
 $fn: vq_err_bytes(l: &$list[uint8]) -> void { $if (l.len() > 0) { h_write_fd(2, l.data, l.len()); } }
@@ -365,6 +367,26 @@ $fn: vq_style(args: &$list[str], vq_home: str) -> int64 {
     h_out_bytes(&out);
     $ret rc;
 }
+$fn: vq_fast(args: &$list[str]) -> int64 {
+    $var: str root <- h_working_folder();
+    $var: $list[$list[uint8]] words <- [];
+    vq_split_args(args, 2, &mut root, &mut words);
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $if (!vq_project(root, &mut names, &mut srcs)) { $ret 2; }
+    $var: $list[$list[uint8]] av <- [_uf_lit("ruff")];
+    $var: bool uses_stdin <- false;
+    $var: uint64 i <- 0;
+    $while (i < words.len()) { $if (_uf_eq(&words[i], "-")) { uses_stdin <- true; } av.push(_uf_copy(&words[i])); i <- i + 1; }
+    $var: $list[uint8] stdin <- [];
+    $if (uses_stdin) { vq_load("/dev/stdin", &mut stdin); }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    $var: int64 rc <- fast_lint_main(&av, &names, &srcs, &_uf_lit(root), &stdin, &mut out, &mut errs);
+    vq_err_bytes(&errs);
+    h_out_bytes(&out);
+    $ret rc;
+}
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $if (args.len() < 2) { $ret vq_usage(); }
@@ -376,5 +398,6 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (vq_eq(args[1], "dead")) { $ret vq_tool(4, &args); }
     $if (vq_eq(args[1], "security")) { $ret vq_security(&args); }
     $if (vq_eq(args[1], "style")) { $ret vq_style(&args, h_env(argc, argv, "HOME")); }
+    $if (vq_eq(args[1], "fast")) { $ret vq_fast(&args); }
     $ret vq_usage();
 }

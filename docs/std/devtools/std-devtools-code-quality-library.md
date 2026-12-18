@@ -106,7 +106,7 @@ $fn:"fast_lint_rule_enabled"(&[uint8] code, &[uint8] select, &[uint8] ignore) ->
 $fn:"fast_lint_suppress_covers"(&[uint8] line, &[uint8] code, &uint64 covered) -> int64;
 $fn:"fast_lint_line_too_long"(&[uint8] line, uint64 limit, uint64 tab_size) -> bool;
 $fn:"fast_lint_exit_code"(uint64 remaining, uint64 fixed, bool failed, bool exit_zero, bool nonzero_on_fix) -> int64;
-$fn:"fast_lint_check_source"(&[uint8] src, &uint64 violations) -> int64;   # stub
+$fn: fast_lint_check_source(name: &$list[uint8], src: &$list[uint8], args: &$list[$list[uint8]], out: &mut $list[uint8]) -> int64;   # ruff check of one source; the command is `vquality fast`
 ```
 
 The full design: a diagnostic is `$struct: RuffDiagnostic { uint64 rule_index; uint64 start; uint64 end; uint64 fix_id; }` appended to a caller buffer; the rule table is a fixed array of `(letters, number, group, default_state)` rows indexed by `rule_index`; an `Edit` is `$struct: RuffEdit { uint64 start; uint64 end; uint64 text_off; uint64 text_len; }` and fix application is a sort plus overlap scan over a caller `Arr`. Band 11580 to 11587: `ERR_FAST_LINT_UNKNOWN_RULE`, `_CONFIG_PARSE_FAILED`, `_SYNTAX_ERROR`, `_FIX_CONFLICT`, `_BAD_NOQA`, `_FORMAT_FAILED`, `_IO_FAILED`, `_NOT_IMPLEMENTED`.
@@ -129,7 +129,7 @@ $export: { ERR_FAST_LINT_UNKNOWN_RULE, ERR_FAST_LINT_CONFIG_PARSE_FAILED, ERR_FA
     FAST_LINT_SUPPRESS_NONE, FAST_LINT_SUPPRESS_BLANKET, FAST_LINT_SUPPRESS_CODED, FAST_LINT_DEFAULT_LINE_LENGTH, FAST_LINT_DEFAULT_TAB_SIZE,
     fast_lint_code_letters, fast_lint_code_valid, fast_lint_selector_match, fast_lint_list_best, fast_lint_rule_enabled,
     fast_lint_suppress_scan, fast_lint_suppress_covers, fast_lint_line_width, fast_lint_line_too_long, fast_lint_exit_code,
-    fast_lint_check_source, fast_lint_apply_fixes, fast_lint_format_source, fast_lint_load_config, fast_lint_import_order_sort_imports, fast_lint_server_run };
+    fast_lint_check_source, fast_lint_apply_fixes, fast_lint_main, fast_lint_load_config, fast_lint_import_order_sort_imports };
 ```
 
 ---

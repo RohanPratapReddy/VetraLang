@@ -523,7 +523,7 @@ $fn: is_format(sts: &$list[IsSt], ind: &$list[uint8], ll: uint64, after: uint64,
     $while (b < after) { out.push(10); b <- b + 1; }
 }
 
-$fn: is_block(a: &PyAst, c: &RfCtx, blk: &$list[uint64], top: bool, next: uint64, fp: &$list[$list[uint8]], ll: uint64, h: &mut $list[RfHit]) -> void {
+$fn: is_block(a: &PyAst, c: &RfCtx, blk: &$list[uint64], top: bool, next: uint64, fp: &$list[$list[uint8]], ll: uint64, h: &mut $list[RfHit], es: &mut $list[uint64], ee: &mut $list[uint64], et: &mut $list[$list[uint8]]) -> void {
     $var: uint64 first <- blk[0];
     $var: uint64 fls <- is_ls(a, a.nb[first]);
     $if (!is_blank(a, fls, a.nb[first])) { $ret; }
@@ -581,7 +581,12 @@ $fn: is_block(a: &PyAst, c: &RfCtx, blk: &$list[uint64], top: bool, next: uint64
     $var: $list[uint8] actual <- [];
     q <- fls;
     $while (q < end) { actual.push(a.src[q]); q <- q + 1; }
-    $if (!_uf_same(&expected, &actual)) { rf_hit_s(h, "I001", "Import block is un-sorted or un-formatted", a.nb[first]); }
+    $if (!_uf_same(&expected, &actual)) {
+        rf_hit_s(h, "I001", "Import block is un-sorted or un-formatted", a.nb[first]);
+        es.push(fls);
+        ee.push(end);
+        et.push(expected);
+    }
 }
 
 # the statements inside an isort: off region or marked isort: skip are left alone
@@ -593,7 +598,7 @@ $fn: is_excluded(a: &PyAst, n: uint64, offs: &$list[uint64]) -> bool {
     $if (t < a.src.len() as uint64 && a.src[t] == '#' && is_directive(&is_comment_at(a, t)) == 4) { $ret true; }
     $ret false;
 }
-$fn: rf_rules_i(a: &PyAst, c: &RfCtx, fp: &$list[$list[uint8]], ll: uint64, h: &mut $list[RfHit]) -> void {
+$fn: is_walk(a: &PyAst, c: &RfCtx, fp: &$list[$list[uint8]], ll: uint64, h: &mut $list[RfHit], es: &mut $list[uint64], ee: &mut $list[uint64], et: &mut $list[$list[uint8]]) -> void {
     $var: $list[uint64] offs <- [];
     $var: uint64 p <- 0;
     $var: bool in_off <- false;
@@ -639,7 +644,7 @@ $fn: rf_rules_i(a: &PyAst, c: &RfCtx, fp: &$list[$list[uint8]], ll: uint64, h: &
                             }
                             $var: uint64 nx <- PY_NIL;
                             $if (j < cnt) { nx <- rf_li(a, l, j); }
-                            is_block(a, c, &blk, k == PYK_MODULE, nx, fp, ll, h);
+                            is_block(a, c, &blk, k == PYK_MODULE, nx, fp, ll, h, es, ee, et);
                         } $else { j <- j + 1; }
                     }
                 }
@@ -647,4 +652,45 @@ $fn: rf_rules_i(a: &PyAst, c: &RfCtx, fp: &$list[$list[uint8]], ll: uint64, h: &
             f <- f + 1;
         }
     }
+}
+
+$fn: rf_rules_i(a: &PyAst, c: &RfCtx, fp: &$list[$list[uint8]], ll: uint64, h: &mut $list[RfHit]) -> void {
+    $var: $list[uint64] es <- [];
+    $var: $list[uint64] ee <- [];
+    $var: $list[$list[uint8]] et <- [];
+    is_walk(a, c, fp, ll, h, &mut es, &mut ee, &mut et);
+}
+# the source with every import block sorted and formatted; false when the source does not parse
+$fn: rf_isort_source(src: &$list[uint8], fp: &$list[$list[uint8]], ll: uint64, out: &mut $list[uint8], blocks: &mut uint64) -> bool {
+    $var: PyAst a <- py_parse(src, 0);
+    $if (!a.ok) { $ret false; }
+    $var: RfCtx cx <- RfCtx { order: [], parent: [], bn: [], bo: [], bi: [], bs: [], in_name: [], in_qual: [] };
+    rf_ctx_build(&a, &mut cx);
+    $var: $list[RfHit] h <- [];
+    $var: $list[uint64] es <- [];
+    $var: $list[uint64] ee <- [];
+    $var: $list[$list[uint8]] et <- [];
+    is_walk(&a, &cx, fp, ll, &mut h, &mut es, &mut ee, &mut et);
+    # the edits in source order (blocks never overlap)
+    $var: $list[uint64] ord <- [];
+    $var: uint64 i <- 0;
+    $while (i < es.len() as uint64) { ord.push(i); i <- i + 1; }
+    i <- 1;
+    $while (i < ord.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && es[ord[j]] < es[ord[j - 1]]) { $var: uint64 t <- ord[j]; ord[j] <- ord[j - 1]; ord[j - 1] <- t; j <- j - 1; }
+        i <- i + 1;
+    }
+    $var: uint64 pos <- 0;
+    i <- 0;
+    $while (i < ord.len() as uint64) {
+        $var: uint64 e <- ord[i];
+        $while (pos < es[e]) { out.push(src[pos]); pos <- pos + 1; }
+        _uf_catl(out, &et[e]);
+        pos <- ee[e];
+        i <- i + 1;
+    }
+    $while (pos < src.len() as uint64) { out.push(src[pos]); pos <- pos + 1; }
+    *blocks <- ord.len() as uint64;
+    $ret true;
 }

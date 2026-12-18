@@ -11,9 +11,9 @@ Part `fast_lint` of the module `code_quality`; all parts share the facade `vpi.v
 | :--- | :--- | :--- |
 | `Result[T, E]`, diagnostics list | status `int64` (0 success, else `ERR_FAST_LINT_*`) and out parameters | generics, lists |
 | `RuleSelector`, `set[str]` | comma separated `&[uint8]` list, specificity rank | collections of strings |
-| checkers, fixes, formatter | stubs | AST, strings as values |
+| checkers, fixes | `fast_lint_main` (the `ruff check` command on in-memory files), `fast_lint_check_source`, `fast_lint_apply_fixes`, `fast_lint_import_order_sort_imports`, `fast_lint_load_config` | none; the formatter belongs to `code_format` |
 
-Functions: `fast_lint_code_letters`, `fast_lint_code_valid`, `fast_lint_selector_match(code, sel)` (0 none, 1 ALL, 1+len prefix), `fast_lint_list_best`, `fast_lint_rule_enabled(code, select, ignore)`, `fast_lint_suppress_scan(line, &kind, &after)`, `fast_lint_suppress_covers(line, code, &covered)` (exact code), `fast_lint_line_width(line, tab)`, `fast_lint_line_too_long(line, limit, tab)`, `fast_lint_exit_code(remaining, fixed, failed, exit_zero, nonzero_on_fix)`; stubs `fast_lint_check_source`, `fast_lint_apply_fixes`, `fast_lint_format_source`, `fast_lint_load_config`, `fast_lint_import_order_sort_imports`, `fast_lint_server_run`.
+Functions: `fast_lint_code_letters`, `fast_lint_code_valid`, `fast_lint_selector_match(code, sel)` (0 none, 1 ALL, 1+len prefix), `fast_lint_list_best`, `fast_lint_rule_enabled(code, select, ignore)`, `fast_lint_suppress_scan(line, &kind, &after)`, `fast_lint_suppress_covers(line, code, &covered)` (exact code), `fast_lint_line_width(line, tab)`, `fast_lint_line_too_long(line, limit, tab)`, `fast_lint_exit_code(remaining, fixed, failed, exit_zero, nonzero_on_fix)`; and the built `fast_lint_main(argv, names, sources, cwd, stdin, &out, &err) -> int64`, `fast_lint_check_source(name, src, args, &out) -> int64`, `fast_lint_apply_fixes(name, src, args, &out, &applied) -> int64` (I001, W291, W293, W391, W292), `fast_lint_import_order_sort_imports(src, &out, &blocks) -> int64`, `fast_lint_load_config(text, pyproject) -> RfConf`. `fast_lint_format_source` and `fast_lint_server_run` are gone (formatter: `code_format`; no language server).
 
 ## Part `style_lint` (converted from flake8)
 

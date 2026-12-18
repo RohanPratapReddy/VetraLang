@@ -4,25 +4,28 @@ The module merges the parts below; each part keeps its own checklist.
 
 ## Part `fast_lint` (converted from ruff)
 
-Built: the rule engine pieces that are plain bytes and integers: code shape, selector specificity, `noqa`, E501 width, exit status. Everything that needs a parsed tree, files or a terminal is a stub returning `ERR_FAST_LINT_NOT_IMPLEMENTED`.
+Built: `ruff check` of ruff 0.17.8 for the rule families below on the syntax tree of `source_parsing/syntax_tree`, with ruff's rule names, messages and positions; the output was compared with ruff 0.17.8 on 400 library files (7033 diagnostics, all families identical except two UP034 cases and the SIM117/F841 fix markers listed below). The command is `vquality fast` (`fast_lint_main`).
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| rule code shape (letters + digits), prefix selectors, `ALL` | built | `fast_lint_code_valid`, `fast_lint_selector_match` |
-| `select`, `extend-select`, `ignore`, `extend-ignore` resolution | built | `fast_lint_rule_enabled`, `fast_lint_list_best` |
-| `per-file-ignores`, `extend-per-file-ignores` | out-of-scope | needs glob matching of paths |
-| `# noqa`, `# noqa: CODE` (exact, no prefix) | built | `fast_lint_suppress_scan`, `fast_lint_suppress_covers` |
-| `# ruff: noqa`, `# ruff: isort: skip_file`, `RUF100` unused noqa | out-of-scope | needs the whole file and the violation set |
-| E501 `line-length`, `tab-size`, URL exemption | built | `fast_lint_line_width`, `fast_lint_line_too_long` |
-| `ruff check` exit status, `--exit-zero`, `--exit-non-zero-on-fix` | built | `fast_lint_exit_code` |
-| the 800+ lint rules (E, W, F, I, N, UP, B, C4, SIM, PL, RUF, ...) | out-of-scope | each needs the AST and semantic model |
-| `--fix`, `--unsafe-fixes`, `--fix-only`, `--diff`, fix applicability | stub | `fast_lint_apply_fixes`; needs edits on source text |
-| `ruff format`, `--check`, `--line-length`, magic trailing comma, quote style | stub | `fast_lint_format_source`; needs the formatter IR |
-| isort (`I001`), `known-first-party`, `section-order` | stub | `fast_lint_import_order_sort_imports`; needs parsed imports |
-| `pyproject.toml`, `ruff.toml`, `.ruff.toml`, `extend`, `--config`, `--isolated` | stub | `fast_lint_load_config`; needs TOML and files |
-| `ruff server`, `ruff analyze graph`, `ruff clean`, `ruff rule`, `ruff linter`, `ruff config`, `ruff version`, `ruff generate-shell-completion` | stub | `fast_lint_server_run`; I/O, protocol, terminal |
-| `--output-format` (concise, full, json, junit, grouped, github, gitlab, pylint, rdjson, azure, sarif), `--statistics`, `--watch`, `--show-fixes` | out-of-scope | formatting of diagnostic lists and terminals |
-| cache (`.ruff_cache`), `--no-cache`, `--cache-dir`, `--respect-gitignore`, `--force-exclude`, `--preview` | out-of-scope | file system state |
+| rule code shape, prefix selectors, `ALL`, `select`, `extend-select`, `ignore`, `extend-ignore` (longest prefix wins, ignore wins ties), the default rule set (E4, E7, E9, F) | built | `rules.vtra`, `rf_main.vtra` |
+| `ruff.toml`, `.ruff.toml`, `pyproject.toml` `[tool.ruff]` and `[tool.ruff.lint]`: `line-length`, `select`, `ignore`, `extend-select`, `extend-ignore`, `exclude`, `extend-exclude`, `per-file-ignores` (inline table and table form); `--config FILE`, `--isolated` | built | `rf_config.vtra`, `fast_lint_load_config`; other keys (`extend`, `target-version`, `known-first-party`, `[lint.isort]`, `[lint.pep8-naming]`, plugin settings) are not read |
+| `# noqa`, `# noqa: CODE`, `# ruff: noqa`, `# flake8: noqa`, `--ignore-noqa` | built | `rf_main.vtra` (`RUF100` unused noqa is not built) |
+| pycodestyle E1xx..E7xx, W, pyflakes F, mccabe C901 (`--max-complexity`), E501 width and exemptions | built | `rf_main.vtra`, `rf_rules_e.vtra`, driven by `style_lint` |
+| flake8-bugbear B002..B022, B024, B026..B030, B032..B035, B039, B904, B905 | built | `rf_rules_b.vtra`; B023, B025, B031, B911, B912 are not built |
+| flake8-simplify SIM101..SIM118 (SIM109 and SIM116 not), SIM201..SIM223, SIM300, SIM401, SIM905, SIM910, SIM911 | built | `rf_rules_s.vtra` |
+| flake8-comprehensions C400..C420 | built | `rf_rules_c.vtra` |
+| pyupgrade UP001..UP012, UP015..UP026, UP028..UP037, UP039, UP041, UP045, UP050 | built | `rf_rules_u.vtra`, `rf_rules_f.vtra` (UP030..UP032), `rf_rules_t.vtra` (UP035, UP036), `rf_rules_a.vtra` (UP006, UP007, UP019, UP037, UP045); UP013, UP014, UP027, UP038, UP040, UP042..UP044, UP046, UP047, UP049 are not built |
+| pep8-naming N801..N818, N999 | built | `rf_rules_n.vtra` |
+| isort I001 (sections, member and module order, wrapping, comments, `isort: split/off/on/skip/skip_file`), first-party modules from the project files | built | `rf_rules_i.vtra`; `I002` required imports and the `[lint.isort]` settings are not built |
+| `--output-format` concise (default) | built | `rf_main.vtra`; `full`, `json`, `junit`, `grouped`, `github`, `gitlab`, `pylint`, `rdjson`, `azure`, `sarif` are not built |
+| `[*]` fix markers and the "fixable / unsafe fixes" summary | built | `rf_fix_flag` knows which rules have safe fixes (a table of codes plus the F401, F841, SIM117, SIM118, UP035 cases); an unmarked fixable rule counts as an unsafe fix |
+| `--fix` of a file, fixes as edits | partly built | `fast_lint_apply_fixes` applies I001, W291, W293, W391, W292 only; the other fixes are not built (the `vquality fast` command does not rewrite files) |
+| isort of a source | built | `fast_lint_import_order_sort_imports` |
+| `ruff format` | moved | belongs to `code_format` (black style); there is no `fast_lint_format_source` |
+| `ruff server`, `ruff analyze graph`, `ruff clean`, `ruff rule`, `ruff linter`, `ruff config`, `ruff version` | not built | no language server; `fast_lint_server_run` was removed |
+| cache (`.ruff_cache`), `--watch`, `--preview`, `--diff`, `--statistics` of fixes | not built | file system state |
+| the other rule families (PL, RUF, S, D, ANN, ARG, PT, RET, TRY, PERF, FURB, ...) | not built | each needs its own port |
 
 ## Part `style_lint` (converted from flake8)
 

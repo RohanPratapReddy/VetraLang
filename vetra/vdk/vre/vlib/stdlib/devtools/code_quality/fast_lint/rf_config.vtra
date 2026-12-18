@@ -1,0 +1,181 @@
+$lang: 6;
+# rf_config.vtra : the settings files of ruff (ruff.toml, .ruff.toml, pyproject.toml [tool.ruff]) for the options fast_lint implements:
+# line-length, select, ignore, extend-select, extend-ignore, exclude, extend-exclude and per-file-ignores (the keys of the top table and of the lint table).
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ../style_lint/sl_opts;
+
+$struct: RfConf {
+    bool found; bool has_select; $list[$list[uint8]] select; $list[$list[uint8]] ignore; $list[$list[uint8]] extend_select; $list[$list[uint8]] extend_ignore;
+    int64 line_length; bool has_exclude; $list[$list[uint8]] exclude; $list[$list[uint8]] extend_exclude;
+    $list[$list[uint8]] pf_pat; $list[$list[$list[uint8]]] pf_codes;
+}
+$fn: rf_conf_new() -> RfConf {
+    $ret RfConf { found: false, has_select: false, select: [], ignore: [], extend_select: [], extend_ignore: [], line_length: -1, has_exclude: false, exclude: [], extend_exclude: [], pf_pat: [], pf_codes: [] };
+}
+
+# one parsed string of a TOML value starting at the quote i; returns the index after it
+$fn: rf_toml_string(t: &$list[uint8], i: uint64, out: &mut $list[uint8]) -> uint64 {
+    $var: uint8 q <- t[i];
+    $var: uint64 j <- i + 1;
+    $var: bool basic <- q == '"';
+    $while (j < t.len() as uint64 && t[j] != q) {
+        $if (basic && t[j] == '\\' && j + 1 < t.len() as uint64) {
+            j <- j + 1;
+            $if (t[j] == 'n') { out.push(10); } $elif (t[j] == 't') { out.push(9); } $else { out.push(t[j]); }
+        } $else { out.push(t[j]); }
+        j <- j + 1;
+    }
+    $ret j + 1;
+}
+# the strings of a TOML array value
+$fn: rf_toml_array(v: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < v.len() as uint64) {
+        $if (v[i] == '"' || v[i] == '\'') { $var: $list[uint8] s <- []; i <- rf_toml_string(v, i, &mut s); r.push(s); }
+        $else { i <- i + 1; }
+    }
+    $ret r;
+}
+# the value text of a key = value pair starting at i (after the equals sign), over lines while brackets are open; comments dropped; returns the index of the next line
+$fn: rf_toml_value(t: &$list[uint8], i: uint64, out: &mut $list[uint8]) -> uint64 {
+    $var: uint64 j <- i;
+    $var: int64 depth <- 0;
+    $while (j < t.len() as uint64) {
+        $var: uint8 c <- t[j];
+        $if (c == '"' || c == '\'') {
+            $var: $list[uint8] s <- [];
+            $var: uint64 e <- rf_toml_string(t, j, &mut s);
+            $while (j < e) { out.push(t[j]); j <- j + 1; }
+            $continue;
+        }
+        $if (c == '#') { $while (j < t.len() as uint64 && t[j] != 10) { j <- j + 1; } $continue; }
+        $if (c == '[' || c == '{') { depth <- depth + 1; }
+        $if (c == ']' || c == '}') { depth <- depth - 1; }
+        $if (c == 10 && depth <= 0) { $ret j + 1; }
+        out.push(c);
+        j <- j + 1;
+    }
+    $ret j;
+}
+$fn: rf_toml_is_ws(c: uint8) -> bool { $ret c == ' ' || c == 9 || c == 13; }
+
+# the table path of a header line "[a.b]"
+$fn: rf_toml_header(t: &$list[uint8], i: uint64, out: &mut $list[uint8]) -> uint64 {
+    $var: uint64 j <- i + 1;
+    $while (j < t.len() as uint64 && t[j] != ']' && t[j] != 10) {
+        $if (t[j] == '"' || t[j] == '\'') {
+            $var: $list[uint8] s <- [];
+            j <- rf_toml_string(t, j, &mut s);
+            _uf_catl(out, &s);
+        } $elif (!rf_toml_is_ws(t[j])) { out.push(t[j]); j <- j + 1; }
+        $else { j <- j + 1; }
+    }
+    $while (j < t.len() as uint64 && t[j] != 10) { j <- j + 1; }
+    $ret j + 1;
+}
+
+$fn: rf_conf_pf(c: &mut RfConf, pat: &$list[uint8], codes: &$list[$list[uint8]]) -> void {
+    c.pf_pat.push(_uf_copy(pat));
+    $var: $list[$list[uint8]] cp <- [];
+    _uf_cat_codes(&mut cp, codes);
+    c.pf_codes.push(cp);
+}
+# parses a settings file; prefix is "tool.ruff" for a pyproject.toml and empty otherwise
+$fn: rf_conf_parse(t: &$list[uint8], prefix: str, c: &mut RfConf) -> void {
+    $var: $list[uint8] table <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $while (i < n) {
+        $while (i < n && (rf_toml_is_ws(t[i]) || t[i] == 10)) { i <- i + 1; }
+        $if (i >= n) { $break; }
+        $if (t[i] == '#') { $while (i < n && t[i] != 10) { i <- i + 1; } $continue; }
+        $if (t[i] == '[') {
+            table <- [];
+            $if (i + 1 < n && t[i + 1] == '[') { i <- i + 1; }
+            i <- rf_toml_header(t, i, &mut table);
+            $continue;
+        }
+        # a key
+        $var: $list[uint8] key <- [];
+        $while (i < n && t[i] != '=' && t[i] != 10) {
+            $if (t[i] == '"' || t[i] == '\'') { i <- rf_toml_string(t, i, &mut key); }
+            $elif (!rf_toml_is_ws(t[i])) { key.push(t[i]); i <- i + 1; }
+            $else { i <- i + 1; }
+        }
+        $if (i >= n || t[i] != '=') { i <- i + 1; $continue; }
+        $var: $list[uint8] val <- [];
+        i <- rf_toml_value(t, i + 1, &mut val);
+        $var: $list[uint8] rel <- [];
+        $var: uint64 pl <- 0;
+        $var: $list[uint8] pf <- _uf_lit(prefix);
+        $if (pf.len() > 0) {
+            $if (!(table.len() >= pf.len() && _uf_starts(&table, prefix))) { $continue; }
+            pl <- pf.len() as uint64;
+            $if (pl < table.len() as uint64 && table[pl] == '.') { pl <- pl + 1; }
+        }
+        $while (pl < table.len() as uint64) { rel.push(table[pl]); pl <- pl + 1; }
+        c.found <- true;
+        $if (_uf_eq(&rel, "") || _uf_eq(&rel, "lint")) {
+            $if (_uf_eq(&key, "select")) { c.has_select <- true; c.select <- rf_toml_array(&val); }
+            $elif (_uf_eq(&key, "ignore")) { c.ignore <- rf_toml_array(&val); }
+            $elif (_uf_eq(&key, "extend-select")) { _uf_cat_codes(&mut c.extend_select, &rf_toml_array(&val)); }
+            $elif (_uf_eq(&key, "extend-ignore")) { _uf_cat_codes(&mut c.extend_ignore, &rf_toml_array(&val)); }
+            $elif (_uf_eq(&key, "per-file-ignores")) {
+                # an inline table: "pattern" = ["codes"], ...
+                $var: uint64 q <- 0;
+                $while (q < val.len() as uint64) {
+                    $if (val[q] == '"' || val[q] == '\'') {
+                        $var: $list[uint8] pat <- [];
+                        q <- rf_toml_string(&val, q, &mut pat);
+                        $while (q < val.len() as uint64 && val[q] != '[') { q <- q + 1; }
+                        $var: uint64 qe <- q;
+                        $while (qe < val.len() as uint64 && val[qe] != ']') { qe <- qe + 1; }
+                        $var: $list[uint8] arr <- sl_slice(&val, q, qe);
+                        rf_conf_pf(c, &pat, &rf_toml_array(&arr));
+                        q <- qe;
+                    } $else { q <- q + 1; }
+                }
+            }
+        }
+        $if (_uf_eq(&rel, "")) {
+            $if (_uf_eq(&key, "line-length")) { $var: int64 v <- 0; $if (sl_parse_int(&val, &mut v)) { c.line_length <- v; } }
+            $elif (_uf_eq(&key, "exclude")) { c.has_exclude <- true; c.exclude <- rf_toml_array(&val); }
+            $elif (_uf_eq(&key, "extend-exclude")) { _uf_cat_codes(&mut c.extend_exclude, &rf_toml_array(&val)); }
+        }
+        $if (_uf_eq(&rel, "per-file-ignores") || _uf_eq(&rel, "lint.per-file-ignores")) { rf_conf_pf(c, &key, &rf_toml_array(&val)); }
+    }
+}
+$fn: _uf_cat_codes(d: &mut $list[$list[uint8]], s: &$list[$list[uint8]]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) { d.push(_uf_copy(&s[i])); i <- i + 1; }
+}
+
+# the settings of the project: .ruff.toml, ruff.toml, then pyproject.toml of the working folder, or the file named by --config
+$fn: rf_conf_load(cwd: &$list[uint8], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], explicit: &$list[uint8], c: &mut RfConf) -> void {
+    $var: $list[$list[uint8]] cand <- [];
+    $if (explicit.len() > 0) { cand.push(sl_abspath(cwd, explicit)); }
+    $else {
+        $var: $list[str] nm <- [".ruff.toml", "ruff.toml", "pyproject.toml"];
+        $var: uint64 i <- 0;
+        $while (i < nm.len) {
+            $var: $list[uint8] p <- _uf_copy(cwd);
+            p.push('/');
+            _uf_cat(&mut p, nm[i]);
+            cand.push(p);
+            i <- i + 1;
+        }
+    }
+    $var: uint64 k <- 0;
+    $while (k < cand.len() as uint64 && !c.found) {
+        $var: uint64 at <- 0;
+        $while (at < names.len() as uint64 && !_uf_same(&names[at], &cand[k])) { at <- at + 1; }
+        $if (at < names.len() as uint64) {
+            $var: $list[uint8] base <- sl_basename(&cand[k]);
+            $if (_uf_eq(&base, "pyproject.toml")) { rf_conf_parse(&sources[at], "tool.ruff", c); }
+            $else { rf_conf_parse(&sources[at], "", c); $if (!c.found) { c.found <- true; } }
+        }
+        k <- k + 1;
+    }
+}

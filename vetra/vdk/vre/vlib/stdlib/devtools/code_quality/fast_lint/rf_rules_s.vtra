@@ -178,6 +178,12 @@ $fn: rf_same_body(a: &PyAst, x: uint64, y: uint64) -> bool {
     $ret true;
 }
 # true when every binding of the name in the file assigns a dict display, comprehension or dict() call
+# a SIM118 diagnostic; the code gets a "+" when the receiver is known to be a dict (the fix is then safe)
+$fn: rf_sim118(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit], recv: uint64, m: &$list[uint8], off: uint64) -> void {
+    $var: $list[uint8] code <- _uf_lit("SIM118");
+    $if (rf_is_dict_name(a, c, recv)) { code.push('+'); }
+    h.push(RfHit { code: code, text: _uf_copy(m), off: off });
+}
 $fn: rf_is_dict_name(a: &PyAst, c: &RfCtx, n: uint64) -> bool {
     $if (!rf_is(a, n, PYK_NAME)) { $ret false; }
     $var: $list[uint8] nm <- rf_s(a, n, 0);
@@ -623,7 +629,7 @@ $fn: rf_rules_s(a: &PyAst, c: &RfCtx, maxw: uint64, h: &mut $list[RfHit]) -> voi
                     $if (op == PYE_IN) { _uf_cat(&mut m, "in"); } $else { _uf_cat(&mut m, "not in"); }
                     _uf_cat(&mut m, " dict` instead of `key "); $if (op == PYE_IN) { _uf_cat(&mut m, "in"); } $else { _uf_cat(&mut m, "not in"); }
                     _uf_cat(&mut m, " dict.keys()`");
-                    rf_hit(h, "SIM118", &m, a.nb[n]);
+                    rf_sim118(a, c, h, rf_nd(a, rf_nd(a, cm, 0), 0), &m, a.nb[n]);
                 }
                 j <- j + 1;
             }
@@ -696,13 +702,13 @@ $fn: rf_rules_s(a: &PyAst, c: &RfCtx, maxw: uint64, h: &mut $list[RfHit]) -> voi
             }
             $var: uint64 it0 <- rf_nd(a, n, 1);
             $if (rf_is(a, it0, PYK_CALL) && rf_count(a, it0, 1) == 0 && rf_count(a, it0, 2) == 0 && rf_is(a, rf_nd(a, it0, 0), PYK_ATTRIBUTE) && _uf_eq(&rf_s(a, rf_nd(a, it0, 0), 1), "keys") && !rf_is_name(a, rf_nd(a, rf_nd(a, it0, 0), 0), "self")) {
-                rf_hit_s(h, "SIM118", "Use `key in dict` instead of `key in dict.keys()`", a.nb[rf_nd(a, n, 0)]);
+                rf_sim118(a, c, h, rf_nd(a, rf_nd(a, it0, 0), 0), &_uf_lit("Use `key in dict` instead of `key in dict.keys()`"), a.nb[rf_nd(a, n, 0)]);
             }
         } $elif (k == PYK_ASYNCFOR || k == PYK_COMPREHENSION) {
             $var: uint64 it <- rf_nd(a, n, 1);
             $if (k != PYK_COMPREHENSION) { it <- rf_nd(a, n, 1); }
             $if (rf_is(a, it, PYK_CALL) && rf_count(a, it, 1) == 0 && rf_count(a, it, 2) == 0 && rf_is(a, rf_nd(a, it, 0), PYK_ATTRIBUTE) && _uf_eq(&rf_s(a, rf_nd(a, it, 0), 1), "keys") && !rf_is_name(a, rf_nd(a, rf_nd(a, it, 0), 0), "self")) {
-                rf_hit_s(h, "SIM118", "Use `key in dict` instead of `key in dict.keys()`", a.nb[rf_nd(a, n, 0)]);
+                rf_sim118(a, c, h, rf_nd(a, rf_nd(a, it, 0), 0), &_uf_lit("Use `key in dict` instead of `key in dict.keys()`"), a.nb[rf_nd(a, n, 0)]);
             }
         } $elif (k == PYK_SUBSCRIPT) {
             $var: uint64 sk <- rf_nd(a, n, 1);

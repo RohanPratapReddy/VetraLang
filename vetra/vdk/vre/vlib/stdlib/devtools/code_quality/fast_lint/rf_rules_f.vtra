@@ -43,6 +43,26 @@ $fn: rf_printf_strong(t: &$list[uint8]) -> bool {
     }
     $ret false;
 }
+# true when every conversion is a plain %s or %(name)s: ruff then offers its unsafe fix to str.format
+$fn: rf_printf_all_s(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $var: bool any <- false;
+    $while (i < n) {
+        $if (t[i] != '%') { i <- i + 1; $continue; }
+        i <- i + 1;
+        $if (i < n && t[i] == '%') { i <- i + 1; $continue; }
+        $if (i < n && t[i] == '(') {
+            $var: uint64 depth <- 1;
+            i <- i + 1;
+            $while (i < n && depth > 0) { $if (t[i] == '(') { depth <- depth + 1; } $if (t[i] == ')') { depth <- depth - 1; } i <- i + 1; }
+        }
+        $if (i >= n || t[i] != 's') { $ret false; }
+        any <- true;
+        i <- i + 1;
+    }
+    $ret any;
+}
 $fn: rf_printf_valid(t: &$list[uint8]) -> bool {
     $var: uint64 i <- 0;
     $var: uint64 n <- t.len() as uint64;
@@ -215,7 +235,11 @@ $fn: rf_rules_f(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit]) -> void {
                 $var: bool skip <- rk == PYK_LIST || rk == PYK_SET || rk == PYK_LISTCOMP || rk == PYK_SETCOMP || rk == PYK_DICTCOMP || rk == PYK_GENERATOREXP || rk == PYK_UNARYOP
                     || rk == PYK_BINOP || rk == PYK_BOOLOP || rk == PYK_COMPARE || rk == PYK_IFEXP || rk == PYK_LAMBDA || rk == PYK_YIELD || rk == PYK_YIELDFROM || rk == PYK_NAMEDEXPR || rk == PYK_AWAIT;
                 $if (skip && rf_printf_strong(&rf_s(a, l, 0))) { skip <- false; }
-                $if (!skip) { rf_hit_s(h, "UP031", "Use format specifiers instead of percent format", a.nb[n]); }
+                $if (!skip) {
+                    $var: $list[uint8] uc <- _uf_lit("UP031");
+                    $if (rf_printf_all_s(&rf_s(a, l, 0))) { uc.push('~'); }
+                    h.push(RfHit { code: uc, text: _uf_lit("Use format specifiers instead of percent format"), off: a.nb[n] });
+                }
             }
         } $elif (k == PYK_CALL) {
             $var: uint64 f <- rf_nd(a, n, 0);
