@@ -74,6 +74,82 @@ $fn: nb_map_flags(ptr cx) -> int64 {
 }
 # the call with the Linux number nr, its arguments in rdi, rsi, rdx, r10, r8, r9; the result is in rax, a failure as the negative Linux
 # error number. Calls with a file offset take an unused word before it, and mmap takes the offset as a seventh argument on the stack
+# kevent(kq, changes, nchanges, events, nevents, timeout) with the portable 32 byte event records (identifier 8, filter 2, flags 2, filter flags 4,
+# data 8, user data 8; the filters are -1 for readable and -2 for writable). This system has 40 byte records (identifier 8, filter 4, flags 4, filter
+# flags 4, a gap of 4, data 8, user data 8) and numbers its two filters 0 and 1. The changes (at most 8) and the events (at most 32) are copied into
+# a frame, the call is made on the copies, and the events that come back are copied out
+$fn: nb_x_kevent(ptr cx) -> void {
+    # push rbx; push r12; push r13; push r14
+    eb(cx, 0x53); ebytes2(cx, 0x41, 0x54); ebytes2(cx, 0x41, 0x55); ebytes2(cx, 0x41, 0x56);
+    # mov rbx, rsi; mov r12, r10; mov r13, r8; mov r14, rdx
+    ebytes3(cx, 0x48, 0x89, 0xF3); ebytes3(cx, 0x4D, 0x89, 0xD4); ebytes3(cx, 0x4D, 0x89, 0xC5); ebytes3(cx, 0x49, 0x89, 0xD6);
+    # sub rsp, 1600 (8 changes of 40 bytes, then 32 events of 40 bytes)
+    ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, 1600);
+    # cmp r14, 8; jbe over; mov r14d, 8
+    ebytes4(cx, 0x49, 0x83, 0xFE, 0x08); ebytes2(cx, 0x76, 0x06); ebytes2(cx, 0x41, 0xBE); e32(cx, 8);
+    # cmp r13, 32; jbe over; mov r13d, 32
+    ebytes4(cx, 0x49, 0x83, 0xFD, 0x20); ebytes2(cx, 0x76, 0x06); ebytes2(cx, 0x41, 0xBD); e32(cx, 32);
+    # mov rsi, rsp; mov rcx, r14
+    ebytes3(cx, 0x48, 0x89, 0xE6); ebytes3(cx, 0x4C, 0x89, 0xF1);
+    $var: int64 top1 <- x_pos(cx);
+    # test rcx, rcx; jz end1
+    ebytes3(cx, 0x48, 0x85, 0xC9);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 end1 <- x_pos(cx); e32(cx, 0);
+    # ident
+    ebytes3(cx, 0x48, 0x8B, 0x03); ebytes3(cx, 0x48, 0x89, 0x06);
+    # filter: movzx eax, word [rbx+8]; mov edx, 0xFFFF; sub edx, eax; mov [rsi+8], edx
+    ebytes4(cx, 0x0F, 0xB7, 0x43, 0x08); eb(cx, 0xBA); e32(cx, 0xFFFF); ebytes2(cx, 0x29, 0xC2); ebytes3(cx, 0x89, 0x56, 0x08);
+    # flags: movzx eax, word [rbx+10]; mov [rsi+12], eax
+    ebytes4(cx, 0x0F, 0xB7, 0x43, 0x0A); ebytes3(cx, 0x89, 0x46, 0x0C);
+    # filter flags: mov eax, [rbx+12]; mov [rsi+16], eax
+    ebytes3(cx, 0x8B, 0x43, 0x0C); ebytes3(cx, 0x89, 0x46, 0x10);
+    # data: mov rax, [rbx+16]; mov [rsi+24], rax; user data: mov rax, [rbx+24]; mov [rsi+32], rax
+    ebytes4(cx, 0x48, 0x8B, 0x43, 0x10); ebytes4(cx, 0x48, 0x89, 0x46, 0x18);
+    ebytes4(cx, 0x48, 0x8B, 0x43, 0x18); ebytes4(cx, 0x48, 0x89, 0x46, 0x20);
+    # add rbx, 32; add rsi, 40; dec rcx; jmp top1
+    ebytes4(cx, 0x48, 0x83, 0xC3, 0x20); ebytes4(cx, 0x48, 0x83, 0xC6, 0x28); ebytes3(cx, 0x48, 0xFF, 0xC9);
+    eb(cx, 0xE9); e32(cx, top1 - (x_pos(cx) + 4));
+    patch32(cx, end1, x_pos(cx) - (end1 + 4));
+    # mov rdx, r14; mov rsi, rsp; lea r10, [rsp+320]; mov r8, r13 (r9, the timeout, and rdi, the queue, are as the program gave them)
+    ebytes3(cx, 0x4C, 0x89, 0xF2); ebytes3(cx, 0x48, 0x89, 0xE6);
+    ebytes3(cx, 0x4C, 0x8D, 0x94); eb(cx, 0x24); e32(cx, 320);
+    ebytes3(cx, 0x4D, 0x89, 0xE8);
+    # mov eax, 435; syscall; mov r14, rax; jnc ok
+    eb(cx, 0xB8); e32(cx, 435); ebytes2(cx, 0x0F, 0x05);
+    ebytes3(cx, 0x49, 0x89, 0xC6);
+    ebytes2(cx, 0x0F, 0x83); $var: int64 okp <- x_pos(cx); e32(cx, 0);
+    # a failure: the common code turns the error, then the frame goes
+    eb(cx, 0xE8); e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
+    eb(cx, 0xE9); $var: int64 cleanp <- x_pos(cx); e32(cx, 0);
+    patch32(cx, okp, x_pos(cx) - (okp + 4));
+    # lea rsi, [rsp+320]; mov rdi, r12; mov rdx, r14
+    ebytes3(cx, 0x48, 0x8D, 0xB4); eb(cx, 0x24); e32(cx, 320);
+    ebytes3(cx, 0x4C, 0x89, 0xE7); ebytes3(cx, 0x4C, 0x89, 0xF2);
+    $var: int64 top2 <- x_pos(cx);
+    ebytes3(cx, 0x48, 0x85, 0xD2);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 end2 <- x_pos(cx); e32(cx, 0);
+    # ident
+    ebytes3(cx, 0x48, 0x8B, 0x06); ebytes3(cx, 0x48, 0x89, 0x07);
+    # filter: mov eax, [rsi+8]; mov ecx, 0xFFFF; sub ecx, eax; mov [rdi+8], cx
+    ebytes3(cx, 0x8B, 0x46, 0x08); eb(cx, 0xB9); e32(cx, 0xFFFF); ebytes2(cx, 0x29, 0xC1); ebytes4(cx, 0x66, 0x89, 0x4F, 0x08);
+    # flags: mov eax, [rsi+12]; mov [rdi+10], ax
+    ebytes3(cx, 0x8B, 0x46, 0x0C); ebytes4(cx, 0x66, 0x89, 0x47, 0x0A);
+    # filter flags: mov eax, [rsi+16]; mov [rdi+12], eax
+    ebytes3(cx, 0x8B, 0x46, 0x10); ebytes3(cx, 0x89, 0x47, 0x0C);
+    # data and user data
+    ebytes4(cx, 0x48, 0x8B, 0x46, 0x18); ebytes4(cx, 0x48, 0x89, 0x47, 0x10);
+    ebytes4(cx, 0x48, 0x8B, 0x46, 0x20); ebytes4(cx, 0x48, 0x89, 0x47, 0x18);
+    # add rsi, 40; add rdi, 32; dec rdx; jmp top2
+    ebytes4(cx, 0x48, 0x83, 0xC6, 0x28); ebytes4(cx, 0x48, 0x83, 0xC7, 0x20); ebytes3(cx, 0x48, 0xFF, 0xCA);
+    eb(cx, 0xE9); e32(cx, top2 - (x_pos(cx) + 4));
+    patch32(cx, end2, x_pos(cx) - (end2 + 4));
+    # mov rax, r14
+    ebytes3(cx, 0x4C, 0x89, 0xF0);
+    patch32(cx, cleanp, x_pos(cx) - (cleanp + 4));
+    # add rsp, 1600; pop r14; pop r13; pop r12; pop rbx
+    ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 1600);
+    ebytes2(cx, 0x41, 0x5E); ebytes2(cx, 0x41, 0x5D); ebytes2(cx, 0x41, 0x5C); eb(cx, 0x5B);
+}
 $fn: nb_call(ptr cx, int64 nr, int64 pos) -> void {
     # time(tloc): clock_gettime(CLOCK_REALTIME=0, &ts)
     $if (nr == 201) {
@@ -190,6 +266,7 @@ $fn: nb_call(ptr cx, int64 nr, int64 pos) -> void {
         patch32(cx, nd_done, x_pos(cx) - (nd_done + 4));
         $ret;
     }
+    $if (nr == 503) { nb_x_kevent(cx); $ret; }
     $var: int64 n <- nb_number(nr);
     $if (n < 0) { bsd_unsupported_call(cx, pos, "this system call on x86_64-netbsd (its structures or values differ and no translation is written)"); $ret; }
     $var: int64 bad <- 0 - 1;
