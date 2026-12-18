@@ -1,0 +1,190 @@
+$lang: 6;
+# backend_api_services_test.vtra : OpenAPI 3.1 builder, GraphQL, background tasks, DataLoader, gRPC wire pieces, WebSocket hub and frames, SSE of backend/api.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/api/bapi_openapi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/api/bapi_graphql;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/api/bapi_realtime;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: L(s: str) -> $list[uint8] { $ret _uf_lit(s); }
+$fn: check(tag: str, got: &$list[uint8], want: str) -> uint64 {
+    $if (!_uf_eq(got, want)) { say(tag); say(": got ["); $sys_call(1, 1, got.ptr, got.len()); say("] want ["); say(want); say("]\n"); $ret 1; }
+    $ret 0;
+}
+$fn: gql(d: &GqlDoc, data: str, vars: str, opn: str) -> $list[uint8] {
+    $var: BJ j <- bj_new();
+    $var: $list[uint8] src <- L(data);
+    bj_parse(&mut j, &src);
+    $var: GqlBudget b <- GqlBudget { max_depth: 6, max_cost: 40 };
+    $var: $list[uint8] o <- [];
+    gql_execute(d, &L(opn), &j, &L(vars), &b, &mut o);
+    $ret o;
+}
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    # ---- OpenAPI
+    $var: BapiSchemas s <- bapi_schemas_new();
+    $var: uint64 user <- bapi_schema_object(&mut s, &L("User"), false);
+    $var: uint64 f1 <- bapi_schema_field(&mut s, user, &L("name"), BAPI_T_STR, true);
+    bapi_field_len(&mut s, f1, 1, 20);
+    $var: uint64 f2 <- bapi_schema_field(&mut s, user, &L("age"), BAPI_T_INT, false);
+    bapi_field_ge(&mut s, f2, 0.0);
+    $var: uint64 page <- bapi_schema_object(&mut s, &L("Page"), true);
+    $var: uint64 f3 <- bapi_schema_field(&mut s, page, &L("limit"), BAPI_T_INT, false);
+    bapi_field_le(&mut s, f3, 50.0);
+    $var: BapiRouter r <- bapi_router_new();
+    bapi_route_register(&mut r, BAPI_POST, &L("/users"), &L("createUser"), &L("users"), &L("Create a user"), false);
+    bapi_route_register(&mut r, BAPI_GET, &L("/users/{id:[0-9]+}"), &L("getUser"), &L("users,admin"), &[], true);
+    bapi_route_register(&mut r, BAPI_GET, &L("/users"), &L("listUsers"), &[], &[], false);
+    $var: BapiOpenApi o <- bapi_openapi_new(&L("Shop"), &L("1.0.0"));
+    bapi_openapi_route(&mut o, 0, BAPI_NONE, user, user, 201, &L("jwt"));
+    bapi_openapi_route(&mut o, 1, BAPI_NONE, BAPI_NONE, user, 200, &[]);
+    bapi_openapi_route(&mut o, 2, page, BAPI_NONE, BAPI_NONE, 200, &[]);
+    bapi_openapi_add_bearer_jwt(&mut o, &L("jwt"));
+    $var: $list[uint8] doc <- [];
+    bapi_openapi_build(&o, &r, &s, &mut doc);
+    $var: BJ jd <- bj_new();
+    $if (!bj_parse(&mut jd, &doc)) { say("the document is JSON\n"); bad <- bad + 1; }
+    $var: $list[uint8] want <- L("{\"openapi\":\"3.1.0\",\"info\":{\"title\":\"Shop\",\"version\":\"1.0.0\"},\"paths\":{\"/users\":{\"get\":{\"operationId\":\"listUsers\",\"parameters\":[{\"name\":\"limit\",\"in\":\"query\",\"schema\":{\"type\":[\"integer\",\"null\"],\"maximum\":50}}],\"responses\":{\"200\":{\"description\":\"OK\"},\"422\":{\"description\":\"Unprocessable Content\",\"content\":{\"application/problem+json\":{\"schema\":{\"$ref\":\"#/components/schemas/ProblemDetails\"}}}}}},\"post\":{\"tags\":[\"users\"],\"summary\":\"Create a user\",\"operationId\":\"createUser\",\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/User\"}}}},\"responses\":{\"201\":{\"description\":\"Created\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/User\"}}}},\"422\":{\"description\":\"Unprocessable Content\",\"content\":{\"application/problem+json\":{\"schema\":{\"$ref\":\"#/components/schemas/ProblemDetails\"}}}}},\"security\":[{\"jwt\":[]}]}},\"/users/{id}\":{\"get\":{\"tags\":[\"users\",\"admin\"],\"operationId\":\"getUser\",\"deprecated\":true,\"parameters\":[{\"name\":\"id\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"pattern\":\"[0-9]+\"}}],\"responses\":{\"200\":{\"description\":\"OK\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/User\"}}}}}}}},\"components\":{\"schemas\":{\"Page\":{\"type\":\"object\",\"properties\":{\"limit\":{\"type\":[\"integer\",\"null\"],\"maximum\":50}},\"additionalProperties\":false},\"User\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\",\"minLength\":1,\"maxLength\":20},\"age\":{\"type\":[\"integer\",\"null\"],\"minimum\":0}},\"required\":[\"name\"]},\"ProblemDetails\":{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"status\":{\"type\":\"integer\"},\"detail\":{\"type\":\"string\"},\"instance\":{\"type\":\"string\"},\"errors\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"pointer\":{\"type\":\"string\"},\"constraint\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"}}}}},\"required\":[\"type\",\"title\",\"status\"]}},\"securitySchemes\":{\"jwt\":{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}}}}");
+    $if (!_uf_same(&doc, &want)) { say("openapi differs, got:\n"); $sys_call(1, 1, doc.ptr, doc.len()); say("\n"); bad <- bad + 1; }
+    # ---- GraphQL
+    $var: GqlDoc q <- gql_new();
+    $if (!gql_parse(&mut q, &L("query Q($full: Boolean = false) { user { name ...contact friends { name } secret @skip(if: true) nick: name big @include(if: $full) } __typename }  fragment contact on User { email }"))) { say("gql parse\n"); bad <- bad + 1; }
+    $var: $list[uint8] data <- L("{\"user\":{\"__typename\":\"User\",\"name\":\"Ann\",\"email\":\"a@b.co\",\"friends\":[{\"name\":\"Bo\"},{\"name\":\"Cy\"}],\"secret\":1,\"big\":2},\"__typename\":\"Query\"}");
+    bad <- bad + check("gql execute", &gql(&q, "{\"user\":{\"__typename\":\"User\",\"name\":\"Ann\",\"email\":\"a@b.co\",\"friends\":[{\"name\":\"Bo\"},{\"name\":\"Cy\"}],\"secret\":1,\"big\":2},\"__typename\":\"Query\"}", "", ""),
+        "{\"data\":{\"user\":{\"name\":\"Ann\",\"email\":\"a@b.co\",\"friends\":[{\"name\":\"Bo\"},{\"name\":\"Cy\"}],\"nick\":\"Ann\"},\"__typename\":\"Query\"}}");
+    bad <- bad + check("gql include by variable", &gql(&q, "{\"user\":{\"name\":\"Ann\",\"email\":\"e\",\"friends\":[],\"big\":2},\"__typename\":\"Query\"}", "{\"full\":true}", "Q"),
+        "{\"data\":{\"user\":{\"name\":\"Ann\",\"email\":\"e\",\"friends\":[],\"nick\":\"Ann\",\"big\":2},\"__typename\":\"Query\"}}");
+    bad <- bad + check("gql missing field is an error with a path", &gql(&q, "{\"user\":{\"name\":\"Ann\",\"friends\":[]},\"__typename\":\"Query\"}", "", ""),
+        "{\"data\":{\"user\":{\"name\":\"Ann\",\"email\":null,\"friends\":[],\"nick\":\"Ann\"},\"__typename\":\"Query\"},\"errors\":[{\"message\":\"the field has no value in the data: email\",\"path\":[\"user\",\"email\"]}]}");
+    $var: GqlDoc q2 <- gql_new();
+    $if (gql_parse(&mut q2, &L("{ a { b }"))) { say("gql unclosed\n"); bad <- bad + 1; }
+    $var: GqlDoc q3 <- gql_new();
+    $if (!gql_parse(&mut q3, &L("{ a { b { c { d { e { f { g } } } } } } }"))) { say("gql deep parse\n"); bad <- bad + 1; }
+    $var: BJ empty <- bj_new();
+    bj_parse(&mut empty, &L("{}"));
+    $var: GqlBudget tight <- GqlBudget { max_depth: 3, max_cost: 100 };
+    $var: $list[uint8] ro <- [];
+    $if (gql_execute(&q3, &[], &empty, &[], &tight, &mut ro) != ERR_API_GRAPH_QL_DEPTH_EXCEEDED) { say("gql depth limit\n"); bad <- bad + 1; }
+    $var: GqlBudget cheap <- GqlBudget { max_depth: 20, max_cost: 3 };
+    ro <- [];
+    $if (gql_execute(&q3, &[], &empty, &[], &cheap, &mut ro) != ERR_API_GRAPH_QL_COMPLEXITY_EXCEEDED) { say("gql cost limit\n"); bad <- bad + 1; }
+    $var: GqlDoc q4 <- gql_new();
+    gql_parse(&mut q4, &L("{ ...loop } fragment loop on T { ...loop x }"));
+    ro <- [];
+    $if (gql_execute(&q4, &[], &empty, &[], &cheap, &mut ro) == 0) { say("gql fragment cycle\n"); bad <- bad + 1; }
+    # ---- background tasks
+    $var: BapiTasks tk <- bapi_tasks_new();
+    bapi_tasks_spawn(&mut tk, &L("mail"), &L("1")); bapi_tasks_spawn(&mut tk, &L("audit"), &L("2"));
+    $if (bapi_tasks_pending(&tk) != 2) { say("tasks pending\n"); bad <- bad + 1; }
+    $var: uint64 t1 <- bapi_tasks_take(&mut tk);
+    $if (t1 != 0 || !bapi_tasks_finish(&mut tk, t1, true, &[]) || bapi_tasks_finish(&mut tk, t1, true, &[])) { say("tasks take\n"); bad <- bad + 1; }
+    $var: uint64 t2 <- bapi_tasks_take(&mut tk);
+    bapi_tasks_finish(&mut tk, t2, false, &L("smtp down"));
+    $if (bapi_tasks_take(&mut tk) != BAPI_NO || bapi_tasks_pending(&tk) != 0 || tk.state[1] != 3) { say("tasks drain\n"); bad <- bad + 1; }
+    # ---- DataLoader
+    $var: BapiLoader dl <- bapi_loader_new();
+    $var: uint64 ta <- bapi_loader_load(&mut dl, &L("a"));
+    $var: uint64 tb <- bapi_loader_load(&mut dl, &L("b"));
+    $var: uint64 tc <- bapi_loader_load(&mut dl, &L("a"));
+    $var: $list[uint64] slots <- [];
+    $if (bapi_loader_flush(&mut dl, &mut slots) != 2 || slots.len() != 2) { say("loader coalesces duplicate keys\n"); bad <- bad + 1; }
+    bapi_loader_fulfil(&mut dl, &L("a"), &L("A!"));
+    bapi_loader_settle(&mut dl);
+    $var: $list[uint8] got <- [];
+    $if (bapi_loader_get(&dl, ta, &mut got) != 1 || !_uf_eq(&got, "A!")) { say("loader value\n"); bad <- bad + 1; }
+    got <- [];
+    $if (bapi_loader_get(&dl, tc, &mut got) != 1 || !_uf_eq(&got, "A!")) { say("loader duplicate ticket\n"); bad <- bad + 1; }
+    $if (bapi_loader_get(&dl, tb, &mut got) != 0) { say("loader missing key is none\n"); bad <- bad + 1; }
+    $var: uint64 td <- bapi_loader_load(&mut dl, &L("a"));
+    slots <- [];
+    $if (bapi_loader_flush(&mut dl, &mut slots) != 0 || dl.batches != 1 || bapi_loader_get(&dl, td, &mut got) != 1) { say("loader memo\n"); bad <- bad + 1; }
+    # ---- gRPC
+    $var: $list[uint8] fr <- [];
+    grpc_frame(&L("hello"), false, &mut fr);
+    $if (fr.len() != 10 || fr[0] != 0 || fr[4] != 5) { say("grpc frame\n"); bad <- bad + 1; }
+    $var: uint64 pos <- 0;
+    $var: uint64 ra <- 0;
+    $var: uint64 rb <- 0;
+    $var: bool cmp <- true;
+    $if (grpc_unframe(&fr, &mut pos, 0, &mut ra, &mut rb, &mut cmp) != 0 || ra != 5 || rb != 10 || cmp || pos != 10) { say("grpc unframe\n"); bad <- bad + 1; }
+    pos <- 0;
+    $if (grpc_unframe(&fr, &mut pos, 3, &mut ra, &mut rb, &mut cmp) != ERR_API_GRPC_STATUS) { say("grpc too large\n"); bad <- bad + 1; }
+    $var: $list[uint8] part <- [0, 0, 0, 0, 9, 97, 98];
+    pos <- 0;
+    $if (grpc_unframe(&part, &mut pos, 0, &mut ra, &mut rb, &mut cmp) != 1) { say("grpc incomplete\n"); bad <- bad + 1; }
+    $if (grpc_timeout_ns(&L("5S")) != 5000000000 || grpc_timeout_ns(&L("250m")) != 250000000 || grpc_timeout_ns(&L("1x")) != BAPI_NO || grpc_timeout_ns(&L("S")) != BAPI_NO) { say("grpc timeout\n"); bad <- bad + 1; }
+    $var: $list[uint8] tr <- [];
+    grpc_trailers(5, &L("no such: 100%"), &[], &mut tr);
+    bad <- bad + check("grpc trailers", &tr, "grpc-status: 5\r\ngrpc-message: no such: 100%25\r\n");
+    $var: $list[uint8] dec <- [];
+    grpc_message_decode(&L("no such: 100%25 é"), &mut dec);
+    $if (grpc_from_http(503) != GRPC_UNAVAILABLE || grpc_from_http(404) != GRPC_UNIMPLEMENTED || grpc_to_http(GRPC_NOT_FOUND) != 404) { say("grpc status map\n"); bad <- bad + 1; }
+    $var: $list[uint8] web <- [];
+    grpc_web_trailer_frame(&L("grpc-status: 0\r\n"), &mut web);
+    $if (web[0] != 128 || web.len() != 5 + 16) { say("grpc web trailer\n"); bad <- bad + 1; }
+    $var: $list[uint8] svc <- [];
+    $var: $list[uint8] mth <- [];
+    $if (!grpc_split_path(&L("/pkg.Echo/Say"), &mut svc, &mut mth) || !_uf_eq(&svc, "pkg.Echo") || !_uf_eq(&mth, "Say")) { say("grpc path\n"); bad <- bad + 1; }
+    $var: $list[uint8] hr <- [];
+    grpc_health_response(1, &mut hr);
+    $if (hr.len() != 2 || hr[0] != 8 || hr[1] != 1) { say("grpc health\n"); bad <- bad + 1; }
+    # reflection: request with field 7 (list_services, a string "*")
+    $var: $list[uint8] rq <- [];
+    pb_bytes(7, &L("*"), &mut rq);
+    $var: $list[uint8] rs <- [];
+    $var: $list[$list[uint8]] svcs <- [L("pkg.Echo"), L("grpc.health.v1.Health")];
+    $if (!grpc_reflection_list_services(&rq, &svcs, &mut rs)) { say("reflection\n"); bad <- bad + 1; }
+    $var: $list[uint8] inner <- [];
+    $var: bool fnd <- false;
+    pb_read_string(&rs, 6, &mut inner, &mut fnd);
+    $var: $list[uint8] first_svc <- [];
+    pb_read_string(&inner, 1, &mut first_svc, &mut fnd);
+    $var: $list[uint8] nm <- [];
+    pb_read_string(&first_svc, 1, &mut nm, &mut fnd);
+    bad <- bad + check("reflection service name", &nm, "pkg.Echo");
+    # base64
+    $var: $list[uint8] b64 <- [];
+    bapi_base64(&L("any carnal pleas"), false, true, &mut b64);
+    bad <- bad + check("base64", &b64, "YW55IGNhcm5hbCBwbGVhcw==");
+    $var: $list[uint8] ub <- [];
+    $if (!bapi_unbase64(&b64, &mut ub)) { say("unbase64\n"); bad <- bad + 1; }
+    bad <- bad + check("unbase64", &ub, "any carnal pleas");
+    # ---- WebSocket
+    $var: $list[uint8] acc <- [];
+    ws_accept_key(&L("dGhlIHNhbXBsZSBub25jZQ=="), &mut acc);
+    bad <- bad + check("ws accept key (RFC 6455 4.2.2)", &acc, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+    $var: BapiHub h <- bapi_hub_new();
+    bapi_hub_connect(&mut h, 1); bapi_hub_connect(&mut h, 2); bapi_hub_connect(&mut h, 3);
+    bapi_hub_join(&mut h, 1, &L("lobby")); bapi_hub_join(&mut h, 2, &L("lobby")); bapi_hub_join(&mut h, 3, &L("other"));
+    $if (bapi_hub_members(&h, &L("lobby")) != 2 || bapi_hub_broadcast(&mut h, &L("lobby"), &L("hi"), false) != 2) { say("hub broadcast\n"); bad <- bad + 1; }
+    $var: $list[uint8] w1 <- [];
+    bapi_hub_drain(&mut h, 1, &mut w1);
+    $if (w1.len() != 4 || w1[0] != 129 || w1[1] != 2 || w1[2] != 'h') { say("hub frame\n"); bad <- bad + 1; }
+    bapi_hub_leave(&mut h, 2, &L("lobby"));
+    $if (bapi_hub_broadcast(&mut h, &L("lobby"), &L("x"), false) != 1) { say("hub leave\n"); bad <- bad + 1; }
+    h.max_queue_bytes <- 10;
+    $var: $list[uint8] big <- L("0123456789ABCDEF");
+    $if (bapi_hub_send_to(&mut h, 3, &big) || h.conn_open[2] || h.conn_close_code[2] != 1013) { say("slow consumer is closed with 1013\n"); bad <- bad + 1; }
+    $if (bapi_hub_disconnect_all(&mut h, 1001, &L("bye")) != 2) { say("hub drain at shutdown\n"); bad <- bad + 1; }
+    # client frame: "Hello" masked (RFC 6455 5.7 example)
+    $var: $list[uint8] cf <- [129, 133, 55, 250, 33, 61, 127, 159, 77, 81, 88];
+    $var: uint64 op <- 0;
+    $var: $list[uint8] pl <- [];
+    $var: uint64 used <- 0;
+    $var: bool fin <- false;
+    $if (ws_unframe(&cf, 0, 0, &mut op, &mut pl, &mut used, &mut fin) != 0 || op != 1 || !fin || used != 11) { say("ws unframe\n"); bad <- bad + 1; }
+    bad <- bad + check("ws unmasked payload", &pl, "Hello");
+    $var: $list[uint8] unm <- [129, 5, 72, 101, 108, 108, 111];
+    pl <- [];
+    $if (ws_unframe(&unm, 0, 0, &mut op, &mut pl, &mut used, &mut fin) != ERR_API_WEB_SOCKET_PROTOCOL) { say("client frames must be masked\n"); bad <- bad + 1; }
+    # ---- SSE
+    $var: $list[uint8] ev <- [];
+    bapi_sse_event(&L("7"), &L("tick"), &L("a\nb"), &mut ev);
+    bad <- bad + check("sse event", &ev, "id: 7\nevent: tick\ndata: a\ndata: b\n\n");
+    $if (bapi_sse_event(&L("7\n8"), &[], &L("x"), &mut ev)) { say("sse id with a newline\n"); bad <- bad + 1; }
+    $var: $list[uint8] cm <- [];
+    bapi_sse_comment(&L("keepalive"), &mut cm);
+    bad <- bad + check("sse comment", &cm, ": keepalive\n\n");
+    $var: $list[$list[uint8]] ids <- [L("1"), L("2"), L("3")];
+    $if (bapi_sse_replay_from(&ids, &L("2")) != 2 || bapi_sse_replay_from(&ids, &L("zz")) != 0) { say("sse replay\n"); bad <- bad + 1; }
+    $ret bad as int64;
+}

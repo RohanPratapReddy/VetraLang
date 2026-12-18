@@ -1,0 +1,316 @@
+$lang: 6;
+# bapi_openapi.vtra : the OpenAPI 3.1 document of a router (doc section 3). The document is built from the routes of a BapiRouter, the extras of each route (the schemas of its query,
+# body and response, its security) and the schema tables of bapi_schema. Output is canonical: paths sorted, methods in a fixed order, schemas by name, keys in a fixed order, so the
+# text is byte stable (properties keep the order they were declared in). Nullable is the 3.1 way (`type: ["string","null"]`). YAML output is written from the same tree.
+$import: ../../devtools/code_quality/unused_find/scan;
+$import: ./errors;
+$import: ./bapi_json;
+$import: ./bapi_router;
+$import: ./bapi_schema;
+
+$struct: BapiOpenApi {
+    $list[uint8] title;
+    $list[uint8] version;
+    $list[uint8] description;
+    $list[$list[uint8]] servers;
+    $list[uint8] license_spdx;
+    $list[uint8] contact_email;
+    $list[uint8] terms;
+    # extras of each route (by route index): the schema of the query, of the JSON body, of the response; the status of the response; the security scheme (empty for none)
+    $list[uint64] qschema;
+    $list[uint64] bschema;
+    $list[uint64] rschema;
+    $list[uint64] rstatus;
+    $list[$list[uint8]] security;
+    # the security schemes: name and kind (0 bearer jwt, 1 api key header, 2 mutual tls, 3 openid connect); the extra is the header name or the url
+    $list[$list[uint8]] sec_name;
+    $list[uint64] sec_kind;
+    $list[$list[uint8]] sec_extra;
+}
+$fn: bapi_openapi_new(title: &$list[uint8], version: &$list[uint8]) -> BapiOpenApi {
+    $ret BapiOpenApi { title: _uf_copy(title), version: _uf_copy(version), description: [], servers: [], license_spdx: [], contact_email: [], terms: [], qschema: [], bschema: [], rschema: [], rstatus: [],
+        security: [], sec_name: [], sec_kind: [], sec_extra: [] };
+}
+# the extras of route r (a route index of the router); routes that were not given extras have none
+$fn: bapi_openapi_route(o: &mut BapiOpenApi, r: uint64, query_schema: uint64, body_schema: uint64, response_schema: uint64, status: uint64, security: &$list[uint8]) -> void {
+    $while (o.qschema.len() as uint64 <= r) { o.qschema.push(BAPI_NONE); o.bschema.push(BAPI_NONE); o.rschema.push(BAPI_NONE); o.rstatus.push(200); o.security.push([]); }
+    o.qschema[r] <- query_schema; o.bschema[r] <- body_schema; o.rschema[r] <- response_schema; o.rstatus[r] <- status; o.security[r] <- _uf_copy(security);
+}
+$fn: bapi_openapi_add_bearer_jwt(o: &mut BapiOpenApi, name: &$list[uint8]) -> void { o.sec_name.push(_uf_copy(name)); o.sec_kind.push(0); o.sec_extra.push([]); }
+$fn: bapi_openapi_add_api_key_header(o: &mut BapiOpenApi, name: &$list[uint8], header: &$list[uint8]) -> void { o.sec_name.push(_uf_copy(name)); o.sec_kind.push(1); o.sec_extra.push(_uf_copy(header)); }
+$fn: bapi_openapi_add_mutual_tls(o: &mut BapiOpenApi, name: &$list[uint8]) -> void { o.sec_name.push(_uf_copy(name)); o.sec_kind.push(2); o.sec_extra.push([]); }
+$fn: bapi_openapi_add_openid_connect(o: &mut BapiOpenApi, name: &$list[uint8], url: &$list[uint8]) -> void { o.sec_name.push(_uf_copy(name)); o.sec_kind.push(3); o.sec_extra.push(_uf_copy(url)); }
+
+$fn: oa_key(o: &mut $list[uint8], k: str, first: &mut bool) -> void {
+    $if (!*first) { o.push(','); }
+    *first <- false;
+    bj_w_s(o, k); o.push(':');
+}
+# the JSON Schema of one field
+$fn: oa_field_schema(s: &BapiSchemas, f: uint64, o: &mut $list[uint8]) -> void {
+    $var: uint64 t <- s.ftype[f];
+    $if (t == BAPI_T_OBJ && s.fsub[f] != BAPI_NONE) { _uf_cat(o, "{\"$ref\":\"#/components/schemas/"); _uf_catl(o, &s.sname[s.fsub[f]]); _uf_cat(o, "\"}"); $ret; }
+    $var: bool nullable <- !s.frequired[f];
+    $var: $list[uint8] ty <- [];
+    $var: bool first <- true;
+    o.push('{');
+    $if (t == BAPI_T_ANY) { }
+    $else {
+        $if (t == BAPI_T_STR) { ty <- _uf_lit("string"); } $elif (t == BAPI_T_INT) { ty <- _uf_lit("integer"); } $elif (t == BAPI_T_NUM) { ty <- _uf_lit("number"); }
+        $elif (t == BAPI_T_BOOL) { ty <- _uf_lit("boolean"); } $elif (t == BAPI_T_LIST) { ty <- _uf_lit("array"); } $else { ty <- _uf_lit("object"); }
+        oa_key(o, "type", &mut first);
+        $if (nullable) { o.push('['); bj_w_str(o, &ty); _uf_cat(o, ",\"null\"]"); } $else { bj_w_str(o, &ty); }
+    }
+    $if (t == BAPI_T_STR) {
+        $if (s.fmin_len[f] >= 0) { oa_key(o, "minLength", &mut first); _uf_num(o, s.fmin_len[f] as uint64); }
+        $if (s.fmax_len[f] >= 0) { oa_key(o, "maxLength", &mut first); _uf_num(o, s.fmax_len[f] as uint64); }
+        $if (s.fregex[f].len() > 0) { oa_key(o, "pattern", &mut first); bj_w_str(o, &s.fregex[f]); }
+        $if (s.fformat[f] != BAPI_F_NONE) {
+            oa_key(o, "format", &mut first);
+            $if (s.fformat[f] == BAPI_F_DATE_TIME) { bj_w_s(o, "date-time"); } $else { bj_w_s(o, bapi_format_name(s.fformat[f])); }
+        }
+        $if (s.fone_of[f].len() > 0) {
+            oa_key(o, "enum", &mut first); o.push('[');
+            $var: $list[uint8] cur <- [];
+            $var: uint64 i <- 0;
+            $var: bool f2 <- true;
+            $while (i <= s.fone_of[f].len() as uint64) {
+                $if (i == s.fone_of[f].len() as uint64 || s.fone_of[f][i] == ',') { $if (!f2) { o.push(','); } f2 <- false; bj_w_str(o, &cur); cur <- []; } $else { cur.push(s.fone_of[f][i]); }
+                i <- i + 1;
+            }
+            o.push(']');
+        }
+    }
+    $if (t == BAPI_T_INT || t == BAPI_T_NUM) {
+        $if (s.fhas_ge[f]) { oa_key(o, "minimum", &mut first); _uf_catl(o, &bapi_f_text(s.fge[f])); }
+        $if (s.fhas_gt[f]) { oa_key(o, "exclusiveMinimum", &mut first); _uf_catl(o, &bapi_f_text(s.fgt[f])); }
+        $if (s.fhas_le[f]) { oa_key(o, "maximum", &mut first); _uf_catl(o, &bapi_f_text(s.fle[f])); }
+        $if (s.fhas_lt[f]) { oa_key(o, "exclusiveMaximum", &mut first); _uf_catl(o, &bapi_f_text(s.flt[f])); }
+        $if (s.fhas_mul[f]) { oa_key(o, "multipleOf", &mut first); _uf_catl(o, &bapi_f_text(s.fmul[f])); }
+    }
+    $if (t == BAPI_T_LIST) {
+        $if (s.fmin_len[f] >= 0) { oa_key(o, "minItems", &mut first); _uf_num(o, s.fmin_len[f] as uint64); }
+        $if (s.fmax_len[f] >= 0) { oa_key(o, "maxItems", &mut first); _uf_num(o, s.fmax_len[f] as uint64); }
+        $if (s.funique[f]) { oa_key(o, "uniqueItems", &mut first); _uf_cat(o, "true"); }
+        oa_key(o, "items", &mut first);
+        $if (s.felem[f] == BAPI_T_OBJ && s.fsub[f] != BAPI_NONE) { _uf_cat(o, "{\"$ref\":\"#/components/schemas/"); _uf_catl(o, &s.sname[s.fsub[f]]); _uf_cat(o, "\"}"); }
+        $else {
+            o.push('{');
+            $var: bool f3 <- true;
+            $if (s.felem[f] != BAPI_T_ANY) {
+                oa_key(o, "type", &mut f3);
+                $if (s.felem[f] == BAPI_T_STR) { bj_w_s(o, "string"); } $elif (s.felem[f] == BAPI_T_INT) { bj_w_s(o, "integer"); } $elif (s.felem[f] == BAPI_T_NUM) { bj_w_s(o, "number"); }
+                $elif (s.felem[f] == BAPI_T_BOOL) { bj_w_s(o, "boolean"); } $else { bj_w_s(o, "object"); }
+            }
+            o.push('}');
+        }
+    }
+    o.push('}');
+}
+
+$fn: oa_schema(s: &BapiSchemas, sc: uint64, o: &mut $list[uint8]) -> void {
+    _uf_cat(o, "{\"type\":\"object\"");
+    $var: bool any <- false;
+    $var: uint64 f <- 0;
+    $while (f < s.fname.len() as uint64) {
+        $if (s.fowner[f] == sc) {
+            $if (!any) { _uf_cat(o, ",\"properties\":{"); } $else { o.push(','); }
+            any <- true;
+            bj_w_str(o, &s.fname[f]); o.push(':'); oa_field_schema(s, f, o);
+        }
+        f <- f + 1;
+    }
+    $if (any) { o.push('}'); }
+    $var: bool req <- false;
+    f <- 0;
+    $while (f < s.fname.len() as uint64) {
+        $if (s.fowner[f] == sc && s.frequired[f]) {
+            $if (!req) { _uf_cat(o, ",\"required\":["); } $else { o.push(','); }
+            req <- true;
+            bj_w_str(o, &s.fname[f]);
+        }
+        f <- f + 1;
+    }
+    $if (req) { o.push(']'); }
+    $if (s.sdeny[sc]) { _uf_cat(o, ",\"additionalProperties\":false"); }
+    o.push('}');
+}
+$fn: oa_ref(s: &BapiSchemas, sc: uint64, o: &mut $list[uint8]) -> void { _uf_cat(o, "{\"$ref\":\"#/components/schemas/"); _uf_catl(o, &s.sname[sc]); _uf_cat(o, "\"}"); }
+# the path of a template in OpenAPI form: {id:[0-9]+} and {*rest} are {id} and {rest}
+$fn: oa_path(t: &$list[uint8], o: &mut $list[uint8]) -> void {
+    $var: $list[uint64] sa <- [];
+    $var: $list[uint64] sb <- [];
+    bapi_segments(t, &mut sa, &mut sb);
+    $if (sa.len() == 0) { o.push('/'); $ret; }
+    $var: uint64 i <- 0;
+    $while (i < sa.len() as uint64) {
+        o.push('/');
+        $var: uint64 k <- bapi_seg_kind(t, sa[i], sb[i]);
+        $if (k == 0) { $var: uint64 q <- sa[i]; $while (q < sb[i]) { o.push(t[q]); q <- q + 1; } }
+        $else { o.push('{'); _uf_catl(o, &bapi_seg_name(t, sa[i], sb[i])); o.push('}'); }
+        i <- i + 1;
+    }
+}
+$fn: oa_method_rank(m: uint64) -> uint64 {
+    $if (m == BAPI_GET) { $ret 0; } $if (m == BAPI_PUT) { $ret 1; } $if (m == BAPI_POST) { $ret 2; } $if (m == BAPI_DELETE) { $ret 3; }
+    $if (m == BAPI_OPTIONS) { $ret 4; } $if (m == BAPI_HEAD) { $ret 5; } $ret 6;
+}
+$fn: oa_lower_name(m: uint64) -> $list[uint8] { $ret _uf_lower(&_uf_lit(bapi_method_name(m))); }
+$fn: oa_status_text(st: uint64, out: &mut $list[uint8]) -> void {
+    $if (st == 200) { bj_w_s(out, "OK"); } $elif (st == 201) { bj_w_s(out, "Created"); } $elif (st == 202) { bj_w_s(out, "Accepted"); } $elif (st == 204) { bj_w_s(out, "No Content"); }
+    $else { bj_w_s(out, bapi_status_title(st)); }
+}
+$fn: oa_operation(o: &BapiOpenApi, r: &BapiRouter, s: &BapiSchemas, i: uint64, out: &mut $list[uint8]) -> void {
+    $var: bool first <- true;
+    out.push('{');
+    $if (r.tags[i].len() > 0) {
+        oa_key(out, "tags", &mut first); out.push('[');
+        $var: $list[uint8] cur <- [];
+        $var: uint64 k <- 0;
+        $var: bool f2 <- true;
+        $while (k <= r.tags[i].len() as uint64) {
+            $if (k == r.tags[i].len() as uint64 || r.tags[i][k] == ',') { $if (!f2) { out.push(','); } f2 <- false; bj_w_str(out, &cur); cur <- []; } $else { cur.push(r.tags[i][k]); }
+            k <- k + 1;
+        }
+        out.push(']');
+    }
+    $if (r.summary[i].len() > 0) { oa_key(out, "summary", &mut first); bj_w_str(out, &r.summary[i]); }
+    $if (r.opid[i].len() > 0) { oa_key(out, "operationId", &mut first); bj_w_str(out, &r.opid[i]); }
+    $if (r.deprecated[i]) { oa_key(out, "deprecated", &mut first); _uf_cat(out, "true"); }
+    # parameters: the path parameters, then the fields of the query schema
+    $var: $list[uint64] sa <- [];
+    $var: $list[uint64] sb <- [];
+    bapi_segments(&r.tmpl[i], &mut sa, &mut sb);
+    $var: bool params <- false;
+    $var: uint64 p <- 0;
+    $while (p < sa.len() as uint64) {
+        $var: uint64 k2 <- bapi_seg_kind(&r.tmpl[i], sa[p], sb[p]);
+        $if (k2 > 0) {
+            $if (!params) { oa_key(out, "parameters", &mut first); out.push('['); } $else { out.push(','); }
+            params <- true;
+            _uf_cat(out, "{\"name\":"); bj_w_str(out, &bapi_seg_name(&r.tmpl[i], sa[p], sb[p]));
+            _uf_cat(out, ",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\"");
+            $if (k2 == 1) { _uf_cat(out, ",\"pattern\":"); bj_w_str(out, &bapi_seg_regex(&r.tmpl[i], sa[p], sb[p])); }
+            _uf_cat(out, "}}");
+        }
+        p <- p + 1;
+    }
+    $var: uint64 qs <- BAPI_NONE;
+    $if (i < o.qschema.len() as uint64) { qs <- o.qschema[i]; }
+    $if (qs != BAPI_NONE) {
+        $var: uint64 f <- 0;
+        $while (f < s.fname.len() as uint64) {
+            $if (s.fowner[f] == qs) {
+                $if (!params) { oa_key(out, "parameters", &mut first); out.push('['); } $else { out.push(','); }
+                params <- true;
+                _uf_cat(out, "{\"name\":"); bj_w_str(out, &s.fname[f]);
+                _uf_cat(out, ",\"in\":\"query\"");
+                $if (s.frequired[f]) { _uf_cat(out, ",\"required\":true"); }
+                _uf_cat(out, ",\"schema\":"); oa_field_schema(s, f, out); out.push('}');
+            }
+            f <- f + 1;
+        }
+    }
+    $if (params) { out.push(']'); }
+    $var: uint64 bs <- BAPI_NONE;
+    $if (i < o.bschema.len() as uint64) { bs <- o.bschema[i]; }
+    $if (bs != BAPI_NONE) {
+        oa_key(out, "requestBody", &mut first);
+        _uf_cat(out, "{\"required\":true,\"content\":{\"application/json\":{\"schema\":"); oa_ref(s, bs, out); _uf_cat(out, "}}}");
+    }
+    oa_key(out, "responses", &mut first);
+    out.push('{');
+    $var: uint64 st <- 200;
+    $var: uint64 rs <- BAPI_NONE;
+    $if (i < o.rstatus.len() as uint64) { st <- o.rstatus[i]; rs <- o.rschema[i]; }
+    _uf_cat(out, "\""); _uf_num(out, st); _uf_cat(out, "\":{\"description\":"); oa_status_text(st, out);
+    $if (rs != BAPI_NONE) { _uf_cat(out, ",\"content\":{\"application/json\":{\"schema\":"); oa_ref(s, rs, out); _uf_cat(out, "}}"); }
+    out.push('}');
+    $if (bs != BAPI_NONE || qs != BAPI_NONE) {
+        _uf_cat(out, ",\"422\":{\"description\":\"Unprocessable Content\",\"content\":{\"application/problem+json\":{\"schema\":{\"$ref\":\"#/components/schemas/ProblemDetails\"}}}}");
+    }
+    out.push('}');
+    $if (i < o.security.len() as uint64 && o.security[i].len() > 0) {
+        oa_key(out, "security", &mut first); _uf_cat(out, "[{"); bj_w_str(out, &o.security[i]); _uf_cat(out, ":[]}]");
+    }
+    out.push('}');
+}
+# the OpenAPI 3.1 document, canonical: paths in byte order of their OpenAPI form, methods get put post delete options head patch, schemas by name
+$fn: bapi_openapi_build(o: &BapiOpenApi, r: &BapiRouter, s: &BapiSchemas, out: &mut $list[uint8]) -> void {
+    _uf_cat(out, "{\"openapi\":\"3.1.0\",\"info\":{\"title\":"); bj_w_str(out, &o.title);
+    _uf_cat(out, ",\"version\":"); bj_w_str(out, &o.version);
+    $if (o.description.len() > 0) { _uf_cat(out, ",\"description\":"); bj_w_str(out, &o.description); }
+    $if (o.terms.len() > 0) { _uf_cat(out, ",\"termsOfService\":"); bj_w_str(out, &o.terms); }
+    $if (o.contact_email.len() > 0) { _uf_cat(out, ",\"contact\":{\"email\":"); bj_w_str(out, &o.contact_email); out.push('}'); }
+    $if (o.license_spdx.len() > 0) { _uf_cat(out, ",\"license\":{\"name\":"); bj_w_str(out, &o.license_spdx); _uf_cat(out, ",\"identifier\":"); bj_w_str(out, &o.license_spdx); out.push('}'); }
+    out.push('}');
+    $if (o.servers.len() > 0) {
+        _uf_cat(out, ",\"servers\":[");
+        $var: uint64 sv <- 0;
+        $while (sv < o.servers.len() as uint64) { $if (sv > 0) { out.push(','); } _uf_cat(out, "{\"url\":"); bj_w_str(out, &o.servers[sv]); out.push('}'); sv <- sv + 1; }
+        out.push(']');
+    }
+    # the routes ordered by (path, method rank)
+    $var: $list[$list[uint8]] paths <- [];
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.method.len() as uint64) {
+        $var: $list[uint8] pth <- [];
+        oa_path(&r.tmpl[i], &mut pth);
+        paths.push(pth);
+        order.push(i);
+        i <- i + 1;
+    }
+    $var: uint64 a <- 1;
+    $while (a < order.len() as uint64) {
+        $var: uint64 b <- a;
+        $while (b > 0) {
+            $var: uint64 x <- order[b - 1];
+            $var: uint64 y <- order[b];
+            $var: int64 c <- _uf_cmp(&paths[x], &paths[y]);
+            $if (c > 0 || (c == 0 && oa_method_rank(r.method[x]) > oa_method_rank(r.method[y]))) { order[b - 1] <- y; order[b] <- x; b <- b - 1; } $else { $break; }
+        }
+        a <- a + 1;
+    }
+    _uf_cat(out, ",\"paths\":{");
+    $var: uint64 k <- 0;
+    $while (k < order.len() as uint64) {
+        $var: uint64 rt <- order[k];
+        $var: bool newp <- k == 0 || !_uf_same(&paths[order[k - 1]], &paths[rt]);
+        $if (newp) { $if (k > 0) { _uf_cat(out, "},"); } bj_w_str(out, &paths[rt]); _uf_cat(out, ":{"); } $else { out.push(','); }
+        bj_w_str(out, &oa_lower_name(r.method[rt])); out.push(':');
+        oa_operation(o, r, s, rt, out);
+        k <- k + 1;
+    }
+    $if (order.len() > 0) { out.push('}'); }
+    out.push('}');
+    # components
+    _uf_cat(out, ",\"components\":{\"schemas\":{");
+    $var: $list[uint64] names <- [];
+    $var: uint64 n <- 0;
+    $while (n < s.sname.len() as uint64) { names.push(n); n <- n + 1; }
+    a <- 1;
+    $while (a < names.len() as uint64) {
+        $var: uint64 b2 <- a;
+        $while (b2 > 0 && _uf_cmp(&s.sname[names[b2 - 1]], &s.sname[names[b2]]) > 0) { $var: uint64 tmp <- names[b2]; names[b2] <- names[b2 - 1]; names[b2 - 1] <- tmp; b2 <- b2 - 1; }
+        a <- a + 1;
+    }
+    $var: uint64 q <- 0;
+    $while (q < names.len() as uint64) { bj_w_str(out, &s.sname[names[q]]); out.push(':'); oa_schema(s, names[q], out); out.push(','); q <- q + 1; }
+    _uf_cat(out, "\"ProblemDetails\":{\"type\":\"object\",\"properties\":{\"type\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"status\":{\"type\":\"integer\"},\"detail\":{\"type\":\"string\"},\"instance\":{\"type\":\"string\"},\"errors\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"pointer\":{\"type\":\"string\"},\"constraint\":{\"type\":\"string\"},\"message\":{\"type\":\"string\"}}}}},\"required\":[\"type\",\"title\",\"status\"]}}");
+    $if (o.sec_name.len() > 0) {
+        _uf_cat(out, ",\"securitySchemes\":{");
+        $var: uint64 z <- 0;
+        $while (z < o.sec_name.len() as uint64) {
+            $if (z > 0) { out.push(','); }
+            bj_w_str(out, &o.sec_name[z]); out.push(':');
+            $if (o.sec_kind[z] == 0) { _uf_cat(out, "{\"type\":\"http\",\"scheme\":\"bearer\",\"bearerFormat\":\"JWT\"}"); }
+            $elif (o.sec_kind[z] == 1) { _uf_cat(out, "{\"type\":\"apiKey\",\"in\":\"header\",\"name\":"); bj_w_str(out, &o.sec_extra[z]); out.push('}'); }
+            $elif (o.sec_kind[z] == 2) { _uf_cat(out, "{\"type\":\"mutualTLS\"}"); }
+            $else { _uf_cat(out, "{\"type\":\"openIdConnect\",\"openIdConnectUrl\":"); bj_w_str(out, &o.sec_extra[z]); out.push('}'); }
+            z <- z + 1;
+        }
+        out.push('}');
+    }
+    _uf_cat(out, "}}");
+}

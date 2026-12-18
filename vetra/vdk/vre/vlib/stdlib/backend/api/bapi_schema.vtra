@@ -1,0 +1,678 @@
+$lang: 6;
+# bapi_schema.vtra : schemas, validation, the extractors and ProblemDetails (doc sections 1 and 8).
+# A schema is a runtime table (the compile time decorators of the doc produce the same table): objects with fields, each with a type and the constraints of section 1.2.
+# Validation runs over a JSON tree (bapi_json) and collects every issue, up to MAX_ISSUES = 100, then marks the problem truncated.
+# The extractors read what the router and the request hold: path parameters, the query string, headers, the cookie header, a JSON body (415, 413, 400, 422 as in the table of 1.1).
+# The request pipeline of section 8 is the transition table bapi_pipeline_step.
+$import: ../../devtools/code_quality/unused_find/scan;
+$import: ./errors;
+$import: ./bapi_json;
+$import: ./bapi_router;
+
+$const: uint64 BAPI_MAX_ISSUES <- 100;
+# field types
+$const: uint64 BAPI_T_STR <- 0;
+$const: uint64 BAPI_T_INT <- 1;
+$const: uint64 BAPI_T_NUM <- 2;
+$const: uint64 BAPI_T_BOOL <- 3;
+$const: uint64 BAPI_T_LIST <- 4;
+$const: uint64 BAPI_T_OBJ <- 5;
+$const: uint64 BAPI_T_ANY <- 6;
+# formats
+$const: uint64 BAPI_F_NONE <- 0;
+$const: uint64 BAPI_F_EMAIL <- 1;
+$const: uint64 BAPI_F_URI <- 2;
+$const: uint64 BAPI_F_UUID <- 3;
+$const: uint64 BAPI_F_DATE <- 4;
+$const: uint64 BAPI_F_DATE_TIME <- 5;
+$const: uint64 BAPI_F_IPV4 <- 6;
+$const: uint64 BAPI_F_IPV6 <- 7;
+$const: uint64 BAPI_F_HOSTNAME <- 8;
+
+$struct: BapiIssue { $list[uint8] pointer; $list[uint8] constraint; $list[uint8] message; }
+$struct: BapiSchemas {
+    $list[$list[uint8]] sname;
+    $list[bool] sdeny;
+    # the fields, in the order they were added; fowner is the schema
+    $list[uint64] fowner;
+    $list[$list[uint8]] fname;
+    $list[uint64] ftype;
+    $list[bool] frequired;
+    $list[uint64] fsub;          # the schema of an object, or of the items of a list of objects (BapiNone for none)
+    $list[uint64] felem;         # the type of the items of a list
+    $list[int64] fmin_len;       # -1: none
+    $list[int64] fmax_len;
+    $list[float64] fge; $list[bool] fhas_ge;
+    $list[float64] fgt; $list[bool] fhas_gt;
+    $list[float64] fle; $list[bool] fhas_le;
+    $list[float64] flt; $list[bool] fhas_lt;
+    $list[float64] fmul; $list[bool] fhas_mul;
+    $list[$list[uint8]] fregex;
+    $list[uint64] fformat;
+    $list[$list[uint8]] fone_of;  # the allowed values, separated by a comma
+    $list[bool] funique;
+}
+$const: uint64 BAPI_NONE <- 18446744073709551615;
+$fn: bapi_schemas_new() -> BapiSchemas {
+    $ret BapiSchemas { sname: [], sdeny: [], fowner: [], fname: [], ftype: [], frequired: [], fsub: [], felem: [], fmin_len: [], fmax_len: [],
+        fge: [], fhas_ge: [], fgt: [], fhas_gt: [], fle: [], fhas_le: [], flt: [], fhas_lt: [], fmul: [], fhas_mul: [], fregex: [], fformat: [], fone_of: [], funique: [] };
+}
+$fn: bapi_schema_object(s: &mut BapiSchemas, name: &$list[uint8], deny_unknown: bool) -> uint64 {
+    s.sname.push(_uf_copy(name)); s.sdeny.push(deny_unknown);
+    $ret s.sname.len() as uint64 - 1;
+}
+# a field; the constraints are set afterwards by the bapi_field_* calls
+$fn: bapi_schema_field(s: &mut BapiSchemas, owner: uint64, name: &$list[uint8], ftype: uint64, required: bool) -> uint64 {
+    s.fowner.push(owner); s.fname.push(_uf_copy(name)); s.ftype.push(ftype); s.frequired.push(required); s.fsub.push(BAPI_NONE); s.felem.push(BAPI_T_ANY);
+    s.fmin_len.push(0 - 1); s.fmax_len.push(0 - 1);
+    s.fge.push(0.0); s.fhas_ge.push(false); s.fgt.push(0.0); s.fhas_gt.push(false); s.fle.push(0.0); s.fhas_le.push(false); s.flt.push(0.0); s.fhas_lt.push(false);
+    s.fmul.push(0.0); s.fhas_mul.push(false); s.fregex.push([]); s.fformat.push(BAPI_F_NONE); s.fone_of.push([]); s.funique.push(false);
+    $ret s.fname.len() as uint64 - 1;
+}
+$fn: bapi_field_len(s: &mut BapiSchemas, f: uint64, min_len: int64, max_len: int64) -> void { s.fmin_len[f] <- min_len; s.fmax_len[f] <- max_len; }
+$fn: bapi_field_ge(s: &mut BapiSchemas, f: uint64, v: float64) -> void { s.fge[f] <- v; s.fhas_ge[f] <- true; }
+$fn: bapi_field_gt(s: &mut BapiSchemas, f: uint64, v: float64) -> void { s.fgt[f] <- v; s.fhas_gt[f] <- true; }
+$fn: bapi_field_le(s: &mut BapiSchemas, f: uint64, v: float64) -> void { s.fle[f] <- v; s.fhas_le[f] <- true; }
+$fn: bapi_field_lt(s: &mut BapiSchemas, f: uint64, v: float64) -> void { s.flt[f] <- v; s.fhas_lt[f] <- true; }
+$fn: bapi_field_multiple_of(s: &mut BapiSchemas, f: uint64, v: float64) -> void { s.fmul[f] <- v; s.fhas_mul[f] <- true; }
+$fn: bapi_field_regex(s: &mut BapiSchemas, f: uint64, p: &$list[uint8]) -> void { s.fregex[f] <- _uf_copy(p); }
+$fn: bapi_field_format(s: &mut BapiSchemas, f: uint64, fmt: uint64) -> void { s.fformat[f] <- fmt; }
+$fn: bapi_field_one_of(s: &mut BapiSchemas, f: uint64, values: &$list[uint8]) -> void { s.fone_of[f] <- _uf_copy(values); }
+$fn: bapi_field_unique(s: &mut BapiSchemas, f: uint64) -> void { s.funique[f] <- true; }
+$fn: bapi_field_sub(s: &mut BapiSchemas, f: uint64, sub: uint64) -> void { s.fsub[f] <- sub; }
+$fn: bapi_field_elem(s: &mut BapiSchemas, f: uint64, t: uint64) -> void { s.felem[f] <- t; }
+
+# ---- formats
+$fn: bapi_digit(c: uint8) -> bool { $ret c >= 48 && c <= 57; }
+$fn: bapi_hexd(c: uint8) -> bool { $ret bapi_digit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70); }
+$fn: bapi_num_at(t: &$list[uint8], p: uint64, n: uint64) -> int64 {
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (p + i >= t.len() as uint64 || !bapi_digit(t[p + i])) { $ret 0 - 1; } v <- v * 10 + (t[p + i] - 48) as int64; i <- i + 1; }
+    $ret v;
+}
+$fn: bapi_leap(y: int64) -> bool { $ret (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+$fn: bapi_days_in(y: int64, m: int64) -> int64 {
+    $if (m == 2) { $if (bapi_leap(y)) { $ret 29; } $ret 28; }
+    $if (m == 4 || m == 6 || m == 9 || m == 11) { $ret 30; }
+    $ret 31;
+}
+$fn: bapi_is_date(t: &$list[uint8], p: uint64) -> bool {
+    $if (p + 10 > t.len() as uint64 || t[p + 4] != '-' || t[p + 7] != '-') { $ret false; }
+    $var: int64 y <- bapi_num_at(t, p, 4);
+    $var: int64 m <- bapi_num_at(t, p + 5, 2);
+    $var: int64 d <- bapi_num_at(t, p + 8, 2);
+    $ret y >= 0 && m >= 1 && m <= 12 && d >= 1 && d <= bapi_days_in(y, m);
+}
+$fn: bapi_is_date_time(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n < 20 || !bapi_is_date(t, 0) || (t[10] != 'T' && t[10] != 't' && t[10] != ' ') || t[13] != ':' || t[16] != ':') { $ret false; }
+    $var: int64 h <- bapi_num_at(t, 11, 2);
+    $var: int64 mi <- bapi_num_at(t, 14, 2);
+    $var: int64 sec <- bapi_num_at(t, 17, 2);
+    $if (h < 0 || h > 23 || mi < 0 || mi > 59 || sec < 0 || sec > 60) { $ret false; }
+    $var: uint64 i <- 19;
+    $if (i < n && t[i] == '.') { i <- i + 1; $var: uint64 st <- i; $while (i < n && bapi_digit(t[i])) { i <- i + 1; } $if (i == st) { $ret false; } }
+    $if (i < n && (t[i] == 'Z' || t[i] == 'z')) { $ret i + 1 == n; }
+    $if (i + 6 == n && (t[i] == '+' || t[i] == '-') && t[i + 3] == ':') {
+        $var: int64 oh <- bapi_num_at(t, i + 1, 2);
+        $var: int64 om <- bapi_num_at(t, i + 4, 2);
+        $ret oh >= 0 && oh <= 23 && om >= 0 && om <= 59;
+    }
+    $ret false;
+}
+$fn: bapi_is_uuid(t: &$list[uint8]) -> bool {
+    $if (t.len() != 36) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < 36) {
+        $if (k == 8 || k == 13 || k == 18 || k == 23) { $if (t[k] != '-') { $ret false; } } $elif (!bapi_hexd(t[k])) { $ret false; }
+        k <- k + 1;
+    }
+    $ret true;
+}
+$fn: bapi_is_ipv4(t: &$list[uint8]) -> bool {
+    $var: uint64 parts <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $while (i <= n) {
+        $var: uint64 st <- i;
+        $while (i < n && t[i] != '.') { i <- i + 1; }
+        $var: uint64 len <- i - st;
+        $if (len == 0 || len > 3) { $ret false; }
+        $if (len > 1 && t[st] == '0') { $ret false; }
+        $var: int64 v <- bapi_num_at(t, st, len);
+        $if (v < 0 || v > 255) { $ret false; }
+        parts <- parts + 1;
+        i <- i + 1;
+    }
+    $ret parts == 4;
+}
+$fn: bapi_is_ipv6(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n < 2) { $ret false; }
+    $var: uint64 groups <- 0;
+    $var: bool gap <- false;
+    $var: uint64 i <- 0;
+    $if (t[0] == ':') { $if (n < 2 || t[1] != ':') { $ret false; } gap <- true; i <- 2; }
+    $while (i < n) {
+        $var: uint64 st <- i;
+        $while (i < n && t[i] != ':') { i <- i + 1; }
+        $var: uint64 len <- i - st;
+        $if (len == 0) { $ret false; }
+        # an IPv4 tail counts as two groups
+        $var: bool v4 <- false;
+        $var: uint64 k <- st;
+        $while (k < i) { $if (t[k] == '.') { v4 <- true; } k <- k + 1; }
+        $if (v4) { $if (i != n || !bapi_is_ipv4(&bapi_sub(t, st, i))) { $ret false; } groups <- groups + 2; }
+        $else {
+            $if (len > 4) { $ret false; }
+            k <- st;
+            $while (k < i) { $if (!bapi_hexd(t[k])) { $ret false; } k <- k + 1; }
+            groups <- groups + 1;
+        }
+        $if (i >= n) { $break; }
+        i <- i + 1;
+        $if (i < n && t[i] == ':') { $if (gap) { $ret false; } gap <- true; i <- i + 1; $if (i >= n) { $break; } }
+        $elif (i >= n) { $ret false; }
+    }
+    $if (gap) { $ret groups < 8; }
+    $ret groups == 8;
+}
+$fn: bapi_sub(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $while (a < b) { o.push(t[a]); a <- a + 1; }
+    $ret o;
+}
+$fn: bapi_is_hostname(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n == 0 || n > 253) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        $var: uint64 st <- i;
+        $while (i < n && t[i] != '.') { i <- i + 1; }
+        $var: uint64 len <- i - st;
+        $if (len == 0 && !(i == n && st == n && n > 0 && t[n - 1] == '.')) { $ret false; }
+        $if (len > 63) { $ret false; }
+        $if (len > 0) {
+            $if (t[st] == '-' || t[i - 1] == '-') { $ret false; }
+            $var: uint64 k <- st;
+            $while (k < i) { $var: uint8 c <- t[k]; $if (!bapi_digit(c) && !(c >= 97 && c <= 122) && !(c >= 65 && c <= 90) && c != '-') { $ret false; } k <- k + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: bapi_is_email(t: &$list[uint8]) -> bool {
+    $var: uint64 at <- BAPI_NONE;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c <= 32 || c == 127) { $ret false; }
+        $if (c == '@') { $if (at != BAPI_NONE) { $ret false; } at <- i; }
+        i <- i + 1;
+    }
+    $if (at == BAPI_NONE || at == 0 || at + 1 >= t.len() as uint64 || at > 64) { $ret false; }
+    $var: $list[uint8] dom <- bapi_sub(t, at + 1, t.len() as uint64);
+    $var: bool dot <- false;
+    $var: uint64 k <- 0;
+    $while (k < dom.len() as uint64) { $if (dom[k] == '.') { dot <- true; } k <- k + 1; }
+    $ret dot && bapi_is_hostname(&dom);
+}
+$fn: bapi_is_uri(t: &$list[uint8]) -> bool {
+    $if (t.len() == 0 || !((t[0] >= 97 && t[0] <= 122) || (t[0] >= 65 && t[0] <= 90))) { $ret false; }
+    $var: uint64 i <- 1;
+    $while (i < t.len() as uint64 && (t[i] != ':')) {
+        $var: uint8 c <- t[i];
+        $if (!((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || bapi_digit(c) || c == '+' || c == '-' || c == '.')) { $ret false; }
+        i <- i + 1;
+    }
+    $if (i >= t.len() as uint64 || i + 1 >= t.len() as uint64) { $ret false; }
+    $while (i < t.len() as uint64) { $if (t[i] <= 32 || t[i] == 127) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: bapi_format_name(f: uint64) -> str {
+    $if (f == BAPI_F_EMAIL) { $ret "email"; } $if (f == BAPI_F_URI) { $ret "uri"; } $if (f == BAPI_F_UUID) { $ret "uuid"; } $if (f == BAPI_F_DATE) { $ret "date"; }
+    $if (f == BAPI_F_DATE_TIME) { $ret "date_time"; } $if (f == BAPI_F_IPV4) { $ret "ipv4"; } $if (f == BAPI_F_IPV6) { $ret "ipv6"; } $ret "hostname";
+}
+$fn: bapi_format_ok(f: uint64, t: &$list[uint8]) -> bool {
+    $if (f == BAPI_F_EMAIL) { $ret bapi_is_email(t); } $if (f == BAPI_F_URI) { $ret bapi_is_uri(t); } $if (f == BAPI_F_UUID) { $ret bapi_is_uuid(t); }
+    $if (f == BAPI_F_DATE) { $ret bapi_is_date(t, 0) && t.len() == 10; } $if (f == BAPI_F_DATE_TIME) { $ret bapi_is_date_time(t); }
+    $if (f == BAPI_F_IPV4) { $ret bapi_is_ipv4(t); } $if (f == BAPI_F_IPV6) { $ret bapi_is_ipv6(t); } $ret bapi_is_hostname(t);
+}
+
+# ---- validation
+$fn: bapi_issue(issues: &mut $list[BapiIssue], pointer: &$list[uint8], constraint: str, message: str) -> void {
+    $if (issues.len() as uint64 >= BAPI_MAX_ISSUES) { $ret; }
+    $var: BapiIssue i <- BapiIssue { pointer: _uf_copy(pointer), constraint: _uf_lit(constraint), message: _uf_lit(message) };
+    issues.push(i);
+}
+$fn: bapi_issue_c(issues: &mut $list[BapiIssue], pointer: &$list[uint8], constraint: &$list[uint8], message: str) -> void {
+    $if (issues.len() as uint64 >= BAPI_MAX_ISSUES) { $ret; }
+    $var: BapiIssue i <- BapiIssue { pointer: _uf_copy(pointer), constraint: _uf_copy(constraint), message: _uf_lit(message) };
+    issues.push(i);
+}
+# the constraint text `name(value)`
+$fn: bapi_c_text(name: str, value: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- _uf_lit(name);
+    o.push('('); _uf_catl(&mut o, value); o.push(')');
+    $ret o;
+}
+$fn: bapi_f_text(v: float64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: float64 x <- v;
+    $if (x < 0.0) { o.push('-'); x <- 0.0 - x; }
+    $var: uint64 ip <- x as uint64;
+    _uf_num(&mut o, ip);
+    $var: float64 frac <- x - ip as float64;
+    $if (frac > 0.0000001) {
+        o.push('.');
+        $var: uint64 d <- 0;
+        $while (d < 6 && frac > 0.0000001) { frac <- frac * 10.0; $var: uint64 dg <- frac as uint64; o.push(48 + dg as uint8); frac <- frac - dg as float64; d <- d + 1; }
+    }
+    $ret o;
+}
+$fn: bapi_ptr_join(base: &$list[uint8], key: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- _uf_copy(base);
+    o.push('/');
+    $var: uint64 i <- 0;
+    $while (i < key.len() as uint64) {
+        $if (key[i] == '~') { _uf_cat(&mut o, "~0"); } $elif (key[i] == '/') { _uf_cat(&mut o, "~1"); } $else { o.push(key[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: bapi_in_csv(csv: &$list[uint8], v: &$list[uint8]) -> bool {
+    $var: uint64 n <- csv.len() as uint64;
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        $if (i == n || csv[i] == ',') { $if (_uf_same(&bapi_sub(csv, s, i), v)) { $ret true; } s <- i + 1; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: bapi_type_ok(t: uint64, j: &BJ, node: uint64) -> bool {
+    $var: uint64 k <- j.kind[node];
+    $if (t == BAPI_T_ANY) { $ret true; }
+    $if (t == BAPI_T_STR) { $ret k == BJ_STR; }
+    $if (t == BAPI_T_INT) { $ret k == BJ_NUM && bj_is_integer(&j.text[node]); }
+    $if (t == BAPI_T_NUM) { $ret k == BJ_NUM; }
+    $if (t == BAPI_T_BOOL) { $ret k == BJ_TRUE || k == BJ_FALSE; }
+    $if (t == BAPI_T_LIST) { $ret k == BJ_ARR; }
+    $ret k == BJ_OBJ;
+}
+$fn: bapi_type_name(t: uint64) -> str {
+    $if (t == BAPI_T_STR) { $ret "a string"; } $if (t == BAPI_T_INT) { $ret "an integer"; } $if (t == BAPI_T_NUM) { $ret "a number"; } $if (t == BAPI_T_BOOL) { $ret "a boolean"; }
+    $if (t == BAPI_T_LIST) { $ret "an array"; } $if (t == BAPI_T_OBJ) { $ret "an object"; } $ret "a value";
+}
+# the number of UTF-8 characters of a text
+$fn: bapi_chars(t: &$list[uint8]) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if ((t[i] & 192) != 128) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
+$fn: bapi_validate_value(s: &BapiSchemas, f: uint64, t: uint64, j: &BJ, node: uint64, ptr: &$list[uint8], issues: &mut $list[BapiIssue]) -> void;
+$fn: bapi_validate_object(s: &BapiSchemas, schema: uint64, j: &BJ, node: uint64, ptr: &$list[uint8], issues: &mut $list[BapiIssue]) -> void {
+    $var: uint64 f <- 0;
+    $while (f < s.fname.len() as uint64) {
+        $if (s.fowner[f] == schema) {
+            $var: uint64 c <- bj_get(j, node, &s.fname[f]);
+            $var: $list[uint8] p <- bapi_ptr_join(ptr, &s.fname[f]);
+            $if (c == BJ_NONE) {
+                $if (s.frequired[f]) { bapi_issue(issues, &p, "required", "the field is required"); }
+            } $elif (j.kind[c] == BJ_NULL && !s.frequired[f]) {
+                # an optional field may be null
+            } $else {
+                bapi_validate_value(s, f, s.ftype[f], j, c, &p, issues);
+            }
+        }
+        f <- f + 1;
+    }
+    $if (s.sdeny[schema]) {
+        $var: uint64 c2 <- j.first[node];
+        $while (c2 != BJ_NONE) {
+            $var: bool known <- false;
+            $var: uint64 g <- 0;
+            $while (g < s.fname.len() as uint64) { $if (s.fowner[g] == schema && _uf_same(&s.fname[g], &j.key[c2])) { known <- true; } g <- g + 1; }
+            $if (!known) { bapi_issue(issues, &bapi_ptr_join(ptr, &j.key[c2]), "deny_unknown", "the field is not known"); }
+            c2 <- j.next[c2];
+        }
+    }
+}
+# the value of node against the type t and the constraints of field f (a list checks its items against the element type and the same field's sub schema)
+$fn: bapi_validate_value(s: &BapiSchemas, f: uint64, t: uint64, j: &BJ, node: uint64, ptr: &$list[uint8], issues: &mut $list[BapiIssue]) -> void {
+    $if (!bapi_type_ok(t, j, node)) {
+        $var: $list[uint8] m <- _uf_lit("expected ");
+        _uf_cat(&mut m, bapi_type_name(t));
+        $var: BapiIssue i <- BapiIssue { pointer: _uf_copy(ptr), constraint: _uf_lit("type"), message: m };
+        $if (issues.len() as uint64 < BAPI_MAX_ISSUES) { issues.push(i); }
+        $ret;
+    }
+    $var: uint64 k <- j.kind[node];
+    $if (k == BJ_STR) {
+        $var: uint64 len <- bapi_chars(&j.text[node]);
+        $if (s.fmin_len[f] >= 0 && len < s.fmin_len[f] as uint64) { $var: $list[uint8] v <- []; _uf_num(&mut v, s.fmin_len[f] as uint64); bapi_issue_c(issues, ptr, &bapi_c_text("min_len", &v), "the text is too short"); }
+        $if (s.fmax_len[f] >= 0 && len > s.fmax_len[f] as uint64) { $var: $list[uint8] v2 <- []; _uf_num(&mut v2, s.fmax_len[f] as uint64); bapi_issue_c(issues, ptr, &bapi_c_text("max_len", &v2), "the text is too long"); }
+        $if (s.fregex[f].len() > 0 && !bapi_re_match(&s.fregex[f], &j.text[node])) { bapi_issue_c(issues, ptr, &bapi_c_text("regex", &s.fregex[f]), "the text does not match the pattern"); }
+        $if (s.fformat[f] != BAPI_F_NONE && !bapi_format_ok(s.fformat[f], &j.text[node])) { bapi_issue(issues, ptr, bapi_format_name(s.fformat[f]), "the text is not of the format"); }
+        $if (s.fone_of[f].len() > 0 && !bapi_in_csv(&s.fone_of[f], &j.text[node])) { bapi_issue_c(issues, ptr, &bapi_c_text("one_of", &s.fone_of[f]), "the value is not one of the allowed ones"); }
+    } $elif (k == BJ_NUM) {
+        $var: float64 v <- bj_float(&j.text[node]);
+        $if (s.fhas_ge[f] && v < s.fge[f]) { bapi_issue_c(issues, ptr, &bapi_c_text("ge", &bapi_f_text(s.fge[f])), "the number is too small"); }
+        $if (s.fhas_gt[f] && !(v > s.fgt[f])) { bapi_issue_c(issues, ptr, &bapi_c_text("gt", &bapi_f_text(s.fgt[f])), "the number is too small"); }
+        $if (s.fhas_le[f] && v > s.fle[f]) { bapi_issue_c(issues, ptr, &bapi_c_text("le", &bapi_f_text(s.fle[f])), "the number is too large"); }
+        $if (s.fhas_lt[f] && !(v < s.flt[f])) { bapi_issue_c(issues, ptr, &bapi_c_text("lt", &bapi_f_text(s.flt[f])), "the number is too large"); }
+        $if (s.fhas_mul[f] && s.fmul[f] > 0.0) {
+            $var: float64 q <- v / s.fmul[f];
+            $var: float64 r <- q - (q as int64) as float64;
+            $if (r < 0.0) { r <- 0.0 - r; }
+            $if (r > 0.000001 && r < 0.999999) { bapi_issue_c(issues, ptr, &bapi_c_text("multiple_of", &bapi_f_text(s.fmul[f])), "the number is not a multiple"); }
+        }
+        $if (s.fone_of[f].len() > 0 && !bapi_in_csv(&s.fone_of[f], &j.text[node])) { bapi_issue_c(issues, ptr, &bapi_c_text("one_of", &s.fone_of[f]), "the value is not one of the allowed ones"); }
+    } $elif (k == BJ_ARR) {
+        $var: uint64 cnt <- j.count[node];
+        $if (s.fmin_len[f] >= 0 && cnt < s.fmin_len[f] as uint64) { $var: $list[uint8] v3 <- []; _uf_num(&mut v3, s.fmin_len[f] as uint64); bapi_issue_c(issues, ptr, &bapi_c_text("min_len", &v3), "the list is too short"); }
+        $if (s.fmax_len[f] >= 0 && cnt > s.fmax_len[f] as uint64) { $var: $list[uint8] v4 <- []; _uf_num(&mut v4, s.fmax_len[f] as uint64); bapi_issue_c(issues, ptr, &bapi_c_text("max_len", &v4), "the list is too long"); }
+        $var: uint64 idx <- 0;
+        $var: uint64 c <- j.first[node];
+        $while (c != BJ_NONE) {
+            $var: $list[uint8] num <- [];
+            _uf_num(&mut num, idx);
+            $var: $list[uint8] p <- bapi_ptr_join(ptr, &num);
+            $if (s.felem[f] == BAPI_T_OBJ && s.fsub[f] != BAPI_NONE) {
+                $if (j.kind[c] == BJ_OBJ) { bapi_validate_object(s, s.fsub[f], j, c, &p, issues); } $else { bapi_issue(issues, &p, "type", "expected an object"); }
+            } $elif (!bapi_type_ok(s.felem[f], j, c)) {
+                $var: $list[uint8] m2 <- _uf_lit("expected ");
+                _uf_cat(&mut m2, bapi_type_name(s.felem[f]));
+                $var: BapiIssue ie <- BapiIssue { pointer: p, constraint: _uf_lit("type"), message: m2 };
+                $if (issues.len() as uint64 < BAPI_MAX_ISSUES) { issues.push(ie); }
+            }
+            c <- j.next[c];
+            idx <- idx + 1;
+        }
+        $if (s.funique[f]) {
+            $var: uint64 a <- j.first[node];
+            $var: bool dup <- false;
+            $while (a != BJ_NONE && !dup) {
+                $var: uint64 b <- j.next[a];
+                $while (b != BJ_NONE && !dup) { $if (bj_equal(j, a, j, b)) { dup <- true; } b <- j.next[b]; }
+                a <- j.next[a];
+            }
+            $if (dup) { bapi_issue(issues, ptr, "unique_items", "the items are not unique"); }
+        }
+    } $elif (k == BJ_OBJ) {
+        $if (s.fsub[f] != BAPI_NONE) { bapi_validate_object(s, s.fsub[f], j, node, ptr, issues); }
+    }
+}
+# a whole document against a schema; the issues are those of every field, at most BAPI_MAX_ISSUES (true when there are none)
+$fn: bapi_schema_validate(s: &BapiSchemas, schema: uint64, j: &BJ, base: &$list[uint8], issues: &mut $list[BapiIssue]) -> bool {
+    $if (j.kind[0] != BJ_OBJ) { bapi_issue(issues, base, "type", "expected an object"); $ret false; }
+    bapi_validate_object(s, schema, j, 0, base, issues);
+    $ret issues.len() == 0;
+}
+
+# ---- ProblemDetails (RFC 9457)
+$fn: bapi_problem_type(err: int64) -> $list[uint8] {
+    $var: $list[uint8] o <- _uf_lit("https://errors.internal/");
+    $if (err == ERR_API_VALIDATION_FAILED) { _uf_cat(&mut o, "validation"); }
+    $elif (err == ERR_API_MALFORMED_BODY) { _uf_cat(&mut o, "malformed-body"); }
+    $elif (err == ERR_API_UNSUPPORTED_MEDIA_TYPE) { _uf_cat(&mut o, "unsupported-media-type"); }
+    $elif (err == ERR_API_NOT_ACCEPTABLE) { _uf_cat(&mut o, "not-acceptable"); }
+    $elif (err == ERR_API_PAYLOAD_TOO_LARGE) { _uf_cat(&mut o, "payload-too-large"); }
+    $elif (err == ERR_API_PRECONDITION_FAILED) { _uf_cat(&mut o, "precondition-failed"); }
+    $elif (err == ERR_API_IDEMPOTENCY_CONFLICT) { _uf_cat(&mut o, "idempotency"); }
+    $elif (err == ERR_API_WEBHOOK_SIGNATURE_INVALID || err == ERR_API_WEBHOOK_REPLAY_TIMESTAMP_SKEW) { _uf_cat(&mut o, "webhook"); }
+    $elif (err == ERR_API_ROUTE_NOT_FOUND || err == ERR_API_METHOD_NOT_ALLOWED) { $ret _uf_lit("about:blank"); }
+    $else { _uf_cat(&mut o, "error"); }
+    $ret o;
+}
+$fn: bapi_status_title(st: uint64) -> str {
+    $if (st == 400) { $ret "Bad Request"; } $if (st == 401) { $ret "Unauthorized"; } $if (st == 404) { $ret "Not Found"; } $if (st == 405) { $ret "Method Not Allowed"; }
+    $if (st == 406) { $ret "Not Acceptable"; } $if (st == 409) { $ret "Conflict"; } $if (st == 412) { $ret "Precondition Failed"; } $if (st == 413) { $ret "Content Too Large"; }
+    $if (st == 415) { $ret "Unsupported Media Type"; } $if (st == 422) { $ret "Unprocessable Content"; } $if (st == 429) { $ret "Too Many Requests"; } $ret "Internal Server Error";
+}
+# the application/problem+json body of an error: err is an ERR_API_* code (its status and type come from the tables), detail and instance are texts, issues the validation issues, extensions
+# the extra members (key, value pairs as texts); more than BAPI_MAX_ISSUES issues add the member truncated: "true"
+$fn: bapi_problem_details(err: int64, detail: &$list[uint8], instance: &$list[uint8], issues: &$list[BapiIssue], ext_keys: &$list[$list[uint8]], ext_vals: &$list[$list[uint8]], out: &mut $list[uint8]) -> uint64 {
+    $var: uint64 st <- bapi_problem_status(err);
+    _uf_cat(out, "{\"type\":"); bj_w_str(out, &bapi_problem_type(err));
+    _uf_cat(out, ",\"title\":"); bj_w_s(out, bapi_status_title(st));
+    _uf_cat(out, ",\"status\":"); _uf_num(out, st);
+    $if (detail.len() > 0) { _uf_cat(out, ",\"detail\":"); bj_w_str(out, detail); }
+    $if (instance.len() > 0) { _uf_cat(out, ",\"instance\":"); bj_w_str(out, instance); }
+    $if (issues.len() > 0) {
+        _uf_cat(out, ",\"errors\":[");
+        $var: uint64 i <- 0;
+        $while (i < issues.len() as uint64) {
+            $if (i > 0) { out.push(','); }
+            _uf_cat(out, "{\"pointer\":"); bj_w_str(out, &issues[i].pointer);
+            _uf_cat(out, ",\"constraint\":"); bj_w_str(out, &issues[i].constraint);
+            _uf_cat(out, ",\"message\":"); bj_w_str(out, &issues[i].message); out.push('}');
+            i <- i + 1;
+        }
+        out.push(']');
+        $if (issues.len() as uint64 >= BAPI_MAX_ISSUES) { _uf_cat(out, ",\"truncated\":\"true\""); }
+    }
+    $var: uint64 e <- 0;
+    $while (e < ext_keys.len() as uint64) { out.push(','); bj_w_str(out, &ext_keys[e]); out.push(':'); bj_w_str(out, &ext_vals[e]); e <- e + 1; }
+    out.push('}');
+    $ret st;
+}
+$fn: bapi_problem_status(err: int64) -> uint64 {
+    $if (err == ERR_API_METHOD_NOT_ALLOWED) { $ret 405; }
+    $if (err == ERR_API_ROUTE_NOT_FOUND) { $ret 404; }
+    $if (err == ERR_API_WEBHOOK_SIGNATURE_INVALID || err == ERR_API_WEBHOOK_REPLAY_TIMESTAMP_SKEW) { $ret 401; }
+    $if (err == ERR_API_IDEMPOTENCY_CONFLICT) { $ret 409; }
+    $if (err == ERR_API_PRECONDITION_FAILED) { $ret 412; }
+    $if (err == ERR_API_VALIDATION_FAILED) { $ret 422; }
+    $if (err == ERR_API_UNSUPPORTED_MEDIA_TYPE) { $ret 415; }
+    $if (err == ERR_API_PAYLOAD_TOO_LARGE) { $ret 413; }
+    $if (err == ERR_API_NOT_ACCEPTABLE) { $ret 406; }
+    $if (err == ERR_API_MALFORMED_BODY || err == ERR_API_GRAPH_QL_PARSE || err == ERR_API_CURSOR_INVALID) { $ret 400; }
+    $ret 500;
+}
+
+# ---- extractors
+# the path parameter name of the match, or false
+$fn: bapi_extract_path(m: &BapiMatch, name: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < m.pnames.len() as uint64) { $if (_uf_same(&m.pnames[i], name)) { _uf_catl(out, &m.pvalues[i]); $ret true; } i <- i + 1; }
+    $ret false;
+}
+# the query string (without the ?) split into keys and values; `+` is a space, escapes are decoded
+$fn: bapi_query_parse(raw: &$list[uint8], keys: &mut $list[$list[uint8]], vals: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 n <- raw.len() as uint64;
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        $if (i == n || raw[i] == '&') {
+            $if (i > s) {
+                $var: uint64 eq <- s;
+                $while (eq < i && raw[eq] != '=') { eq <- eq + 1; }
+                $var: $list[uint8] k <- bapi_plus(&bapi_pct_decode(raw, s, eq));
+                $var: $list[uint8] v <- [];
+                $if (eq < i) { v <- bapi_plus(&bapi_pct_decode(raw, eq + 1, i)); }
+                keys.push(k); vals.push(v);
+            }
+            s <- i + 1;
+        }
+        i <- i + 1;
+    }
+}
+$fn: bapi_plus(t: &$list[uint8]) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < t.len() as uint64) { $if (t[i] == '+') { o.push(32); } $else { o.push(t[i]); } i <- i + 1; } $ret o; }
+# the request target `/path?query` split at the question mark: the raw query is returned (empty when there is none)
+$fn: bapi_target_query(target: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $while (i < target.len() as uint64 && target[i] != '?') { i <- i + 1; }
+    $if (i >= target.len() as uint64) { $ret []; }
+    $var: uint64 e <- i + 1;
+    $while (e < target.len() as uint64 && target[e] != '#') { e <- e + 1; }
+    $ret bapi_sub(target, i + 1, e);
+}
+# typed query parameters: each field of the schema is looked for in the query (a list field collects every repeat); the values become a JSON object that is validated, so the
+# constraints of the schema apply. Unknown keys are issues only when the schema denies unknown fields. The pointers start with /query
+$fn: bapi_query_text_is_int(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $if (t.len() > 0 && (t[0] == '-' || t[0] == '+')) { i <- 1; }
+    $if (i >= t.len() as uint64) { $ret false; }
+    $while (i < t.len() as uint64) { $if (!bapi_digit(t[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: bapi_query_text_is_num(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $var: bool dot <- false;
+    $var: bool dig <- false;
+    $if (t.len() > 0 && (t[0] == '-' || t[0] == '+')) { i <- 1; }
+    $while (i < t.len() as uint64) {
+        $if (bapi_digit(t[i])) { dig <- true; } $elif (t[i] == '.' && !dot) { dot <- true; } $else { $ret false; }
+        i <- i + 1;
+    }
+    $ret dig;
+}
+$fn: bapi_query_value(o: &mut $list[uint8], ty: uint64, v: &$list[uint8]) -> void {
+    $if (ty == BAPI_T_INT && bapi_query_text_is_int(v)) { $var: uint64 st <- 0; $if (v[0] == '+') { st <- 1; } $while (st < v.len() as uint64) { o.push(v[st]); st <- st + 1; } }
+    $elif (ty == BAPI_T_NUM && bapi_query_text_is_num(v)) { $var: uint64 st2 <- 0; $if (v[0] == '+') { st2 <- 1; } $while (st2 < v.len() as uint64) { o.push(v[st2]); st2 <- st2 + 1; } }
+    $elif (ty == BAPI_T_BOOL && (_uf_eq(v, "true") || _uf_eq(v, "1"))) { _uf_cat(o, "true"); }
+    $elif (ty == BAPI_T_BOOL && (_uf_eq(v, "false") || _uf_eq(v, "0"))) { _uf_cat(o, "false"); }
+    $else { bj_w_str(o, v); }
+}
+$fn: bapi_extract_query(raw: &$list[uint8], s: &BapiSchemas, schema: uint64, issues: &mut $list[BapiIssue], out: &mut BJ) -> bool {
+    $var: $list[$list[uint8]] keys <- [];
+    $var: $list[$list[uint8]] vals <- [];
+    bapi_query_parse(raw, &mut keys, &mut vals);
+    $var: $list[uint8] doc <- [];
+    doc.push('{');
+    $var: bool first <- true;
+    $var: uint64 f <- 0;
+    $while (f < s.fname.len() as uint64) {
+        $if (s.fowner[f] == schema) {
+            $var: uint64 hits <- 0;
+            $var: uint64 k <- 0;
+            $while (k < keys.len() as uint64) { $if (_uf_same(&keys[k], &s.fname[f])) { hits <- hits + 1; } k <- k + 1; }
+            $if (hits > 0) {
+                $if (!first) { doc.push(','); }
+                first <- false;
+                bj_w_str(&mut doc, &s.fname[f]); doc.push(':');
+                $if (s.ftype[f] == BAPI_T_LIST) {
+                    doc.push('[');
+                    $var: bool f2 <- true;
+                    k <- 0;
+                    $while (k < keys.len() as uint64) {
+                        $if (_uf_same(&keys[k], &s.fname[f])) { $if (!f2) { doc.push(','); } f2 <- false; bapi_query_value(&mut doc, s.felem[f], &vals[k]); }
+                        k <- k + 1;
+                    }
+                    doc.push(']');
+                } $else {
+                    k <- 0;
+                    $while (k < keys.len() as uint64 && !_uf_same(&keys[k], &s.fname[f])) { k <- k + 1; }
+                    bapi_query_value(&mut doc, s.ftype[f], &vals[k]);
+                }
+            }
+        }
+        f <- f + 1;
+    }
+    # unknown keys: kept in the document so that deny_unknown reports them
+    $var: uint64 k2 <- 0;
+    $while (k2 < keys.len() as uint64) {
+        $var: bool known <- false;
+        $var: uint64 g <- 0;
+        $while (g < s.fname.len() as uint64) { $if (s.fowner[g] == schema && _uf_same(&s.fname[g], &keys[k2])) { known <- true; } g <- g + 1; }
+        $if (!known) { $if (!first) { doc.push(','); } first <- false; bj_w_str(&mut doc, &keys[k2]); doc.push(':'); bj_w_str(&mut doc, &vals[k2]); }
+        k2 <- k2 + 1;
+    }
+    doc.push('}');
+    $if (!bj_parse(out, &doc)) { $ret false; }
+    $ret bapi_schema_validate(s, schema, out, &_uf_lit("/query"), issues);
+}
+# a header value (names compare without case); several lines of one name join with `, ` (Set-Cookie is never extracted). headers is the block `Name: value` lines
+$fn: bapi_extract_header(headers: &$list[uint8], name: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: uint64 n <- headers.len() as uint64;
+    $var: uint64 ls <- 0;
+    $var: bool found <- false;
+    $while (ls < n) {
+        $var: uint64 le <- ls;
+        $while (le < n && headers[le] != 10) { le <- le + 1; }
+        $var: uint64 colon <- ls;
+        $while (colon < le && headers[colon] != ':') { colon <- colon + 1; }
+        $if (colon < le && colon - ls == name.len() as uint64) {
+            $var: bool same <- true;
+            $var: uint64 k <- 0;
+            $while (k < name.len() as uint64) { $if (ws_lc(headers[ls + k]) != ws_lc(name[k])) { same <- false; } k <- k + 1; }
+            $if (same && !_uf_eq(&_uf_lower(name), "set-cookie")) {
+                $var: uint64 v0 <- colon + 1;
+                $while (v0 < le && (headers[v0] == 32 || headers[v0] == 9)) { v0 <- v0 + 1; }
+                $var: uint64 v1 <- le;
+                $while (v1 > v0 && (headers[v1 - 1] == 32 || headers[v1 - 1] == 9 || headers[v1 - 1] == 13)) { v1 <- v1 - 1; }
+                $if (found) { _uf_cat(out, ", "); }
+                found <- true;
+                _uf_catl(out, &bapi_sub(headers, v0, v1));
+            }
+        }
+        ls <- le + 1;
+    }
+    $ret found;
+}
+$fn: ws_lc(c: uint8) -> uint8 { $if (c >= 65 && c <= 90) { $ret c + 32; } $ret c; }
+# the value of a cookie of the Cookie header value (`a=1; b=2`)
+$fn: bapi_extract_cookie(header: &$list[uint8], name: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: uint64 n <- header.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $while (i < n && (header[i] == 32 || header[i] == ';')) { i <- i + 1; }
+        $var: uint64 st <- i;
+        $while (i < n && header[i] != ';') { i <- i + 1; }
+        $var: uint64 eq <- st;
+        $while (eq < i && header[eq] != '=') { eq <- eq + 1; }
+        $if (eq < i && _uf_same(&bapi_sub(header, st, eq), name)) {
+            $var: uint64 e <- i;
+            $if (e > eq + 1 && header[eq + 1] == '"' && header[e - 1] == '"') { _uf_catl(out, &bapi_sub(header, eq + 2, e - 1)); } $else { _uf_catl(out, &bapi_sub(header, eq + 1, e)); }
+            $ret true;
+        }
+    }
+    $ret false;
+}
+# is the media type of a Content-Type value application/json or application/*+json
+$fn: bapi_is_json_media(ct: &$list[uint8]) -> bool {
+    $var: uint64 e <- 0;
+    $while (e < ct.len() as uint64 && ct[e] != ';' && ct[e] != 32) { e <- e + 1; }
+    $var: $list[uint8] mt <- _uf_lower(&bapi_sub(ct, 0, e));
+    $if (_uf_eq(&mt, "application/json")) { $ret true; }
+    $ret _uf_starts(&mt, "application/") && _uf_ends(&mt, "+json");
+}
+# the JSON body of a request: the status is 0, or ERR_API_UNSUPPORTED_MEDIA_TYPE (415), ERR_API_PAYLOAD_TOO_LARGE (413), ERR_API_MALFORMED_BODY (400, j.err_at the byte), ERR_API_VALIDATION_FAILED (422, issues).
+# schema is BAPI_NONE for no validation
+$fn: bapi_extract_json(content_type: &$list[uint8], body: &$list[uint8], max_bytes: uint64, s: &BapiSchemas, schema: uint64, j: &mut BJ, issues: &mut $list[BapiIssue]) -> int64 {
+    $if (!bapi_is_json_media(content_type)) { $ret ERR_API_UNSUPPORTED_MEDIA_TYPE; }
+    $if (max_bytes > 0 && body.len() as uint64 > max_bytes) { $ret ERR_API_PAYLOAD_TOO_LARGE; }
+    $if (!bj_parse(j, body)) { $ret ERR_API_MALFORMED_BODY; }
+    $if (schema != BAPI_NONE && !bapi_schema_validate(s, schema, j, &_uf_lit("/body"), issues)) { $ret ERR_API_VALIDATION_FAILED; }
+    $ret 0;
+}
+$fn: bapi_extract_form(body: &$list[uint8], s: &BapiSchemas, schema: uint64, issues: &mut $list[BapiIssue], out: &mut BJ) -> bool {
+    $ret bapi_extract_query(body, s, schema, issues, out);
+}
+
+# ---- the request pipeline of section 8: the states and the events of the table
+$const: uint64 BAPI_S_ROUTE <- 0;
+$const: uint64 BAPI_S_EXTRACT <- 1;
+$const: uint64 BAPI_S_IDEMPOTENCY <- 2;
+$const: uint64 BAPI_S_DEPENDS <- 3;
+$const: uint64 BAPI_S_CONDITIONAL <- 4;
+$const: uint64 BAPI_S_HANDLER <- 5;
+$const: uint64 BAPI_S_RESPONSE <- 6;
+$const: uint64 BAPI_S_PROBLEM <- 7;
+# the events: 0 radix_route_matched, 1 schema_constraint_failed, 2 payload_valid, 3 idempotent_replay, 4 first_seen, 5 di_graph_injected, 6 precondition_short_circuit, 7 proceed, 8 handler_returned_ok
+# the next state, or BAPI_NONE when the event has no transition from the state
+$fn: bapi_pipeline_step(state: uint64, event: uint64) -> uint64 {
+    $if (state == BAPI_S_ROUTE && event == 0) { $ret BAPI_S_EXTRACT; }
+    $if (state == BAPI_S_EXTRACT && event == 1) { $ret BAPI_S_PROBLEM; }
+    $if (state == BAPI_S_EXTRACT && event == 2) { $ret BAPI_S_IDEMPOTENCY; }
+    $if (state == BAPI_S_IDEMPOTENCY && event == 3) { $ret BAPI_S_RESPONSE; }
+    $if (state == BAPI_S_IDEMPOTENCY && event == 4) { $ret BAPI_S_DEPENDS; }
+    $if (state == BAPI_S_DEPENDS && event == 5) { $ret BAPI_S_CONDITIONAL; }
+    $if (state == BAPI_S_CONDITIONAL && event == 6) { $ret BAPI_S_RESPONSE; }
+    $if (state == BAPI_S_CONDITIONAL && event == 7) { $ret BAPI_S_HANDLER; }
+    $if (state == BAPI_S_HANDLER && event == 8) { $ret BAPI_S_RESPONSE; }
+    $ret BAPI_NONE;
+}

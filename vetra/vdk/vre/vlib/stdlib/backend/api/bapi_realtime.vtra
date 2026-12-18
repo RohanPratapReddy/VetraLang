@@ -1,0 +1,535 @@
+$lang: 6;
+# bapi_realtime.vtra : background tasks, DataLoader, gRPC wire pieces, WebSocket hub and frames, SSE (doc sections 2.2, 5.1, 6, 7).
+# The pieces are the logic of each service as plain data: a queue the server drains, a batch the engine flushes, the bytes of a frame. The sockets and HTTP/2 itself belong to the
+# transport libraries; this module produces and reads what goes over them.
+$import: ../../devtools/code_quality/unused_find/scan;
+$import: ./errors;
+$import: ../../crypto/primitives/hash/sha1;
+
+$const: uint64 BAPI_NO <- 18446744073709551615;
+$fn: rt_b64_char(v: uint64, url: bool) -> uint8 {
+    $if (v < 26) { $ret 65 + v as uint8; } $if (v < 52) { $ret 97 + (v - 26) as uint8; } $if (v < 62) { $ret 48 + (v - 52) as uint8; }
+    $if (v == 62) { $if (url) { $ret '-'; } $ret '+'; }
+    $if (url) { $ret '_'; } $ret '/';
+}
+$fn: rt_b64_val(c: uint8) -> int64 {
+    $if (c >= 65 && c <= 90) { $ret (c - 65) as int64; } $if (c >= 97 && c <= 122) { $ret (c - 97 + 26) as int64; } $if (c >= 48 && c <= 57) { $ret (c - 48 + 52) as int64; }
+    $if (c == '+' || c == '-') { $ret 62; } $if (c == '/' || c == '_') { $ret 63; }
+    $ret 0 - 1;
+}
+$fn: bapi_base64(d: &$list[uint8], url: bool, pad: bool, out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- d.len() as uint64;
+    $while (i + 2 < n) {
+        $var: uint64 v <- (d[i] as uint64) * 65536 + (d[i + 1] as uint64) * 256 + d[i + 2] as uint64;
+        out.push(rt_b64_char(v / 262144, url)); out.push(rt_b64_char((v / 4096) % 64, url)); out.push(rt_b64_char((v / 64) % 64, url)); out.push(rt_b64_char(v % 64, url));
+        i <- i + 3;
+    }
+    $if (n - i == 1) {
+        $var: uint64 v1 <- (d[i] as uint64) * 16;
+        out.push(rt_b64_char(v1 / 64, url)); out.push(rt_b64_char(v1 % 64, url));
+        $if (pad) { out.push('='); out.push('='); }
+    } $elif (n - i == 2) {
+        $var: uint64 v2 <- ((d[i] as uint64) * 256 + d[i + 1] as uint64) * 4;
+        out.push(rt_b64_char(v2 / 4096, url)); out.push(rt_b64_char((v2 / 64) % 64, url)); out.push(rt_b64_char(v2 % 64, url));
+        $if (pad) { out.push('='); }
+    }
+}
+# decodes standard or url alphabets, with or without padding; false on a bad character or a bad length
+$fn: bapi_unbase64(t: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $while (n > 0 && t[n - 1] == '=') { n <- n - 1; }
+    $if (n % 4 == 1) { $ret false; }
+    $var: uint64 acc <- 0;
+    $var: uint64 bits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: int64 v <- rt_b64_val(t[i]);
+        $if (v < 0) { $ret false; }
+        acc <- (acc * 64 + v as uint64) % 16777216; bits <- bits + 6;
+        $if (bits >= 8) { bits <- bits - 8; out.push(((acc / pow2(bits)) % 256) as uint8); }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: pow2(k: uint64) -> uint64 { $var: uint64 r <- 1; $var: uint64 i <- 0; $while (i < k) { r <- r * 2; i <- i + 1; } $ret r; }
+
+# ---- BackgroundTasks: a FIFO of labelled tasks run after the response is flushed; the server takes the next one, runs it and reports how it went
+$struct: BapiTasks {
+    $list[$list[uint8]] label;
+    $list[$list[uint8]] payload;
+    $list[uint64] state;      # 0 queued, 1 running, 2 done, 3 failed
+    $list[$list[uint8]] failure;
+    uint64 head;
+}
+$fn: bapi_tasks_new() -> BapiTasks { $ret BapiTasks { label: [], payload: [], state: [], failure: [], head: 0 }; }
+$fn: bapi_tasks_spawn(t: &mut BapiTasks, label: &$list[uint8], payload: &$list[uint8]) -> uint64 {
+    t.label.push(_uf_copy(label)); t.payload.push(_uf_copy(payload)); t.state.push(0); t.failure.push([]);
+    $ret t.label.len() as uint64 - 1;
+}
+$fn: bapi_tasks_pending(t: &BapiTasks) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.state.len() as uint64) { $if (t.state[i] == 0 || t.state[i] == 1) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
+# the next queued task (its id), or BAPI_NO; it is marked running
+$fn: bapi_tasks_take(t: &mut BapiTasks) -> uint64 {
+    $while (t.head < t.state.len() as uint64) {
+        $if (t.state[t.head] == 0) { t.state[t.head] <- 1; t.head <- t.head + 1; $ret t.head - 1; }
+        t.head <- t.head + 1;
+    }
+    $ret BAPI_NO;
+}
+$fn: bapi_tasks_finish(t: &mut BapiTasks, id: uint64, ok: bool, why: &$list[uint8]) -> bool {
+    $if (id >= t.state.len() as uint64 || t.state[id] != 1) { $ret false; }
+    $if (ok) { t.state[id] <- 2; } $else { t.state[id] <- 3; t.failure[id] <- _uf_copy(why); }
+    $ret true;
+}
+
+# ---- DataLoader: load() hands out a ticket; the keys of one tick are flushed once, each distinct key a single time, and the batch result is given back key by key. A key the batch
+# did not return resolves to none. The memo lives as long as the loader (one request).
+$struct: BapiLoader {
+    $list[$list[uint8]] key;
+    $list[$list[uint8]] value;
+    $list[uint64] state;      # 0 queued, 1 dispatched, 2 has a value, 3 none
+    $list[uint64] ticket_key; # the key slot of each ticket
+    uint64 batches;
+}
+$fn: bapi_loader_new() -> BapiLoader { $ret BapiLoader { key: [], value: [], state: [], ticket_key: [], batches: 0 }; }
+$fn: bapi_loader_load(l: &mut BapiLoader, key: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < l.key.len() as uint64) { $if (_uf_same(&l.key[i], key)) { l.ticket_key.push(i); $ret l.ticket_key.len() as uint64 - 1; } i <- i + 1; }
+    l.key.push(_uf_copy(key)); l.value.push([]); l.state.push(0);
+    l.ticket_key.push(l.key.len() as uint64 - 1);
+    $ret l.ticket_key.len() as uint64 - 1;
+}
+# the slots to fetch in this tick (queued ones, in the order of the first load), marked dispatched; empty when nothing is waiting
+$fn: bapi_loader_flush(l: &mut BapiLoader, slots: &mut $list[uint64]) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < l.state.len() as uint64) { $if (l.state[i] == 0) { l.state[i] <- 1; slots.push(i); n <- n + 1; } i <- i + 1; }
+    $if (n > 0) { l.batches <- l.batches + 1; }
+    $ret n;
+}
+$fn: bapi_loader_fulfil(l: &mut BapiLoader, key: &$list[uint8], value: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < l.key.len() as uint64) { $if (l.state[i] == 1 && _uf_same(&l.key[i], key)) { l.value[i] <- _uf_copy(value); l.state[i] <- 2; $ret true; } i <- i + 1; }
+    $ret false;
+}
+# after the batch: dispatched keys that got no value resolve to none
+$fn: bapi_loader_settle(l: &mut BapiLoader) -> void {
+    $var: uint64 i <- 0;
+    $while (i < l.state.len() as uint64) { $if (l.state[i] == 1) { l.state[i] <- 3; } i <- i + 1; }
+}
+# 1 the value is in out, 0 it is none, BAPI_NO it is not resolved yet
+$fn: bapi_loader_get(l: &BapiLoader, ticket: uint64, out: &mut $list[uint8]) -> uint64 {
+    $if (ticket >= l.ticket_key.len() as uint64) { $ret BAPI_NO; }
+    $var: uint64 s <- l.ticket_key[ticket];
+    $if (l.state[s] == 2) { _uf_catl(out, &l.value[s]); $ret 1; }
+    $if (l.state[s] == 3) { $ret 0; }
+    $ret BAPI_NO;
+}
+
+# ---- gRPC
+$const: uint64 GRPC_OK <- 0;
+$const: uint64 GRPC_CANCELLED <- 1;
+$const: uint64 GRPC_UNKNOWN <- 2;
+$const: uint64 GRPC_INVALID_ARGUMENT <- 3;
+$const: uint64 GRPC_DEADLINE_EXCEEDED <- 4;
+$const: uint64 GRPC_NOT_FOUND <- 5;
+$const: uint64 GRPC_RESOURCE_EXHAUSTED <- 8;
+$const: uint64 GRPC_UNIMPLEMENTED <- 12;
+$const: uint64 GRPC_INTERNAL <- 13;
+$const: uint64 GRPC_UNAVAILABLE <- 14;
+$const: uint64 GRPC_PERMISSION_DENIED <- 7;
+$const: uint64 GRPC_UNAUTHENTICATED <- 16;
+# one message: flag, length big endian, bytes
+$fn: grpc_frame(msg: &$list[uint8], compressed: bool, out: &mut $list[uint8]) -> void {
+    $if (compressed) { out.push(1); } $else { out.push(0); }
+    $var: uint64 n <- msg.len() as uint64;
+    out.push((n / 16777216) as uint8); out.push(((n / 65536) % 256) as uint8); out.push(((n / 256) % 256) as uint8); out.push((n % 256) as uint8);
+    _uf_catl(out, msg);
+}
+# the message at pos: its range goes to a..b and compressed says the flag; the status is 0 (pos moves past it), 1 the frame is not complete yet, or ERR_API_GRPC_STATUS (a bad flag
+# or a message larger than max_bytes: the caller answers ResourceExhausted)
+$fn: grpc_unframe(buf: &$list[uint8], pos: &mut uint64, max_bytes: uint64, a: &mut uint64, b: &mut uint64, compressed: &mut bool) -> int64 {
+    $var: uint64 n <- buf.len() as uint64;
+    $if (*pos + 5 > n) { $ret 1; }
+    $var: uint8 flag <- buf[*pos];
+    $if (flag > 1) { $ret ERR_API_GRPC_STATUS; }
+    $var: uint64 len <- (buf[*pos + 1] as uint64) * 16777216 + (buf[*pos + 2] as uint64) * 65536 + (buf[*pos + 3] as uint64) * 256 + buf[*pos + 4] as uint64;
+    $if (max_bytes > 0 && len > max_bytes) { $ret ERR_API_GRPC_STATUS; }
+    $if (*pos + 5 + len > n) { $ret 1; }
+    *a <- *pos + 5; *b <- *pos + 5 + len; *compressed <- flag == 1;
+    *pos <- *pos + 5 + len;
+    $ret 0;
+}
+# the grpc-timeout header (`1H 2M 3S 4m 5u 6n`: at most 8 digits and a unit) in nanoseconds; BAPI_NO when it is malformed
+$fn: grpc_timeout_ns(t: &$list[uint8]) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n < 2 || n > 9) { $ret BAPI_NO; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i + 1 < n) { $if (t[i] < 48 || t[i] > 57) { $ret BAPI_NO; } v <- v * 10 + (t[i] - 48) as uint64; i <- i + 1; }
+    $var: uint8 u <- t[n - 1];
+    $if (u == 'H') { $ret v * 3600000000000; } $if (u == 'M') { $ret v * 60000000000; } $if (u == 'S') { $ret v * 1000000000; }
+    $if (u == 'm') { $ret v * 1000000; } $if (u == 'u') { $ret v * 1000; } $if (u == 'n') { $ret v; }
+    $ret BAPI_NO;
+}
+# grpc-message is percent encoded: bytes outside space..~ and `%` are escaped
+$fn: grpc_message_encode(m: &$list[uint8], out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < m.len() as uint64) {
+        $var: uint8 c <- m[i];
+        $if (c < 32 || c > 126 || c == '%') { out.push('%'); out.push(rt_hex(c / 16)); out.push(rt_hex(c % 16)); } $else { out.push(c); }
+        i <- i + 1;
+    }
+}
+$fn: rt_hex(v: uint8) -> uint8 { $if (v < 10) { $ret 48 + v; } $ret 55 + v; }
+$fn: rt_hexv(c: uint8) -> int64 { $if (c >= 48 && c <= 57) { $ret (c - 48) as int64; } $if (c >= 65 && c <= 70) { $ret (c - 55) as int64; } $if (c >= 97 && c <= 102) { $ret (c - 87) as int64; } $ret 0 - 1; }
+$fn: grpc_message_decode(m: &$list[uint8], out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < m.len() as uint64) {
+        $if (m[i] == '%' && i + 2 < m.len() as uint64 && rt_hexv(m[i + 1]) >= 0 && rt_hexv(m[i + 2]) >= 0) { out.push((rt_hexv(m[i + 1]) * 16 + rt_hexv(m[i + 2])) as uint8); i <- i + 3; }
+        $else { out.push(m[i]); i <- i + 1; }
+    }
+}
+# the trailer block `grpc-status: N\r\ngrpc-message: ...\r\n`; details (the serialized google.rpc.Status) go into grpc-status-details-bin when not empty
+$fn: grpc_trailers(code: uint64, message: &$list[uint8], details: &$list[uint8], out: &mut $list[uint8]) -> void {
+    _uf_cat(out, "grpc-status: "); _uf_num(out, code); _uf_cat(out, "\r\n");
+    $if (message.len() > 0) { _uf_cat(out, "grpc-message: "); grpc_message_encode(message, out); _uf_cat(out, "\r\n"); }
+    $if (details.len() > 0) { _uf_cat(out, "grpc-status-details-bin: "); bapi_base64(details, false, false, out); _uf_cat(out, "\r\n"); }
+}
+# gRPC-Web: the trailers are a final frame with the MSB flag 0x80
+$fn: grpc_web_trailer_frame(trailers: &$list[uint8], out: &mut $list[uint8]) -> void {
+    out.push(128);
+    $var: uint64 n <- trailers.len() as uint64;
+    out.push((n / 16777216) as uint8); out.push(((n / 65536) % 256) as uint8); out.push(((n / 256) % 256) as uint8); out.push((n % 256) as uint8);
+    _uf_catl(out, trailers);
+}
+# HTTP status to gRPC status (the table of 6.1) and back
+$fn: grpc_from_http(st: uint64) -> uint64 {
+    $if (st == 200) { $ret GRPC_OK; } $if (st == 400) { $ret GRPC_INTERNAL; } $if (st == 401) { $ret GRPC_UNAUTHENTICATED; } $if (st == 403) { $ret GRPC_PERMISSION_DENIED; }
+    $if (st == 404) { $ret GRPC_UNIMPLEMENTED; } $if (st == 429 || st == 502 || st == 503 || st == 504) { $ret GRPC_UNAVAILABLE; } $ret GRPC_UNKNOWN;
+}
+$fn: grpc_to_http(code: uint64) -> uint64 {
+    $if (code == 0) { $ret 200; } $if (code == 1) { $ret 499; } $if (code == 3 || code == 9 || code == 11) { $ret 400; } $if (code == 4) { $ret 504; } $if (code == 5) { $ret 404; }
+    $if (code == 6 || code == 10) { $ret 409; } $if (code == 7) { $ret 403; } $if (code == 8) { $ret 429; } $if (code == 12) { $ret 501; } $if (code == 14) { $ret 503; }
+    $if (code == 16) { $ret 401; } $ret 500;
+}
+# protobuf pieces for the reflection and health services
+$fn: pb_varint(v: uint64, out: &mut $list[uint8]) -> void {
+    $var: uint64 x <- v;
+    $while (x >= 128) { out.push((x % 128 + 128) as uint8); x <- x / 128; }
+    out.push(x as uint8);
+}
+$fn: pb_bytes(field: uint64, d: &$list[uint8], out: &mut $list[uint8]) -> void { pb_varint(field * 8 + 2, out); pb_varint(d.len() as uint64, out); _uf_catl(out, d); }
+# grpc.health.v1.HealthCheckResponse: 0 UNKNOWN, 1 SERVING, 2 NOT_SERVING, 3 SERVICE_UNKNOWN
+$fn: grpc_health_response(status: uint64, out: &mut $list[uint8]) -> void { pb_varint(8, out); pb_varint(status, out); }
+# the service name of a HealthCheckRequest (field 1), empty for the whole server
+$fn: pb_read_varint(b: &$list[uint8], pos: &mut uint64, v: &mut uint64) -> bool {
+    $var: uint64 shift <- 1;
+    $var: uint64 acc <- 0;
+    $while (*pos < b.len() as uint64) {
+        $var: uint8 c <- b[*pos];
+        *pos <- *pos + 1;
+        acc <- acc + (c % 128) as uint64 * shift;
+        $if (c < 128) { *v <- acc; $ret true; }
+        shift <- shift * 128;
+        $if (shift > 72057594037927936) { $ret false; }
+    }
+    $ret false;
+}
+# the first occurrence of the length delimited field number want of a message (a repeated field is read one by one with pb_read_nth); false when the message is malformed, `found` says whether the field was there
+$fn: pb_read_string(b: &$list[uint8], want: uint64, out: &mut $list[uint8], found: &mut bool) -> bool { $ret pb_read_nth(b, want, 0, out, found); }
+$fn: pb_read_nth(b: &$list[uint8], want: uint64, nth: uint64, out: &mut $list[uint8], found: &mut bool) -> bool {
+    $var: uint64 pos <- 0;
+    $var: uint64 seen <- 0;
+    *found <- false;
+    $while (pos < b.len() as uint64) {
+        $var: uint64 key <- 0;
+        $if (!pb_read_varint(b, &mut pos, &mut key)) { $ret false; }
+        $var: uint64 wt <- key % 8;
+        $var: uint64 fn_ <- key / 8;
+        $if (wt == 0) { $var: uint64 skip <- 0; $if (!pb_read_varint(b, &mut pos, &mut skip)) { $ret false; } }
+        $elif (wt == 2) {
+            $var: uint64 len <- 0;
+            $if (!pb_read_varint(b, &mut pos, &mut len) || pos + len > b.len() as uint64) { $ret false; }
+            $if (fn_ == want) { $if (seen == nth) { $var: uint64 q <- pos; $while (q < pos + len) { out.push(b[q]); q <- q + 1; } *found <- true; } seen <- seen + 1; }
+            pos <- pos + len;
+        } $elif (wt == 1) { pos <- pos + 8; } $elif (wt == 5) { pos <- pos + 4; } $else { $ret false; }
+    }
+    $ret pos == b.len() as uint64;
+}
+# grpc.reflection.v1.ServerReflectionResponse to a list_services request (field 7 of the request): the services (full names) in field 6 -> ListServiceResponse { repeated ServiceResponse service = 1 { string name = 1 } }
+$fn: grpc_reflection_list_services(request: &$list[uint8], services: &$list[$list[uint8]], out: &mut $list[uint8]) -> bool {
+    $var: $list[uint8] sink <- [];
+    $var: bool found <- false;
+    $if (!pb_read_string(request, 7, &mut sink, &mut found) || !found) { $ret false; }
+    $var: $list[uint8] lst <- [];
+    $var: uint64 i <- 0;
+    $while (i < services.len() as uint64) {
+        $var: $list[uint8] one <- [];
+        pb_bytes(1, &services[i], &mut one);
+        pb_bytes(1, &one, &mut lst);
+        i <- i + 1;
+    }
+    # the response echoes the request in original_request (field 2) and carries list_services_response (field 6)
+    pb_bytes(2, request, out);
+    pb_bytes(6, &lst, out);
+    $ret true;
+}
+# the method path of a gRPC request `/package.Service/Method` split in service and method
+$fn: grpc_split_path(p: &$list[uint8], svc: &mut $list[uint8], method: &mut $list[uint8]) -> bool {
+    $if (p.len() < 4 || p[0] != '/') { $ret false; }
+    $var: uint64 i <- 1;
+    $while (i < p.len() as uint64 && p[i] != '/') { svc.push(p[i]); i <- i + 1; }
+    $if (i >= p.len() as uint64 - 1 || svc.len() == 0) { $ret false; }
+    i <- i + 1;
+    $while (i < p.len() as uint64) { $if (p[i] == '/') { $ret false; } method.push(p[i]); i <- i + 1; }
+    $ret true;
+}
+
+# ---- WebSocket hub: connections have an outbound queue of frames (bounded in bytes), rooms are lists of connections
+$struct: BapiHub {
+    $list[uint64] conn_id;
+    $list[bool] conn_open;
+    $list[uint64] conn_queued;           # bytes waiting
+    $list[$list[uint8]] conn_out;        # the encoded frames waiting, back to back
+    $list[uint64] conn_close_code;
+    $list[$list[uint8]] room_name;
+    $list[uint64] room_conn;             # (room, conn) pairs as two parallel lists
+    $list[uint64] room_of;
+    uint64 max_queue_bytes;
+}
+$fn: bapi_hub_new() -> BapiHub {
+    $ret BapiHub { conn_id: [], conn_open: [], conn_queued: [], conn_out: [], conn_close_code: [], room_name: [], room_conn: [], room_of: [], max_queue_bytes: 1048576 };
+}
+$fn: hub_conn(h: &BapiHub, id: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < h.conn_id.len() as uint64) { $if (h.conn_id[i] == id) { $ret i; } i <- i + 1; }
+    $ret BAPI_NO;
+}
+$fn: bapi_hub_connect(h: &mut BapiHub, id: uint64) -> bool {
+    $if (hub_conn(h, id) != BAPI_NO) { $ret false; }
+    h.conn_id.push(id); h.conn_open.push(true); h.conn_queued.push(0); h.conn_out.push([]); h.conn_close_code.push(0);
+    $ret true;
+}
+$fn: hub_room(h: &BapiHub, name: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < h.room_name.len() as uint64) { $if (_uf_same(&h.room_name[i], name)) { $ret i; } i <- i + 1; }
+    $ret BAPI_NO;
+}
+$fn: bapi_hub_join(h: &mut BapiHub, id: uint64, room: &$list[uint8]) -> bool {
+    $var: uint64 c <- hub_conn(h, id);
+    $if (c == BAPI_NO || !h.conn_open[c]) { $ret false; }
+    $var: uint64 r <- hub_room(h, room);
+    $if (r == BAPI_NO) { h.room_name.push(_uf_copy(room)); r <- h.room_name.len() as uint64 - 1; }
+    $var: uint64 i <- 0;
+    $while (i < h.room_conn.len() as uint64) { $if (h.room_conn[i] == id && h.room_of[i] == r) { $ret true; } i <- i + 1; }
+    h.room_conn.push(id); h.room_of.push(r);
+    $ret true;
+}
+$fn: bapi_hub_leave(h: &mut BapiHub, id: uint64, room: &$list[uint8]) -> void {
+    $var: uint64 r <- hub_room(h, room);
+    $if (r == BAPI_NO) { $ret; }
+    $var: $list[uint64] nc <- [];
+    $var: $list[uint64] nr <- [];
+    $var: uint64 i <- 0;
+    $while (i < h.room_conn.len() as uint64) { $if (!(h.room_conn[i] == id && h.room_of[i] == r)) { nc.push(h.room_conn[i]); nr.push(h.room_of[i]); } i <- i + 1; }
+    h.room_conn <- nc; h.room_of <- nr;
+}
+$fn: bapi_hub_members(h: &BapiHub, room: &$list[uint8]) -> uint64 {
+    $var: uint64 r <- hub_room(h, room);
+    $if (r == BAPI_NO) { $ret 0; }
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < h.room_conn.len() as uint64) { $if (h.room_of[i] == r) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
+# RFC 6455 frame: FIN set, no extension bits; masked is for frames a client sends
+$fn: ws_frame(opcode: uint64, payload: &$list[uint8], mask_key: &$list[uint8], out: &mut $list[uint8]) -> void {
+    out.push((128 + opcode) as uint8);
+    $var: uint64 n <- payload.len() as uint64;
+    $var: uint8 m <- 0;
+    $if (mask_key.len() == 4) { m <- 128; }
+    $if (n < 126) { out.push(m + n as uint8); }
+    $elif (n < 65536) { out.push(m + 126); out.push((n / 256) as uint8); out.push((n % 256) as uint8); }
+    $else { out.push(m + 127); $var: uint64 k <- 8; $while (k > 0) { k <- k - 1; out.push(((n / pow2(k * 8)) % 256) as uint8); } }
+    $if (m != 0) { _uf_catl(out, mask_key); }
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (m != 0) { out.push(payload[i] ^ mask_key[i % 4]); } $else { out.push(payload[i]); } i <- i + 1; }
+}
+$fn: ws_close_payload(code: uint64, reason: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push((code / 256) as uint8); o.push((code % 256) as uint8); _uf_catl(&mut o, reason);
+    $ret o;
+}
+# queues a frame on a connection; a queue past max_queue_bytes closes the connection with 1013 (a close frame is the last thing queued)
+$fn: hub_enqueue(h: &mut BapiHub, c: uint64, frame: &$list[uint8]) -> bool {
+    $if (!h.conn_open[c]) { $ret false; }
+    $if (h.conn_queued[c] + frame.len() as uint64 > h.max_queue_bytes) {
+        $var: $list[uint8] cf <- [];
+        ws_frame(8, &ws_close_payload(1013, &_uf_lit("try again later")), &[], &mut cf);
+        h.conn_out[c] <- cf; h.conn_queued[c] <- cf.len() as uint64; h.conn_open[c] <- false; h.conn_close_code[c] <- 1013;
+        $ret false;
+    }
+    _uf_catl(&mut h.conn_out[c], frame);
+    h.conn_queued[c] <- h.conn_queued[c] + frame.len() as uint64;
+    $ret true;
+}
+# a text (opcode 1) or binary (2) frame to the room's members: the number of connections it was queued to
+$fn: bapi_hub_broadcast(h: &mut BapiHub, room: &$list[uint8], payload: &$list[uint8], binary: bool) -> uint64 {
+    $var: uint64 r <- hub_room(h, room);
+    $if (r == BAPI_NO) { $ret 0; }
+    $var: $list[uint8] frame <- [];
+    $if (binary) { ws_frame(2, payload, &[], &mut frame); } $else { ws_frame(1, payload, &[], &mut frame); }
+    $var: $list[uint64] members <- [];
+    $var: uint64 i <- 0;
+    $while (i < h.room_conn.len() as uint64) { $if (h.room_of[i] == r) { members.push(h.room_conn[i]); } i <- i + 1; }
+    $var: uint64 n <- 0;
+    i <- 0;
+    $while (i < members.len() as uint64) {
+        $var: uint64 c <- hub_conn(h, members[i]);
+        $if (c != BAPI_NO && h.conn_open[c]) { hub_enqueue(h, c, &frame); n <- n + 1; }
+        i <- i + 1;
+    }
+    $ret n;
+}
+$fn: bapi_hub_send_to(h: &mut BapiHub, id: uint64, text: &$list[uint8]) -> bool {
+    $var: uint64 c <- hub_conn(h, id);
+    $if (c == BAPI_NO || !h.conn_open[c]) { $ret false; }
+    $var: $list[uint8] frame <- [];
+    ws_frame(1, text, &[], &mut frame);
+    $ret hub_enqueue(h, c, &frame);
+}
+# what the connection has waiting is taken (and the queue emptied)
+$fn: bapi_hub_drain(h: &mut BapiHub, id: uint64, out: &mut $list[uint8]) -> uint64 {
+    $var: uint64 c <- hub_conn(h, id);
+    $if (c == BAPI_NO) { $ret 0; }
+    $var: uint64 n <- h.conn_out[c].len() as uint64;
+    _uf_catl(out, &h.conn_out[c]);
+    h.conn_out[c] <- []; h.conn_queued[c] <- 0;
+    $ret n;
+}
+# a graceful drain at shutdown: every open connection gets a close frame; the number closed
+$fn: bapi_hub_disconnect_all(h: &mut BapiHub, code: uint64, reason: &$list[uint8]) -> uint64 {
+    $var: $list[uint8] cf <- [];
+    ws_frame(8, &ws_close_payload(code, reason), &[], &mut cf);
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $while (c < h.conn_id.len() as uint64) {
+        $if (h.conn_open[c]) { _uf_catl(&mut h.conn_out[c], &cf); h.conn_queued[c] <- h.conn_queued[c] + cf.len() as uint64; h.conn_open[c] <- false; h.conn_close_code[c] <- code; n <- n + 1; }
+        c <- c + 1;
+    }
+    $ret n;
+}
+$fn: bapi_hub_disconnect(h: &mut BapiHub, id: uint64) -> void {
+    $var: uint64 c <- hub_conn(h, id);
+    $if (c == BAPI_NO) { $ret; }
+    h.conn_open[c] <- false;
+    $var: $list[uint64] nc <- [];
+    $var: $list[uint64] nr <- [];
+    $var: uint64 i <- 0;
+    $while (i < h.room_conn.len() as uint64) { $if (h.room_conn[i] != id) { nc.push(h.room_conn[i]); nr.push(h.room_of[i]); } i <- i + 1; }
+    h.room_conn <- nc; h.room_of <- nr;
+}
+# reading a frame of a client: opcode, payload (unmasked), the bytes used; 0 ok, 1 incomplete, ERR_API_WEB_SOCKET_PROTOCOL when it breaks the protocol (unmasked client frame, extension bits,
+# an oversized control frame, a message over max_bytes: the caller closes with 1002, or 1009 for the last)
+$fn: ws_unframe(b: &$list[uint8], at: uint64, max_bytes: uint64, opcode: &mut uint64, payload: &mut $list[uint8], used: &mut uint64, fin: &mut bool) -> int64 {
+    $var: uint64 n <- b.len() as uint64;
+    $if (at + 2 > n) { $ret 1; }
+    $var: uint8 b0 <- b[at];
+    $var: uint8 b1 <- b[at + 1];
+    $if ((b0 & 112) != 0) { $ret ERR_API_WEB_SOCKET_PROTOCOL; }
+    *fin <- (b0 & 128) != 0;
+    *opcode <- (b0 & 15) as uint64;
+    $var: bool masked <- (b1 & 128) != 0;
+    $var: uint64 len <- (b1 & 127) as uint64;
+    $var: uint64 p <- at + 2;
+    $if (len == 126) { $if (p + 2 > n) { $ret 1; } len <- (b[p] as uint64) * 256 + b[p + 1] as uint64; p <- p + 2; }
+    $elif (len == 127) {
+        $if (p + 8 > n) { $ret 1; }
+        len <- 0;
+        $var: uint64 k <- 0;
+        $while (k < 8) { len <- len * 256 + b[p + k] as uint64; k <- k + 1; }
+        $if (len > 9007199254740991) { $ret ERR_API_WEB_SOCKET_PROTOCOL; }
+        p <- p + 8;
+    }
+    $if (*opcode >= 8 && (len > 125 || !*fin)) { $ret ERR_API_WEB_SOCKET_PROTOCOL; }
+    $if (!masked) { $ret ERR_API_WEB_SOCKET_PROTOCOL; }
+    $if (max_bytes > 0 && len > max_bytes) { $ret ERR_API_WEB_SOCKET_PROTOCOL; }
+    $if (p + 4 + len > n) { $ret 1; }
+    $var: uint64 mk <- p;
+    p <- p + 4;
+    $var: uint64 i <- 0;
+    $while (i < len) { payload.push(b[p + i] ^ b[mk + i % 4]); i <- i + 1; }
+    *used <- p + len - at;
+    $ret 0;
+}
+# Sec-WebSocket-Accept of a Sec-WebSocket-Key: base64(SHA-1(key + the GUID of RFC 6455))
+$fn: ws_accept_key(key: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $if (key.len() == 0 || key.len() > 64) { $ret false; }
+    $var: $list[uint8] msg <- _uf_copy(key);
+    _uf_cat(&mut msg, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    $var: Arr[uint8:100] buf;
+    $var: Arr[uint8:20] dig;
+    $var: uint64 i <- 0;
+    $while (i < msg.len() as uint64) { buf[i] <- msg[i]; i <- i + 1; }
+    sha1_digest(buf[0:msg.len() as uint64], dig[0:20]);
+    $var: $list[uint8] d <- [];
+    i <- 0;
+    $while (i < 20) { d.push(dig[i]); i <- i + 1; }
+    bapi_base64(&d, false, true, out);
+    $ret true;
+}
+
+# ---- SSE: the text of events (a newline in the data becomes a `data:` line each), comments and the retry field; a reconnect with Last-Event-ID replays from the store of the caller:
+# bapi_sse_replay_from finds the first event after the id in a list of ids
+$fn: bapi_sse_event(id: &$list[uint8], event_type: &$list[uint8], data: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < id.len() as uint64) { $if (id[i] == 10 || id[i] == 13 || id[i] == 0) { $ret false; } i <- i + 1; }
+    i <- 0;
+    $while (i < event_type.len() as uint64) { $if (event_type[i] == 10 || event_type[i] == 13) { $ret false; } i <- i + 1; }
+    $if (id.len() > 0) { _uf_cat(out, "id: "); _uf_catl(out, id); out.push(10); }
+    $if (event_type.len() > 0) { _uf_cat(out, "event: "); _uf_catl(out, event_type); out.push(10); }
+    $var: uint64 s <- 0;
+    i <- 0;
+    $while (i <= data.len() as uint64) {
+        $if (i == data.len() as uint64 || data[i] == 10 || data[i] == 13) {
+            _uf_cat(out, "data: ");
+            $var: uint64 q <- s;
+            $while (q < i) { out.push(data[q]); q <- q + 1; }
+            out.push(10);
+            $if (i < data.len() as uint64 && data[i] == 13 && i + 1 < data.len() as uint64 && data[i + 1] == 10) { i <- i + 1; }
+            s <- i + 1;
+        }
+        i <- i + 1;
+    }
+    out.push(10);
+    $ret true;
+}
+$fn: bapi_sse_comment(text: &$list[uint8], out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $var: bool start <- true;
+    $while (i < text.len() as uint64) {
+        $if (start) { _uf_cat(out, ": "); start <- false; }
+        $if (text[i] == 10 || text[i] == 13) { out.push(10); start <- true; $if (text[i] == 13 && i + 1 < text.len() as uint64 && text[i + 1] == 10) { i <- i + 1; } } $else { out.push(text[i]); }
+        i <- i + 1;
+    }
+    $if (!start || text.len() == 0) { $if (text.len() == 0) { _uf_cat(out, ": "); } out.push(10); }
+    out.push(10);
+}
+$fn: bapi_sse_retry(ms: uint64, out: &mut $list[uint8]) -> void { _uf_cat(out, "retry: "); _uf_num(out, ms); _uf_cat(out, "\n\n"); }
+# the headers of an SSE response
+$fn: bapi_sse_headers(out: &mut $list[uint8]) -> void {
+    _uf_cat(out, "Content-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: keep-alive\r\n");
+}
+# the index in ids after the one named last_id; 0 (the whole list) when the id is not there or empty
+$fn: bapi_sse_replay_from(ids: &$list[$list[uint8]], last_id: &$list[uint8]) -> uint64 {
+    $if (last_id.len() == 0) { $ret 0; }
+    $var: uint64 i <- 0;
+    $while (i < ids.len() as uint64) { $if (_uf_same(&ids[i], last_id)) { $ret i + 1; } i <- i + 1; }
+    $ret 0;
+}

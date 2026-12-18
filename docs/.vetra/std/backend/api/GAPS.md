@@ -4,14 +4,14 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 1 extractors, $@Schema, ProblemDetails | blocked | needs generics, records with strings, reflection; error codes and status table done |
-| 2 routes, radix router | subset | bapi_segment_kind, bapi_route_match (static, {param}, {*rest}); no decorators, no BackgroundTasks |
-| 3 OpenAPI 3.1 | blocked | needs maps, JSON builder over generics; stubs |
-| 4 negotiation, idempotency, pagination, versioning | blocked | needs HTTP records; stubs |
-| 5 GraphQL, DataLoader | blocked | needs closures, async; stubs |
-| 6 gRPC | subset | status mapping bapi_grpc_to_http; server blocked (HTTP/2) |
-| 7 WebSocket, SSE, webhooks | subset | replay window bapi_webhook_skew_ok; HMAC via crypto module still to wire |
-| 8 validation machine | blocked | needs $stmac |
+| 1 extractors, $@Schema, ProblemDetails | done as data | `bapi_schema`: runtime schema tables (type, min/max length, ge/gt/le/lt/multiple_of, regex, formats email/uri/uuid/date/date_time/ipv4/ipv6/hostname, one_of, unique_items, deny_unknown, nested objects and lists), all issues up to 100 with JSON pointers, RFC 9457 body; extractors for path, query (typed), header, cookie, JSON body (415/413/400/422). Not built: `$@Schema` decorators and reflection (compile-time sugar over the same tables), Depends, multipart, FormBody beyond urlencoded |
+| 2 routes, router | done as data | `bapi_router`: GET..DELETE, `{param}`, `{name:regex}`, `{*rest}`, static > regex > param > rest, HEAD to GET, OPTIONS, 405 with Allow, 308/strict/ignore trailing slash, percent-decode per segment, nest, merge, conflicts; `BackgroundTasks` queue in `bapi_realtime`. Not built: handlers/middleware/layers, `serve_static_dir` (they are the server's) |
+| 3 OpenAPI 3.1 | done | `bapi_openapi`: canonical JSON for routes, path/query parameters, request body, responses, ProblemDetails, security schemes. Not built: YAML text, Swagger UI/ReDoc/Scalar pages, webhooks section |
+| 4 negotiation, idempotency, pagination, versioning | done | `http_semantics`, `signed_tokens` |
+| 5 GraphQL, DataLoader | subset | `bapi_graphql`: parse, depth/cost limits, fragments, directives, variables, execution over JSON data; `bapi_realtime`: two-phase DataLoader. Not built: resolver callbacks, introspection, argument-driven resolution, subscriptions transport |
+| 6 gRPC | subset | frames, timeout, trailers (percent-encoded message), gRPC-Web trailer frame, HTTP/gRPC status maps, health response, reflection list_services. Server needs HTTP/2 (blocked); file-descriptor reflection requests other than list_services are not built |
+| 7 WebSocket, SSE, webhooks | subset | hub rooms with bounded queues (1013), RFC 6455 frames both ways, accept key (SHA-1), SSE events/comments/retry/replay; webhooks signed and verified. Not built: permessage-deflate, the socket loop, `deliver_with_retry` (needs the HTTP client) |
+| 8 validation machine | done as table | `bapi_pipeline_step` is the transition table of the machine |
 
 ## Container adapters (part `container`)
 

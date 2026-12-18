@@ -1,0 +1,80 @@
+$lang: 6;
+# backend_api_router_test.vtra : the router of backend/api (doc section 2): matching priority, parameters, HEAD, OPTIONS, 405, trailing slashes, conflicts, nesting, regex segments.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/api/bapi_router;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+
+$fn: reg(r: &mut BapiRouter, m: uint64, t: str, op: str) -> int64 { $ret bapi_route_register(r, m, &_uf_lit(t), &_uf_lit(op), &[], &[], false); }
+# dispatch and compare: "status route name=value;..." 
+$fn: dis(tag: str, r: &BapiRouter, method: uint64, path: str, want: str) -> uint64 {
+    $var: BapiMatch m <- bapi_match_new();
+    bapi_router_dispatch(r, method, &_uf_lit(path), &mut m);
+    $var: $list[uint8] got <- [];
+    _uf_num(&mut got, m.status); got.push(' ');
+    $if (m.route >= 0) { _uf_num(&mut got, m.route as uint64); } $else { got.push('-'); }
+    $var: uint64 i <- 0;
+    $while (i < m.pnames.len() as uint64) { got.push(' '); _uf_catl(&mut got, &m.pnames[i]); got.push('='); _uf_catl(&mut got, &m.pvalues[i]); i <- i + 1; }
+    $if (m.allow.len() > 0) { _uf_cat(&mut got, " allow="); _uf_catl(&mut got, &m.allow); }
+    $if (m.location.len() > 0) { _uf_cat(&mut got, " location="); _uf_catl(&mut got, &m.location); }
+    $if (!_uf_eq(&got, want)) { say(tag); say(": got ["); $sys_call(1, 1, got.ptr, got.len()); say("] want ["); say(want); say("]\n"); $ret 1; }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    $var: BapiRouter r <- bapi_router_new();
+    reg(&mut r, BAPI_GET, "/", "root");                                  # 0
+    reg(&mut r, BAPI_GET, "/users", "users");                           # 1
+    reg(&mut r, BAPI_GET, "/users/{id}", "user");                       # 2
+    reg(&mut r, BAPI_GET, "/users/me", "me");                           # 3
+    reg(&mut r, BAPI_POST, "/users", "create");                         # 4
+    reg(&mut r, BAPI_GET, "/files/{*rest}", "file");                    # 5
+    reg(&mut r, BAPI_GET, "/items/{id:[0-9]+}", "item");                # 6
+    reg(&mut r, BAPI_GET, "/items/{name}", "item_by_name");             # 7
+    reg(&mut r, BAPI_DELETE, "/users/{id}", "delete");                  # 8
+    bad <- bad + dis("root", &r, BAPI_GET, "/", "200 0");
+    bad <- bad + dis("static", &r, BAPI_GET, "/users", "200 1");
+    bad <- bad + dis("param", &r, BAPI_GET, "/users/42", "200 2 id=42");
+    bad <- bad + dis("static wins over param", &r, BAPI_GET, "/users/me", "200 3");
+    bad <- bad + dis("the query is not part of the path", &r, BAPI_GET, "/users/7?x=1", "200 2 id=7");
+    bad <- bad + dis("rest", &r, BAPI_GET, "/files/a/b/c.txt", "200 5 rest=a/b/c.txt");
+    bad <- bad + dis("rest needs something", &r, BAPI_GET, "/files", "404 -");
+    bad <- bad + dis("regex segment", &r, BAPI_GET, "/items/123", "200 6 id=123");
+    bad <- bad + dis("regex segment wins over a param", &r, BAPI_GET, "/items/abc", "200 7 name=abc");
+    bad <- bad + dis("percent escapes are decoded once, inside the segment", &r, BAPI_GET, "/users/a%2Fb", "200 2 id=a/b");
+    bad <- bad + dis("an escape in a static segment", &r, BAPI_GET, "/us%65rs", "200 1");
+    bad <- bad + dis("method", &r, BAPI_POST, "/users", "200 4");
+    bad <- bad + dis("head falls back to get", &r, BAPI_HEAD, "/users/5", "200 2 id=5");
+    bad <- bad + dis("405 lists the methods", &r, BAPI_PUT, "/users/5", "405 - allow=GET, HEAD, OPTIONS, DELETE");
+    bad <- bad + dis("options is answered", &r, BAPI_OPTIONS, "/users", "204 - allow=GET, HEAD, OPTIONS, POST");
+    bad <- bad + dis("404", &r, BAPI_GET, "/nothing/here", "404 -");
+    bad <- bad + dis("a trailing slash redirects", &r, BAPI_GET, "/users/", "308 - location=/users");
+    bad <- bad + dis("a trailing slash on a path that does not exist", &r, BAPI_GET, "/nope/", "404 -");
+    r.trailing <- BAPI_TRAILING_STRICT;
+    bad <- bad + dis("strict", &r, BAPI_GET, "/users/", "404 -");
+    r.trailing <- BAPI_TRAILING_IGNORE;
+    bad <- bad + dis("ignore", &r, BAPI_GET, "/users/", "200 1");
+    # conflicts
+    $if (reg(&mut r, BAPI_GET, "/users/{uid}", "x") != 0 - ERR_API_ROUTE_CONFLICT) { say("a param of another name is a conflict\n"); bad <- bad + 1; }
+    $if (reg(&mut r, BAPI_PUT, "/users/{uid}", "x") < 0) { say("another method is not a conflict\n"); bad <- bad + 1; }
+    $if (reg(&mut r, BAPI_GET, "/a/{*rest}/b", "x") != 0 - ERR_API_ROUTE_CONFLICT) { say("rest must be last\n"); bad <- bad + 1; }
+    $if (reg(&mut r, BAPI_GET, "/a/{id}/{id}", "x") != 0 - ERR_API_ROUTE_CONFLICT) { say("a repeated name\n"); bad <- bad + 1; }
+    $if (reg(&mut r, BAPI_GET, "/a/{x:(}", "x") != 0 - ERR_API_ROUTE_CONFLICT) { say("a regex outside the subset\n"); bad <- bad + 1; }
+    $if (reg(&mut r, BAPI_GET, "no-slash", "x") != 0 - ERR_API_ROUTE_CONFLICT) { say("a template starts with a slash\n"); bad <- bad + 1; }
+    # nesting and merging
+    $var: BapiRouter child <- bapi_router_new();
+    reg(&mut child, BAPI_GET, "/orders/{id}", "order");
+    reg(&mut child, BAPI_GET, "/", "index");
+    $var: BapiRouter top <- bapi_router_new();
+    $if (bapi_router_nest(&_uf_lit("/api/v1"), &child, &mut top) != 0) { say("nest\n"); bad <- bad + 1; }
+    bad <- bad + dis("nested", &top, BAPI_GET, "/api/v1/orders/9", "200 0 id=9");
+    bad <- bad + dis("nested root", &top, BAPI_GET, "/api/v1", "200 1");
+    $if (bapi_router_merge(&mut top, &child) != 0) { say("merge\n"); bad <- bad + 1; }
+    $if (bapi_router_merge(&mut top, &child) != ERR_API_ROUTE_CONFLICT) { say("merging the same routes twice conflicts\n"); bad <- bad + 1; }
+    # the restricted regular expression
+    $if (!bapi_re_match(&_uf_lit("[a-z]+[0-9]{2,3}"), &_uf_lit("abc123"))) { say("re 1\n"); bad <- bad + 1; }
+    $if (bapi_re_match(&_uf_lit("[a-z]+[0-9]{2,3}"), &_uf_lit("abc1"))) { say("re 2\n"); bad <- bad + 1; }
+    $if (!bapi_re_match(&_uf_lit("v\\d+|latest"), &_uf_lit("latest"))) { say("re 3\n"); bad <- bad + 1; }
+    $if (!bapi_re_match(&_uf_lit("[a-z]+a"), &_uf_lit("bbbba"))) { say("re backtrack\n"); bad <- bad + 1; }
+    $if (bapi_re_match(&_uf_lit("[^0-9]+"), &_uf_lit("ab1"))) { say("re negated class\n"); bad <- bad + 1; }
+    $if (!bapi_re_match(&_uf_lit("a?b*"), &_uf_lit(""))) { say("re empty\n"); bad <- bad + 1; }
+    $ret bad as int64;
+}

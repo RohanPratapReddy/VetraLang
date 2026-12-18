@@ -1,0 +1,287 @@
+$lang: 6;
+# bapi_json.vtra : the JSON value tree of the api module: a parser (RFC 8259, depth limited, duplicate keys kept in order, strings decoded to UTF-8) into flat node lists,
+# accessors, and the writers that the other parts use (escaped strings, numbers). Texts are $list[uint8]. A document is a BJ; node 0 is the root.
+$import: ../../devtools/code_quality/unused_find/scan;
+
+$const: uint64 BJ_NULL <- 0;
+$const: uint64 BJ_FALSE <- 1;
+$const: uint64 BJ_TRUE <- 2;
+$const: uint64 BJ_NUM <- 3;
+$const: uint64 BJ_STR <- 4;
+$const: uint64 BJ_ARR <- 5;
+$const: uint64 BJ_OBJ <- 6;
+$const: uint64 BJ_NONE <- 18446744073709551615;
+$const: uint64 BJ_MAX_DEPTH <- 128;
+
+$struct: BJ {
+    $list[uint64] kind;
+    $list[$list[uint8]] text;
+    $list[$list[uint8]] key;
+    $list[uint64] first;
+    $list[uint64] last;
+    $list[uint64] next;
+    $list[uint64] count;
+    uint64 err_at;
+}
+$fn: bj_new() -> BJ { $ret BJ { kind: [], text: [], key: [], first: [], last: [], next: [], count: [], err_at: 0 }; }
+$fn: bj_node(j: &mut BJ, kind: uint64) -> uint64 {
+    j.kind.push(kind); j.text.push([]); j.key.push([]); j.first.push(BJ_NONE); j.last.push(BJ_NONE); j.next.push(BJ_NONE); j.count.push(0);
+    $ret j.kind.len() as uint64 - 1;
+}
+$fn: bj_link(j: &mut BJ, parent: uint64, child: uint64) -> void {
+    $if (j.last[parent] == BJ_NONE) { j.first[parent] <- child; } $else { j.next[j.last[parent]] <- child; }
+    j.last[parent] <- child;
+    j.count[parent] <- j.count[parent] + 1;
+}
+$fn: bj_ws(s: &$list[uint8], p: uint64) -> uint64 {
+    $var: uint64 i <- p;
+    $while (i < s.len() as uint64 && (s[i] == 32 || s[i] == 9 || s[i] == 10 || s[i] == 13)) { i <- i + 1; }
+    $ret i;
+}
+$fn: bj_hex(c: uint8) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c - 48) as int64; }
+    $if (c >= 97 && c <= 102) { $ret (c - 87) as int64; }
+    $if (c >= 65 && c <= 70) { $ret (c - 55) as int64; }
+    $ret 0 - 1;
+}
+$fn: bj_utf8(o: &mut $list[uint8], cp: uint64) -> void {
+    $if (cp < 128) { o.push(cp as uint8); }
+    $elif (cp < 2048) { o.push((192 + cp / 64) as uint8); o.push((128 + cp % 64) as uint8); }
+    $elif (cp < 65536) { o.push((224 + cp / 4096) as uint8); o.push((128 + (cp / 64) % 64) as uint8); o.push((128 + cp % 64) as uint8); }
+    $else { o.push((240 + cp / 262144) as uint8); o.push((128 + (cp / 4096) % 64) as uint8); o.push((128 + (cp / 64) % 64) as uint8); o.push((128 + cp % 64) as uint8); }
+}
+# a string that starts at the quote p; the decoded text goes to o, the position after the closing quote to end; false on a syntax error
+$fn: bj_string(s: &$list[uint8], p: uint64, o: &mut $list[uint8], end: &mut uint64, bad: &mut uint64) -> bool {
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 i <- p + 1;
+    $while (i < n) {
+        $var: uint8 c <- s[i];
+        $if (c == '"') { *end <- i + 1; $ret true; }
+        $if (c < 32) { *bad <- i; $ret false; }
+        $if (c != '\\') { o.push(c); i <- i + 1; $continue; }
+        $if (i + 1 >= n) { *bad <- i; $ret false; }
+        $var: uint8 e <- s[i + 1];
+        i <- i + 2;
+        $if (e == 'n') { o.push(10); } $elif (e == 't') { o.push(9); } $elif (e == 'r') { o.push(13); } $elif (e == 'b') { o.push(8); } $elif (e == 'f') { o.push(12); }
+        $elif (e == '"' || e == '\\' || e == '/') { o.push(e); }
+        $elif (e == 'u') {
+            $if (i + 4 > n) { *bad <- i; $ret false; }
+            $var: uint64 cp <- 0;
+            $var: uint64 k <- 0;
+            $while (k < 4) { $var: int64 h <- bj_hex(s[i + k]); $if (h < 0) { *bad <- i + k; $ret false; } cp <- cp * 16 + h as uint64; k <- k + 1; }
+            i <- i + 4;
+            $if (cp >= 55296 && cp < 56320) {
+                $if (i + 6 <= n && s[i] == '\\' && s[i + 1] == 'u') {
+                    $var: uint64 lo <- 0;
+                    $var: uint64 q <- 0;
+                    $while (q < 4) { $var: int64 h2 <- bj_hex(s[i + 2 + q]); $if (h2 < 0) { *bad <- i; $ret false; } lo <- lo * 16 + h2 as uint64; q <- q + 1; }
+                    $if (lo >= 56320 && lo < 57344) { cp <- 65536 + (cp - 55296) * 1024 + (lo - 56320); i <- i + 6; }
+                    $else { *bad <- i; $ret false; }
+                } $else { *bad <- i; $ret false; }
+            }
+            bj_utf8(o, cp);
+        } $else { *bad <- i - 1; $ret false; }
+    }
+    *bad <- n;
+    $ret false;
+}
+$fn: bj_value(j: &mut BJ, s: &$list[uint8], p: uint64, depth: uint64, end: &mut uint64) -> uint64 {
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 i <- bj_ws(s, p);
+    $if (i >= n || depth > BJ_MAX_DEPTH) { j.err_at <- i; $ret BJ_NONE; }
+    $var: uint8 c <- s[i];
+    $if (c == '{' || c == '[') {
+        $var: bool obj <- c == '{';
+        $var: uint64 node <- BJ_NONE;
+        $if (obj) { node <- bj_node(j, BJ_OBJ); } $else { node <- bj_node(j, BJ_ARR); }
+        i <- bj_ws(s, i + 1);
+        $if (i < n && ((obj && s[i] == '}') || (!obj && s[i] == ']'))) { *end <- i + 1; $ret node; }
+        $loop {
+            i <- bj_ws(s, i);
+            $var: $list[uint8] key <- [];
+            $if (obj) {
+                $if (i >= n || s[i] != '"') { j.err_at <- i; $ret BJ_NONE; }
+                $var: uint64 ke <- 0;
+                $var: uint64 bad <- 0;
+                $if (!bj_string(s, i, &mut key, &mut ke, &mut bad)) { j.err_at <- bad; $ret BJ_NONE; }
+                i <- bj_ws(s, ke);
+                $if (i >= n || s[i] != ':') { j.err_at <- i; $ret BJ_NONE; }
+                i <- i + 1;
+            }
+            $var: uint64 ve <- 0;
+            $var: uint64 child <- bj_value(j, s, i, depth + 1, &mut ve);
+            $if (child == BJ_NONE) { $ret BJ_NONE; }
+            j.key[child] <- key;
+            bj_link(j, node, child);
+            i <- bj_ws(s, ve);
+            $if (i >= n) { j.err_at <- i; $ret BJ_NONE; }
+            $if (s[i] == ',') { i <- i + 1; $continue; }
+            $if ((obj && s[i] == '}') || (!obj && s[i] == ']')) { *end <- i + 1; $ret node; }
+            j.err_at <- i;
+            $ret BJ_NONE;
+        }
+    }
+    $if (c == '"') {
+        $var: uint64 node <- bj_node(j, BJ_STR);
+        $var: $list[uint8] t <- [];
+        $var: uint64 bad <- 0;
+        $if (!bj_string(s, i, &mut t, end, &mut bad)) { j.err_at <- bad; $ret BJ_NONE; }
+        j.text[node] <- t;
+        $ret node;
+    }
+    $if (c == '-' || (c >= 48 && c <= 57)) {
+        $var: uint64 e <- i;
+        $if (s[e] == '-') { e <- e + 1; }
+        $if (e >= n || s[e] < 48 || s[e] > 57) { j.err_at <- e; $ret BJ_NONE; }
+        $if (s[e] == '0' && e + 1 < n && s[e + 1] >= 48 && s[e + 1] <= 57) { j.err_at <- e; $ret BJ_NONE; }
+        $while (e < n && s[e] >= 48 && s[e] <= 57) { e <- e + 1; }
+        $if (e < n && s[e] == '.') {
+            e <- e + 1;
+            $if (e >= n || s[e] < 48 || s[e] > 57) { j.err_at <- e; $ret BJ_NONE; }
+            $while (e < n && s[e] >= 48 && s[e] <= 57) { e <- e + 1; }
+        }
+        $if (e < n && (s[e] == 'e' || s[e] == 'E')) {
+            e <- e + 1;
+            $if (e < n && (s[e] == '+' || s[e] == '-')) { e <- e + 1; }
+            $if (e >= n || s[e] < 48 || s[e] > 57) { j.err_at <- e; $ret BJ_NONE; }
+            $while (e < n && s[e] >= 48 && s[e] <= 57) { e <- e + 1; }
+        }
+        $var: uint64 node <- bj_node(j, BJ_NUM);
+        $var: $list[uint8] t <- [];
+        $var: uint64 q <- i;
+        $while (q < e) { t.push(s[q]); q <- q + 1; }
+        j.text[node] <- t;
+        *end <- e;
+        $ret node;
+    }
+    $var: $list[uint8] w <- [];
+    $var: uint64 q2 <- i;
+    $while (q2 < n && q2 < i + 5 && s[q2] >= 97 && s[q2] <= 122) { w.push(s[q2]); q2 <- q2 + 1; }
+    $if (_uf_eq(&w, "true")) { *end <- i + 4; $ret bj_node(j, BJ_TRUE); }
+    $if (_uf_eq(&w, "false")) { *end <- i + 5; $ret bj_node(j, BJ_FALSE); }
+    $if (_uf_eq(&w, "null")) { *end <- i + 4; $ret bj_node(j, BJ_NULL); }
+    j.err_at <- i;
+    $ret BJ_NONE;
+}
+# parses a whole text into j (node 0 is the root); false on a syntax error, with j.err_at the byte of the error
+$fn: bj_parse(j: &mut BJ, s: &$list[uint8]) -> bool {
+    $var: uint64 p <- 0;
+    $if (s.len() >= 3 && s[0] == 239 && s[1] == 187 && s[2] == 191) { p <- 3; }
+    $var: uint64 end <- 0;
+    $var: uint64 root <- bj_value(j, s, p, 0, &mut end);
+    $if (root == BJ_NONE) { $ret false; }
+    $var: uint64 e <- bj_ws(s, end);
+    $if (e != s.len() as uint64) { j.err_at <- e; $ret false; }
+    $ret true;
+}
+# ---- accessors
+$fn: bj_get(j: &BJ, node: uint64, key: &$list[uint8]) -> uint64 {
+    $if (node == BJ_NONE || j.kind[node] != BJ_OBJ) { $ret BJ_NONE; }
+    $var: uint64 c <- j.first[node];
+    $while (c != BJ_NONE) { $if (_uf_same(&j.key[c], key)) { $ret c; } c <- j.next[c]; }
+    $ret BJ_NONE;
+}
+$fn: bj_get_s(j: &BJ, node: uint64, key: str) -> uint64 { $ret bj_get(j, node, &_uf_lit(key)); }
+$fn: bj_at(j: &BJ, node: uint64, i: uint64) -> uint64 {
+    $if (node == BJ_NONE || (j.kind[node] != BJ_ARR && j.kind[node] != BJ_OBJ)) { $ret BJ_NONE; }
+    $var: uint64 c <- j.first[node];
+    $var: uint64 k <- 0;
+    $while (c != BJ_NONE) { $if (k == i) { $ret c; } k <- k + 1; c <- j.next[c]; }
+    $ret BJ_NONE;
+}
+# a decimal number text as a float64
+$fn: bj_float(t: &$list[uint8]) -> float64 {
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (i < t.len() as uint64 && t[i] == '-') { neg <- true; i <- i + 1; }
+    $var: float64 v <- 0.0;
+    $while (i < t.len() as uint64 && t[i] >= 48 && t[i] <= 57) { v <- v * 10.0 + (t[i] - 48) as float64; i <- i + 1; }
+    $if (i < t.len() as uint64 && t[i] == '.') {
+        i <- i + 1;
+        $var: float64 scale <- 0.1;
+        $while (i < t.len() as uint64 && t[i] >= 48 && t[i] <= 57) { v <- v + (t[i] - 48) as float64 * scale; scale <- scale / 10.0; i <- i + 1; }
+    }
+    $if (i < t.len() as uint64 && (t[i] == 'e' || t[i] == 'E')) {
+        i <- i + 1;
+        $var: bool eneg <- false;
+        $if (i < t.len() as uint64 && (t[i] == '+' || t[i] == '-')) { eneg <- t[i] == '-'; i <- i + 1; }
+        $var: int64 ex <- 0;
+        $while (i < t.len() as uint64 && t[i] >= 48 && t[i] <= 57) { ex <- ex * 10 + (t[i] - 48) as int64; i <- i + 1; }
+        $while (ex > 0) { $if (eneg) { v <- v / 10.0; } $else { v <- v * 10.0; } ex <- ex - 1; }
+    }
+    $if (neg) { $ret 0.0 - v; }
+    $ret v;
+}
+# does the number text have no fraction and no exponent
+$fn: bj_is_integer(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == '.' || t[i] == 'e' || t[i] == 'E') { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# ---- writers
+$fn: bj_w_str(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    o.push('"');
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == '"' || c == '\\') { o.push('\\'); o.push(c); }
+        $elif (c == 10) { o.push('\\'); o.push('n'); }
+        $elif (c == 9) { o.push('\\'); o.push('t'); }
+        $elif (c == 13) { o.push('\\'); o.push('r'); }
+        $elif (c == 8) { o.push('\\'); o.push('b'); }
+        $elif (c == 12) { o.push('\\'); o.push('f'); }
+        $elif (c < 32) { _uf_cat(o, "\\u00"); o.push(48 + (c / 16)); $var: uint8 lo <- c % 16; $if (lo < 10) { o.push(48 + lo); } $else { o.push(87 + lo); } }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+    o.push('"');
+}
+$fn: bj_w_s(o: &mut $list[uint8], t: str) -> void { bj_w_str(o, &_uf_lit(t)); }
+# a node and everything below it, compact
+$fn: bj_write(j: &BJ, node: uint64, o: &mut $list[uint8]) -> void {
+    $var: uint64 k <- j.kind[node];
+    $if (k == BJ_NULL) { _uf_cat(o, "null"); }
+    $elif (k == BJ_FALSE) { _uf_cat(o, "false"); }
+    $elif (k == BJ_TRUE) { _uf_cat(o, "true"); }
+    $elif (k == BJ_NUM) { _uf_catl(o, &j.text[node]); }
+    $elif (k == BJ_STR) { bj_w_str(o, &j.text[node]); }
+    $else {
+        $var: bool obj <- k == BJ_OBJ;
+        $if (obj) { o.push('{'); } $else { o.push('['); }
+        $var: uint64 c <- j.first[node];
+        $var: bool first <- true;
+        $while (c != BJ_NONE) {
+            $if (!first) { o.push(','); }
+            first <- false;
+            $if (obj) { bj_w_str(o, &j.key[c]); o.push(':'); }
+            bj_write(j, c, o);
+            c <- j.next[c];
+        }
+        $if (obj) { o.push('}'); } $else { o.push(']'); }
+    }
+}
+# structural equality of two nodes (of one or two documents): objects ignore the order of members
+$fn: bj_equal(a: &BJ, x: uint64, b: &BJ, y: uint64) -> bool {
+    $if (a.kind[x] != b.kind[y]) { $ret false; }
+    $var: uint64 k <- a.kind[x];
+    $if (k == BJ_STR) { $ret _uf_same(&a.text[x], &b.text[y]); }
+    $if (k == BJ_NUM) { $ret bj_float(&a.text[x]) == bj_float(&b.text[y]); }
+    $if (k == BJ_ARR) {
+        $if (a.count[x] != b.count[y]) { $ret false; }
+        $var: uint64 p <- a.first[x];
+        $var: uint64 q <- b.first[y];
+        $while (p != BJ_NONE) { $if (!bj_equal(a, p, b, q)) { $ret false; } p <- a.next[p]; q <- b.next[q]; }
+        $ret true;
+    }
+    $if (k == BJ_OBJ) {
+        $if (a.count[x] != b.count[y]) { $ret false; }
+        $var: uint64 p <- a.first[x];
+        $while (p != BJ_NONE) {
+            $var: uint64 q <- bj_get(b, y, &a.key[p]);
+            $if (q == BJ_NONE || !bj_equal(a, p, b, q)) { $ret false; }
+            p <- a.next[p];
+        }
+        $ret true;
+    }
+    $ret true;
+}

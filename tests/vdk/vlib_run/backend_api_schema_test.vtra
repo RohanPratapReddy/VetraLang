@@ -1,0 +1,137 @@
+$lang: 6;
+# backend_api_schema_test.vtra : schemas, validation, ProblemDetails, extractors and the request pipeline of backend/api (doc sections 1 and 8).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/backend/api/bapi_schema;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: L(s: str) -> $list[uint8] { $ret _uf_lit(s); }
+
+# the issues of a body against the schema as "pointer constraint;..." 
+$fn: issues_of(s: &BapiSchemas, schema: uint64, body: str) -> $list[uint8] {
+    $var: BJ j <- bj_new();
+    $var: $list[uint8] src <- L(body);
+    $var: $list[uint8] o <- [];
+    $if (!bj_parse(&mut j, &src)) { $ret L("PARSE"); }
+    $var: $list[BapiIssue] is <- [];
+    bapi_schema_validate(s, schema, &j, &L("/body"), &mut is);
+    $var: uint64 i <- 0;
+    $while (i < is.len() as uint64) { $if (i > 0) { o.push(';'); } _uf_catl(&mut o, &is[i].pointer); o.push(' '); _uf_catl(&mut o, &is[i].constraint); i <- i + 1; }
+    $ret o;
+}
+$fn: check(tag: str, got: &$list[uint8], want: str) -> uint64 {
+    $if (!_uf_eq(got, want)) { say(tag); say(": got ["); $sys_call(1, 1, got.ptr, got.len()); say("] want ["); say(want); say("]\n"); $ret 1; }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    $var: BapiSchemas s <- bapi_schemas_new();
+    $var: uint64 item <- bapi_schema_object(&mut s, &L("Item"), true);
+    $var: uint64 f_sku <- bapi_schema_field(&mut s, item, &L("sku"), BAPI_T_STR, true);
+    bapi_field_regex(&mut s, f_sku, &L("[A-Z]{3}-[0-9]+"));
+    $var: uint64 f_qty <- bapi_schema_field(&mut s, item, &L("quantity"), BAPI_T_INT, true);
+    bapi_field_ge(&mut s, f_qty, 1.0); bapi_field_le(&mut s, f_qty, 100.0);
+    $var: uint64 order <- bapi_schema_object(&mut s, &L("Order"), false);
+    $var: uint64 f_email <- bapi_schema_field(&mut s, order, &L("email"), BAPI_T_STR, true);
+    bapi_field_format(&mut s, f_email, BAPI_F_EMAIL);
+    $var: uint64 f_name <- bapi_schema_field(&mut s, order, &L("name"), BAPI_T_STR, false);
+    bapi_field_len(&mut s, f_name, 3, 8);
+    $var: uint64 f_items <- bapi_schema_field(&mut s, order, &L("items"), BAPI_T_LIST, true);
+    bapi_field_elem(&mut s, f_items, BAPI_T_OBJ); bapi_field_sub(&mut s, f_items, item); bapi_field_len(&mut s, f_items, 1, 3);
+    $var: uint64 f_tags <- bapi_schema_field(&mut s, order, &L("tags"), BAPI_T_LIST, false);
+    bapi_field_elem(&mut s, f_tags, BAPI_T_STR); bapi_field_unique(&mut s, f_tags);
+    $var: uint64 f_kind <- bapi_schema_field(&mut s, order, &L("kind"), BAPI_T_STR, false);
+    bapi_field_one_of(&mut s, f_kind, &L("a,b"));
+    $var: uint64 f_step <- bapi_schema_field(&mut s, order, &L("step"), BAPI_T_NUM, false);
+    bapi_field_multiple_of(&mut s, f_step, 5.0); bapi_field_gt(&mut s, f_step, 0.0);
+    $var: uint64 f_when <- bapi_schema_field(&mut s, order, &L("when"), BAPI_T_STR, false);
+    bapi_field_format(&mut s, f_when, BAPI_F_DATE_TIME);
+
+    bad <- bad + check("a valid order", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"items\":[{\"sku\":\"ABC-12\",\"quantity\":3}],\"name\":\"abc\",\"tags\":[\"x\",\"y\"],\"kind\":\"a\",\"step\":10,\"when\":\"2024-02-29T12:00:00Z\"}"), "");
+    bad <- bad + check("required", &issues_of(&s, order, "{}"), "/body/email required;/body/items required");
+    bad <- bad + check("a wrong type", &issues_of(&s, order, "{\"email\":5,\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "/body/email type");
+    bad <- bad + check("a bad email", &issues_of(&s, order, "{\"email\":\"nobody\",\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "/body/email email");
+    bad <- bad + check("all issues are collected, with pointers into lists", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"items\":[{\"sku\":\"abc\",\"quantity\":0},{\"sku\":\"ABC-1\",\"quantity\":101,\"extra\":1}]}"),
+        "/body/items/0/sku regex([A-Z]{3}-[0-9]+);/body/items/0/quantity ge(1);/body/items/1/quantity le(100);/body/items/1/extra deny_unknown");
+    bad <- bad + check("a float where an integer is wanted", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1.5}]}"), "/body/items/0/quantity type");
+    bad <- bad + check("list length", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"items\":[]}"), "/body/items min_len(1)");
+    bad <- bad + check("text length counts characters", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"name\":\"éé\",\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "/body/name min_len(3)");
+    bad <- bad + check("unique items", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"tags\":[\"x\",\"x\"],\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "/body/tags unique_items");
+    bad <- bad + check("one_of", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"kind\":\"c\",\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "/body/kind one_of(a,b)");
+    bad <- bad + check("multiple_of and gt", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"step\":7,\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "/body/step multiple_of(5)");
+    bad <- bad + check("gt", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"step\":0,\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "/body/step gt(0)");
+    bad <- bad + check("date_time", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"when\":\"2023-02-29T12:00:00Z\",\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "/body/when date_time");
+    bad <- bad + check("an optional field may be null", &issues_of(&s, order, "{\"email\":\"a@b.co\",\"name\":null,\"items\":[{\"sku\":\"ABC-1\",\"quantity\":1}]}"), "");
+    bad <- bad + check("the root must be an object", &issues_of(&s, order, "[1]"), "/body type");
+    # formats
+    $if (!bapi_format_ok(BAPI_F_UUID, &L("123e4567-e89b-12d3-a456-426614174000")) || bapi_format_ok(BAPI_F_UUID, &L("123e4567-e89b-12d3-a456-42661417400"))) { say("uuid\n"); bad <- bad + 1; }
+    $if (!bapi_format_ok(BAPI_F_IPV4, &L("192.168.0.1")) || bapi_format_ok(BAPI_F_IPV4, &L("256.1.1.1")) || bapi_format_ok(BAPI_F_IPV4, &L("1.2.3"))) { say("ipv4\n"); bad <- bad + 1; }
+    $if (!bapi_format_ok(BAPI_F_IPV6, &L("2001:db8::1")) || !bapi_format_ok(BAPI_F_IPV6, &L("::1")) || !bapi_format_ok(BAPI_F_IPV6, &L("1:2:3:4:5:6:7:8")) || bapi_format_ok(BAPI_F_IPV6, &L("1:2:3")) || bapi_format_ok(BAPI_F_IPV6, &L("1::2::3"))) { say("ipv6\n"); bad <- bad + 1; }
+    $if (!bapi_format_ok(BAPI_F_HOSTNAME, &L("a-b.example.com")) || bapi_format_ok(BAPI_F_HOSTNAME, &L("-a.com")) || bapi_format_ok(BAPI_F_HOSTNAME, &L("a..com"))) { say("hostname\n"); bad <- bad + 1; }
+    $if (!bapi_format_ok(BAPI_F_DATE, &L("2024-02-29")) || bapi_format_ok(BAPI_F_DATE, &L("2023-02-29")) || bapi_format_ok(BAPI_F_DATE, &L("2023-13-01"))) { say("date\n"); bad <- bad + 1; }
+    $if (!bapi_format_ok(BAPI_F_URI, &L("https://example.com/x")) || bapi_format_ok(BAPI_F_URI, &L("no scheme"))) { say("uri\n"); bad <- bad + 1; }
+    # many issues are cut at 100 and flagged
+    $var: $list[uint8] big <- L("{\"email\":\"a@b.co\",\"items\":[");
+    $var: uint64 q <- 0;
+    $while (q < 120) { $if (q > 0) { big.push(','); } _uf_cat(&mut big, "{}"); q <- q + 1; }
+    _uf_cat(&mut big, "]}");
+    $var: BJ jb <- bj_new();
+    $var: $list[BapiIssue] many <- [];
+    bj_parse(&mut jb, &big);
+    bapi_schema_validate(&s, order, &jb, &L("/body"), &mut many);
+    $if (many.len() != 100) { say("the issues are cut at 100\n"); bad <- bad + 1; }
+    $var: $list[uint8] pj <- [];
+    $var: $list[$list[uint8]] nk <- [];
+    $var: $list[$list[uint8]] nv <- [];
+    $if (bapi_problem_details(ERR_API_VALIDATION_FAILED, &L("1 error"), &L("/orders"), &many, &nk, &nv, &mut pj) != 422 || !_uf_contains(&pj, "\"truncated\":\"true\"")) { say("problem truncated\n"); bad <- bad + 1; }
+    # ProblemDetails
+    $var: $list[BapiIssue] one <- [];
+    bapi_issue(&mut one, &L("/query/limit"), "ge(1)", "too small");
+    $var: $list[$list[uint8]] ek <- [L("trace_id")];
+    $var: $list[$list[uint8]] ev <- [L("t-1")];
+    $var: $list[uint8] pd <- [];
+    bapi_problem_details(ERR_API_VALIDATION_FAILED, &L("bad request data"), &L("/orders"), &one, &ek, &ev, &mut pd);
+    bad <- bad + check("problem details", &pd, "{\"type\":\"https://errors.internal/validation\",\"title\":\"Unprocessable Content\",\"status\":422,\"detail\":\"bad request data\",\"instance\":\"/orders\",\"errors\":[{\"pointer\":\"/query/limit\",\"constraint\":\"ge(1)\",\"message\":\"too small\"}],\"trace_id\":\"t-1\"}");
+    pd <- [];
+    bapi_problem_details(ERR_API_ROUTE_NOT_FOUND, &[], &[], &[], &[], &[], &mut pd);
+    bad <- bad + check("a 404 is about:blank", &pd, "{\"type\":\"about:blank\",\"title\":\"Not Found\",\"status\":404}");
+    # extractors
+    $var: BJ jq <- bj_new();
+    $var: BapiSchemas qs <- bapi_schemas_new();
+    $var: uint64 qpage <- bapi_schema_object(&mut qs, &L("Page"), true);
+    $var: uint64 qf1 <- bapi_schema_field(&mut qs, qpage, &L("limit"), BAPI_T_INT, false);
+    bapi_field_ge(&mut qs, qf1, 1.0); bapi_field_le(&mut qs, qf1, 50.0);
+    $var: uint64 qf2 <- bapi_schema_field(&mut qs, qpage, &L("tag"), BAPI_T_LIST, false);
+    bapi_field_elem(&mut qs, qf2, BAPI_T_STR);
+    $var: uint64 qf3 <- bapi_schema_field(&mut qs, qpage, &L("all"), BAPI_T_BOOL, false);
+    $var: $list[BapiIssue] qi <- [];
+    $if (!bapi_extract_query(&L("limit=10&tag=a&tag=b+c&all=true"), &qs, qpage, &mut qi, &mut jq)) { say("a good query\n"); bad <- bad + 1; }
+    $var: $list[uint8] qo <- [];
+    bj_write(&jq, 0, &mut qo);
+    bad <- bad + check("the query as a document", &qo, "{\"limit\":10,\"tag\":[\"a\",\"b c\"],\"all\":true}");
+    jq <- bj_new(); qi <- [];
+    bapi_extract_query(&L("limit=0&other=1&all=maybe"), &qs, qpage, &mut qi, &mut jq);
+    $var: $list[uint8] qs_text <- [];
+    $var: uint64 z <- 0;
+    $while (z < qi.len() as uint64) { $if (z > 0) { qs_text.push(';'); } _uf_catl(&mut qs_text, &qi[z].pointer); qs_text.push(' '); _uf_catl(&mut qs_text, &qi[z].constraint); z <- z + 1; }
+    bad <- bad + check("a bad query", &qs_text, "/query/limit ge(1);/query/all type;/query/other deny_unknown");
+    $var: $list[uint8] hv <- [];
+    $if (!bapi_extract_header(&L("Host: x\nX-Request-Id:  abc \nx-request-id: def\nSet-Cookie: a=1"), &L("X-REQUEST-ID"), &mut hv)) { say("header\n"); bad <- bad + 1; }
+    bad <- bad + check("same name headers join", &hv, "abc, def");
+    hv <- [];
+    $if (bapi_extract_header(&L("Set-Cookie: a=1"), &L("Set-Cookie"), &mut hv)) { say("set-cookie is never extracted\n"); bad <- bad + 1; }
+    $var: $list[uint8] cv <- [];
+    $if (!bapi_extract_cookie(&L("a=1; session=\"abc\"; b=2"), &L("session"), &mut cv)) { say("cookie\n"); bad <- bad + 1; }
+    bad <- bad + check("cookie value", &cv, "abc");
+    # the JSON body
+    $var: BJ jbody <- bj_new();
+    $var: $list[BapiIssue] bi <- [];
+    $if (bapi_extract_json(&L("text/plain"), &L("{}"), 0, &s, BAPI_NONE, &mut jbody, &mut bi) != ERR_API_UNSUPPORTED_MEDIA_TYPE) { say("415\n"); bad <- bad + 1; }
+    $if (bapi_extract_json(&L("application/json"), &L("{\"a\":1}"), 3, &s, BAPI_NONE, &mut jbody, &mut bi) != ERR_API_PAYLOAD_TOO_LARGE) { say("413\n"); bad <- bad + 1; }
+    $if (bapi_extract_json(&L("application/json"), &L("{\"a\":"), 0, &s, BAPI_NONE, &mut jbody, &mut bi) != ERR_API_MALFORMED_BODY) { say("400\n"); bad <- bad + 1; }
+    jbody <- bj_new();
+    $if (bapi_extract_json(&L("application/vnd.api+json; charset=utf-8"), &L("{}"), 0, &s, order, &mut jbody, &mut bi) != ERR_API_VALIDATION_FAILED || bi.len() != 2) { say("422\n"); bad <- bad + 1; }
+    jbody <- bj_new(); bi <- [];
+    $if (bapi_extract_json(&L("application/json"), &L("{\"email\":\"a@b.co\",\"items\":[{\"sku\":\"ABC-1\",\"quantity\":2}]}"), 0, &s, order, &mut jbody, &mut bi) != 0) { say("200\n"); bad <- bad + 1; }
+    # the pipeline
+    $if (bapi_pipeline_step(BAPI_S_ROUTE, 0) != BAPI_S_EXTRACT || bapi_pipeline_step(BAPI_S_EXTRACT, 1) != BAPI_S_PROBLEM || bapi_pipeline_step(BAPI_S_IDEMPOTENCY, 3) != BAPI_S_RESPONSE
+        || bapi_pipeline_step(BAPI_S_CONDITIONAL, 7) != BAPI_S_HANDLER || bapi_pipeline_step(BAPI_S_HANDLER, 8) != BAPI_S_RESPONSE || bapi_pipeline_step(BAPI_S_ROUTE, 8) != BAPI_NONE) { say("pipeline\n"); bad <- bad + 1; }
+    $ret bad as int64;
+}

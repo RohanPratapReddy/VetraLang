@@ -1,0 +1,481 @@
+$lang: 6;
+# bapi_router.vtra : routes, the router and the restricted regular expression of route segments (doc section 2).
+#   a route is a method and a template: `/users/{id}`, `/files/{*rest}` (greedy tail, last segment, one for a route), `/static/{name:[a-z0-9_]+}` (restricted regex, whole segment)
+#   registering a route whose method and shape equal those of another is ERR_API_ROUTE_CONFLICT (`/a/{x}` and `/a/{y}` have one shape); the router is immutable once dispatch runs on it
+#   matching: a static segment wins over a regex segment, over a {param}, over a {*rest} (the first segment on which two routes differ decides); HEAD falls back to GET; OPTIONS is answered
+#   with the methods of the path when no route is registered for it; a path that exists under other methods is 405 with the Allow list; a trailing slash is a 308 to the path without it
+#   (policy 0, the default), 404 (policy 1, strict) or ignored (policy 2). Percent escapes are decoded once, per segment: %2F stays inside its segment.
+# The handler of a route is the caller's: dispatch answers the route index and the path parameters.
+$import: ../../devtools/code_quality/unused_find/scan;
+$import: ./errors;
+
+$const: uint64 BAPI_GET <- 0;
+$const: uint64 BAPI_HEAD <- 1;
+$const: uint64 BAPI_OPTIONS <- 2;
+$const: uint64 BAPI_POST <- 3;
+$const: uint64 BAPI_PUT <- 4;
+$const: uint64 BAPI_PATCH <- 5;
+$const: uint64 BAPI_DELETE <- 6;
+$const: uint64 BAPI_TRAILING_REDIRECT <- 0;
+$const: uint64 BAPI_TRAILING_STRICT <- 1;
+$const: uint64 BAPI_TRAILING_IGNORE <- 2;
+
+$struct: BapiRouter {
+    $list[uint64] method;
+    $list[$list[uint8]] tmpl;
+    $list[$list[uint8]] opid;
+    $list[$list[uint8]] tags;
+    $list[$list[uint8]] summary;
+    $list[bool] deprecated;
+    uint64 trailing;
+}
+$struct: BapiMatch {
+    int64 route;
+    uint64 status;
+    $list[$list[uint8]] pnames;
+    $list[$list[uint8]] pvalues;
+    $list[uint8] allow;
+    $list[uint8] location;
+}
+$fn: bapi_router_new() -> BapiRouter { $ret BapiRouter { method: [], tmpl: [], opid: [], tags: [], summary: [], deprecated: [], trailing: 0 }; }
+$fn: bapi_match_new() -> BapiMatch { $ret BapiMatch { route: 0 - 1, status: 404, pnames: [], pvalues: [], allow: [], location: [] }; }
+$fn: bapi_method_name(m: uint64) -> str {
+    $if (m == BAPI_GET) { $ret "GET"; } $if (m == BAPI_HEAD) { $ret "HEAD"; } $if (m == BAPI_OPTIONS) { $ret "OPTIONS"; } $if (m == BAPI_POST) { $ret "POST"; }
+    $if (m == BAPI_PUT) { $ret "PUT"; } $if (m == BAPI_PATCH) { $ret "PATCH"; } $ret "DELETE";
+}
+# the method of a name, or 7
+$fn: bapi_method_parse(t: &$list[uint8]) -> uint64 {
+    $var: uint64 m <- 0;
+    $while (m < 7) { $if (_uf_eq(t, bapi_method_name(m))) { $ret m; } m <- m + 1; }
+    $ret 7;
+}
+$fn: bapi_pct_decode(s: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- a;
+    $while (i < b) {
+        $if (s[i] == '%' && i + 2 < b) {
+            $var: int64 h <- bapi_hexv(s[i + 1]);
+            $var: int64 l <- bapi_hexv(s[i + 2]);
+            $if (h >= 0 && l >= 0) { o.push((h * 16 + l) as uint8); i <- i + 3; $continue; }
+        }
+        o.push(s[i]);
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: bapi_hexv(c: uint8) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c - 48) as int64; }
+    $if (c >= 97 && c <= 102) { $ret (c - 87) as int64; }
+    $if (c >= 65 && c <= 70) { $ret (c - 55) as int64; }
+    $ret 0 - 1;
+}
+
+# ---- the restricted regular expression: top level `|`, items (a literal, `.`, `\d \w \s \D \W \S`, `\` escapes, `[...]` classes with ranges and `^`), each with `? * + {n} {n,m}`; the whole segment must match
+$struct: BapiRe {
+    $list[uint64] kind;
+    $list[uint64] lo;
+    $list[uint64] hi;
+    $list[uint64] min;
+    $list[uint64] max;
+    $list[uint64] alt_start;
+    $list[uint64] alt_end;
+    bool ok;
+}
+# the item kinds: 0 literal (lo), 1 any, 2 class (lo..hi are the range list's first index and count in ranges), 3 digit, 4 word, 5 space, 6 not digit, 7 not word, 8 not space
+$struct: BapiReSet { $list[uint64] from; $list[uint64] to; $list[bool] neg; }
+$fn: bapi_re_class_match(set: &BapiReSet, idx: uint64, c: uint64) -> bool {
+    $var: uint64 k <- set.from[idx];
+    $var: uint64 e <- set.to[idx];
+    $var: bool hit <- false;
+    $while (k < e) { $if (c >= set.from[k] && c <= set.to[k]) { hit <- true; } k <- k + 1; }
+    $ret hit;
+}
+$fn: bapi_is_word(c: uint64) -> bool { $ret (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
+$fn: bapi_is_space(c: uint64) -> bool { $ret c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 11; }
+# parses a pattern into re (items of all alternatives, with the start and end of each alternative); ranges of classes go to set
+$fn: bapi_re_parse(p: &$list[uint8], re: &mut BapiRe, set: &mut BapiReSet) -> void {
+    re.ok <- true;
+    $var: uint64 n <- p.len() as uint64;
+    $var: uint64 i <- 0;
+    re.alt_start.push(0);
+    $while (i < n) {
+        $var: uint8 c <- p[i];
+        $if (c == '|') { re.alt_end.push(re.kind.len() as uint64); re.alt_start.push(re.kind.len() as uint64); i <- i + 1; $continue; }
+        $var: uint64 kind <- 0;
+        $var: uint64 lo <- c as uint64;
+        $var: uint64 hi <- 0;
+        $if (c == '.') { kind <- 1; i <- i + 1; }
+        $elif (c == '\\') {
+            $if (i + 1 >= n) { re.ok <- false; $ret; }
+            $var: uint8 e <- p[i + 1];
+            i <- i + 2;
+            $if (e == 'd') { kind <- 3; } $elif (e == 'w') { kind <- 4; } $elif (e == 's') { kind <- 5; }
+            $elif (e == 'D') { kind <- 6; } $elif (e == 'W') { kind <- 7; } $elif (e == 'S') { kind <- 8; }
+            $elif (e == 'n') { lo <- 10; } $elif (e == 't') { lo <- 9; } $else { lo <- e as uint64; }
+        } $elif (c == '[') {
+            kind <- 2;
+            i <- i + 1;
+            $var: bool neg <- false;
+            $if (i < n && p[i] == '^') { neg <- true; i <- i + 1; }
+            $var: uint64 start <- set.from.len() as uint64;
+            $var: uint64 rs <- 0;
+            $var: bool closed <- false;
+            $var: $list[uint64] fr <- [];
+            $var: $list[uint64] to <- [];
+            $while (i < n) {
+                $if (p[i] == ']' && fr.len() > 0) { closed <- true; i <- i + 1; $break; }
+                $var: uint64 a <- p[i] as uint64;
+                $if (p[i] == '\\' && i + 1 < n) {
+                    i <- i + 1;
+                    $var: uint8 q <- p[i];
+                    $if (q == 'd') { fr.push(48); to.push(57); i <- i + 1; $continue; }
+                    $if (q == 'w') { fr.push(48); to.push(57); fr.push(65); to.push(90); fr.push(97); to.push(122); fr.push(95); to.push(95); i <- i + 1; $continue; }
+                    $if (q == 's') { fr.push(9); to.push(13); fr.push(32); to.push(32); i <- i + 1; $continue; }
+                    $if (q == 'n') { a <- 10; } $elif (q == 't') { a <- 9; } $else { a <- q as uint64; }
+                }
+                $var: uint64 b <- a;
+                $if (i + 2 < n && p[i + 1] == '-' && p[i + 2] != ']') { b <- p[i + 2] as uint64; i <- i + 2; }
+                fr.push(a); to.push(b);
+                i <- i + 1;
+            }
+            $if (!closed) { re.ok <- false; $ret; }
+            # the class is stored as a block of ranges after a header entry
+            $var: uint64 head <- set.from.len() as uint64;
+            set.from.push(head + 1); set.to.push(head + 1 + fr.len() as uint64); set.neg.push(neg);
+            $var: uint64 q2 <- 0;
+            $while (q2 < fr.len() as uint64) { set.from.push(fr[q2]); set.to.push(to[q2]); set.neg.push(false); q2 <- q2 + 1; }
+            lo <- head;
+            hi <- 0;
+        } $elif (c == '*' || c == '+' || c == '?' || c == '{' || c == '(' || c == ')') { re.ok <- false; $ret; }
+        $else { i <- i + 1; }
+        $var: uint64 mn <- 1;
+        $var: uint64 mx <- 1;
+        $if (i < n && p[i] == '?') { mn <- 0; mx <- 1; i <- i + 1; }
+        $elif (i < n && p[i] == '*') { mn <- 0; mx <- 4294967296; i <- i + 1; }
+        $elif (i < n && p[i] == '+') { mn <- 1; mx <- 4294967296; i <- i + 1; }
+        $elif (i < n && p[i] == '{') {
+            $var: uint64 j <- i + 1;
+            $var: uint64 a1 <- 0;
+            $var: bool got <- false;
+            $while (j < n && p[j] >= 48 && p[j] <= 57) { a1 <- a1 * 10 + (p[j] - 48) as uint64; j <- j + 1; got <- true; }
+            $if (!got) { re.ok <- false; $ret; }
+            mn <- a1; mx <- a1;
+            $if (j < n && p[j] == ',') {
+                j <- j + 1;
+                $var: uint64 b1 <- 0;
+                $var: bool got2 <- false;
+                $while (j < n && p[j] >= 48 && p[j] <= 57) { b1 <- b1 * 10 + (p[j] - 48) as uint64; j <- j + 1; got2 <- true; }
+                $if (got2) { mx <- b1; } $else { mx <- 4294967296; }
+            }
+            $if (j >= n || p[j] != '}' || mx < mn) { re.ok <- false; $ret; }
+            i <- j + 1;
+        }
+        re.kind.push(kind); re.lo.push(lo); re.hi.push(hi); re.min.push(mn); re.max.push(mx);
+    }
+    re.alt_end.push(re.kind.len() as uint64);
+}
+$fn: bapi_re_item_matches(re: &BapiRe, set: &BapiReSet, it: uint64, c: uint64) -> bool {
+    $var: uint64 k <- re.kind[it];
+    $if (k == 0) { $ret c == re.lo[it]; }
+    $if (k == 1) { $ret c != 10; }
+    $if (k == 2) {
+        $var: bool hit <- bapi_re_class_match(set, re.lo[it], c);
+        $if (set.neg[re.lo[it]]) { $ret !hit; }
+        $ret hit;
+    }
+    $if (k == 3) { $ret c >= 48 && c <= 57; }
+    $if (k == 4) { $ret bapi_is_word(c); }
+    $if (k == 5) { $ret bapi_is_space(c); }
+    $if (k == 6) { $ret !(c >= 48 && c <= 57); }
+    $if (k == 7) { $ret !bapi_is_word(c); }
+    $ret !bapi_is_space(c);
+}
+# can items it..end match text[pos..]: memoized on (item, position), at most items x (length + 1) cells
+$fn: bapi_re_run(re: &BapiRe, set: &BapiReSet, it: uint64, end: uint64, t: &$list[uint8], pos: uint64, memo: &mut $list[uint8]) -> bool {
+    $var: uint64 w <- t.len() as uint64 + 1;
+    $var: uint64 cell <- it * w + pos;
+    $if (memo[cell] == 1) { $ret false; }
+    $if (it == end) { $if (pos == t.len() as uint64) { $ret true; } memo[cell] <- 1; $ret false; }
+    # the item repeats count times, count from min to max
+    $var: uint64 cnt <- 0;
+    $var: uint64 p <- pos;
+    $while (true) {
+        $if (cnt >= re.min[it]) { $if (bapi_re_run(re, set, it + 1, end, t, p, memo)) { $ret true; } }
+        $if (cnt >= re.max[it] || p >= t.len() as uint64 || !bapi_re_item_matches(re, set, it, t[p] as uint64)) { $break; }
+        p <- p + 1;
+        cnt <- cnt + 1;
+    }
+    memo[cell] <- 1;
+    $ret false;
+}
+# does the pattern match the whole text; a pattern outside the supported subset matches nothing
+$fn: bapi_re_match(pattern: &$list[uint8], text: &$list[uint8]) -> bool {
+    $var: BapiRe re <- BapiRe { kind: [], lo: [], hi: [], min: [], max: [], alt_start: [], alt_end: [], ok: true };
+    $var: BapiReSet set <- BapiReSet { from: [], to: [], neg: [] };
+    bapi_re_parse(pattern, &mut re, &mut set);
+    $if (!re.ok) { $ret false; }
+    $var: uint64 items <- re.kind.len() as uint64;
+    $var: uint64 a <- 0;
+    $while (a < re.alt_start.len() as uint64) {
+        $var: $list[uint8] memo <- [];
+        $var: uint64 cells <- (items + 1) * (text.len() as uint64 + 1);
+        $var: uint64 z <- 0;
+        $while (z < cells) { memo.push(0); z <- z + 1; }
+        $if (bapi_re_run(&re, &set, re.alt_start[a], re.alt_end[a], text, 0, &mut memo)) { $ret true; }
+        a <- a + 1;
+    }
+    $ret false;
+}
+
+# ---- templates
+# the segments of a path or template: byte ranges between slashes, the first slash skipped (an empty path has none); a trailing slash makes no extra segment
+$fn: bapi_segments(p: &$list[uint8], sa: &mut $list[uint64], sb: &mut $list[uint64]) -> void {
+    $var: uint64 n <- p.len() as uint64;
+    $var: uint64 i <- 0;
+    $if (n > 0 && p[0] == '/') { i <- 1; }
+    $while (i < n) {
+        $var: uint64 e <- i;
+        $while (e < n && p[e] != '/') { e <- e + 1; }
+        $if (e > i) { sa.push(i); sb.push(e); }
+        i <- e + 1;
+    }
+}
+# the kind of a template segment: 0 static, 1 {name:regex}, 2 {name}, 3 {*name}
+$fn: bapi_seg_kind(t: &$list[uint8], a: uint64, b: uint64) -> uint64 {
+    $if (b - a >= 3 && t[a] == '{' && t[b - 1] == '}') {
+        $if (t[a + 1] == '*') { $ret 3; }
+        $var: uint64 i <- a + 1;
+        $while (i < b - 1) { $if (t[i] == ':') { $ret 1; } i <- i + 1; }
+        $ret 2;
+    }
+    $ret 0;
+}
+# the name of a parameter segment (without {, *, the regex and })
+$fn: bapi_seg_name(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- a + 1;
+    $if (i < b && t[i] == '*') { i <- i + 1; }
+    $while (i < b - 1 && t[i] != ':') { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: bapi_seg_regex(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- a + 1;
+    $while (i < b - 1 && t[i] != ':') { i <- i + 1; }
+    i <- i + 1;
+    $while (i < b - 1) { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+# the shape of a template: parameter names are dropped, so two templates that match the same paths have one shape
+$fn: bapi_shape(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint64] sa <- [];
+    $var: $list[uint64] sb <- [];
+    bapi_segments(t, &mut sa, &mut sb);
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < sa.len() as uint64) {
+        o.push('/');
+        $var: uint64 k <- bapi_seg_kind(t, sa[i], sb[i]);
+        $if (k == 0) { $var: uint64 q <- sa[i]; $while (q < sb[i]) { o.push(t[q]); q <- q + 1; } }
+        $elif (k == 1) { _uf_cat(&mut o, "{:"); _uf_catl(&mut o, &bapi_seg_regex(t, sa[i], sb[i])); o.push('}'); }
+        $elif (k == 2) { _uf_cat(&mut o, "{}"); }
+        $else { _uf_cat(&mut o, "{*}"); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# is the template well formed: the rest segment is the last, there is at most one, names are not empty and not repeated, a regex is in the subset
+$fn: bapi_template_ok(t: &$list[uint8]) -> bool {
+    $if (t.len() == 0 || t[0] != '/') { $ret false; }
+    $var: $list[uint64] sa <- [];
+    $var: $list[uint64] sb <- [];
+    bapi_segments(t, &mut sa, &mut sb);
+    $var: $list[$list[uint8]] names <- [];
+    $var: uint64 i <- 0;
+    $while (i < sa.len() as uint64) {
+        $var: uint64 k <- bapi_seg_kind(t, sa[i], sb[i]);
+        $if (k == 3 && i + 1 != sa.len() as uint64) { $ret false; }
+        $if (k > 0) {
+            $var: $list[uint8] nm <- bapi_seg_name(t, sa[i], sb[i]);
+            $if (nm.len() == 0) { $ret false; }
+            $var: uint64 z <- 0;
+            $while (z < names.len() as uint64) { $if (_uf_same(&names[z], &nm)) { $ret false; } z <- z + 1; }
+            names.push(nm);
+        }
+        $if (k == 1) {
+            $var: BapiRe re <- BapiRe { kind: [], lo: [], hi: [], min: [], max: [], alt_start: [], alt_end: [], ok: true };
+            $var: BapiReSet set <- BapiReSet { from: [], to: [], neg: [] };
+            bapi_re_parse(&bapi_seg_regex(t, sa[i], sb[i]), &mut re, &mut set);
+            $if (!re.ok) { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ---- registering
+# the route is added; its index, or the negative of ERR_API_ROUTE_CONFLICT (a template that is not well formed, or a second route of the same method and shape)
+$fn: bapi_route_register(r: &mut BapiRouter, method: uint64, tmpl: &$list[uint8], opid: &$list[uint8], tags: &$list[uint8], summary: &$list[uint8], deprecated: bool) -> int64 {
+    $if (method > BAPI_DELETE || !bapi_template_ok(tmpl)) { $ret 0 - ERR_API_ROUTE_CONFLICT; }
+    $var: $list[uint8] shape <- bapi_shape(tmpl);
+    $var: uint64 i <- 0;
+    $while (i < r.method.len() as uint64) {
+        $if (r.method[i] == method && _uf_same(&bapi_shape(&r.tmpl[i]), &shape)) { $ret 0 - ERR_API_ROUTE_CONFLICT; }
+        i <- i + 1;
+    }
+    r.method.push(method); r.tmpl.push(_uf_copy(tmpl)); r.opid.push(_uf_copy(opid)); r.tags.push(_uf_copy(tags)); r.summary.push(_uf_copy(summary)); r.deprecated.push(deprecated);
+    $ret r.method.len() as int64 - 1;
+}
+$fn: bapi_route_get(r: &mut BapiRouter, tmpl: &$list[uint8], opid: &$list[uint8]) -> int64 { $ret bapi_route_register(r, BAPI_GET, tmpl, opid, &[], &[], false); }
+$fn: bapi_route_post(r: &mut BapiRouter, tmpl: &$list[uint8], opid: &$list[uint8]) -> int64 { $ret bapi_route_register(r, BAPI_POST, tmpl, opid, &[], &[], false); }
+# the routes of child under the prefix (`/api/v1`) go into a new router; an error on a conflict
+$fn: bapi_router_nest(prefix: &$list[uint8], child: &BapiRouter, out: &mut BapiRouter) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < child.method.len() as uint64) {
+        $var: $list[uint8] full <- _uf_copy(prefix);
+        $while (full.len() > 0 && full[full.len() as uint64 - 1] == '/') { full.pop(); }
+        $if (!_uf_eq(&child.tmpl[i], "/")) { _uf_catl(&mut full, &child.tmpl[i]); }
+        $if (full.len() == 0) { full.push('/'); }
+        $var: int64 rc <- bapi_route_register(out, child.method[i], &full, &child.opid[i], &child.tags[i], &child.summary[i], child.deprecated[i]);
+        $if (rc < 0) { $ret 0 - rc; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: bapi_router_merge(r: &mut BapiRouter, other: &BapiRouter) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < other.method.len() as uint64) {
+        $var: int64 rc <- bapi_route_register(r, other.method[i], &other.tmpl[i], &other.opid[i], &other.tags[i], &other.summary[i], other.deprecated[i]);
+        $if (rc < 0) { $ret 0 - rc; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# ---- matching
+# does route i match the path; the kinds of the segments are the score (lower is better) and the parameters are collected when out is not none
+$fn: bapi_match_route(r: &BapiRouter, i: uint64, path: &$list[uint8], psa: &$list[uint64], psb: &$list[uint64], score: &mut $list[uint64], names: &mut $list[$list[uint8]], values: &mut $list[$list[uint8]]) -> bool {
+    $var: $list[uint64] ta <- [];
+    $var: $list[uint64] tb <- [];
+    bapi_segments(&r.tmpl[i], &mut ta, &mut tb);
+    $var: uint64 s <- 0;
+    $while (s < ta.len() as uint64) {
+        $var: uint64 k <- bapi_seg_kind(&r.tmpl[i], ta[s], tb[s]);
+        $if (k == 3) {
+            $if (s > psa.len() as uint64) { $ret false; }
+            # the tail: everything from segment s, as it stands in the path (escapes decoded)
+            $var: $list[uint8] tail <- [];
+            $if (s < psa.len() as uint64) { tail <- bapi_pct_decode(path, psa[s], path.len() as uint64); $while (tail.len() > 0 && tail[tail.len() as uint64 - 1] == '/') { tail.pop(); } }
+            $if (tail.len() == 0) { $ret false; }
+            names.push(bapi_seg_name(&r.tmpl[i], ta[s], tb[s])); values.push(tail);
+            score.push(3);
+            $ret true;
+        }
+        $if (s >= psa.len() as uint64) { $ret false; }
+        $var: $list[uint8] seg <- bapi_pct_decode(path, psa[s], psb[s]);
+        $if (k == 0) {
+            $var: $list[uint8] lit <- bapi_pct_decode(&r.tmpl[i], ta[s], tb[s]);
+            $if (!_uf_same(&lit, &seg)) { $ret false; }
+        } $elif (k == 1) {
+            $if (!bapi_re_match(&bapi_seg_regex(&r.tmpl[i], ta[s], tb[s]), &seg)) { $ret false; }
+            names.push(bapi_seg_name(&r.tmpl[i], ta[s], tb[s])); values.push(seg);
+        } $else {
+            names.push(bapi_seg_name(&r.tmpl[i], ta[s], tb[s])); values.push(seg);
+        }
+        score.push(k);
+        s <- s + 1;
+    }
+    $ret s == psa.len() as uint64;
+}
+# is score a better than b: the first segment on which they differ decides
+$fn: bapi_better(a: &$list[uint64], b: &$list[uint64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64 && i < b.len() as uint64) {
+        $if (a[i] < b[i]) { $ret true; }
+        $if (a[i] > b[i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the best route of the method for the path, or -1; the parameters go to m
+$fn: bapi_best(r: &BapiRouter, method: uint64, path: &$list[uint8], m: &mut BapiMatch) -> int64 {
+    $var: $list[uint64] psa <- [];
+    $var: $list[uint64] psb <- [];
+    bapi_segments(path, &mut psa, &mut psb);
+    $var: int64 best <- 0 - 1;
+    $var: $list[uint64] best_score <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.method.len() as uint64) {
+        $if (r.method[i] == method) {
+            $var: $list[uint64] sc <- [];
+            $var: $list[$list[uint8]] nm <- [];
+            $var: $list[$list[uint8]] vl <- [];
+            $if (bapi_match_route(r, i, path, &psa, &psb, &mut sc, &mut nm, &mut vl)) {
+                $if (best < 0 || bapi_better(&sc, &best_score)) {
+                    best <- i as int64;
+                    best_score <- sc;
+                    m.pnames <- nm;
+                    m.pvalues <- vl;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret best;
+}
+# the methods that have a route for the path, as a text `GET, HEAD, OPTIONS` in the order of the method numbers (HEAD with GET, OPTIONS always)
+$fn: bapi_allowed(r: &BapiRouter, path: &$list[uint8], out: &mut $list[uint8]) -> uint64 {
+    $var: BapiMatch scratch <- bapi_match_new();
+    $var: uint64 count <- 0;
+    $var: uint64 mth <- 0;
+    $var: bool any <- false;
+    $while (mth < 7) {
+        $var: bool has <- bapi_best(r, mth, path, &mut scratch) >= 0;
+        $if (mth == BAPI_HEAD && !has) { has <- bapi_best(r, BAPI_GET, path, &mut scratch) >= 0; }
+        $if (has) { any <- true; }
+        mth <- mth + 1;
+    }
+    $if (!any) { $ret 0; }
+    mth <- 0;
+    $while (mth < 7) {
+        $var: bool has2 <- bapi_best(r, mth, path, &mut scratch) >= 0;
+        $if (mth == BAPI_HEAD && !has2) { has2 <- bapi_best(r, BAPI_GET, path, &mut scratch) >= 0; }
+        $if (mth == BAPI_OPTIONS) { has2 <- true; }
+        $if (has2) {
+            $if (count > 0) { _uf_cat(out, ", "); }
+            _uf_cat(out, bapi_method_name(mth));
+            count <- count + 1;
+        }
+        mth <- mth + 1;
+    }
+    $ret count as uint64;
+}
+# the answer of the router for a request: m.status is 200 (m.route is the route and m the parameters; a HEAD that falls back to GET has the route of GET), 204 (an OPTIONS answered by the
+# router, m.allow), 308 (m.location), 404 or 405 (m.allow). The status of the call is 0, or the ERR_API_* of the answer
+$fn: bapi_router_dispatch(r: &BapiRouter, method: uint64, path_in: &$list[uint8], m: &mut BapiMatch) -> int64 {
+    $var: BapiMatch fresh <- bapi_match_new();
+    *m <- fresh;
+    $var: $list[uint8] path <- _uf_copy(path_in);
+    # the query string is not part of the path
+    $var: uint64 q <- 0;
+    $while (q < path.len() as uint64 && path[q] != '?' && path[q] != '#') { q <- q + 1; }
+    $while (path.len() as uint64 > q) { path.pop(); }
+    $if (path.len() == 0 || path[0] != '/') { m.status <- 404; $ret ERR_API_ROUTE_NOT_FOUND; }
+    $var: bool slash <- path.len() > 1 && path[path.len() as uint64 - 1] == '/';
+    $if (slash && r.trailing == BAPI_TRAILING_STRICT) { m.status <- 404; $ret ERR_API_ROUTE_NOT_FOUND; }
+    $var: $list[uint8] eff <- _uf_copy(&path);
+    $while (slash && eff.len() > 1 && eff[eff.len() as uint64 - 1] == '/') { eff.pop(); }
+    $var: int64 best <- bapi_best(r, method, &eff, m);
+    $if (best < 0 && method == BAPI_HEAD) { best <- bapi_best(r, BAPI_GET, &eff, m); }
+    $if (best >= 0) {
+        $if (slash && r.trailing == BAPI_TRAILING_REDIRECT) { m.status <- 308; m.location <- eff; m.route <- 0 - 1; m.pnames <- []; m.pvalues <- []; $ret 0; }
+        m.route <- best; m.status <- 200; $ret 0;
+    }
+    $var: $list[uint8] allow <- [];
+    $var: uint64 n <- bapi_allowed(r, &eff, &mut allow);
+    $if (n == 0) { m.status <- 404; $ret ERR_API_ROUTE_NOT_FOUND; }
+    m.allow <- allow;
+    $if (method == BAPI_OPTIONS) { m.status <- 204; $ret 0; }
+    m.status <- 405;
+    $ret ERR_API_METHOD_NOT_ALLOWED;
+}
