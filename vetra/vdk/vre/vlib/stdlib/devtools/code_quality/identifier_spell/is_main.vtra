@@ -1,0 +1,238 @@
+$lang: 6;
+# is_main.vtra : the command of identifier_spell on texts the caller has read (the options of typos that need no file walking, regular expression or terminal):
+#   -w, --write-changes        the corrections are written: the new text of each changed file comes back in formatted (only the corrections with one candidate and no reason)
+#   --diff                     the changes as a diff, nothing is written
+#   --format=silent|brief|long|json   how a typo is reported (default long)
+#   --locale=en|en-us|en-gb|en-ca|en-au
+#   --config=PATH              the caller passes the text of the file as config_text; --no-check-filenames, --no-check-files
+#   --exclude=GLOB             files that are not read;   --identifiers, --words   list what the tokenizer finds, one for each line, without checking
+#   --dictionary=...           the caller passes dictionary texts (the codespell format); the built-in table is used when there are none, or with --builtin
+# The status is 2 when a typo is left (written ones do not count), else 0 (the identifier_spell_exit_code of the library).
+$import: ../unused_find/scan;
+$import: ../word_spell/ws_dict;
+$import: ./is_check;
+$import: ./is_config;
+$import: ./errors;
+
+$const: uint64 IS_F_SILENT <- 0;
+$const: uint64 IS_F_BRIEF <- 1;
+$const: uint64 IS_F_LONG <- 2;
+$const: uint64 IS_F_JSON <- 3;
+
+$fn: is_digits(v: uint64) -> uint64 {
+    $var: uint64 n <- 1;
+    $while (v >= 10) { v <- v / 10; n <- n + 1; }
+    $ret n;
+}
+$fn: is_spaces(o: &mut $list[uint8], n: uint64) -> void { $var: uint64 i <- 0; $while (i < n) { o.push(32); i <- i + 1; } }
+$fn: is_json_text(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    o.push('"');
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == '"' || c == '\\') { o.push('\\'); o.push(c); }
+        $elif (c == 10) { o.push('\\'); o.push('n'); }
+        $elif (c == 9) { o.push('\\'); o.push('t'); }
+        $elif (c == 13) { o.push('\\'); o.push('r'); }
+        $elif (c < 32) { _uf_cat(o, "\\u00"); o.push(48 + (c / 16)); $var: uint8 lo <- c % 16; $if (lo < 10) { o.push(48 + lo); } $else { o.push(87 + lo); } }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+    o.push('"');
+}
+$fn: is_backticked(o: &mut $list[uint8], l: &$list[$list[uint8]]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) {
+        $if (i > 0) { _uf_cat(o, ", "); }
+        o.push('`'); _uf_catl(o, &l[i]); o.push('`');
+        i <- i + 1;
+    }
+}
+# the text of line n (1-based) of src, without its line break
+$fn: is_line_text(src: &$list[uint8], n: uint64) -> $list[uint8] {
+    $var: uint64 ls <- 0;
+    $var: uint64 cur <- 1;
+    $var: uint64 len <- src.len() as uint64;
+    $while (cur < n && ls < len) { $if (src[ls] == 10) { cur <- cur + 1; } ls <- ls + 1; }
+    $var: uint64 le <- ls;
+    $while (le < len && src[le] != 10) { le <- le + 1; }
+    $var: $list[uint8] o <- is_slice(src, ls, le);
+    $while (o.len() > 0 && o[o.len() as uint64 - 1] == 13) { o.pop(); }
+    $ret o;
+}
+# the start of line n (1-based) in src
+$fn: is_line_start(src: &$list[uint8], n: uint64) -> uint64 {
+    $var: uint64 ls <- 0;
+    $var: uint64 cur <- 1;
+    $while (cur < n && ls < src.len() as uint64) { $if (src[ls] == 10) { cur <- cur + 1; } ls <- ls + 1; }
+    $ret ls;
+}
+$fn: is_report(o: &mut $list[uint8], fmt: uint64, path: &$list[uint8], src: &$list[uint8], h: &IsHit) -> void {
+    $if (fmt == IS_F_SILENT) { $ret; }
+    $var: uint64 ls <- 0;
+    $if (h.kind != IS_K_PATH) { ls <- is_line_start(src, h.line); }
+    $else {
+        $var: uint64 q <- 0;
+        $while (q < path.len() as uint64) { $if (path[q] == '/') { ls <- q + 1; } q <- q + 1; }
+    }
+    $var: uint64 off <- h.bstart - ls;
+    $if (fmt == IS_F_JSON) {
+        _uf_cat(o, "{\"type\":\"");
+        $if (h.kind == IS_K_PATH) { _uf_cat(o, "path"); } $else { _uf_cat(o, "typo"); }
+        _uf_cat(o, "\",\"path\":"); is_json_text(o, path);
+        _uf_cat(o, ",\"line_num\":"); _uf_num(o, h.line);
+        _uf_cat(o, ",\"byte_offset\":"); _uf_num(o, off);
+        _uf_cat(o, ",\"typo\":"); is_json_text(o, &h.typo);
+        _uf_cat(o, ",\"corrections\":[");
+        $var: uint64 k <- 0;
+        $while (k < h.fixes.len() as uint64) { $if (k > 0) { o.push(','); } is_json_text(o, &h.fixes[k]); k <- k + 1; }
+        _uf_cat(o, "]}\n");
+        $ret;
+    }
+    $if (fmt == IS_F_BRIEF) {
+        _uf_catl(o, path); o.push(':'); _uf_num(o, h.line); o.push(':'); _uf_num(o, off + 1);
+        _uf_cat(o, ": `"); _uf_catl(o, &h.typo); _uf_cat(o, "` -> "); is_backticked(o, &h.fixes); o.push(10);
+        $ret;
+    }
+    # long
+    _uf_cat(o, "error: `"); _uf_catl(o, &h.typo); _uf_cat(o, "` should be ");
+    $if (h.fixes.len() > 1) { _uf_cat(o, "one of "); }
+    is_backticked(o, &h.fixes);
+    o.push(10);
+    $var: uint64 w <- is_digits(h.line);
+    is_spaces(o, w + 1); _uf_cat(o, "--> "); _uf_catl(o, path); o.push(':'); _uf_num(o, h.line); o.push(':'); _uf_num(o, off + 1); o.push(10);
+    is_spaces(o, w + 1); _uf_cat(o, "|\n");
+    _uf_num(o, h.line); _uf_cat(o, " | ");
+    $if (h.kind == IS_K_PATH) { _uf_catl(o, path); } $else { _uf_catl(o, &is_line_text(src, h.line)); }
+    o.push(10);
+    is_spaces(o, w + 1); _uf_cat(o, "| "); is_spaces(o, off);
+    $var: uint64 u <- 0;
+    $while (u < h.bend - h.bstart) { o.push('^'); u <- u + 1; }
+    o.push(10);
+}
+# a diff of the changed lines: one hunk for each changed line, no context
+$fn: is_diff(o: &mut $list[uint8], path: &$list[uint8], a: &$list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 la <- 0;
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] == 10) { la <- la + 1; } i <- i + 1; }
+    $if (a.len() > 0 && a[a.len() as uint64 - 1] != 10) { la <- la + 1; }
+    $var: bool head <- false;
+    $var: uint64 n <- 1;
+    $while (n <= la) {
+        $var: $list[uint8] x <- is_line_text(a, n);
+        $var: $list[uint8] y <- is_line_text(b, n);
+        $if (!_uf_same(&x, &y)) {
+            $if (!head) { _uf_cat(o, "--- "); _uf_catl(o, path); _uf_cat(o, "\n+++ "); _uf_catl(o, path); _uf_cat(o, "\n"); head <- true; }
+            _uf_cat(o, "@@ -"); _uf_num(o, n); _uf_cat(o, " +"); _uf_num(o, n); _uf_cat(o, " @@\n-"); _uf_catl(o, &x); _uf_cat(o, "\n+"); _uf_catl(o, &y); o.push(10);
+        }
+        n <- n + 1;
+    }
+}
+$fn: is_value(a: &$list[uint8], prefix: str) -> $list[uint8] {
+    $var: $list[uint8] v <- [];
+    $var: uint64 k <- prefix.len;
+    $while (k < a.len() as uint64) { v.push(a[k]); k <- k + 1; }
+    $ret v;
+}
+$fn: is_in_order(l: &$list[$list[uint8]], t: &$list[uint8]) -> bool { $ret ws_in_list(l, t); }
+
+$fn: identifier_spell_main_ex(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], srcs: &$list[$list[uint8]], dict_texts: &$list[$list[uint8]], config_text: &$list[uint8],
+        out: &mut $list[uint8], err: &mut $list[uint8], formatted: &mut $list[$list[uint8]]) -> int64 {
+    $var: IsCfg cfg <- identifier_spell_cfg_new();
+    $while (formatted.len() > 0) { formatted.pop(); }
+    $var: uint64 f0 <- 0;
+    $while (f0 < names.len() as uint64) { formatted.push(_uf_lit("")); f0 <- f0 + 1; }
+    $if (config_text.len() > 0) {
+        $if (identifier_spell_load_config(config_text, &mut cfg) != 0) {
+            _uf_cat(err, "typos: the configuration file is not understood (line "); _uf_num(err, cfg.bad_line); _uf_cat(err, ")\n");
+            $ret 2;
+        }
+    }
+    $var: uint64 fmt <- IS_F_LONG;
+    $var: bool write <- false;
+    $var: bool diff <- false;
+    $var: bool list_ids <- false;
+    $var: bool list_words <- false;
+    $var: bool builtin <- false;
+    $var: uint64 i <- 0;
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] a <- _uf_copy(&argv[i]);
+        $if (_uf_eq(&a, "-w") || _uf_eq(&a, "--write-changes")) { write <- true; }
+        $elif (_uf_eq(&a, "--diff")) { diff <- true; }
+        $elif (_uf_eq(&a, "--identifiers")) { list_ids <- true; }
+        $elif (_uf_eq(&a, "--words")) { list_words <- true; }
+        $elif (_uf_eq(&a, "--builtin")) { builtin <- true; }
+        $elif (_uf_eq(&a, "--no-check-filenames")) { cfg.check_filename <- false; }
+        $elif (_uf_eq(&a, "--no-check-files")) { cfg.check_file <- false; }
+        $elif (_uf_starts(&a, "--exclude=")) { cfg.excludes.push(is_value(&a, "--exclude=")); }
+        $elif (_uf_starts(&a, "--locale=")) {
+            $var: uint64 loc <- 0;
+            $if (!identifier_spell_parse_locale(&is_value(&a, "--locale="), &mut loc)) { _uf_cat(err, "typos: the locale is en, en-us, en-gb, en-ca or en-au\n"); $ret 2; }
+            cfg.locale <- loc;
+        } $elif (_uf_starts(&a, "--format=")) {
+            $var: $list[uint8] f <- is_value(&a, "--format=");
+            $if (_uf_eq(&f, "silent")) { fmt <- IS_F_SILENT; } $elif (_uf_eq(&f, "brief")) { fmt <- IS_F_BRIEF; }
+            $elif (_uf_eq(&f, "long")) { fmt <- IS_F_LONG; } $elif (_uf_eq(&f, "json")) { fmt <- IS_F_JSON; }
+            $else { _uf_cat(err, "typos: the format is silent, brief, long or json\n"); $ret 2; }
+        }
+        i <- i + 1;
+    }
+    $var: WsDict d <- word_spell_dict_new();
+    $var: $list[$list[uint8]] none <- [];
+    $if (dict_texts.len() == 0 || builtin) { word_spell_dict_builtin(&mut d); }
+    $var: uint64 di <- 0;
+    $while (di < dict_texts.len() as uint64) { word_spell_dict_load(&mut d, &dict_texts[di], &none); di <- di + 1; }
+    $var: WsDict loc <- word_spell_dict_new();
+    identifier_spell_locale_dict(cfg.locale, &mut loc);
+    $var: uint64 left <- 0;
+    $var: $list[$list[uint8]] listed <- [];
+    $var: uint64 f <- 0;
+    $while (f < names.len() as uint64) {
+        $if (identifier_spell_path_excluded(&cfg, &names[f])) { f <- f + 1; $continue; }
+        $var: $list[IsHit] hits <- [];
+        $if (list_ids || list_words) {
+            $var: uint64 p <- 0;
+            $var: uint64 n <- srcs[f].len() as uint64;
+            $while (p < n) {
+                $if (!is_id_byte(srcs[f][p])) { p <- p + 1; $continue; }
+                $var: uint64 e <- p;
+                $while (e < n && is_id_byte(srcs[f][e])) { e <- e + 1; }
+                $var: $list[uint8] tok <- is_slice(&srcs[f], p, e);
+                $if (list_ids) { $if (!is_in_order(&listed, &tok)) { listed.push(_uf_copy(&tok)); _uf_catl(out, &tok); out.push(10); } }
+                $else {
+                    $var: uint64 ws <- 0;
+                    $var: uint64 we <- 0;
+                    $var: uint64 from <- 0;
+                    $while (is_next_word(&tok, from, &mut ws, &mut we)) {
+                        $var: $list[uint8] w <- is_slice(&tok, ws, we);
+                        $if (!is_in_order(&listed, &w)) { listed.push(_uf_copy(&w)); _uf_catl(out, &w); out.push(10); }
+                        from <- we;
+                    }
+                }
+                p <- e;
+            }
+            f <- f + 1;
+            $continue;
+        }
+        $if (cfg.check_filename) { identifier_spell_check_name(&names[f], &cfg, &d, &loc, &mut hits); }
+        $var: uint64 name_hits <- hits.len() as uint64;
+        $if (cfg.check_file) { identifier_spell_check_text(&srcs[f], &cfg, &d, &loc, &mut hits); }
+        $var: bool changed <- false;
+        $if (write || diff) {
+            $var: $list[uint8] nt <- [];
+            $if (identifier_spell_apply(&srcs[f], &hits, &mut nt) > 0) {
+                $if (write) { formatted[f] <- _uf_copy(&nt); } $else { is_diff(out, &names[f], &srcs[f], &nt); }
+                changed <- true;
+            }
+        }
+        $var: uint64 h <- 0;
+        $while (h < hits.len() as uint64) {
+            $var: bool done <- (write || diff) && hits[h].auto && hits[h].kind != IS_K_PATH;
+            $if (!done) { left <- left + 1; is_report(out, fmt, &names[f], &srcs[f], &hits[h]); }
+            h <- h + 1;
+        }
+        f <- f + 1;
+    }
+    $if (left > 0) { $ret 2; }
+    $ret 0;
+}

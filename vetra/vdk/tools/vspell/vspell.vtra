@@ -1,0 +1,129 @@
+$lang: 6;
+# ============================================================================
+# vspell: the spell checkers of the library devtools/code_quality as a command
+#   vspell words [-w] [-q N] [-L a,b] [-I FILE] [-D FILE]... [--builtin=clear] [--ignore-sic] [--count] FILE|FOLDER...        (word_spell: codespell)
+#   vspell idents [-w] [--diff] [--format=silent|brief|long|json] [--locale=L] [--config=FILE] [-D FILE]... [--builtin] [--exclude=GLOB]
+#                 [--no-check-filenames] [--no-check-files] [--identifiers | --words] FILE|FOLDER...                              (identifier_spell: typos)
+# Every file of the paths is read (a folder: every file below it that is not in .git and looks like text, 16 MiB at most); -D FILE adds a dictionary of the codespell format
+# (`wrong->right`); without one the built-in table is used. -w writes the fixes: the old file is replaced by a new one written beside it.
+# Exit: words 0 or 65 (a misspelling is left); idents 0 or 2; 2 also for bad usage or a file that cannot be read.
+# ============================================================================
+$import: ../tool_support/host_io::*;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/unused_find/scan;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/word_spell/ws_main;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/identifier_spell/is_main;
+
+$const: uint64 VP_FILE_LIMIT <- 16777216;
+$const: uint64 VP_DIR_LIMIT <- 100000;
+
+$fn: vp_eq(a: str, b: str) -> bool {
+    $if (a.length != b.length) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < a.length) { $if (a.byte_at(k) != b.byte_at(k)) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# a file is text when it has no NUL byte in its first 4096 bytes
+$fn: vp_is_text(data: &$list[uint8]) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < data.len() as uint64 && k < 4096) { $if (data[k] == 0) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+$fn: vp_walk(root: str, rel: str, names: &mut $list[$list[uint8]], srcs: &mut $list[$list[uint8]], bad: &mut uint64) -> void {
+    $var: str full <- root;
+    $if (rel.length > 0) { full <- h_join(root, rel); }
+    $var: HostStat st <- h_stat(full);
+    $if (st.kind == H_FILE) {
+        $var: $list[uint8] data <- [];
+        $if (h_read_file(full, VP_FILE_LIMIT, &mut data) == H_READ_OK) { $if (vp_is_text(&data)) { names.push(h_bytes(rel)); srcs.push(data); } }
+        $else { h_err("cannot read "); h_err(full); h_err("\n"); *bad <- *bad + 1; }
+        $ret;
+    }
+    $if (st.kind != H_DIR) { h_err("no such file or folder: "); h_err(full); h_err("\n"); *bad <- *bad + 1; $ret; }
+    $var: $list[str] entries <- [];
+    $if (!h_list_dir(full, VP_DIR_LIMIT, &mut entries)) { h_err("cannot read the folder "); h_err(full); h_err("\n"); *bad <- *bad + 1; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < entries.len()) {
+        $var: str e <- entries[i];
+        $var: str r <- h_join(rel, e);
+        $if (rel.length == 0) { r <- e; }
+        $var: HostStat es <- h_stat(h_join(root, r));
+        $if (es.kind == H_DIR) { $if (!vp_eq(e, ".git")) { vp_walk(root, r, names, srcs, bad); } }
+        $elif (es.kind == H_FILE) {
+            $var: $list[uint8] data <- [];
+            $if (h_read_file(h_join(root, r), VP_FILE_LIMIT, &mut data) == H_READ_OK) { $if (vp_is_text(&data)) { names.push(h_bytes(r)); srcs.push(data); } }
+        }
+        i <- i + 1;
+    }
+}
+$fn: vp_replace(path: str, data: &$list[uint8]) -> bool {
+    $var: str tmp <- h_join(h_parent(path), ".vspell-new");
+    h_unlink(tmp);
+    $if (!h_write_new(tmp, data.data, data.len(), 420)) { $ret false; }
+    $ret h_rename(tmp, path);
+}
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $if (args.len() < 2 || (!vp_eq(args[1], "words") && !vp_eq(args[1], "idents"))) {
+        h_err("usage: vspell words|idents [options] FILE|FOLDER...\n");
+        $ret 2;
+    }
+    $var: bool words <- vp_eq(args[1], "words");
+    $var: str root <- h_working_folder();
+    $var: $list[$list[uint8]] av <- [];
+    $var: $list[str] paths <- [];
+    $var: $list[$list[uint8]] dicts <- [];
+    $var: $list[uint8] ignore_text <- [];
+    $var: $list[uint8] config_text <- [];
+    $var: uint64 i <- 2;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (vp_eq(a, "-C") && i < args.len()) { root <- args[i]; i <- i + 1; $continue; }
+        $if ((vp_eq(a, "-D") || vp_eq(a, "--dictionary")) && i < args.len()) {
+            $var: $list[uint8] t <- [];
+            $if (h_read_file(h_join(root, args[i]), 67108864, &mut t) != H_READ_OK) { h_err("vspell: cannot read the dictionary\n"); $ret 2; }
+            dicts.push(t);
+            i <- i + 1;
+            $continue;
+        }
+        $if ((vp_eq(a, "-I") || vp_eq(a, "--ignore-words")) && i < args.len()) {
+            $if (h_read_file(h_join(root, args[i]), VP_FILE_LIMIT, &mut ignore_text) != H_READ_OK) { h_err("vspell: cannot read the ignore words file\n"); $ret 2; }
+            i <- i + 1;
+            $continue;
+        }
+        $if (a.length > 9 && a.starts_with("--config=")) {
+            $if (h_read_file(h_join(root, a.slice(9, a.length)), VP_FILE_LIMIT, &mut config_text) != H_READ_OK) { h_err("vspell: cannot read the configuration file\n"); $ret 2; }
+            $continue;
+        }
+        $if ((vp_eq(a, "-q") || vp_eq(a, "--quiet-level") || vp_eq(a, "-L")) && i < args.len()) {
+            $var: $list[uint8] o <- h_bytes(a);
+            $if (!vp_eq(a, "--quiet-level")) { o <- h_bytes(a); } $else { o <- h_bytes("--quiet-level="); }
+            _uf_cat(&mut o, args[i]);
+            av.push(o);
+            i <- i + 1;
+            $continue;
+        }
+        $if (a.length > 1 && a.byte_at(0) == 45) { av.push(h_bytes(a)); } $else { paths.push(a); }
+    }
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $var: uint64 bad <- 0;
+    i <- 0;
+    $while (i < paths.len()) { vp_walk(root, paths[i], &mut names, &mut srcs, &mut bad); i <- i + 1; }
+    $if (paths.len() == 0) { h_err("vspell: no file or folder given\n"); $ret 2; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    $var: $list[$list[uint8]] fixed <- [];
+    $var: int64 rc <- 0;
+    $if (words) { rc <- word_spell_main_ex(&av, &names, &srcs, &dicts, &ignore_text, &mut out, &mut errs, &mut fixed); }
+    $else { rc <- identifier_spell_main_ex(&av, &names, &srcs, &dicts, &config_text, &mut out, &mut errs, &mut fixed); }
+    $if (errs.len() > 0) { h_write_fd(2, errs.data, errs.len()); }
+    h_out_bytes(&out);
+    i <- 0;
+    $while (i < fixed.len()) {
+        $if (fixed[i].len() > 0 && !vp_replace(h_join(root, h_str_range(&names[i], 0, names[i].len())), &fixed[i])) { h_err("vspell: cannot write a fixed file\n"); $ret 2; }
+        i <- i + 1;
+    }
+    $if (bad > 0) { $ret 2; }
+    $ret rc;
+}

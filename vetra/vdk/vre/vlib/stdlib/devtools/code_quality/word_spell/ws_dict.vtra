@@ -1,0 +1,254 @@
+$lang: 6;
+# ws_dict.vtra : the misspelling dictionary shared by word_spell (codespell) and identifier_spell (typos).
+# A dictionary file has one line `wrong->right` (codespell format; the key and the data are lower case). A data with a comma is not a fix of its own:
+# `wrong->a, b,` lists candidates and `wrong->a, the reason` gives a reason (the text after the last comma); such a line is reported and never written.
+# A key with an apostrophe also gets the spelling with a typographic one (U+2019). A later line for a key replaces an earlier one, so a project dictionary that is loaded
+# after the built-in table overrides it. The entries sit in one byte buffer, in a list sorted by key, found by binary search.
+$import: ../unused_find/scan;
+$import: ./ws_table;
+
+$struct: WsDict {
+    $list[uint8] buf;
+    $list[uint64] ks;
+    $list[uint64] ke;
+    $list[uint64] ds;
+    $list[uint64] de;
+    $list[uint64] rs;
+    $list[uint64] re;
+    $list[bool] fixable;
+    $list[uint64] order;
+}
+$fn: word_spell_dict_new() -> WsDict {
+    $ret WsDict { buf: [], ks: [], ke: [], ds: [], de: [], rs: [], re: [], fixable: [], order: [] };
+}
+$fn: word_spell_dict_len(d: &WsDict) -> uint64 { $ret d.ks.len() as uint64; }
+
+$fn: ws_lower_byte(c: uint8) -> uint8 {
+    $if (c >= 65 && c <= 90) { $ret c + 32; }
+    $ret c;
+}
+$fn: ws_is_space(c: uint8) -> bool { $ret c == 32 || c == 9 || c == 13 || c == 10; }
+# the bytes of a..b of t, trimmed of spaces at both ends
+$fn: ws_trim(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: uint64 s <- a;
+    $var: uint64 e <- b;
+    $while (s < e && ws_is_space(t[s])) { s <- s + 1; }
+    $while (e > s && ws_is_space(t[e - 1])) { e <- e - 1; }
+    $var: $list[uint8] o <- [];
+    $while (s < e) { o.push(t[s]); s <- s + 1; }
+    $ret o;
+}
+$fn: ws_lower_list(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { o.push(ws_lower_byte(t[i])); i <- i + 1; }
+    $ret o;
+}
+# the comma separated words of a text (also separated by lines), lower case or as written
+$fn: ws_split_words(t: &$list[uint8], lower: bool, out: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 s <- 0;
+    $var: uint64 a <- 0;
+    $while (a <= n) {
+        $if (a == n || t[a] == ',' || t[a] == 10) {
+            $var: $list[uint8] w <- ws_trim(t, s, a);
+            $if (w.len() > 0) { $if (lower) { out.push(ws_lower_list(&w)); } $else { out.push(w); } }
+            s <- a + 1;
+        }
+        a <- a + 1;
+    }
+}
+$fn: ws_in_list(l: &$list[$list[uint8]], w: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { $if (_uf_same(&l[i], w)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: ws_has_byte(t: &$list[uint8], c: uint8) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == c) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# the text with every ASCII apostrophe replaced by the typographic one
+$fn: ws_curly(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $if (t[i] == 39) { o.push(226); o.push(128); o.push(153); } $else { o.push(t[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# one entry: data is the right side as written (lower case); the comma rule of codespell
+$fn: ws_add(d: &mut WsDict, key: &$list[uint8], data: &$list[uint8]) -> void {
+    $var: $list[uint8] fixtext <- ws_trim(data, 0, data.len() as uint64);
+    $var: $list[uint8] reason <- [];
+    $var: bool fix <- true;
+    $var: uint64 last <- 0;
+    $var: bool comma <- false;
+    $var: uint64 i <- 0;
+    $while (i < fixtext.len() as uint64) { $if (fixtext[i] == ',') { last <- i; comma <- true; } i <- i + 1; }
+    $if (comma) {
+        fix <- false;
+        reason <- ws_trim(&fixtext, last + 1, fixtext.len() as uint64);
+        fixtext <- ws_trim(&fixtext, 0, last);
+    }
+    d.ks.push(d.buf.len() as uint64); _uf_catl(&mut d.buf, key); d.ke.push(d.buf.len() as uint64);
+    d.ds.push(d.buf.len() as uint64); _uf_catl(&mut d.buf, &fixtext); d.de.push(d.buf.len() as uint64);
+    d.rs.push(d.buf.len() as uint64); _uf_catl(&mut d.buf, &reason); d.re.push(d.buf.len() as uint64);
+    d.fixable.push(fix);
+}
+$fn: ws_cmp_entry(d: &WsDict, e: uint64, w: &$list[uint8]) -> int64 {
+    $var: uint64 a <- d.ks[e];
+    $var: uint64 b <- d.ke[e];
+    $var: uint64 k <- 0;
+    $while (a + k < b && k < w.len() as uint64) {
+        $if (d.buf[a + k] < w[k]) { $ret 0 - 1; }
+        $if (d.buf[a + k] > w[k]) { $ret 1; }
+        k <- k + 1;
+    }
+    $if (b - a < w.len() as uint64) { $ret 0 - 1; }
+    $if (b - a > w.len() as uint64) { $ret 1; }
+    $ret 0;
+}
+$fn: ws_cmp_entries(d: &WsDict, x: uint64, y: uint64) -> int64 {
+    $var: uint64 a <- d.ks[x];
+    $var: uint64 b <- d.ke[x];
+    $var: uint64 c <- d.ks[y];
+    $var: uint64 e <- d.ke[y];
+    $var: uint64 k <- 0;
+    $while (a + k < b && c + k < e) {
+        $if (d.buf[a + k] < d.buf[c + k]) { $ret 0 - 1; }
+        $if (d.buf[a + k] > d.buf[c + k]) { $ret 1; }
+        k <- k + 1;
+    }
+    $if (b - a < e - c) { $ret 0 - 1; }
+    $if (b - a > e - c) { $ret 1; }
+    $ret 0;
+}
+# the order of the entries by key; equal keys keep the order they were added in (a merge sort that is stable)
+$fn: ws_sort(d: &mut WsDict) -> void {
+    $var: uint64 n <- d.ks.len() as uint64;
+    $var: $list[uint64] a <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { a.push(i); i <- i + 1; }
+    $var: $list[uint64] b <- [];
+    i <- 0;
+    $while (i < n) { b.push(0); i <- i + 1; }
+    $var: uint64 width <- 1;
+    $while (width < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- lo + width;
+            $if (mid > n) { mid <- n; }
+            $var: uint64 hi <- lo + width * 2;
+            $if (hi > n) { hi <- n; }
+            $var: uint64 x <- lo;
+            $var: uint64 y <- mid;
+            $var: uint64 o <- lo;
+            $while (x < mid && y < hi) {
+                $if (ws_cmp_entries(d, a[y], a[x]) < 0) { b[o] <- a[y]; y <- y + 1; } $else { b[o] <- a[x]; x <- x + 1; }
+                o <- o + 1;
+            }
+            $while (x < mid) { b[o] <- a[x]; x <- x + 1; o <- o + 1; }
+            $while (y < hi) { b[o] <- a[y]; y <- y + 1; o <- o + 1; }
+            lo <- lo + width * 2;
+        }
+        $var: uint64 t <- 0;
+        $while (t < n) { a[t] <- b[t]; t <- t + 1; }
+        width <- width * 2;
+    }
+    d.order <- a;
+}
+# the lines of a dictionary text are added; ignore lists the keys that are not taken (lower case words). Returns the number of lines taken.
+$fn: word_spell_dict_load(d: &mut WsDict, text: &$list[uint8], ignore: &$list[$list[uint8]]) -> uint64 {
+    $var: uint64 n <- text.len() as uint64;
+    $var: uint64 a <- 0;
+    $var: uint64 taken <- 0;
+    $while (a < n) {
+        $var: uint64 e <- a;
+        $while (e < n && text[e] != 10) { e <- e + 1; }
+        $var: uint64 arrow <- n;
+        $var: uint64 k <- a;
+        $while (k + 1 < e) { $if (text[k] == '-' && text[k + 1] == '>') { arrow <- k; $break; } k <- k + 1; }
+        $if (arrow < e) {
+            $var: $list[uint8] key <- ws_lower_list(&ws_trim(text, a, arrow));
+            $var: $list[uint8] data <- ws_lower_list(&ws_trim(text, arrow + 2, e));
+            $if (key.len() > 0 && !ws_in_list(ignore, &key)) {
+                ws_add(d, &key, &data);
+                taken <- taken + 1;
+                $if (ws_has_byte(&key, 39)) {
+                    $var: $list[uint8] ak <- ws_curly(&key);
+                    $if (!ws_in_list(ignore, &ak)) { ws_add(d, &ak, &ws_curly(&data)); }
+                }
+            }
+        }
+        a <- e + 1;
+    }
+    ws_sort(d);
+    $ret taken;
+}
+# the built-in table
+$fn: word_spell_dict_builtin(d: &mut WsDict) -> uint64 {
+    $var: $list[uint8] t <- [];
+    word_spell_builtin_table(&mut t);
+    $var: $list[$list[uint8]] none <- [];
+    $ret word_spell_dict_load(d, &t, &none);
+}
+# the entry of a lower case word, or -1
+$fn: word_spell_lookup(d: &WsDict, w: &$list[uint8]) -> int64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- d.order.len() as uint64;
+    # the first position whose key is greater than w
+    $while (lo < hi) {
+        $var: uint64 m <- (lo + hi) / 2;
+        $if (ws_cmp_entry(d, d.order[m], w) <= 0) { lo <- m + 1; } $else { hi <- m; }
+    }
+    $if (lo == 0) { $ret 0 - 1; }
+    $var: uint64 e <- d.order[lo - 1];
+    $if (ws_cmp_entry(d, e, w) != 0) { $ret 0 - 1; }
+    $ret e as int64;
+}
+$fn: ws_slice(d: &WsDict, a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $while (a < b) { o.push(d.buf[a]); a <- a + 1; }
+    $ret o;
+}
+# the right side of the entry as written in the dictionary, and its reason
+$fn: word_spell_entry_data(d: &WsDict, e: uint64) -> $list[uint8] { $ret ws_slice(d, d.ds[e], d.de[e]); }
+$fn: word_spell_entry_reason(d: &WsDict, e: uint64) -> $list[uint8] { $ret ws_slice(d, d.rs[e], d.re[e]); }
+$fn: word_spell_entry_fixable(d: &WsDict, e: uint64) -> bool { $ret d.fixable[e]; }
+
+# the case of a word: 0 lower or unknown, 1 first letter upper and the rest lower (also a single upper letter), 2 all upper with more than one letter
+$fn: word_spell_case_of(w: &$list[uint8]) -> uint64 {
+    $var: uint64 up <- 0;
+    $var: uint64 lo <- 0;
+    $var: uint64 i <- 0;
+    $var: bool first_up <- false;
+    $while (i < w.len() as uint64) {
+        $if (w[i] >= 65 && w[i] <= 90) { up <- up + 1; $if (i == 0) { first_up <- true; } }
+        $if (w[i] >= 97 && w[i] <= 122) { lo <- lo + 1; }
+        i <- i + 1;
+    }
+    $if (up == 0) { $ret 0; }
+    $if (first_up && up == 1) { $ret 1; }
+    $if (lo == 0) { $ret 2; }
+    $ret 0;
+}
+# fix_case of codespell: a word that is written Capitalized has each candidate capitalized, a word that is written in upper case gets upper case, anything else the dictionary spelling
+$fn: word_spell_fix_case(word: &$list[uint8], fix: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 k <- word_spell_case_of(word);
+    $var: $list[uint8] o <- [];
+    $var: bool at_start <- true;
+    $var: uint64 i <- 0;
+    $while (i < fix.len() as uint64) {
+        $var: uint8 c <- fix[i];
+        $if (k == 2 && c >= 97 && c <= 122) { c <- c - 32; }
+        $if (k == 1) {
+            $if (at_start && c >= 97 && c <= 122) { c <- c - 32; }
+            $if (c == ',') { at_start <- true; } $elif (!ws_is_space(c)) { at_start <- false; }
+        }
+        o.push(c);
+        i <- i + 1;
+    }
+    $ret o;
+}

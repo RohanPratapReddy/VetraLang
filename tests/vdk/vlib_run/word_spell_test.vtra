@@ -1,0 +1,80 @@
+$lang: 6;
+# word_spell_test.vtra : the codespell port (devtools/code_quality/word_spell) on small texts; the expected outputs follow the rules of codespell 2.4 (fix_case, the comma rule of
+# the dictionary lines, the ignore tags, [sic], the escape rule) and were written by hand.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/word_spell/ws_main;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+
+# the command on one text with the dictionary text and the arguments; the output and the status are compared
+$fn: run(tag: str, src: str, dict: str, args: str, want: str, want_rc: int64) -> uint64 {
+    $var: $list[$list[uint8]] argv <- [];
+    $var: $list[uint8] w <- [];
+    $var: $list[uint8] a <- _uf_lit(args);
+    $var: uint64 i <- 0;
+    $while (i <= a.len() as uint64) {
+        $if (i == a.len() as uint64 || a[i] == ' ') { $if (w.len() > 0) { argv.push(_uf_copy(&w)); w <- []; } } $else { w.push(a[i]); }
+        i <- i + 1;
+    }
+    $var: $list[$list[uint8]] names <- [_uf_lit("a.txt")];
+    $var: $list[$list[uint8]] srcs <- [_uf_lit(src)];
+    $var: $list[$list[uint8]] dicts <- [];
+    $if (dict.len > 0) { dicts.push(_uf_lit(dict)); }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] err <- [];
+    $var: $list[$list[uint8]] formatted <- [];
+    $var: $list[uint8] ign <- [];
+    $var: int64 rc <- word_spell_main_ex(&argv, &names, &srcs, &dicts, &ign, &mut out, &mut err, &mut formatted);
+    $if (!_uf_eq(&out, want) || rc != want_rc) {
+        say(tag); say(": got rc "); $var: $list[uint8] n <- []; _uf_num(&mut n, rc as uint64); $sys_call(1, 1, n.ptr, n.len()); say(" ["); $sys_call(1, 1, out.ptr, out.len()); say("] want ["); say(want); say("]\n");
+        $ret 1;
+    }
+    $ret 0;
+}
+# the text that -w writes
+$fn: runw(tag: str, src: str, dict: str, want: str) -> uint64 {
+    $var: $list[$list[uint8]] argv <- [_uf_lit("-w"), _uf_lit("--builtin=clear")];
+    $var: $list[$list[uint8]] names <- [_uf_lit("a.txt")];
+    $var: $list[$list[uint8]] srcs <- [_uf_lit(src)];
+    $var: $list[$list[uint8]] dicts <- [];
+    $if (dict.len > 0) { dicts.push(_uf_lit(dict)); }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] err <- [];
+    $var: $list[$list[uint8]] formatted <- [];
+    $var: $list[uint8] ign <- [];
+    word_spell_main_ex(&argv, &names, &srcs, &dicts, &ign, &mut out, &mut err, &mut formatted);
+    $if (!_uf_eq(&formatted[0], want)) {
+        say(tag); say(": written ["); $sys_call(1, 1, formatted[0].ptr, formatted[0].len()); say("] want ["); say(want); say("]\n");
+        $ret 1;
+    }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    bad <- bad + run("a built-in misspelling", "we recieve it\n", "", "", "a.txt:1: recieve ==> receive\n", 65);
+    bad <- bad + run("a text without misspelling", "we receive it\n", "", "", "", 0);
+    bad <- bad + run("capitalized", "Recieve it\n", "", "", "a.txt:1: Recieve ==> Receive\n", 65);
+    bad <- bad + run("upper case", "RECIEVE IT\n", "", "", "a.txt:1: RECIEVE ==> RECEIVE\n", 65);
+    bad <- bad + run("line numbers", "ok\nok\nteh x\n", "teh->the\n", "", "a.txt:3: teh ==> the\n", 65);
+    bad <- bad + run("a project dictionary replaces the built-in entry", "recieve\n", "recieve->get\n", "", "a.txt:1: recieve ==> get\n", 65);
+    bad <- bad + run("candidates are listed", "raison\n", "raison->reason, raisin,\n", "", "a.txt:1: raison ==> reason, raisin\n", 65);
+    bad <- bad + run("a reason is shown", "bye\n", "bye->by, because of the greeting\n", "", "a.txt:1: bye ==> by  | because of the greeting\n", 65);
+    bad <- bad + run("capitalized candidates", "Raison\n", "raison->reason, raisin,\n", "", "a.txt:1: Raison ==> Reason, Raisin\n", 65);
+    bad <- bad + run("the quiet level 4 hides a reason", "bye\n", "bye->by, because\n", "-q4", "", 0);
+    bad <- bad + run("the quiet level 8 hides a hit that has no reason", "teh\n", "teh->the\n", "-q8", "", 0);
+    bad <- bad + run("ignore words list", "teh and recieve\n", "teh->the\n", "--builtin=clear -Lteh", "a.txt:1: recieve ==> receive\n", 65);
+    bad <- bad + run("the ignore list is also kept out of the dictionary", "teh\n", "teh->the\n", "--ignore-words-list=TEH", "", 0);
+    bad <- bad + run("an inline ignore", "teh # codespell:ignore\n", "teh->the\n", "", "", 0);
+    bad <- bad + run("an inline ignore of a named word", "teh recieve # codespell:ignore teh\n", "teh->the\n", "--builtin=clear", "a.txt:1: recieve ==> receive\n", 65);
+    bad <- bad + run("an ignore of the next line", "# codespell:ignore-next-line\nteh\nteh\n", "teh->the\n", "", "a.txt:3: teh ==> the\n", 65);
+    bad <- bad + run("ignore-next-line is not the inline tag", "teh # codespell:ignore-next-line\nteh\n", "teh->the\n", "", "a.txt:1: teh ==> the\n", 65);
+    bad <- bad + run("sic", "\"teh\" [sic]\n", "teh->the\n", "--ignore-sic", "", 0);
+    bad <- bad + run("sic is only looked for when asked", "\"teh\" [sic]\n", "teh->the\n", "", "a.txt:1: teh ==> the\n", 65);
+    bad <- bad + run("an escape sequence before a word", "x\\nteh\n", "teh->the\n", "", "", 0);
+    bad <- bad + run("a word with an underscore is one word", "do_recieve\n", "", "", "", 0);
+    bad <- bad + run("an apostrophe in the key", "dont\n", "don't->do not\ndon't->do not\n", "", "", 0);
+    bad <- bad + run("the apostrophe of typography", "we couldn’t\n", "couldn't->could not\n", "", "a.txt:1: couldn’t ==> could not\n", 65);
+    bad <- bad + run("the count", "teh\n", "teh->the\n", "--count", "a.txt:1: teh ==> the\n", 65);
+    bad <- bad + runw("write", "we recieve teh thing; Recieve\n", "teh->the\n", "we receive the thing; Receive\n");
+    bad <- bad + runw("a candidate list is not written", "raison\n", "raison->reason, raisin,\n", "");
+    bad <- bad + runw("nothing to write", "fine\n", "", "");
+    $ret bad as int64;
+}

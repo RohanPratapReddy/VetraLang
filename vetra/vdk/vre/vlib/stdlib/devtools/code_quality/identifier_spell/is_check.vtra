@@ -1,0 +1,300 @@
+$lang: 6;
+# is_check.vtra : identifier_spell as typos does it. The text is cut into identifiers (runs of letters, digits and `_`); some tokens are not looked at: a hex number of at least 8
+# digits (also with 0x), a UUID, a long base64 run (90 or more bytes), an URL, an e-mail address. An identifier is first looked up whole in the identifier table
+# (extend-identifiers); otherwise it is split into words (at `_`, at digits, from lower to upper case, and before the last capital of a run of capitals when a lower case
+# letter follows: `HTTPServer` is `HTTP`, `Server`) and each word is looked up: first the word table of the configuration (extend-words), then the dictionary, then the locale table.
+# A word is corrected in its own case (lower, Title, UPPER). The corrections come out as a list: a dictionary entry with a single candidate and no reason is a correction
+# that -w writes; a line with several candidates or a reason is only reported.
+# Not built: extend-ignore-re and the other regular expressions of the configuration, the variant tables of typos-varcon (the locale table below is a short one), the file types.
+$import: ../unused_find/scan;
+$import: ../word_spell/ws_dict;
+$import: ./errors;
+
+$struct: IsHit {
+    uint64 line;
+    uint64 col;
+    uint64 bstart;
+    uint64 bend;
+    uint64 kind;
+    $list[uint8] typo;
+    $list[$list[uint8]] fixes;
+    bool auto;
+}
+# kind: 0 a word of an identifier, 1 a whole identifier of the identifier table, 2 a word of a file name
+$const: uint64 IS_K_WORD <- 0;
+$const: uint64 IS_K_IDENT <- 1;
+$const: uint64 IS_K_PATH <- 2;
+
+$struct: IsCfg {
+    $list[$list[uint8]] id_keys;
+    $list[$list[uint8]] id_vals;
+    $list[$list[uint8]] word_keys;
+    $list[$list[uint8]] word_vals;
+    $list[$list[uint8]] excludes;
+    bool check_filename;
+    bool check_file;
+    uint64 locale;
+    uint64 bad_line;
+}
+$fn: identifier_spell_cfg_new() -> IsCfg {
+    $ret IsCfg { id_keys: [], id_vals: [], word_keys: [], word_vals: [], excludes: [], check_filename: true, check_file: true, locale: 0, bad_line: 0 };
+}
+
+$fn: is_alpha_up(c: uint8) -> bool { $ret c >= 65 && c <= 90; }
+$fn: is_alpha_lo(c: uint8) -> bool { $ret c >= 97 && c <= 122; }
+$fn: is_digit(c: uint8) -> bool { $ret c >= 48 && c <= 57; }
+$fn: is_id_byte(c: uint8) -> bool { $ret is_alpha_up(c) || is_alpha_lo(c) || is_digit(c) || c == '_'; }
+$fn: is_hex_byte(c: uint8) -> bool { $ret is_digit(c) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102); }
+
+# the next word of the identifier id at or after from: its bounds, and whether it was found
+$fn: is_next_word(id: &$list[uint8], from: uint64, start: &mut uint64, stop: &mut uint64) -> bool {
+    $var: uint64 n <- id.len() as uint64;
+    $var: uint64 i <- from;
+    $while (i < n && !is_alpha_up(id[i]) && !is_alpha_lo(id[i])) { i <- i + 1; }
+    $if (i >= n) { $ret false; }
+    *start <- i;
+    $var: uint64 j <- i + 1;
+    $if (is_alpha_up(id[i])) {
+        $if (j < n && is_alpha_up(id[j])) {
+            $while (j < n && is_alpha_up(id[j])) { j <- j + 1; }
+            $if (j < n && is_alpha_lo(id[j])) { j <- j - 1; }
+        } $else {
+            $while (j < n && is_alpha_lo(id[j])) { j <- j + 1; }
+        }
+    } $else {
+        $while (j < n && is_alpha_lo(id[j])) { j <- j + 1; }
+    }
+    *stop <- j;
+    $ret true;
+}
+$fn: is_slice(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $while (a < b) { o.push(t[a]); a <- a + 1; }
+    $ret o;
+}
+
+# ---- the tokens that are not looked at
+# 8 or more hex digits after an optional 0x, and nothing else
+$fn: is_hex_token(src: &$list[uint8], a: uint64, b: uint64) -> bool {
+    $var: uint64 i <- a;
+    $if (b - a > 2 && src[a] == '0' && (src[a + 1] == 'x' || src[a + 1] == 'X')) { i <- a + 2; }
+    $var: uint64 n <- 0;
+    $while (i < b) { $if (!is_hex_byte(src[i])) { $ret false; } n <- n + 1; i <- i + 1; }
+    $ret n >= 8;
+}
+# a UUID (8-4-4-4-12 hex digits) at p: its length 36, or 0
+$fn: is_uuid_at(src: &$list[uint8], p: uint64, limit: uint64) -> uint64 {
+    $if (p + 36 > limit) { $ret 0; }
+    $var: uint64 k <- 0;
+    $while (k < 36) {
+        $var: uint8 c <- src[p + k];
+        $if (k == 8 || k == 13 || k == 18 || k == 23) { $if (c != '-') { $ret 0; } }
+        $elif (!is_hex_byte(c)) { $ret 0; }
+        k <- k + 1;
+    }
+    $if (p + 36 < limit && is_id_byte(src[p + 36])) { $ret 0; }
+    $ret 36;
+}
+# a run of 90 or more bytes of the base64 alphabet at p: its length, or 0
+$fn: is_base64_at(src: &$list[uint8], p: uint64, limit: uint64) -> uint64 {
+    $var: uint64 i <- p;
+    $while (i < limit && (is_id_byte(src[i]) || src[i] == '+' || src[i] == '/' || src[i] == '=')) { i <- i + 1; }
+    $if (i - p >= 90) { $ret i - p; }
+    $ret 0;
+}
+# an URL that starts at p (scheme://, up to white space): its length, or 0
+$fn: is_url_at(src: &$list[uint8], p: uint64, limit: uint64) -> uint64 {
+    $var: uint64 i <- p;
+    $while (i < limit && is_alpha_lo(src[i])) { i <- i + 1; }
+    $if (i == p || i + 2 >= limit || src[i] != ':' || src[i + 1] != '/' || src[i + 2] != '/') { $ret 0; }
+    $var: uint64 e <- i + 3;
+    $while (e < limit && src[e] != 32 && src[e] != 9 && src[e] != 10 && src[e] != 13) { e <- e + 1; }
+    $ret e - p;
+}
+$fn: is_mail_byte(c: uint8) -> bool { $ret is_id_byte(c) || c == '.' || c == '%' || c == '+' || c == '-'; }
+# an e-mail address that starts at p: its length, or 0
+$fn: is_email_at(src: &$list[uint8], p: uint64, limit: uint64) -> uint64 {
+    $var: uint64 i <- p;
+    $while (i < limit && is_mail_byte(src[i])) { i <- i + 1; }
+    $if (i == p || i >= limit || src[i] != '@') { $ret 0; }
+    $var: uint64 e <- i + 1;
+    $while (e < limit && (is_id_byte(src[e]) || src[e] == '.' || src[e] == '-')) { e <- e + 1; }
+    $if (e == i + 1) { $ret 0; }
+    $ret e - p;
+}
+
+# ---- the locale table: pairs (British, American) of words that differ. The table of locale en-us flags the British spellings, the one of en-gb the American ones
+$fn: is_locale_table(o: &mut $list[uint8]) -> void {
+    _uf_cat(o, "colour->color\ncolours->colors\ncoloured->colored\ncolouring->coloring\nbehaviour->behavior\nbehaviours->behaviors\nfavourite->favorite\nfavour->favor\nhonour->honor\n");
+    _uf_cat(o, "neighbour->neighbor\nneighbours->neighbors\ncentre->center\ncentres->centers\nmetre->meter\nmetres->meters\nlitre->liter\ntheatre->theater\nanalyse->analyze\n");
+    _uf_cat(o, "analysed->analyzed\nanalysing->analyzing\ncatalogue->catalog\ndefence->defense\nlicence->license\ngrey->gray\ntravelled->traveled\ntravelling->traveling\ncancelled->canceled\n");
+    _uf_cat(o, "cancelling->canceling\nlabelled->labeled\nlabelling->labeling\nmodelled->modeled\nmodelling->modeling\norganise->organize\norganised->organized\norganisation->organization\n");
+    _uf_cat(o, "realise->realize\nrealised->realized\nrecognise->recognize\nrecognised->recognized\noptimise->optimize\noptimised->optimized\noptimisation->optimization\nminimise->minimize\n");
+    _uf_cat(o, "maximise->maximize\ninitialise->initialize\ninitialised->initialized\ninitialisation->initialization\nserialise->serialize\nserialised->serialized\nserialisation->serialization\n");
+    _uf_cat(o, "normalise->normalize\nnormalised->normalized\nnormalisation->normalization\nfinalise->finalize\nsynchronise->synchronize\nsynchronised->synchronized\nsummarise->summarize\n");
+    _uf_cat(o, "customise->customize\ncustomised->customized\nutilise->utilize\nauthorise->authorize\nauthorised->authorized\nauthorisation->authorization\nvisualise->visualize\n");
+    _uf_cat(o, "generalise->generalize\nspecialise->specialize\nparameterise->parameterize\ncharacterise->characterize\nartefact->artifact\nartefacts->artifacts\nprogramme->program\n");
+    _uf_cat(o, "calibre->caliber\nsceptic->skeptic\nsceptical->skeptical\nplough->plow\nmould->mold\naluminium->aluminum\ncheque->check\ndraught->draft\nenrol->enroll\nfulfil->fulfill\n");
+}
+# the table of a locale as a dictionary: 1 en-us (British spellings are flagged), 2 en-gb (American spellings are flagged); other locales have no table
+$fn: identifier_spell_locale_dict(locale: uint64, d: &mut WsDict) -> void {
+    $if (locale != 1 && locale != 2) { $ret; }
+    $var: $list[uint8] t <- [];
+    is_locale_table(&mut t);
+    $var: $list[uint8] rev <- [];
+    $if (locale == 2) {
+        # swap the sides of each line
+        $var: uint64 n <- t.len() as uint64;
+        $var: uint64 a <- 0;
+        $while (a < n) {
+            $var: uint64 e <- a;
+            $while (e < n && t[e] != 10) { e <- e + 1; }
+            $var: uint64 arrow <- a;
+            $while (arrow + 1 < e && !(t[arrow] == '-' && t[arrow + 1] == '>')) { arrow <- arrow + 1; }
+            $if (arrow + 1 < e) {
+                $var: uint64 x <- arrow + 2;
+                $while (x < e) { rev.push(t[x]); x <- x + 1; }
+                rev.push('-'); rev.push('>');
+                x <- a;
+                $while (x < arrow) { rev.push(t[x]); x <- x + 1; }
+                rev.push(10);
+            }
+            a <- e + 1;
+        }
+        t <- rev;
+    }
+    $var: $list[$list[uint8]] none <- [];
+    word_spell_dict_load(d, &t, &none);
+}
+
+# the correction of one word: the list of the candidates (empty when the word is fine) and whether -w writes it. Order of the tables: extend-words, the dictionary, the locale dictionary
+$fn: identifier_spell_correct_word(word: &$list[uint8], cfg: &IsCfg, d: &WsDict, loc: &WsDict, fixes: &mut $list[$list[uint8]], auto: &mut bool) -> bool {
+    $var: $list[uint8] lw <- ws_lower_list(word);
+    $var: uint64 i <- 0;
+    $while (i < cfg.word_keys.len() as uint64) {
+        $if (_uf_same(&cfg.word_keys[i], &lw)) {
+            $if (_uf_same(&cfg.word_vals[i], &lw)) { $ret false; }
+            fixes.push(word_spell_fix_case(word, &cfg.word_vals[i]));
+            *auto <- true;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $var: int64 e <- word_spell_lookup(d, &lw);
+    $var: bool from_loc <- false;
+    $var: $list[uint8] data <- [];
+    $var: bool fixable <- false;
+    $if (e >= 0) {
+        data <- word_spell_entry_data(d, e as uint64);
+        fixable <- word_spell_entry_fixable(d, e as uint64);
+    } $else {
+        e <- word_spell_lookup(loc, &lw);
+        $if (e < 0) { $ret false; }
+        data <- word_spell_entry_data(loc, e as uint64);
+        fixable <- word_spell_entry_fixable(loc, e as uint64);
+    }
+    $var: $list[$list[uint8]] parts <- [];
+    ws_split_words(&data, false, &mut parts);
+    $var: uint64 k <- 0;
+    $while (k < parts.len() as uint64) { fixes.push(word_spell_fix_case(word, &parts[k])); k <- k + 1; }
+    $if (fixes.len() == 0) { $ret false; }
+    *auto <- fixable && fixes.len() == 1;
+    $ret true;
+}
+
+# the words of one identifier (src[a..b]) are checked; line, ls (the byte where the line starts) place the hits
+$fn: is_check_identifier(src: &$list[uint8], a: uint64, b: uint64, line: uint64, ls: uint64, kind: uint64, cfg: &IsCfg, d: &WsDict, loc: &WsDict, hits: &mut $list[IsHit]) -> uint64 {
+    $var: $list[uint8] id <- is_slice(src, a, b);
+    $var: uint64 found <- 0;
+    $var: uint64 i <- 0;
+    $while (i < cfg.id_keys.len() as uint64) {
+        $if (_uf_same(&cfg.id_keys[i], &id)) {
+            $if (_uf_same(&cfg.id_vals[i], &id)) { $ret 0; }
+            $var: IsHit h <- IsHit { line: line, col: (a - ls) + 1, bstart: a, bend: b, kind: IS_K_IDENT, typo: _uf_copy(&id), fixes: [_uf_copy(&cfg.id_vals[i])], auto: true };
+            hits.push(h);
+            $ret 1;
+        }
+        i <- i + 1;
+    }
+    $var: uint64 from <- 0;
+    $var: uint64 ws <- 0;
+    $var: uint64 we <- 0;
+    $while (is_next_word(&id, from, &mut ws, &mut we)) {
+        $var: $list[uint8] w <- is_slice(&id, ws, we);
+        $var: $list[$list[uint8]] fixes <- [];
+        $var: bool auto <- false;
+        $if (identifier_spell_correct_word(&w, cfg, d, loc, &mut fixes, &mut auto)) {
+            $var: IsHit h <- IsHit { line: line, col: (a + ws - ls) + 1, bstart: a + ws, bend: a + we, kind: kind, typo: w, fixes: fixes, auto: auto };
+            hits.push(h);
+            found <- found + 1;
+        }
+        from <- we;
+    }
+    $ret found;
+}
+# the hits of a text, in the order of the text; d is the dictionary and loc the dictionary of the locale (identifier_spell_locale_dict)
+$fn: identifier_spell_check_text(src: &$list[uint8], cfg: &IsCfg, d: &WsDict, loc: &WsDict, hits: &mut $list[IsHit]) -> uint64 {
+    $var: uint64 n <- src.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 1;
+    $var: uint64 ls <- 0;
+    $var: uint64 found <- 0;
+    $while (i < n) {
+        $var: uint8 c <- src[i];
+        $if (c == 10) { line <- line + 1; i <- i + 1; ls <- i; $continue; }
+        $if (!is_mail_byte(c) && !is_id_byte(c)) { i <- i + 1; $continue; }
+        # tokens that are skipped whole, tried at the start of a run
+        $var: uint64 skip <- is_url_at(src, i, n);
+        $if (skip == 0) { skip <- is_email_at(src, i, n); }
+        $if (skip == 0) { skip <- is_uuid_at(src, i, n); }
+        $if (skip == 0) { skip <- is_base64_at(src, i, n); }
+        $if (skip > 0) { i <- i + skip; $continue; }
+        $if (!is_id_byte(c)) { i <- i + 1; $continue; }
+        $var: uint64 e <- i;
+        $while (e < n && is_id_byte(src[e])) { e <- e + 1; }
+        $if (!is_hex_token(src, i, e)) { found <- found + is_check_identifier(src, i, e, line, ls, IS_K_WORD, cfg, d, loc, hits); }
+        i <- e;
+    }
+    $ret found;
+}
+# the words of a file name (the last part of the path) are checked: the hits are placed in the name, line 1
+$fn: identifier_spell_check_name(name: &$list[uint8], cfg: &IsCfg, d: &WsDict, loc: &WsDict, hits: &mut $list[IsHit]) -> uint64 {
+    $var: uint64 s <- 0;
+    $var: uint64 k <- 0;
+    $while (k < name.len() as uint64) { $if (name[k] == '/') { s <- k + 1; } k <- k + 1; }
+    $var: uint64 n <- name.len() as uint64;
+    $var: uint64 found <- 0;
+    $var: uint64 i <- s;
+    $while (i < n) {
+        $if (!is_id_byte(name[i])) { i <- i + 1; $continue; }
+        $var: uint64 e <- i;
+        $while (e < n && is_id_byte(name[e])) { e <- e + 1; }
+        found <- found + is_check_identifier(name, i, e, 1, s, IS_K_PATH, cfg, d, loc, hits);
+        i <- e;
+    }
+    $ret found;
+}
+# the text with the corrections that are written (one candidate, no reason): a text, and the number of corrections
+$fn: identifier_spell_apply(src: &$list[uint8], hits: &$list[IsHit], out: &mut $list[uint8]) -> uint64 {
+    $var: uint64 n <- src.len() as uint64;
+    $var: uint64 pos <- 0;
+    $var: uint64 applied <- 0;
+    $var: uint64 h <- 0;
+    $while (h < hits.len() as uint64) {
+        $if (hits[h].auto && hits[h].kind != IS_K_PATH && hits[h].bstart >= pos) {
+            $while (pos < hits[h].bstart) { out.push(src[pos]); pos <- pos + 1; }
+            _uf_catl(out, &hits[h].fixes[0]);
+            pos <- hits[h].bend;
+            applied <- applied + 1;
+        }
+        h <- h + 1;
+    }
+    $while (pos < n) { out.push(src[pos]); pos <- pos + 1; }
+    $ret applied;
+}
+# the identifier with its misspelled words corrected (when each has a correction that is written); the number of words that changed
+$fn: identifier_spell_correct_ident(id: &$list[uint8], cfg: &IsCfg, d: &WsDict, loc: &WsDict, out: &mut $list[uint8]) -> uint64 {
+    $var: $list[IsHit] hits <- [];
+    is_check_identifier(id, 0, id.len() as uint64, 1, 0, IS_K_WORD, cfg, d, loc, &mut hits);
+    $ret identifier_spell_apply(id, &hits, out);
+}

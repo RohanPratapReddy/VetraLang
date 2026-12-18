@@ -74,33 +74,22 @@ Import `$import: $sd::code_quality;` and use the names below. The texts are `$li
 
 Helpers kept from black: `code_format_line_fits`, `code_format_magic_trailing_comma`, `code_format_blank_lines`, `code_format_normalize_prefix`.
 
-## Part `identifier_spell` (converted from typos)
+## Part `word_spell` (codespell) and Part `identifier_spell` (typos)
 
-Part `identifier_spell` of the module `code_quality`; all parts share the facade `vpi.vtra`. `$import: $sd::code_quality;`  (`--root sd=<vetra>/std/devtools`).
+Import `$import: $sd::code_quality;`. Texts are `$list[uint8]`; the library touches no file (the command `vdk/tools/vspell` reads and writes them).
 
-
-| Final spelling in the document | Spelling here | Removal condition |
-| :--- | :--- | :--- |
-| `Identifier::split` iterator of `Word` | `identifier_spell_next_word` returning start, end and a case kind (1 lower, 2 title, 3 upper) | iterators, records of strings |
-| `Case`, locale and format enums | numbers (locale 0 en, 1 en-us, 2 en-gb, 3 en-ca, 4 en-au; format 0 silent, 1 brief, 2 long, 3 json) | enums with parsing |
-| `Status`, `Typo` | stubs return `ERR_IDENTIFIER_SPELL_NOT_IMPLEMENTED` | maps, strings as values |
-| `Result[T, E]` | status `int64` (0 success, else `ERR_IDENTIFIER_SPELL_*`) | generics |
-
-Functions: `identifier_spell_next_word`, `identifier_spell_word_count`, `identifier_spell_looks_like_hex`, `identifier_spell_locale_parse`, `identifier_spell_format_parse`, `identifier_spell_exit_code` (helpers `identifier_spell_is_upper`, `identifier_spell_is_lower`, `identifier_spell_equal_ci` are internal); stubs `identifier_spell_check_path`, `identifier_spell_correct_word`, `identifier_spell_write_fixes`, `identifier_spell_load_config`, `identifier_spell_main`. Existing modules reused: none.
-
-## Part `word_spell` (converted from codespell)
-
-Part `word_spell` of the module `code_quality`; all parts share the facade `vpi.vtra`. `$import: $sd::code_quality;`  (`--root sd=<vetra>/std/devtools`).
-
-
-| Final spelling in the document | Spelling here | Removal condition |
-| :--- | :--- | :--- |
-| regex word iterator | `word_spell_next_word` returning start and end indices | iterators, regex |
-| `Misspelling` record, dictionary mapping | line parser only (`word_spell_dict_entry`); no map | hash maps, strings as values |
-| case style | number 0 lower, 1 title, 2 upper, 3 mixed | enums |
-| `Result[T, E]` | status `int64` (0 success, else `ERR_WORD_SPELL_*`) | generics |
-
-Functions: `word_spell_next_word`, `word_spell_case_kind`, `word_spell_apply_case`, `word_spell_word_in_list`, `word_spell_dict_entry`, `word_spell_exit_code` (helpers `word_spell_is_word_byte`, `word_spell_lower` are internal); stubs `word_spell_check_file`, `word_spell_load_dictionary`, `word_spell_write_changes`, `word_spell_main`. Existing modules reused: none.
+| Name | Meaning |
+| :--- | :--- |
+| `word_spell_dict_new() -> WsDict`, `word_spell_dict_builtin(&mut d) -> uint64`, `word_spell_dict_load(&mut d, &text, &ignore) -> uint64` | a dictionary; the built-in table; a dictionary text of the codespell format (the number of lines taken) |
+| `word_spell_lookup(&d, &lower_word) -> int64` | the entry or -1 |
+| `word_spell_fix_case(&word, &fix) -> $list[uint8]` | the fix in the case of the word |
+| `word_spell_check_text(&src, &cfg, &d, &mut hits) -> uint64`, `word_spell_apply(&src, &hits, &mut out) -> uint64` | `WsHit { line, col, bstart, bend, word, fix, fixable, reason }` |
+| `word_spell_main_ex(&argv, &names, &srcs, &dicts, &ignore_text, &out, &err, &formatted) -> int64` | codespell on texts; 0 or 65 |
+| `identifier_spell_cfg_new() -> IsCfg`, `identifier_spell_load_config(&text, &mut cfg) -> int64` | the configuration (`bad_line` on error) |
+| `identifier_spell_check_text(&src, &cfg, &d, &loc, &mut hits) -> uint64`, `identifier_spell_check_name(&name, &cfg, &d, &loc, &mut hits)` | `IsHit { line, col, bstart, bend, kind, typo, fixes, auto }`; `loc` is `identifier_spell_locale_dict(locale, &mut loc)` |
+| `identifier_spell_correct_word(&word, &cfg, &d, &loc, &mut fixes, &mut auto) -> bool`, `identifier_spell_correct_ident(&id, &cfg, &d, &loc, &mut out) -> uint64` | one word; one identifier with its words corrected |
+| `identifier_spell_apply(&src, &hits, &mut out) -> uint64`, `identifier_spell_path_excluded(&cfg, &path) -> bool` | |
+| `identifier_spell_main_ex(&argv, &names, &srcs, &dicts, &config_text, &out, &err, &formatted) -> int64` | typos on texts; 0 or 2 |
 
 ## Part `complexity_gate` (converted from xenon)
 

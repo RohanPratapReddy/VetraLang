@@ -1,0 +1,177 @@
+$lang: 6;
+# ws_check.vtra : word_spell as codespell does it: the words of a text (runs of letters, digits, `_`, `-`, `'` and every non ASCII byte) are looked up in the dictionary, case
+# ignored; a word that the dictionary lists is a hit with its fix in the case of the word. Rules kept from codespell:
+#   - `codespell:ignore` after a punctuation mark on a line ignores the line, or only the words listed after it (`# codespell:ignore teh,recieve`);
+#     `codespell:ignore-next-line` the same for the next line (and the words listed, also on its own line)
+#   - a word that follows a backslash and starts with a, b, f, n, r, t or v is the escape sequence plus a word when the rest is not a misspelling (`\nteh`: not `nteh`)
+#   - `[sic]` right after a word (quotes and spaces may come between) marks a spelling that is meant
+#   - words in the ignore list (-I, -L) are not looked up, the dictionary does not take them either
+# Not built: --uri-ignore-words-list and the URI/email erasing, --ignore-regex, --ignore-multiline-regex (no regular expressions), file walking, -S skip patterns, -C context.
+$import: ../unused_find/scan;
+$import: ./ws_dict;
+$import: ./errors;
+
+$struct: WsHit {
+    uint64 line;
+    uint64 col;
+    uint64 bstart;
+    uint64 bend;
+    $list[uint8] word;
+    $list[uint8] fix;
+    bool fixable;
+    $list[uint8] reason;
+}
+$struct: WsCfg {
+    $list[$list[uint8]] ignore_cased;
+    bool ignore_sic;
+    uint64 quiet;
+}
+$fn: word_spell_cfg_new() -> WsCfg { $ret WsCfg { ignore_cased: [], ignore_sic: false, quiet: 0 }; }
+
+# a byte of a word of codespell: [\w\-'] and everything above 127 (the letters of other languages and the typographic apostrophe)
+$fn: ws_word_byte(c: uint8) -> bool {
+    $ret (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == '_' || c == '-' || c == 39 || c >= 128;
+}
+$fn: ws_plain_word_byte(c: uint8) -> bool { $ret (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == '_'; }
+
+# where tag stands in the line[a..b] after a punctuation mark: the position after the tag, or none (b + 1); hyphen_ok says whether `-` may follow the tag
+$fn: ws_find_tag(src: &$list[uint8], a: uint64, b: uint64, tag: str, hyphen_ok: bool) -> uint64 {
+    $var: uint64 i <- a;
+    $while (i + tag.len <= b) {
+        $var: bool eq <- true;
+        $var: uint64 k <- 0;
+        $while (eq && k < tag.len) { $if (src[i + k] != tag[k]) { eq <- false; } k <- k + 1; }
+        $if (eq) {
+            $var: uint64 p <- i;
+            $while (p > a && (src[p - 1] == 32 || src[p - 1] == 9)) { p <- p - 1; }
+            $if (p > a && !ws_plain_word_byte(src[p - 1]) && !ws_is_space(src[p - 1])) {
+                $var: uint64 q <- i + tag.len;
+                $var: bool ok <- true;
+                $if (q < b && ws_plain_word_byte(src[q])) { ok <- false; }
+                $if (q < b && src[q] == '-' && !hyphen_ok) { ok <- false; }
+                $if (ok) { $ret q; }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret b + 1;
+}
+# the words named after a tag: `\s+[\w,]*`
+$fn: ws_tag_words(src: &$list[uint8], q: uint64, b: uint64, out: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 p <- q;
+    $if (p < b && (src[p] == 32 || src[p] == 9)) {
+        $while (p < b && (src[p] == 32 || src[p] == 9)) { p <- p + 1; }
+        $var: $list[uint8] raw <- [];
+        $while (p < b && (ws_plain_word_byte(src[p]) || src[p] == ',')) { raw.push(src[p]); p <- p + 1; }
+        ws_split_words(&raw, false, out);
+    }
+}
+# is the word that starts at s, ends at e, followed by [sic]: quotes, parentheses and white space may come between
+$fn: ws_sic_after(src: &$list[uint8], e: uint64, b: uint64) -> bool {
+    $var: uint64 p <- e;
+    $while (p < b) {
+        $if (src[p] == '"' || src[p] == 39 || src[p] == ')' || ws_is_space(src[p])) { p <- p + 1; }
+        $elif (p + 2 < b && src[p] == 226 && src[p + 1] == 128 && (src[p + 2] == 153 || src[p + 2] == 157)) { p <- p + 3; }
+        $else { $break; }
+    }
+    $if (p + 5 > b) { $ret false; }
+    $var: str sic <- "[sic]";
+    $var: uint64 k <- 0;
+    $while (k < 5) { $if (ws_lower_byte(src[p + k]) != sic[k]) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# the hits of a text, in the order of the text. The cased ignore words and the sic rule come from cfg
+$fn: word_spell_check_text(src: &$list[uint8], cfg: &WsCfg, d: &WsDict, hits: &mut $list[WsHit]) -> uint64 {
+    $var: uint64 n <- src.len() as uint64;
+    $var: uint64 ls <- 0;
+    $var: uint64 lineno <- 0;
+    $var: bool pending <- false;
+    $var: $list[$list[uint8]] pending_words <- [];
+    $var: uint64 found <- 0;
+    $while (ls <= n) {
+        $var: uint64 le <- ls;
+        $while (le < n && src[le] != 10) { le <- le + 1; }
+        lineno <- lineno + 1;
+        # the line without the white space at its end
+        $var: uint64 be <- le;
+        $while (be > ls && ws_is_space(src[be - 1])) { be <- be - 1; }
+        $var: bool had_pending <- pending;
+        $var: $list[$list[uint8]] pend <- pending_words;
+        pending <- false;
+        pending_words <- [];
+        $if (be == ls) { ls <- le + 1; $continue; }
+        $var: $list[$list[uint8]] extra <- [];
+        $var: bool skip <- false;
+        $var: uint64 nq <- ws_find_tag(src, ls, be, "codespell:ignore-next-line", true);
+        $if (nq <= be) {
+            pending <- true;
+            ws_tag_words(src, nq, be, &mut pending_words);
+            $var: uint64 pw <- 0;
+            $while (pw < pending_words.len() as uint64) { extra.push(_uf_copy(&pending_words[pw])); pw <- pw + 1; }
+        }
+        $var: uint64 iq <- ws_find_tag(src, ls, be, "codespell:ignore", false);
+        $if (iq <= be) {
+            $var: $list[$list[uint8]] iw <- [];
+            ws_tag_words(src, iq, be, &mut iw);
+            $if (iw.len() == 0) { skip <- true; }
+            $var: uint64 z <- 0;
+            $while (z < iw.len() as uint64) { extra.push(_uf_copy(&iw[z])); z <- z + 1; }
+        }
+        $if (skip) { ls <- le + 1; $continue; }
+        $if (had_pending) {
+            $if (pend.len() == 0) { ls <- le + 1; $continue; }
+            $var: uint64 z2 <- 0;
+            $while (z2 < pend.len() as uint64) { extra.push(_uf_copy(&pend[z2])); z2 <- z2 + 1; }
+        }
+        $var: $list[$list[uint8]] fixed_here <- [];
+        $var: uint64 i <- ls;
+        $while (i < be) {
+            $if (!ws_word_byte(src[i])) { i <- i + 1; $continue; }
+            $var: uint64 s <- i;
+            $while (i < be && ws_word_byte(src[i])) { i <- i + 1; }
+            $var: $list[uint8] word <- [];
+            $var: uint64 q <- s;
+            $while (q < i) { word.push(src[q]); q <- q + 1; }
+            $if (ws_in_list(&cfg.ignore_cased, &word)) { $continue; }
+            $var: $list[uint8] lword <- ws_lower_list(&word);
+            $var: int64 e <- word_spell_lookup(d, &lword);
+            $if (e < 0 || ws_in_list(&extra, &lword)) { $continue; }
+            # a word after a backslash that starts like an escape sequence
+            $if (s > ls && src[s - 1] == '\\' && lword.len() > 1) {
+                $var: uint8 c0 <- lword[0];
+                $if (c0 == 'a' || c0 == 'b' || c0 == 'f' || c0 == 'n' || c0 == 'r' || c0 == 't' || c0 == 'v') {
+                    $var: $list[uint8] rest <- [];
+                    $var: uint64 r <- 1;
+                    $while (r < lword.len() as uint64) { rest.push(lword[r]); r <- r + 1; }
+                    $if (word_spell_lookup(d, &rest) < 0) { $continue; }
+                }
+            }
+            $if (cfg.ignore_sic && ws_sic_after(src, i, be)) { $continue; }
+            $var: uint64 ent <- e as uint64;
+            $var: $list[uint8] fixword <- word_spell_fix_case(&word, &word_spell_entry_data(d, ent));
+            $var: WsHit h <- WsHit { line: lineno, col: (s - ls) + 1, bstart: s, bend: i, word: word, fix: fixword, fixable: word_spell_entry_fixable(d, ent), reason: word_spell_entry_reason(d, ent) };
+            hits.push(h);
+            found <- found + 1;
+        }
+        ls <- le + 1;
+    }
+    $ret found;
+}
+# the text with the fixable hits written (every occurrence is a hit of its own, so every occurrence in a line is written)
+$fn: word_spell_apply(src: &$list[uint8], hits: &$list[WsHit], out: &mut $list[uint8]) -> uint64 {
+    $var: uint64 n <- src.len() as uint64;
+    $var: uint64 applied <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 h <- 0;
+    $while (h < hits.len() as uint64) {
+        $if (hits[h].fixable && hits[h].bstart >= pos) {
+            $while (pos < hits[h].bstart) { out.push(src[pos]); pos <- pos + 1; }
+            _uf_catl(out, &hits[h].fix);
+            pos <- hits[h].bend;
+            applied <- applied + 1;
+        }
+        h <- h + 1;
+    }
+    $while (pos < n) { out.push(src[pos]); pos <- pos + 1; }
+    $ret applied;
+}

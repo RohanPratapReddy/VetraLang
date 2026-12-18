@@ -1,0 +1,74 @@
+$lang: 6;
+# identifier_spell_test.vtra : the typos port (devtools/code_quality/identifier_spell) on small texts. The expected outputs were written by hand from the rules of typos
+# (identifier splitting, the tokens that are skipped, the case of the correction, the configuration) and the formats of this library.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/identifier_spell/is_main;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+
+$fn: split_args(args: str) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] argv <- [];
+    $var: $list[uint8] w <- [];
+    $var: $list[uint8] a <- _uf_lit(args);
+    $var: uint64 i <- 0;
+    $while (i <= a.len() as uint64) {
+        $if (i == a.len() as uint64 || a[i] == ' ') { $if (w.len() > 0) { argv.push(_uf_copy(&w)); w <- []; } } $else { w.push(a[i]); }
+        i <- i + 1;
+    }
+    $ret argv;
+}
+# the command on one file; the output and the status are compared; formatted receives the written text
+$fn: run_full(tag: str, name: str, src: str, dict: str, cfg: str, args: str, want: str, want_rc: int64, want_written: str) -> uint64 {
+    $var: $list[$list[uint8]] argv <- split_args(args);
+    $var: $list[$list[uint8]] names <- [_uf_lit(name)];
+    $var: $list[$list[uint8]] srcs <- [_uf_lit(src)];
+    $var: $list[$list[uint8]] dicts <- [];
+    $if (dict.len > 0) { dicts.push(_uf_lit(dict)); }
+    $var: $list[uint8] ctext <- _uf_lit(cfg);
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] err <- [];
+    $var: $list[$list[uint8]] formatted <- [];
+    $var: int64 rc <- identifier_spell_main_ex(&argv, &names, &srcs, &dicts, &ctext, &mut out, &mut err, &mut formatted);
+    $if (!_uf_eq(&out, want) || rc != want_rc || !_uf_eq(&formatted[0], want_written)) {
+        say(tag); say(": got rc "); $var: $list[uint8] n <- []; _uf_num(&mut n, rc as uint64); $sys_call(1, 1, n.ptr, n.len()); say(" ["); $sys_call(1, 1, out.ptr, out.len());
+        say("] written ["); $sys_call(1, 1, formatted[0].ptr, formatted[0].len()); say("] err ["); $sys_call(1, 1, err.ptr, err.len()); say("] want ["); say(want); say("]\n");
+        $ret 1;
+    }
+    $ret 0;
+}
+$fn: run(tag: str, src: str, args: str, want: str, want_rc: int64) -> uint64 { $ret run_full(tag, "a.rs", src, "", "", args, want, want_rc, ""); }
+
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    bad <- bad + run("brief", "let recieveData = 1;\n", "--format=brief", "a.rs:1:5: `recieve` -> `receive`\n", 2);
+    bad <- bad + run("the word is corrected in its own case", "let RecieveData = 1; let RECIEVE_ALL = 2;\n", "--format=brief", "a.rs:1:5: `Recieve` -> `Receive`\na.rs:1:26: `RECIEVE` -> `RECEIVE`\n", 2);
+    bad <- bad + run("a clean text", "let receive_data = 1;\n", "--format=brief", "", 0);
+    bad <- bad + run("silent", "let recieve = 1;\n", "--format=silent", "", 2);
+    bad <- bad + run("json", "x\nlet recieve = 1;\n", "--format=json", "{\"type\":\"typo\",\"path\":\"a.rs\",\"line_num\":2,\"byte_offset\":4,\"typo\":\"recieve\",\"corrections\":[\"receive\"]}\n", 2);
+    bad <- bad + run("long", "let recieveData = 1;\n", "", "error: `recieve` should be `receive`\n  --> a.rs:1:5\n  |\n1 | let recieveData = 1;\n  |     ^^^^^^^\n", 2);
+    bad <- bad + run("digits split a word", "let recieve2you = 1;\n", "--format=brief", "a.rs:1:5: `recieve` -> `receive`\n", 2);
+    bad <- bad + run("an acronym is a word of its own", "HTTPServer::recieve\n", "--format=brief", "a.rs:1:13: `recieve` -> `receive`\n", 2);
+    bad <- bad + run("a hex number is not looked at", "let a = 0xdeadbeef; let b = abadface00;\n", "--format=brief", "", 0);
+    bad <- bad + run("a uuid is not looked at", "id = 12345678-1234-1234-1234-123456789abc teh\n", "--format=brief", "", 0);
+    bad <- bad + run("an url is not looked at", "see https://example.com/recieve/index.html now\n", "--format=brief", "", 0);
+    bad <- bad + run("an e-mail address is not looked at", "mail recieve@example.com\n", "--format=brief", "", 0);
+    bad <- bad + run_full("a bad file name", "dir/recieve_it.rs", "ok\n", "", "", "--format=brief", "dir/recieve_it.rs:1:1: `recieve` -> `receive`\n", 2, "");
+    bad <- bad + run_full("file names are not checked on request", "dir/recieve_it.rs", "ok\n", "", "", "--format=brief --no-check-filenames", "", 0, "");
+    bad <- bad + run_full("candidates are listed and not written", "a.rs", "raison\n", "raison->reason, raisin,\n", "", "--format=brief -w", "a.rs:1:1: `raison` -> `reason`, `raisin`\n", 2, "");
+    bad <- bad + run_full("write", "a.rs", "let recieveData = teh;\n", "teh->the\n", "", "-w --builtin", "", 0, "let receiveData = the;\n");
+    bad <- bad + run_full("a reason entry is never written", "a.rs", "bye\n", "bye->by, because\n", "", "-w --format=brief", "a.rs:1:1: `bye` -> `by`\n", 2, "");
+    bad <- bad + run_full("diff", "a.rs", "a\nteh\nb\n", "teh->the\n", "", "--diff", "--- a.rs\n+++ a.rs\n@@ -2 +2 @@\n-teh\n+the\n", 0, "");
+    bad <- bad + run_full("extend-words ignores a word", "a.rs", "teh\n", "teh->the\n", "[default.extend-words]\nteh = \"teh\"\n", "--format=brief", "", 0, "");
+    bad <- bad + run_full("extend-words corrects a word", "a.rs", "foo\n", "", "[default.extend-words]\nfoo = \"bar\"\n", "--format=brief", "a.rs:1:1: `foo` -> `bar`\n", 2, "");
+    bad <- bad + run_full("extend-identifiers ignores an identifier", "a.rs", "let recieveData = 1;\n", "", "[default.extend-identifiers]\nrecieveData = \"recieveData\"\n", "--format=brief", "", 0, "");
+    bad <- bad + run_full("extend-identifiers corrects an identifier", "a.rs", "let abc = 1;\n", "", "[default.extend-identifiers]\n\"abc\" = \"abd\"\n", "--format=brief", "a.rs:1:5: `abc` -> `abd`\n", 2, "");
+    bad <- bad + run_full("exclude in the config", "vendor/x.rs", "teh\n", "teh->the\n", "[files]\nextend-exclude = [\n  \"vendor/\",\n  \"*.lock\"\n]\n", "--format=brief", "", 0, "");
+    bad <- bad + run_full("exclude of a file name pattern", "a/b/Cargo.lock", "teh\n", "teh->the\n", "", "--format=brief --exclude=*.lock", "", 0, "");
+    bad <- bad + run_full("a comment and a bad line in the config", "a.rs", "teh\n", "teh->the\n", "# a comment\n[default\n", "--format=brief", "", 2, "");
+    bad <- bad + run_full("check-file off", "a.rs", "teh\n", "teh->the\n", "[default]\ncheck-file = false\n", "--format=brief", "", 0, "");
+    bad <- bad + run("the locale en-us flags a British spelling", "let colour = 1;\n", "--format=brief --locale=en-us", "a.rs:1:5: `colour` -> `color`\n", 2);
+    bad <- bad + run("the locale en-gb flags an American spelling", "let color = 1;\n", "--format=brief --locale=en-gb", "a.rs:1:5: `color` -> `colour`\n", 2);
+    bad <- bad + run("no locale, no flag", "let colour = 1;\n", "--format=brief", "", 0);
+    bad <- bad + run("a locale that does not exist", "x\n", "--locale=fr", "", 2);
+    bad <- bad + run("identifiers", "let aB = a_b + aB;\n", "--identifiers", "let\naB\na_b\n", 0);
+    bad <- bad + run("words", "let aB = a_b;\n", "--words", "let\na\nB\nb\n", 0);
+    $ret bad as int64;
+}

@@ -1,0 +1,172 @@
+$lang: 6;
+# is_config.vtra : the configuration file of typos (_typos.toml), the part of TOML that it uses: [tables], `key = "text"`, `key = true`, `key = ["a", "b"]` (also over several lines),
+# comments from `#`, quoted keys. What is read:
+#   [default]  check-filename = bool, check-file = bool, locale = "en" | "en-us" | "en-gb" | "en-ca" | "en-au"
+#   [default.extend-identifiers]  `Name = "Name"` ignores the identifier, `Name = "Other"` corrects it to Other
+#   [default.extend-words]        the same for words (compared in lower case)
+#   [files]  extend-exclude = ["glob", ...]
+# Keys that this reader does not use (extend-ignore-re, extend-ignore-identifiers-re, [type.*], ...) are read and dropped: a regular expression cannot be applied here.
+$import: ../unused_find/scan;
+$import: ../word_spell/ws_dict;
+$import: ./is_check;
+$import: ./errors;
+
+$fn: ic_eq_ci(a: &$list[uint8], lit: str) -> bool { $ret _uf_eq(&ws_lower_list(a), lit); }
+# 0 en, 1 en-us, 2 en-gb, 3 en-ca, 4 en-au (the numbers of identifier_spell_locale_parse)
+$fn: identifier_spell_parse_locale(t: &$list[uint8], loc: &mut uint64) -> bool {
+    $if (ic_eq_ci(t, "en")) { *loc <- 0; $ret true; }
+    $if (ic_eq_ci(t, "en-us")) { *loc <- 1; $ret true; }
+    $if (ic_eq_ci(t, "en-gb")) { *loc <- 2; $ret true; }
+    $if (ic_eq_ci(t, "en-ca")) { *loc <- 3; $ret true; }
+    $if (ic_eq_ci(t, "en-au")) { *loc <- 4; $ret true; }
+    $ret false;
+}
+# the text between two quotes starting at p (src[p] is the quote): the content and the position after the closing quote
+$fn: ic_quoted(t: &$list[uint8], p: uint64, end: &mut uint64) -> $list[uint8] {
+    $var: uint8 q <- t[p];
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- p + 1;
+    $while (i < t.len() as uint64 && t[i] != q && t[i] != 10) {
+        $if (t[i] == '\\' && q == '"' && i + 1 < t.len() as uint64) {
+            i <- i + 1;
+            $if (t[i] == 'n') { o.push(10); } $elif (t[i] == 't') { o.push(9); } $else { o.push(t[i]); }
+        } $else { o.push(t[i]); }
+        i <- i + 1;
+    }
+    *end <- i + 1;
+    $ret o;
+}
+# the config text is read into cfg; ERR_IDENTIFIER_SPELL_CONFIG_ERROR with cfg.bad_line set when a line cannot be read
+$fn: identifier_spell_load_config(text: &$list[uint8], cfg: &mut IsCfg) -> int64 {
+    $var: uint64 n <- text.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 0;
+    $var: $list[uint8] section <- [];
+    $while (i < n) {
+        $var: uint64 e <- i;
+        $while (e < n && text[e] != 10) { e <- e + 1; }
+        line <- line + 1;
+        # the line without its comment (a # inside quotes does not start one)
+        $var: uint64 p <- i;
+        $while (p < e && (text[p] == 32 || text[p] == 9 || text[p] == 13)) { p <- p + 1; }
+        $if (p >= e || text[p] == '#') { i <- e + 1; $continue; }
+        $if (text[p] == '[') {
+            $var: uint64 c <- p;
+            $while (c < e && text[c] != ']') { c <- c + 1; }
+            $if (c >= e) { cfg.bad_line <- line; $ret ERR_IDENTIFIER_SPELL_CONFIG_ERROR; }
+            section <- ws_trim(text, p + 1, c);
+            i <- e + 1;
+            $continue;
+        }
+        # the key
+        $var: $list[uint8] key <- [];
+        $if (text[p] == '"' || text[p] == 39) { $var: uint64 kend <- 0; key <- ic_quoted(text, p, &mut kend); p <- kend; }
+        $else {
+            $var: uint64 k0 <- p;
+            $while (p < e && text[p] != '=' && text[p] != 32 && text[p] != 9) { p <- p + 1; }
+            key <- ws_trim(text, k0, p);
+        }
+        $while (p < e && (text[p] == 32 || text[p] == 9)) { p <- p + 1; }
+        $if (p >= e || text[p] != '=') { cfg.bad_line <- line; $ret ERR_IDENTIFIER_SPELL_CONFIG_ERROR; }
+        p <- p + 1;
+        $while (p < e && (text[p] == 32 || text[p] == 9)) { p <- p + 1; }
+        # the value: a text, a word (true, false) or an array
+        $var: $list[$list[uint8]] vals <- [];
+        $var: bool is_array <- false;
+        $if (p < e && text[p] == '[') {
+            is_array <- true;
+            $var: uint64 q <- p + 1;
+            $var: bool closed <- false;
+            $var: uint64 pos_line_end <- e;
+            $while (!closed && q <= n) {
+                $if (q >= n) { $break; }
+                $if (text[q] == ']') { closed <- true; $break; }
+                $if (text[q] == '"' || text[q] == 39) { $var: uint64 qe <- 0; vals.push(ic_quoted(text, q, &mut qe)); q <- qe; $continue; }
+                $if (text[q] == '#') { $while (q < n && text[q] != 10) { q <- q + 1; } $continue; }
+                $if (text[q] == 10) { line <- line + 1; }
+                q <- q + 1;
+            }
+            $if (!closed) { cfg.bad_line <- line; $ret ERR_IDENTIFIER_SPELL_CONFIG_ERROR; }
+            e <- q;
+            $while (e < n && text[e] != 10) { e <- e + 1; }
+        } $elif (p < e && (text[p] == '"' || text[p] == 39)) {
+            $var: uint64 ve <- 0;
+            vals.push(ic_quoted(text, p, &mut ve));
+        } $else {
+            $var: uint64 v0 <- p;
+            $while (p < e && text[p] != '#' && text[p] != 32 && text[p] != 9 && text[p] != 13) { p <- p + 1; }
+            vals.push(ws_trim(text, v0, p));
+        }
+        $if (vals.len() == 0 && !is_array) { cfg.bad_line <- line; $ret ERR_IDENTIFIER_SPELL_CONFIG_ERROR; }
+        $if (_uf_eq(&section, "default.extend-identifiers") && !is_array) { cfg.id_keys.push(_uf_copy(&key)); cfg.id_vals.push(_uf_copy(&vals[0])); }
+        $elif (_uf_eq(&section, "default.extend-words") && !is_array) { cfg.word_keys.push(ws_lower_list(&key)); cfg.word_vals.push(ws_lower_list(&vals[0])); }
+        $elif (_uf_eq(&section, "default") && !is_array) {
+            $if (_uf_eq(&key, "check-filename")) { cfg.check_filename <- _uf_eq(&vals[0], "true"); }
+            $elif (_uf_eq(&key, "check-file")) { cfg.check_file <- _uf_eq(&vals[0], "true"); }
+            $elif (_uf_eq(&key, "locale")) {
+                $var: uint64 loc <- 0;
+                $if (!identifier_spell_parse_locale(&vals[0], &mut loc)) { cfg.bad_line <- line; $ret ERR_IDENTIFIER_SPELL_BAD_LOCALE; }
+                cfg.locale <- loc;
+            }
+        } $elif (_uf_eq(&section, "files") && is_array && _uf_eq(&key, "extend-exclude")) {
+            $var: uint64 v <- 0;
+            $while (v < vals.len() as uint64) { cfg.excludes.push(_uf_copy(&vals[v])); v <- v + 1; }
+        }
+        i <- e + 1;
+    }
+    $ret 0;
+}
+
+# glob: `*` stands for any bytes but `/`, `**` for any bytes, `?` for one byte but `/`
+$fn: ic_glob(p: &$list[uint8], pi: uint64, s: &$list[uint8], si: uint64) -> bool {
+    $var: uint64 a <- pi;
+    $var: uint64 b <- si;
+    $while (a < p.len() as uint64) {
+        $if (p[a] == '*') {
+            $var: bool deep <- a + 1 < p.len() as uint64 && p[a + 1] == '*';
+            $var: uint64 na <- a + 1;
+            $if (deep) { na <- a + 2; }
+            $var: uint64 k <- b;
+            $loop {
+                $if (ic_glob(p, na, s, k)) { $ret true; }
+                $if (k >= s.len() as uint64) { $break; }
+                $if (!deep && s[k] == '/') { $break; }
+                k <- k + 1;
+            }
+            $ret false;
+        }
+        $if (b >= s.len() as uint64) { $ret false; }
+        $if (p[a] == '?') { $if (s[b] == '/') { $ret false; } }
+        $elif (p[a] != s[b]) { $ret false; }
+        a <- a + 1;
+        b <- b + 1;
+    }
+    $ret b == s.len() as uint64;
+}
+# is the path excluded: a pattern with a `/` is matched against the whole path (and against every folder prefix when it ends with `/`), one without against each part of the path
+$fn: identifier_spell_path_excluded(cfg: &IsCfg, path: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < cfg.excludes.len() as uint64) {
+        $var: $list[uint8] pat <- _uf_copy(&cfg.excludes[i]);
+        $var: bool dir <- pat.len() > 0 && pat[pat.len() as uint64 - 1] == '/';
+        $if (dir) { pat.pop(); }
+        $var: bool has_slash <- ws_has_byte(&pat, '/');
+        $var: uint64 s <- 0;
+        $while (s <= path.len() as uint64) {
+            $if (s == path.len() as uint64 || path[s] == '/') {
+                # the prefix path[0..s] and the part ending at s
+                $var: $list[uint8] prefix <- is_slice(path, 0, s);
+                $if (has_slash && ic_glob(&pat, 0, &prefix, 0)) { $if (dir || s == path.len() as uint64) { $ret true; } }
+                $if (!has_slash) {
+                    $var: uint64 ps <- s;
+                    $while (ps > 0 && path[ps - 1] != '/') { ps <- ps - 1; }
+                    $var: $list[uint8] part <- is_slice(path, ps, s);
+                    $if (part.len() > 0 && ic_glob(&pat, 0, &part, 0)) { $if (!dir || s < path.len() as uint64) { $ret true; } }
+                }
+            }
+            s <- s + 1;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}

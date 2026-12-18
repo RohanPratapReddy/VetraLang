@@ -122,48 +122,36 @@ The formatter of Vetra sources is `vetra fmt` (`vdk/tools/vfmt`, rules in `docs/
 
 The library imports the tools folder (`vdk/tools/vfmt`) because the formatter was written there first; moving the engine into `vlib` is a rename of two imports.
 
-## Part `identifier_spell` (converted from typos)
+## Part `word_spell` (converted from codespell) and Part `identifier_spell` (converted from typos)
 
-Identifier splitting, token rules, locale and format names and the exit status are built; dictionaries, walking, fixing and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+Both are built on one dictionary (`word_spell/ws_dict.vtra`): the codespell line format `wrong->right`, lower case, a comma in the right side makes the line "report only" (candidates, or a reason after the last comma), a typographic apostrophe is added for each key with an apostrophe, a later line replaces an earlier one, sorted keys with binary search (the 65 thousand lines of the codespell `dictionary.txt` load and answer in a few seconds). The command is `vdk/tools/vspell` (`vspell words ...`, `vspell idents ...`).
 
-| Name | Status | Reason |
-| :--- | :--- | :--- |
-| `Identifier::split`, `Word`, `Case` | subset | ASCII letters only; digits and underscores are boundaries |
-| ignored tokens (hex, UUID, base64, URL, email) | subset | only the hex rule is built (`identifier_spell_looks_like_hex`) |
-| `--locale` | built | `identifier_spell_locale_parse` (the variant tables are out of scope) |
-| `--format` | built | `identifier_spell_format_parse` |
-| exit status | built | `identifier_spell_exit_code` |
-| `Dictionary::correct_ident`, `correct_word`, `Status` | stub | needs word tables and maps |
-| `check_str`, `check_bytes`, `check_path`, `check_file`, `check_filename`, `check_reader` | stub | needs files and strings |
-| `-w`, `--diff` | stub | needs files and text building |
-| `_typos.toml`, `[files]`, `[default]`, `[type.*]`, `--write-config`, `--dump-config` | stub | needs a TOML reader |
-| `main`, `--type-list`, `--identifiers`, `--words` | stub | argv and files |
-| `typos-dict`, `typos-vars`, `varcon` generated data | out-of-scope | data crates |
-| walker (`ignore` crate), `--hidden`, `--no-ignore*`, `--threads` | out-of-scope | file system traversal and threads |
-| `extend-ignore-re` family | out-of-scope | regex engine |
-| reporters `silent brief long json`, `--color` | out-of-scope | rendering |
-| `Typo`, `Message`, `PathContext`, `BrokenFile` records | out-of-scope | records over strings |
-
-## Part `word_spell` (converted from codespell)
-
-Word scanner, case rule, ignore list, dictionary line parser and exit status are built; dictionaries, file work and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+**Data.** The built-in table (`word_spell/ws_table.vtra`, about 1000 lines of common misspellings of words used in code and comments) was written for this library. The dictionaries of codespell and typos are not copied into the repository (codespell's data is GPL-2): a project passes them with `-D FILE` and they load the same way; with a file that is given, the built-in table is used only with `--builtin`. The locale table (en-us flags British spellings, en-gb the reverse, about 90 pairs) is short; `typos-varcon` is not ported, and en-ca and en-au have no table.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `word_regex_def`, `extract_words` | subset | ASCII word bytes only, no ignore regex blanking |
-| `fix_case` | built | `word_spell_case_kind`, `word_spell_apply_case` |
-| `-I`, `-L` ignore lists | built | `word_spell_word_in_list` |
-| dictionary line format | subset | arrow, candidate count, trailing comma flag; reason text not extracted |
-| exit status | built | `word_spell_exit_code` |
-| `build_dict`, `--builtin`, `-D` | stub | needs files and hash maps |
-| `parse_file`, `parse_lines`, `-S`, `-H`, `-f` | stub | needs files |
-| `-w` write changes | stub | needs files |
-| `main`, `parse_options` | stub | argv |
-| built-in dictionaries (`clear rare informal usage code names en-GB_to_en-US`) | out-of-scope | data files |
-| `--ignore-regex`, `--regex`, `--uri-ignore-words-list`, `--ignore-multiline-regex` | out-of-scope | regex engine |
-| `-e` encoding detection, `FileOpener` | out-of-scope | chardet |
-| `-i` interactive, `ask_for_word_fix`, `TermColors`, `Summary`, `QuietLevels` | out-of-scope | terminal |
-| `[codespell]` / `[tool.codespell]` keys | out-of-scope | INI and TOML readers |
+| word_spell: words `[\w\-']` (ASCII, `_`, `-`, `'`, every byte above 127) looked up in lower case | built | `word_spell_check_text`; a word with `_` is one word, as in codespell |
+| word_spell: `fix_case` | built | `word_spell_fix_case` (Capitalized candidates, UPPER) |
+| word_spell: `-I`, `-L`, `--ignore-words-list` | built | the words are kept out of the dictionary and are not looked up as written |
+| word_spell: `codespell:ignore [words]`, `codespell:ignore-next-line [words]` | built | after a punctuation mark, as in codespell |
+| word_spell: `[sic]` (`--ignore-sic`), the escape rule (`\nteh`) | built | |
+| word_spell: `-w` | built | `word_spell_apply`; only entries with one candidate and no reason |
+| word_spell: `-q` bit 4 and 8, `--count`, `-D`, `--builtin`, exit 65 | built | `word_spell_main_ex` |
+| word_spell: `-` as the standard input format (`line: text`, tab, `word ==> fix`) | built | |
+| word_spell: `--uri-ignore-words-list`, `--ignore-regex`, `--ignore-multiline-regex`, `--regex` | not built | no regular expressions |
+| word_spell: `-S` skip globs, `-r` walking | in the command | the command walks folders and skips `.git` and files with a NUL byte; no skip globs |
+| word_spell: `-C/-B/-A` context, colors, `Summary`, `-i` interactive | not built | terminal |
+| word_spell: `-e` encoding detection, `[codespell]` / `[tool.codespell]` config | not built | the files are read as bytes; no INI or pyproject reader |
+| identifier_spell: identifiers, words (`_`, digits, lower to upper, capital runs), case of the correction | built | `identifier_spell_check_text`; ASCII only |
+| identifier_spell: ignored tokens: hex (8+ digits, `0x`), UUID, base64 (90+ bytes), URL, e-mail | built | |
+| identifier_spell: `extend-identifiers`, `extend-words` (ignore when equal) | built | `_typos.toml` subset reader `identifier_spell_load_config` |
+| identifier_spell: `check-filename`, `check-file`, `locale`, `[files] extend-exclude` | built | with glob matching of `*`, `**`, `?` |
+| identifier_spell: `extend-ignore-re`, `extend-ignore-identifiers-re`, `extend-ignore-words-re`, `[type.*]`, `--type-list` | not built | no regular expressions, no file types |
+| identifier_spell: `--format=silent\|brief\|long\|json`, `--diff`, `-w`, `--identifiers`, `--words`, exit 2 | built | the layouts follow typos; the wording of the long format for several candidates ("one of") and the one-hunk-per-line diff are this library's own; `--identifiers` and `--words` list each name once, in order |
+| identifier_spell: candidates with a comma or a reason are never written | built | |
+| identifier_spell: `--hidden`, `--no-ignore*`, `--threads`, `.gitignore` walking, colors | not built | |
+| identifier_spell: `typos-dict`, `typos-vars`, `varcon` data | not copied | pass a dictionary with `-D` |
+| word_spell: `word_spell_next_word`, `word_spell_case_kind`, `word_spell_apply_case`, `word_spell_word_in_list`, `word_spell_dict_entry`; identifier_spell: `identifier_spell_next_word`, `identifier_spell_word_count`, `identifier_spell_looks_like_hex`, `identifier_spell_locale_parse`, `identifier_spell_format_parse`, `identifier_spell_exit_code` | kept | the first helpers, on raw slices; the new code does not use them |
 
 ## Part `complexity_gate` (converted from xenon)
 

@@ -1,0 +1,118 @@
+$lang: 6;
+# ws_main.vtra : the command of word_spell on texts the caller has read (the options of codespell that need no regular expression, file walking or terminal):
+#   -w, --write-changes        the fixes are written: the new text of each changed file comes back in formatted
+#   -L, --ignore-words-list=A,B, -I FILE / --ignore-words=FILE (the caller passes the text of the file as ignore_text)
+#   -D FILE / --dictionary=FILE (the caller passes the texts as dict_texts), --builtin=clear (the built-in table; also used when no dictionary is given)
+#   -q N, --quiet-level=N      bit 4 hides the hits that have a reason, bit 8 the hits that have none and are not written
+#   -i N / --interactive       not built (needs a terminal);  --count   the number of misspellings on err;   --ignore-sic = ignore a word followed by [sic]
+# A file called "-" is the standard input: its hits are printed as `line: text` and `\tword ==> fix`.
+# The exit status is 65 when a misspelling was reported and not written, else 0 (codespell's EX_DATAERR).
+$import: ../unused_find/scan;
+$import: ./ws_dict;
+$import: ./ws_check;
+$import: ./errors;
+
+$const: int64 WS_EX_DATAERR <- 65;
+
+$fn: ws_report_hit(out: &mut $list[uint8], name: &$list[uint8], line_text: &$list[uint8], h: &WsHit) -> void {
+    $if (_uf_eq(name, "-")) {
+        _uf_num(out, h.line); _uf_cat(out, ": "); _uf_catl(out, line_text); _uf_cat(out, "\n\t");
+    } $else {
+        _uf_catl(out, name); out.push(':'); _uf_num(out, h.line); _uf_cat(out, ": ");
+    }
+    _uf_catl(out, &h.word); _uf_cat(out, " ==> "); _uf_catl(out, &h.fix);
+    $if (h.reason.len() > 0) { _uf_cat(out, "  | "); _uf_catl(out, &h.reason); }
+    out.push(10);
+}
+# the text of line n (1-based) of src, white space trimmed
+$fn: ws_line_text(src: &$list[uint8], n: uint64) -> $list[uint8] {
+    $var: uint64 ls <- 0;
+    $var: uint64 cur <- 1;
+    $var: uint64 len <- src.len() as uint64;
+    $while (cur < n && ls < len) {
+        $if (src[ls] == 10) { cur <- cur + 1; }
+        ls <- ls + 1;
+    }
+    $var: uint64 le <- ls;
+    $while (le < len && src[le] != 10) { le <- le + 1; }
+    $ret ws_trim(src, ls, le);
+}
+$fn: ws_opt_value(a: &$list[uint8], prefix: str) -> $list[uint8] {
+    $var: $list[uint8] v <- [];
+    $var: uint64 k <- prefix.len;
+    $while (k < a.len() as uint64) { v.push(a[k]); k <- k + 1; }
+    $ret v;
+}
+$fn: ws_parse_num(t: &$list[uint8]) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] >= 48 && t[i] <= 57) { v <- v * 10 + (t[i] - 48) as uint64; } i <- i + 1; }
+    $ret v;
+}
+$fn: word_spell_main_ex(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], srcs: &$list[$list[uint8]], dict_texts: &$list[$list[uint8]], ignore_text: &$list[uint8],
+        out: &mut $list[uint8], err: &mut $list[uint8], formatted: &mut $list[$list[uint8]]) -> int64 {
+    $var: WsCfg cfg <- word_spell_cfg_new();
+    $var: bool write <- false;
+    $var: bool count <- false;
+    $var: bool builtin <- false;
+    $var: $list[$list[uint8]] ignore_words <- [];
+    ws_split_words(ignore_text, false, &mut ignore_words);
+    $var: uint64 i <- 0;
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] a <- _uf_copy(&argv[i]);
+        $if (_uf_eq(&a, "-w") || _uf_eq(&a, "--write-changes")) { write <- true; }
+        $elif (_uf_eq(&a, "--count")) { count <- true; }
+        $elif (_uf_eq(&a, "--ignore-sic")) { cfg.ignore_sic <- true; }
+        $elif (_uf_starts(&a, "--ignore-words-list=")) { ws_split_words(&ws_opt_value(&a, "--ignore-words-list="), false, &mut ignore_words); }
+        $elif (_uf_starts(&a, "-L")) { ws_split_words(&ws_opt_value(&a, "-L"), false, &mut ignore_words); }
+        $elif (_uf_starts(&a, "--quiet-level=")) { cfg.quiet <- ws_parse_num(&ws_opt_value(&a, "--quiet-level=")); }
+        $elif (_uf_starts(&a, "-q")) { cfg.quiet <- ws_parse_num(&ws_opt_value(&a, "-q")); }
+        $elif (_uf_starts(&a, "--builtin=")) { builtin <- true; }
+        $elif (_uf_starts(&a, "--interactive") || _uf_starts(&a, "-i")) {
+            _uf_cat(err, "codespell: interactive mode needs a terminal\n"); $ret 2;
+        }
+        i <- i + 1;
+    }
+    $var: WsDict d <- word_spell_dict_new();
+    $var: $list[$list[uint8]] lower_ignore <- [];
+    $var: uint64 g <- 0;
+    $while (g < ignore_words.len() as uint64) { lower_ignore.push(ws_lower_list(&ignore_words[g])); cfg.ignore_cased.push(_uf_copy(&ignore_words[g])); g <- g + 1; }
+    $if (dict_texts.len() == 0 || builtin) {
+        $var: $list[uint8] t <- [];
+        word_spell_builtin_table(&mut t);
+        word_spell_dict_load(&mut d, &t, &lower_ignore);
+    }
+    $var: uint64 di <- 0;
+    $while (di < dict_texts.len() as uint64) { word_spell_dict_load(&mut d, &dict_texts[di], &lower_ignore); di <- di + 1; }
+    $while (formatted.len() > 0) { formatted.pop(); }
+    $var: uint64 bad <- 0;
+    $var: uint64 f <- 0;
+    $while (f < names.len() as uint64) {
+        formatted.push(_uf_lit(""));
+        $var: $list[WsHit] hits <- [];
+        word_spell_check_text(&srcs[f], &cfg, &d, &mut hits);
+        $var: bool changed <- false;
+        $if (write) {
+            $var: $list[uint8] nt <- [];
+            $if (word_spell_apply(&srcs[f], &hits, &mut nt) > 0) { formatted[f] <- _uf_copy(&nt); changed <- true; }
+        }
+        $var: uint64 h <- 0;
+        $while (h < hits.len() as uint64) {
+            $var: bool written <- write && hits[h].fixable;
+            $if (!written) {
+                $var: bool hide <- false;
+                $if (hits[h].reason.len() > 0) { $if ((cfg.quiet / 4) % 2 == 1) { hide <- true; } }
+                $elif ((cfg.quiet / 8) % 2 == 1) { hide <- true; }
+                $if (!hide) {
+                    bad <- bad + 1;
+                    ws_report_hit(out, &names[f], &ws_line_text(&srcs[f], hits[h].line), &hits[h]);
+                }
+            }
+            h <- h + 1;
+        }
+        f <- f + 1;
+    }
+    $if (count) { _uf_num(err, bad); err.push(10); }
+    $if (bad > 0) { $ret WS_EX_DATAERR; }
+    $ret 0;
+}
