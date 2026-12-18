@@ -1,7 +1,7 @@
 # The runtime routines of the x86-64 Windows image that handle the descriptors the program creates itself (the ends of a pipe).
 # Assembled by gen.py into windows_runtime.vtra; the symbols state, imp_<letter> and routine_<number> become markers that pbc resolves.
-# A descriptor of this kind is 0x40000000 plus its place in the table of the writable state; the descriptors of files keep the number the
-# older routines give them, so a number below that is handed to the older routine unchanged.
+# A descriptor of this kind is 768 plus four times its place in the table of the writable state (a handle is a multiple of four, so a file number, the handle plus three, never meets one; and all of them fit a set of descriptors of 1024 bits); the descriptors of files keep the number the
+# older routines give them, so any other number goes to the older routine unchanged.
 # Table entry (32 bytes, from state+16): handle 8, kind 4 (0 free, 1 read end of a pipe, 2 write end), gap 4, event 8, gap 8.
 .intel_syntax noprefix
 .text
@@ -41,11 +41,12 @@
 .endm
 # rbx = the table entry of the descriptor in rdi, or the answer -9 in rax and a jump to the label when it is not in use
 .macro ENTRY_OF label
-    mov rax, rdi
-    sub rax, 0x40000000
-    cmp rax, 64
+    lea rax, [rdi - 768]
+    cmp rax, 256
     jae \label
-    shl rax, 5
+    test al, 3
+    jnz \label
+    shl rax, 3
     lea rbx, [rip + state + 16]
     add rbx, rax
 .endm
@@ -53,8 +54,11 @@
 # ---- read(fd, buffer, count) ----
 .globl read_pipe
 read_pipe:
-    cmp rdi, 0x40000000
-    jb routine_0
+    lea rax, [rdi - 768]
+    cmp rax, 256
+    jae routine_0
+    test al, 3
+    jnz routine_0
     PROLOGUE
     ENTRY_OF .Lread_badf
     cmp dword ptr [rbx + 8], 1
@@ -118,8 +122,11 @@ read_pipe:
 # ---- write(fd, buffer, count) ----
 .globl write_pipe
 write_pipe:
-    cmp rdi, 0x40000000
-    jb routine_1
+    lea rax, [rdi - 768]
+    cmp rax, 256
+    jae routine_1
+    test al, 3
+    jnz routine_1
     PROLOGUE
     ENTRY_OF .Lwrite_badf
     cmp dword ptr [rbx + 8], 2
@@ -175,8 +182,11 @@ write_pipe:
 # ---- close(fd) ----
 .globl close_pipe
 close_pipe:
-    cmp rdi, 0x40000000
-    jb routine_2
+    lea rax, [rdi - 768]
+    cmp rax, 256
+    jae routine_2
+    test al, 3
+    jnz routine_2
     PROLOGUE
     ENTRY_OF .Lclose_badf
     cmp dword ptr [rbx + 8], 0
@@ -307,13 +317,13 @@ pipe_make:
     lea rbx, [rip + state + 16]
     mov rax, r13
     sub rax, rbx
-    shr rax, 5
-    add eax, 0x40000000
+    shr rax, 3
+    add eax, 768
     mov [r12], eax
     mov rax, r14
     sub rax, rbx
-    shr rax, 5
-    add eax, 0x40000000
+    shr rax, 3
+    add eax, 768
     mov [r12 + 4], eax
     xor eax, eax
     jmp .Lpipe_out
@@ -360,16 +370,18 @@ poll_all:
     test eax, eax
     js .Lpoll_skip
     xor r8d, r8d
-    cmp eax, 0x40000000
-    jae .Lpoll_table
+    lea ecx, [rax - 768]
+    cmp ecx, 256
+    jae 6f
+    test cl, 3
+    jz .Lpoll_table
+6:
     movzx r8d, word ptr [rdi + 4]
     and r8d, 5
     jmp .Lpoll_set
 .Lpoll_table:
-    sub eax, 0x40000000
-    cmp eax, 64
-    jae .Lpoll_invalid
-    shl eax, 5
+    shl ecx, 3
+    mov eax, ecx
     lea rcx, [rip + state + 16]
     add rcx, rax
     mov eax, [rcx + 8]
