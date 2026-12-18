@@ -554,14 +554,51 @@ $fn: _pe_boolchain(a: &mut PyAst, is_or: bool) -> uint64 {
 $fn: _pe_disjunction(a: &mut PyAst) -> uint64 { $ret _pe_boolchain(a, true); }
 
 # ---------------------------------------------------------------- expressions
+# the bracket level after the token ti (the level field of CPython's tokens)
+$fn: _pe_level(a: &PyAst, ti: uint64) -> uint64 {
+    $var: uint64 d <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= ti && i < a.tt.len() as uint64) {
+        $var: uint64 t <- a.tt[i] as uint64;
+        $if (t == PYT_LPAR || t == PYT_LSQB || t == PYT_LBRACE) { d <- d + 1; }
+        $elif ((t == PYT_RPAR || t == PYT_RSQB || t == PYT_RBRACE) && d > 0) { d <- d - 1; }
+        i <- i + 1;
+    }
+    $ret d;
+}
+# invalid_expression: a disjunction directly followed by an expression inside brackets is a missing comma (the error is at the start of the disjunction)
+$fn: _pe_missing_comma(a: &mut PyAst, first_tok: uint64, sb: uint64) -> bool {
+    $if (a.fdepth > 0 || !_pe_starts_expr(_pp_t(a)) || _pp_t(a) == PYT_STAR) { $ret false; }
+    # !(NAME STRING | SOFT_KEYWORD) at the start, and print / exec (the legacy statements) are left alone
+    $if (a.tt[first_tok] as uint64 == PYT_NAME) {
+        $if (first_tok + 1 < a.tt.len() as uint64 && a.tt[first_tok + 1] as uint64 == PYT_STRING) { $ret false; }
+        $var: uint64 b0 <- a.tb[first_tok];
+        $var: uint64 e0 <- a.te[first_tok];
+        $if (_pl_eq(a, b0, e0, "match") || _pl_eq(a, b0, e0, "case") || _pl_eq(a, b0, e0, "type") || _pl_eq(a, b0, e0, "_") || _pl_eq(a, b0, e0, "print") || _pl_eq(a, b0, e0, "exec")) { $ret false; }
+    }
+    $var: uint64 save_pos <- a.pos;
+    $var: uint64 save_depth <- a.depth;
+    $var: uint64 nn <- a.nk.len() as uint64;
+    _pe_expression(a);
+    $var: bool ok <- a.ok;
+    $var: uint64 last <- a.pos - 1;
+    a.pos <- save_pos;
+    a.depth <- save_depth;
+    $if (!ok) { a.ok <- true; a.error <- []; a.err_at <- 0; $ret false; }
+    $if (_pe_level(a, last) == 0) { $ret false; }
+    py_fail(a, sb, "invalid syntax. Perhaps you forgot a comma?");
+    $ret true;
+}
 $fn: _pe_expression(a: &mut PyAst) -> uint64 {
     $if (!_pp_enter(a)) { $ret 0; }
     $var: uint64 sb <- _pp_beg(a);
+    $var: uint64 first_tok <- a.pos;
     $var: uint64 r <- 0;
     $if (_pp_t(a) == PYT_KW_LAMBDA) { r <- _pe_lambda(a); }
     $else {
         $var: uint64 body <- _pe_disjunction(a);
         r <- body;
+        $if (a.ok && _pp_t(a) != PYT_KW_IF) { _pe_missing_comma(a, first_tok, sb); }
         $if (a.ok && _pp_t(a) == PYT_KW_IF) {
             _pp_adv(a);
             $var: uint64 test <- _pe_disjunction(a);
@@ -1094,6 +1131,13 @@ $fn: _pe_list_display(a: &mut PyAst) -> uint64 {
     $ret res;
 }
 # the remaining items of a dict display after the first pair
+$fn: _pe_is_comma_error(a: &PyAst) -> bool {
+    $var: $list[uint8] w <- py_str_bytes("invalid syntax. Perhaps you forgot a comma?");
+    $if (a.error.len() != w.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len() as uint64) { $if (a.error[i] != w[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
 $fn: _pe_dict_rest(a: &mut PyAst, keys: uint64, vals: uint64) -> void {
     $while (a.ok && _pp_t(a) == PYT_COMMA) {
         _pp_adv(a);
@@ -1106,7 +1150,16 @@ $fn: _pe_dict_rest(a: &mut PyAst, keys: uint64, vals: uint64) -> void {
             py_list_add(a, vals, v);
         } $else {
             $var: uint64 k <- _pe_expression(a);
-            $if (!a.ok || !_pp_expect(a, PYT_COLON, "':' expected after dictionary key")) { $ret; }
+            # after the first entry a key that is followed by an expression, or by anything but a colon, is a missing colon at the end of the key
+            $if (!a.ok && _pe_is_comma_error(a)) {
+                $var: uint64 ke <- a.te[a.pos - 1];
+                a.ok <- true; a.error <- []; a.err_at <- 0;
+                py_fail(a, ke - 1, "':' expected after dictionary key");
+                $ret;
+            }
+            $if (!a.ok) { $ret; }
+            $if (_pp_t(a) != PYT_COLON) { py_fail(a, a.te[a.pos - 1] - 1, "':' expected after dictionary key"); $ret; }
+            _pp_adv(a);
             $var: uint64 v2 <- _pe_expression(a);
             $if (!a.ok) { $ret; }
             py_list_add(a, keys, k);

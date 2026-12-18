@@ -15,7 +15,8 @@ $struct: SlOpts {
     int64 quiet; int64 verbose;
     $list[uint8] config; bool has_config; $list[$list[uint8]] append_config; bool isolated;
     $list[$list[uint8]] builtins; $list[$list[uint8]] files;
-    bool help; bool version;
+    bool help; bool version; bool doctests; bool benchmark; bool bug_report;
+    $list[$list[uint8]] require; $list[uint8] warn;
 }
 $fn: sl_default_exclude() -> $list[$list[uint8]] {
     $var: $list[$list[uint8]] o <- [];
@@ -32,7 +33,7 @@ $fn: sl_opts_new() -> SlOpts {
         per_file: [], format: _uf_lit("default"), stdin_name: _uf_lit("stdin"), output_file: [],
         max_line_length: 79, max_doc_length: -1, indent_size: 4, max_complexity: -1,
         hang_closing: false, disable_noqa: false, show_source: false, statistics: false, count: false, exit_zero: false, tee: false, color_always: false,
-        quiet: 0, verbose: 0, config: [], has_config: false, append_config: [], isolated: false, builtins: [], files: [], help: false, version: false };
+        quiet: 0, verbose: 0, config: [], has_config: false, append_config: [], isolated: false, builtins: [], files: [], help: false, version: false, doctests: false, benchmark: false, bug_report: false, require: [], warn: [] };
 }
 
 # ---------------------------------------------------------------- values
@@ -82,7 +83,7 @@ $fn: sl_norm_paths(l: &$list[$list[uint8]], parent: &$list[uint8]) -> $list[$lis
 # the names of the options that a configuration file may set
 $fn: sl_config_keys() -> $list[str] {
     $ret ["quiet", "count", "exclude", "extend-exclude", "filename", "format", "hang-closing", "ignore", "extend-ignore", "per-file-ignores", "max-line-length", "max-doc-length",
-        "indent-size", "select", "extend-select", "disable-noqa", "show-source", "statistics", "jobs", "tee", "builtins", "max-complexity"];
+        "indent-size", "select", "extend-select", "disable-noqa", "show-source", "statistics", "jobs", "tee", "builtins", "max-complexity", "doctests", "require-plugins", "enable-extensions"];
 }
 $fn: sl_is_config_key(k: &$list[uint8]) -> bool {
     $var: $list[str] ks <- sl_config_keys();
@@ -113,7 +114,7 @@ $fn: sl_set(o: &mut SlOpts, key: &$list[uint8], val: &$list[uint8], cfg: bool, b
         } $else { o.quiet <- o.quiet + 1; }
         $ret true;
     }
-    $if (_uf_eq(key, "hang-closing") || _uf_eq(key, "disable-noqa") || _uf_eq(key, "show-source") || _uf_eq(key, "statistics") || _uf_eq(key, "tee") || _uf_eq(key, "count")) {
+    $if (_uf_eq(key, "hang-closing") || _uf_eq(key, "disable-noqa") || _uf_eq(key, "show-source") || _uf_eq(key, "statistics") || _uf_eq(key, "tee") || _uf_eq(key, "count") || _uf_eq(key, "doctests")) {
         $if (cfg) {
             $if (!sl_parse_bool(val, &mut bv)) { _uf_cat(emsg, "Not a boolean: "); _uf_catl(emsg, val); $ret false; }
         } $else { bv <- true; }
@@ -122,6 +123,7 @@ $fn: sl_set(o: &mut SlOpts, key: &$list[uint8], val: &$list[uint8], cfg: bool, b
         $elif (_uf_eq(key, "show-source")) { o.show_source <- bv; }
         $elif (_uf_eq(key, "statistics")) { o.statistics <- bv; }
         $elif (_uf_eq(key, "tee")) { o.tee <- bv; }
+        $elif (_uf_eq(key, "doctests")) { o.doctests <- bv; }
         $else { o.count <- bv; }
         $ret true;
     }
@@ -172,7 +174,8 @@ $fn: sl_set(o: &mut SlOpts, key: &$list[uint8], val: &$list[uint8], cfg: bool, b
         $ret false;
     }
     # accepted for compatibility, no effect: plugin selection
-    $if (_uf_eq(key, "enable-extensions") || _uf_eq(key, "require-plugins")) { $ret true; }
+    $if (_uf_eq(key, "require-plugins")) { o.require <- sl_split_list(val); $ret true; }
+    $if (_uf_eq(key, "enable-extensions")) { $ret true; }
     $ret true;
 }
 
@@ -180,11 +183,11 @@ $fn: sl_set(o: &mut SlOpts, key: &$list[uint8], val: &$list[uint8], cfg: bool, b
 $fn: sl_long_names() -> $list[str] {
     $ret ["help", "version", "verbose", "quiet", "output-file", "append-config", "config", "isolated", "enable-extensions", "require-plugins", "color", "count", "exclude", "extend-exclude",
         "filename", "stdin-display-name", "format", "hang-closing", "ignore", "extend-ignore", "per-file-ignores", "max-line-length", "max-doc-length", "indent-size", "select", "extend-select",
-        "disable-noqa", "show-source", "no-show-source", "statistics", "exit-zero", "jobs", "tee", "builtins", "max-complexity"];
+        "disable-noqa", "show-source", "no-show-source", "statistics", "exit-zero", "jobs", "tee", "builtins", "max-complexity", "doctests", "benchmark", "bug-report"];
 }
 # 0 flag, 1 takes a value, 2 counting flag
 $fn: sl_long_kinds() -> $list[uint8] {
-    $ret [0, 0, 2, 2, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1];
+    $ret [0, 0, 2, 2, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0];
 }
 $fn: sl_usage() -> $list[uint8] { $ret _uf_lit("usage: flake8 [options] file file ...\n"); }
 $fn: sl_looks_like_option(w: &$list[uint8]) -> bool {
@@ -203,6 +206,8 @@ $fn: sl_cli_apply(o: &mut SlOpts, name: &$list[uint8], val: &$list[uint8], cwd: 
     $if (_uf_eq(name, "isolated")) { o.isolated <- true; $ret true; }
     $if (_uf_eq(name, "exit-zero")) { o.exit_zero <- true; $ret true; }
     $if (_uf_eq(name, "no-show-source")) { o.show_source <- false; $ret true; }
+    $if (_uf_eq(name, "benchmark")) { o.benchmark <- true; $ret true; }
+    $if (_uf_eq(name, "bug-report")) { o.bug_report <- true; $ret true; }
     $if (_uf_eq(name, "config")) { o.config <- _uf_copy(val); o.has_config <- true; $ret true; }
     $if (_uf_eq(name, "append-config")) { o.append_config.push(_uf_copy(val)); $ret true; }
     $ret sl_set(o, name, val, false, cwd, emsg);
@@ -328,7 +333,7 @@ $fn: sl_find_file(cwd: &$list[uint8], names: &$list[$list[uint8]], path: &$list[
     $ret names.len() as uint64;
 }
 # the first setup.cfg / tox.ini / .flake8 with a [flake8] section from the working directory upwards
-$fn: sl_discover_config(cwd: &$list[uint8], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], found: &mut $list[uint8]) -> bool {
+$fn: sl_discover_config(cwd: &$list[uint8], home: &$list[uint8], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], found: &mut $list[uint8]) -> bool {
     $var: $list[uint8] dir <- _uf_copy(cwd);
     $var: $list[str] cands <- ["setup.cfg", "tox.ini", ".flake8"];
     $while (true) {
@@ -345,11 +350,13 @@ $fn: sl_discover_config(cwd: &$list[uint8], names: &$list[$list[uint8]], sources
         $if (dir.len() <= 1) { $break; }
         dir <- sl_dirname(&dir);
         $if (dir.len() == 0) { dir.push('/'); }
+        # the search ends below the home folder
+        $if (home.len() > 0 && _uf_same(&dir, home)) { $break; }
     }
     $ret false;
 }
 # loads the configuration into o; false with emsg for an error that stops the run
-$fn: sl_load_config(o: &mut SlOpts, cwd: &$list[uint8], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], emsg: &mut $list[uint8]) -> bool {
+$fn: sl_load_config(o: &mut SlOpts, cwd: &$list[uint8], home: &$list[uint8], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], emsg: &mut $list[uint8]) -> bool {
     $if (o.isolated) { $ret true; }
     $var: SlIni g <- sl_ini_new();
     $var: $list[uint8] cfg_dir <- _uf_copy(cwd);
@@ -361,7 +368,7 @@ $fn: sl_load_config(o: &mut SlOpts, cwd: &$list[uint8], names: &$list[$list[uint
         $if (!sl_ini_read(&mut g, &sources[at])) { _uf_cat(emsg, "Source contains parsing errors: '"); _uf_catl(emsg, &o.config); emsg.push('\''); $ret false; }
         path <- sl_abspath(cwd, &o.config);
         have <- true;
-    } $else { have <- sl_discover_config(cwd, names, sources, &mut path); }
+    } $else { have <- sl_discover_config(cwd, home, names, sources, &mut path); }
     $if (have) {
         $if (!o.has_config) {
             $var: uint64 at2 <- sl_find_file(cwd, names, &path);
@@ -376,6 +383,9 @@ $fn: sl_load_config(o: &mut SlOpts, cwd: &$list[uint8], names: &$list[$list[uint
         $if (at3 == names.len() as uint64) { _uf_cat(emsg, "The specified config file does not exist: "); _uf_catl(emsg, &o.append_config[x]); $ret false; }
         $if (!sl_ini_read(&mut g, &sources[at3])) { _uf_cat(emsg, "Source contains parsing errors: '"); _uf_catl(emsg, &o.append_config[x]); emsg.push('\''); $ret false; }
         x <- x + 1;
+    }
+    $if (sl_ini_has_section(&g, "flake8:local-plugins")) {
+        _uf_cat(&o.warn, "flake8: the [flake8:local-plugins] section is ignored: plugins written in Python cannot be loaded\n");
     }
     $var: uint64 s <- sl_find_sect(&g, &_uf_lit("flake8"));
     $if (s == g.sect.len() as uint64) { $ret true; }

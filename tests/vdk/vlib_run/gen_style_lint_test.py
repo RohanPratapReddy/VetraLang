@@ -110,9 +110,13 @@ H = 'import os\n# flake8: noqa\nx=1\n'
 I = '"""doc"""\n\nimport os\nfrom . import sibling\n__all__ = ["sibling", "missing"]\n'
 J = 'def f(\n        a,\n        b):\n    return (a\n            + b)\n\n\nx = {\n    "a": 1,\n    "b": [\n        1,\n        2,\n        ],\n    }\ny = f(1,\n      2)\nz = f(1,\n    2)\n'
 K = 'async def f():\n    async with a as b:\n        await b\n    async for i in c:\n        yield i\nmatch x:\n    case [1, 2]:\n        pass\n    case {"a": y}:\n        pass\n    case _:\n        pass\ntype X = int\ndef g[T](a: T) -> T:\n    return a\nprint(f"{x!r:>{w}}")\n'
+DOC = '"""Module.\n\n>>> import os\n"""\n\n\ndef f(a):\n    """Do f.\n\n    >>> f(1)\n    1\n    >>> undefined_name\n    >>> a b\n    >>> def g():\n    ...     return zz\n    >>> _\n    """\n    return a\n\n\nclass C:\n    """Class.\n\n    >>> q = 3\n    >>>bad\n    """\n\n    def m(self):\n        """\n        >>> print(zed)\n        """\n'
 FILES = {
     "proj/a.py": A, "proj/b.py": B, "proj/c.py": C, "proj/bad.py": D, "proj/tab.py": E, "proj/dedent.py": F, "proj/latin.py": G, "proj/skip.py": H,
     "proj/pkg/__init__.py": I, "proj/pkg/j.py": J, "proj/pkg/k.py": K, "proj/build/z.py": "import os\n", "proj/notes.txt": "x = 1\n",
+    "proj/doc.py": DOC, "proj/enc1252.py": "# coding: cp1252\nx = \"\x93q\x94\"  \nimport os\n", "proj/enc15.py": "# coding: iso-8859-15\nx = \"\xa4\"\nimport os\n",
+    "proj/encasc.py": "# coding: ascii\nx = \"caf\xc3\xa9\"\nimport os\n", "proj/encbog.py": "# coding: bogus-enc\nx = 1\nimport os\n",
+    "proj/comma.py": "x = [1, 2 3]\n", "proj/colon.py": "x = {'a': 1, 'b'  C}\n", "proj/dedent2.py": "if x:\npass\n", "proj/unind.py": "def f():\n    if x:\n        pass\n  else:\n    y\n",
     "setup.cfg": "[flake8]\nmax-line-length = 100\nextend-ignore = E203, W291\nper-file-ignores =\n    proj/a.py: F401, E501\n    proj/pkg/*.py: E302\nexclude = proj/build\n",
     "tox.ini": "[tox]\nenvlist = py\n",
     "cfg/.flake8": "[flake8]\nselect = E,F\nignore = E501\nmax_complexity = 3\nbuiltins = undefined_thing\n",
@@ -136,6 +140,9 @@ SCEN = [
     ["--ma=90", "proj"], ["--color=purple", "proj"], ["--format"], ["-j", "2", "--isolated", "proj/c.py"], ["-j2", "--isolated", "proj/c.py"], ["-jx"], ["-qv", "--isolated", "proj/c.py"],
     ["--isolated", "--per-file-ignores=bad pattern", "proj"], ["--isolated", "--format=quiet-filename", "proj"], ["--isolated", "--format=quiet-nothing", "--count", "proj"],
     ["--isolated", "--", "proj/c.py"],
+    ["--isolated", "--doctests", "proj/doc.py"], ["--isolated", "proj/doc.py"], ["--isolated", "--doctests", "--select=F", "proj"],
+    ["--isolated", "proj/enc1252.py", "proj/enc15.py", "proj/encasc.py", "proj/encbog.py"], ["--isolated", "proj/comma.py", "proj/colon.py", "proj/dedent2.py", "proj/unind.py"],
+    ["--isolated", "--require-plugins=pyflakes,Flake8", "proj/c.py"], ["--isolated", "--require-plugins=foo,Bar_baz,pyflakes", "proj/c.py"],
 ]
 def real(argv, cwd):
     code = "import sys; sys.path.insert(0, %r); sys.argv = ['flake8'] + %r\nfrom flake8.main.cli import main\nsys.exit(main(sys.argv[1:]))" % (PATH, argv)
@@ -161,7 +168,7 @@ with tempfile.TemporaryDirectory() as d:
     out.append('$fn: run(tag: str, argv: &$list[$list[uint8]], want: &$list[uint8], rc: int64) -> uint64 {')
     out += ['    $var: $list[$list[uint8]] names <- []; $var: $list[$list[uint8]] srcs <- []; files(&mut names, &mut srcs);',
             '    $var: $list[uint8] out <- []; $var: $list[uint8] err <- []; $var: $list[uint8] on <- []; $var: $list[uint8] of <- []; $var: $list[uint8] stdin <- [];',
-            '    $var: int64 got <- style_lint_main(argv, &names, &srcs, &w("/w"), &stdin, &mut out, &mut err, &mut on, &mut of);',
+            '    $var: int64 got <- style_lint_main(argv, &names, &srcs, &[], &[], &w("/w"), &[], &stdin, &mut out, &mut err, &mut on, &mut of);',
             '    $if (!eq(&out, want) || got != rc) { say(tag); $ret 1; }', '    $ret 0;', '}']
     out.append('$fn: main() -> int64 {\n    $var: uint64 bad <- 0;')
     n_ok = 0

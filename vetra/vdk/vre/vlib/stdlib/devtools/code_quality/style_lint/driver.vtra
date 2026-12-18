@@ -15,7 +15,7 @@ $import: ./mccabe;
 $import: ./sl_util;
 $import: ./sl_opts;
 
-$struct: SlFile { $list[uint8] name; $list[FlRes] res; $list[$list[uint8]] phys; $list[bool] has_phys; }
+$struct: SlFile { $list[uint8] name; $list[FlRes] res; $list[$list[uint8]] phys; $list[bool] has_phys; uint64 n_phys; uint64 n_logical; uint64 n_tokens; }
 $struct: SlGuide { $list[uint8] pattern; bool has_pattern; SlDecider d; }
 
 # ---------------------------------------------------------------- one file
@@ -93,6 +93,7 @@ $fn: sl_check_file(o: &SlOpts, name: &$list[uint8], src: &$list[uint8], f: &mut 
     $if (o.indent_size >= 0) { c.indent_size <- o.indent_size as uint64; }
     c.hang_closing <- o.hang_closing;
     fl_load(&mut c, &text);
+    f.n_phys <- c.lines.len() as uint64;
     # a "# flake8: noqa" line ignores the file
     $if (!o.disable_noqa) {
         $var: uint64 li <- 0;
@@ -116,9 +117,12 @@ $fn: sl_check_file(o: &SlOpts, name: &$list[uint8], src: &$list[uint8], f: &mut 
         _uf_catl(&mut m, &sl_error_class(&a.error));
         _uf_cat(&mut m, ": ");
         _uf_catl(&mut m, &a.error);
-        sl_push_msg(&mut all, &m, row, sl_utf8_chars(&utf8, ls, a.err_at) + 1);
+        $var: uint64 offs <- sl_utf8_chars(&utf8, ls, a.err_at) + 1;
+        $if (a.ret == PY_OFFSET_PLAIN) { offs <- offs - 1; }
+        sl_push_msg(&mut all, &m, row, offs);
     } $else {
         $var: Pf p <- pf_new();
+        p.doctests <- o.doctests;
         $if (o.max_complexity >= 0) {
             $var: $list[uint64] ml <- [];
             $var: $list[uint64] mcs <- [];
@@ -136,6 +140,8 @@ $fn: sl_check_file(o: &SlOpts, name: &$list[uint8], src: &$list[uint8], f: &mut 
         $var: uint64 mi <- 0;
         $while (mi < p.mline.len() as uint64) { sl_push_msg(&mut all, &p.mtext[mi], p.mline[mi], p.mcol[mi]); mi <- mi + 1; }
         fl_process_tokens(&mut c);
+        f.n_logical <- c.stat_logical;
+        f.n_tokens <- c.stat_tokens;
         $var: uint64 ci <- 0;
         $while (ci < c.res.len() as uint64) {
             all.push(FlRes { code: _uf_copy(&c.res[ci].code), text: _uf_copy(&c.res[ci].text), row: c.res[ci].row, col: c.res[ci].col, seq: all.len() as uint64 });
@@ -367,6 +373,78 @@ $fn: sl_guide_for(cwd: &$list[uint8], guides: &$list[SlGuide], name: &$list[uint
     $ret best;
 }
 
+$fn: sl_norm_home(cwd: &$list[uint8], home: &$list[uint8]) -> $list[uint8] {
+    $if (home.len() == 0) { $ret []; }
+    $var: $list[uint8] h <- sl_abspath(cwd, home);
+    $ret h;
+}
+# utils.normalize_pypi_name: lower case, runs of - _ . become one -
+$fn: sl_pypi_name(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: bool sep <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $if (t[i] == '-' || t[i] == '_' || t[i] == '.') { sep <- true; }
+        $else { $if (sep) { o.push('-'); sep <- false; } o.push(sl_lower(t[i])); }
+        i <- i + 1;
+    }
+    $if (sep) { o.push('-'); }
+    $ret o;
+}
+# the error text when a required plugin is not one of the built in packages
+$fn: sl_required_plugins(req: &$list[$list[uint8]]) -> $list[uint8] {
+    $var: $list[$list[uint8]] exp <- [];
+    $var: $list[$list[uint8]] miss <- [];
+    $var: uint64 i <- 0;
+    $while (i < req.len() as uint64) {
+        $var: $list[uint8] n <- sl_pypi_name(&req[i]);
+        $var: bool dup <- false;
+        $var: uint64 j <- 0;
+        $while (j < exp.len() as uint64) { $if (_uf_same(&exp[j], &n)) { dup <- true; } j <- j + 1; }
+        $if (!dup) {
+            exp.push(_uf_copy(&n));
+            $if (!(_uf_eq(&n, "flake8") || _uf_eq(&n, "mccabe") || _uf_eq(&n, "pycodestyle") || _uf_eq(&n, "pyflakes"))) { miss.push(n); }
+        }
+        i <- i + 1;
+    }
+    $if (miss.len() == 0) { $ret []; }
+    $var: $list[$list[uint8]] se <- sl_sort_desc(&exp);
+    $var: $list[$list[uint8]] sm <- sl_sort_desc(&miss);
+    $var: $list[uint8] t <- _uf_lit("required plugins were not installed!\n- installed: flake8, mccabe, pycodestyle, pyflakes\n- expected: ");
+    i <- se.len() as uint64;
+    $while (i > 0) { i <- i - 1; _uf_catl(&mut t, &se[i]); $if (i > 0) { _uf_cat(&mut t, ", "); } }
+    _uf_cat(&mut t, "\n- missing: ");
+    i <- sm.len() as uint64;
+    $while (i > 0) { i <- i - 1; _uf_catl(&mut t, &sm[i]); $if (i > 0) { _uf_cat(&mut t, ", "); } }
+    $ret t;
+}
+# "{value:<10.3}" of a whole number of seconds
+$fn: sl_bench_float(o: &mut $list[uint8], v: uint64) -> void {
+    $var: $list[uint8] t <- [];
+    $if (v < 1000) { _uf_num(&mut t, v); _uf_cat(&mut t, ".0"); }
+    $else {
+        $var: uint64 e <- 0;
+        $var: uint64 m <- v;
+        $while (m >= 1000) { m <- m // 10; e <- e + 1; }
+        _uf_num(&mut t, m // 100); t.push('.'); _uf_num(&mut t, (m // 10) % 10); _uf_num(&mut t, m % 10);
+        _uf_cat(&mut t, "e+"); $if (e + 2 < 10) { t.push('0'); } _uf_num(&mut t, e + 2);
+    }
+    _uf_catl(o, &t);
+    $var: uint64 pd <- t.len() as uint64;
+    $while (pd < 10) { o.push(' '); pd <- pd + 1; }
+}
+$fn: sl_bench_line(o: &SlOpts, out: &mut $list[uint8], file: &mut $list[uint8], total: uint64, el: uint64, name: str) -> void {
+    $var: $list[uint8] a <- [];
+    _uf_num(&mut a, total);
+    $while (a.len() < 10) { a.push(' '); }
+    a.push(' '); _uf_cat(&mut a, "total "); _uf_cat(&mut a, name); _uf_cat(&mut a, " processed");
+    sl_emit(o, out, file, &a);
+    $var: $list[uint8] b <- [];
+    _uf_num(&mut b, total // el);
+    $while (b.len() < 10) { b.push(' '); }
+    b.push(' '); _uf_cat(&mut b, name); _uf_cat(&mut b, " processed per second");
+    sl_emit(o, out, file, &b);
+}
 $fn: sl_help_text() -> $list[uint8] {
     $var: $list[uint8] t <- sl_usage();
     _uf_cat(&mut t, "\npositional arguments:\n  filename\n\noptions:\n  -h, --help            show this help message and exit\n");
@@ -404,14 +482,15 @@ $fn: sl_help_text() -> $list[uint8] {
 }
 
 # ---------------------------------------------------------------- the program
-# argv[0] is the program; names / sources are the files that exist (the working directory cwd for relative names); stdin is the text for the argument -;
+# argv[0] is the program; names / sources are the files that exist, bad_names / bad_reasons the files that exist but cannot be read (the reason is the text of the exception, for E902) (the working directory cwd for relative names, home the home folder or empty: the search for a configuration file does not go into it); stdin is the text for the argument -;
 # out is standard output, err standard error, out_name / out_file the --output-file and its text. The result is the exit status.
-$fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], sources: &$list[$list[uint8]], cwd: &$list[uint8], stdin: &$list[uint8],
+$fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], sources: &$list[$list[uint8]], bad_names: &$list[$list[uint8]], bad_reasons: &$list[$list[uint8]], cwd: &$list[uint8], home0: &$list[uint8], stdin: &$list[uint8],
         out: &mut $list[uint8], err: &mut $list[uint8], out_name: &mut $list[uint8], out_file: &mut $list[uint8]) -> int64 {
     # the names of the files made absolute once
     $var: $list[$list[uint8]] names <- [];
     $var: uint64 ni <- 0;
     $while (ni < names0.len() as uint64) { names.push(sl_abspath(cwd, &names0[ni])); ni <- ni + 1; }
+    $var: int64 t_start <- $sys_time(0);
     $var: SlOpts o <- sl_opts_new();
     $var: $list[$list[uint8]] pn <- [];
     $var: $list[$list[uint8]] pv <- [];
@@ -422,7 +501,7 @@ $fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], s
     }
     $if (o.help) { _uf_catl(out, &sl_help_text()); $ret 0; }
     $if (o.version) { _uf_cat(out, "7.5.0 (mccabe: 0.7.0, pycodestyle: 2.15.0, pyflakes: 4.1.0) Vetra style_lint\n"); $ret 0; }
-    $if (!sl_load_config(&mut o, cwd, &names, sources, &mut emsg)) {
+    $if (!sl_load_config(&mut o, cwd, &sl_norm_home(cwd, home0), &names, sources, &mut emsg)) {
         _uf_cat(out, "There was a critical error during execution of Flake8:\n"); _uf_catl(out, &emsg); out.push(10);
         $ret 1;
     }
@@ -430,6 +509,18 @@ $fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], s
     $while (pa < pn.len() as uint64) {
         $if (!sl_cli_apply(&mut o, &pn[pa], &pv[pa], cwd, &mut emsg)) { $ret 2; }
         pa <- pa + 1;
+    }
+    _uf_catl(err, &o.warn);
+    $if (o.bug_report) {
+        _uf_cat(out, "{\n  \"platform\": {\n    \"python_implementation\": \"Vetra\",\n    \"python_version\": \"3.14.4\",\n    \"system\": \"Vetra\"\n  },\n  \"plugins\": [\n");
+        _uf_cat(out, "    {\n      \"plugin\": \"mccabe\",\n      \"version\": \"0.7.0\"\n    },\n    {\n      \"plugin\": \"pycodestyle\",\n      \"version\": \"2.15.0\"\n    },\n");
+        _uf_cat(out, "    {\n      \"plugin\": \"pyflakes\",\n      \"version\": \"4.1.0\"\n    }\n  ],\n  \"version\": \"7.5.0\"\n}\n");
+        $ret 0;
+    }
+    $var: $list[uint8] req_err <- sl_required_plugins(&o.require);
+    $if (req_err.len() > 0) {
+        _uf_cat(out, "There was a critical error during execution of Flake8:\n"); _uf_catl(out, &req_err); out.push(10);
+        $ret 1;
     }
     $var: $list[SlGuide] guides <- [];
     $if (!sl_make_guides(&o, cwd, &mut guides, &mut emsg)) {
@@ -442,7 +533,7 @@ $fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], s
     $var: $list[SlFile] results <- [];
     $var: uint64 fi <- 0;
     $while (fi < files.len() as uint64) {
-        $var: SlFile f <- SlFile { name: [], res: [], phys: [], has_phys: [] };
+        $var: SlFile f <- SlFile { name: [], res: [], phys: [], has_phys: [], n_phys: 0, n_logical: 0, n_tokens: 0 };
         $var: $list[uint8] disp <- _uf_copy(&files[fi]);
         fi <- fi + 1;
         $if (_uf_eq(&disp, "-")) {
@@ -456,6 +547,12 @@ $fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], s
                 f.name <- _uf_copy(&disp);
                 $var: $list[uint8] m <- _uf_lit("FileNotFoundError: [Errno 2] No such file or directory: '");
                 _uf_catl(&mut m, &disp); m.push('\'');
+                $var: $list[uint8] dab <- sl_abspath(cwd, &disp);
+                $var: uint64 bi <- 0;
+                $while (bi < bad_names.len() as uint64) {
+                    $if (_uf_same(&sl_abspath(cwd, &bad_names[bi]), &dab) && bi < bad_reasons.len() as uint64) { m <- _uf_copy(&bad_reasons[bi]); }
+                    bi <- bi + 1;
+                }
                 f.res.push(FlRes { code: _uf_lit("E902"), text: m, row: 0, col: 0, seq: 0 });
                 f.phys.push([]);
                 f.has_phys.push(false);
@@ -572,6 +669,23 @@ $fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], s
             sl_emit(&o, out, out_file, &ln);
             ci <- ci + 1;
         }
+    }
+    $if (o.benchmark) {
+        $var: int64 el <- $sys_time(0) - t_start;
+        $if (el < 1) { el <- 1; }
+        $var: uint64 t_log <- 0;
+        $var: uint64 t_phys <- 0;
+        $var: uint64 t_tok <- 0;
+        $var: uint64 r0 <- 0;
+        $while (r0 < results.len() as uint64) { t_log <- t_log + results[r0].n_logical; t_phys <- t_phys + results[r0].n_phys; t_tok <- t_tok + results[r0].n_tokens; r0 <- r0 + 1; }
+        $var: $list[uint8] bl <- [];
+        sl_bench_float(&mut bl, el as uint64);
+        _uf_cat(&mut bl, " seconds elapsed");
+        sl_emit(&o, out, out_file, &bl);
+        sl_bench_line(&o, out, out_file, t_log, el as uint64, "logical lines");
+        sl_bench_line(&o, out, out_file, t_phys, el as uint64, "physical lines");
+        sl_bench_line(&o, out, out_file, t_tok, el as uint64, "tokens");
+        sl_bench_line(&o, out, out_file, results.len() as uint64, el as uint64, "files");
     }
     $if (o.count) { _uf_num(out, reported); out.push(10); }
     $if (o.exit_zero) { $ret 0; }

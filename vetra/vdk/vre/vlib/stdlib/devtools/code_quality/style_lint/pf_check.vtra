@@ -779,6 +779,7 @@ $fn: pf_h_dict(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
 }
 $fn: pf_h_global(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
     $var: uint64 gs <- p.stack[0];
+    $if (pf_in_doctest(p)) { gs <- p.stack[1]; }
     $var: uint64 top <- pf_top(p);
     $if (top == gs) { $ret; }
     $var: uint64 l <- pf_list(a, n, 0);
@@ -858,7 +859,7 @@ $fn: pf_h_loopctl(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
 }
 $fn: pf_h_yield(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
     $var: uint64 sk <- p.sk[pf_top(p)] as uint64;
-    $if (sk == SK_CLASS || sk == SK_MODULE) {
+    $if (sk == SK_CLASS || pf_modlike(sk)) {
         $if (pf_kind(a, n) == PYK_RETURN) { pf_report(p, n, "F706", &_uf_lit("'return' outside function")); }
         $else { pf_report(p, n, "F704", &_uf_lit("'yield' outside function")); }
         $ret;
@@ -934,6 +935,8 @@ $fn: pf_h_funcdef(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
     pf_pop_scope(p);
     $var: uint64 b <- pf_bind_new(p, BK_FUNCDEF, pf_fname(a, p, n, 0), n);
     pf_add_binding(a, p, n, b);
+    # a doctest does not process doctests, nor do nested functions
+    $if (p.doctests && !pf_in_doctest(p) && p.sk[pf_top(p)] as uint64 != SK_FUNCTION) { pf_defer(p, JOB_DOCTEST, n, 2, 0, 0); }
 }
 $fn: pf_h_classdef(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
     $var: uint64 i <- 0;
@@ -945,6 +948,7 @@ $fn: pf_h_classdef(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
     i <- 0;
     $while (i < pf_llen(a, n, 2)) { pf_node(a, p, pf_litem(a, n, 2, i), n); i <- i + 1; }
     pf_push_scope(p, SK_CLASS);
+    $if (p.doctests && !pf_in_doctest(p)) { pf_defer(p, JOB_DOCTEST, n, 3, 0, 0); }
     i <- 0;
     $while (i < pf_llen(a, n, 3)) { pf_node(a, p, pf_litem(a, n, 3, i), n); i <- i + 1; }
     pf_pop_scope(p);
@@ -1018,11 +1022,11 @@ $fn: pf_h_importfrom(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
     $var: uint64 mod <- pf_fname(a, p, n, 0);
     $var: bool is_future <- mod != NIL && pf_is(p, mod, "__future__");
     $if (is_future) {
-        $if (!(p.sk[top] as uint64 == SK_MODULE && p.sfut[top] == 1)) {
+        $if (!(pf_modlike(p.sk[top] as uint64) && p.sfut[top] == 1)) {
             pf_report(p, n, "F404", &_uf_lit("from __future__ imports must occur at the beginning of the file"));
         }
     } $else {
-        $if (p.sk[top] as uint64 == SK_MODULE) { p.sfut[top] <- 0; }
+        $if (pf_modlike(p.sk[top] as uint64)) { p.sfut[top] <- 0; }
     }
     $var: $list[uint8] modname <- [];
     $var: uint64 lv <- 0;
@@ -1059,7 +1063,7 @@ $fn: pf_h_importfrom(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
             }
             $if (pf_is(p, an, "annotations")) { p.sann[p.stack[0]] <- 1; }
         } $elif (pf_is(p, an, "*")) {
-            $if (p.sk[top] as uint64 != SK_MODULE) {
+            $if (!pf_modlike(p.sk[top] as uint64)) {
                 $var: $list[uint8] m <- _uf_lit("'from ");
                 _uf_catl(&mut m, &p.nm[modid]);
                 _uf_cat(&mut m, " import *' only allowed at module level");
@@ -1147,7 +1151,7 @@ $fn: pf_node(a: &mut PyAst, p: &mut Pf, n: uint64, parent: uint64) -> void {
     $if (n == NIL) { $ret; }
     $var: uint64 k <- pf_kind(a, n);
     $var: uint64 top <- pf_top(p);
-    $if (p.sk[top] as uint64 == SK_MODULE && p.sfut[top] == 1 && p.depth == 0 && k != PYK_IMPORTFROM && !pf_is_docstring(a, n)) { p.sfut[top] <- 0; }
+    $if (pf_modlike(p.sk[top] as uint64) && p.sfut[top] == 1 && p.depth == 0 && k != PYK_IMPORTFROM && !pf_is_docstring(a, n)) { p.sfut[top] <- 0; }
     p.depth <- p.depth + 1;
     p.dep[n] <- p.depth;
     p.par[n] <- parent;

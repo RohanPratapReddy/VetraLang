@@ -337,7 +337,7 @@ $fn: vq_security(args: &$list[str]) -> int64 {
     } $else { h_out_bytes(&out); }
     $ret rc;
 }
-$fn: vq_style(args: &$list[str]) -> int64 {
+$fn: vq_style(args: &$list[str], vq_home: str) -> int64 {
     $var: str root <- h_working_folder();
     $var: $list[$list[uint8]] words <- [];
     vq_split_args(args, 2, &mut root, &mut words);
@@ -354,7 +354,7 @@ $fn: vq_style(args: &$list[str]) -> int64 {
     $var: $list[uint8] errs <- [];
     $var: $list[uint8] oname <- [];
     $var: $list[uint8] ofile <- [];
-    $var: int64 rc <- style_lint_main(&av, &names, &srcs, &_uf_lit(root), &stdin, &mut out, &mut errs, &mut oname, &mut ofile);
+    $var: int64 rc <- style_lint_main(&av, &names, &srcs, &[], &[], &_uf_lit(root), &_uf_lit(vq_home), &stdin, &mut out, &mut errs, &mut oname, &mut ofile);
     vq_err_bytes(&errs);
     $if (oname.len() > 0) {
         $var: str p <- h_str_range(&oname, 0, oname.len());
@@ -375,6 +375,6 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (vq_eq(args[1], "gate")) { $ret vq_tool(3, &args); }
     $if (vq_eq(args[1], "dead")) { $ret vq_tool(4, &args); }
     $if (vq_eq(args[1], "security")) { $ret vq_security(&args); }
-    $if (vq_eq(args[1], "style")) { $ret vq_style(&args); }
+    $if (vq_eq(args[1], "style")) { $ret vq_style(&args, h_env(argc, argv, "HOME")); }
     $ret vq_usage();
 }

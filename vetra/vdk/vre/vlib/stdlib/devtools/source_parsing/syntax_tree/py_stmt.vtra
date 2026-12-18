@@ -689,6 +689,8 @@ $fn: _ps_no_block(a: &mut PyAst) -> void {
     _pl_cat(&mut m, " on line ");
     _uf_catl_u8(&mut m, &_pl_dec(line));
     py_fail_b(a, _pp_beg(a), &m);
+    # CPython reports the position of a DEDENT token without the one that other tokens get: the field ret holds the marker PY_OFFSET_PLAIN (nothing else reads ret after a failure)
+    $if (_pp_t(a) == PYT_DEDENT) { a.ret <- PY_OFFSET_PLAIN; }
 }
 $fn: _ps_block(a: &mut PyAst, body: uint64) -> void {
     $if (!_pp_expect(a, PYT_COLON, "expected ':'")) { $ret; }
@@ -1150,10 +1152,13 @@ $fn: py_parse(src: &$list[uint8], mode: uint64) -> PyAst {
     $if (lexfail) {
         $if (a.ok || a.err_at >= cmpat) { lexwins <- true; }
         $elif (_ps_ends_with(&a.error, "unexpected indent")) { lexwins <- false; }
+        # the tokenizer only sets a status for these (no exception is raised while the rest of the file is scanned), so they never replace a parser error
+        $elif (_ps_ends_with(&lmsg, "outer indentation level") || _ps_ends_with(&lmsg, "tabs and spaces in indentation") || _ps_ends_with(&lmsg, "levels of indentation") || _ps_ends_with(&lmsg, "after line continuation character")) { lexwins <- false; }
         $elif (_ps_ends_with(&lmsg, "was never closed")) { lexwins <- py_line_of(&a, a.err_at) > py_line_of(&a, lat); }
         $else { lexwins <- true; }
     }
     $if (lexwins) {
+        a.ret <- 0;
         a.ok <- false;
         a.error <- lmsg;
         a.err_at <- lat;

@@ -12,7 +12,8 @@ $import: ./pf_scope;
 $import: ./pf_check;
 
 # the nodes of tree b appended to a; the new node ids start at the returned offset
-$fn: pf_graft(a: &mut PyAst, p: &mut Pf, b: &PyAst, line: uint64, col: uint64) -> uint64 {
+# perpos: every node keeps its own position in b, moved by (line, col); else all nodes stand at (line, col)
+$fn: pf_graft(a: &mut PyAst, p: &mut Pf, b: &PyAst, line: uint64, col: uint64, perpos: bool) -> uint64 {
     $var: uint64 noff <- a.nk.len() as uint64;
     $var: uint64 soff <- a.strs.len() as uint64;
     $var: uint64 loff <- a.lists.len() as uint64;
@@ -57,8 +58,14 @@ $fn: pf_graft(a: &mut PyAst, p: &mut Pf, b: &PyAst, line: uint64, col: uint64) -
         p.par.push(NIL);
         p.hp.push(0);
         p.dep.push(0);
-        p.pl.push(line);
-        p.pc.push(col);
+        $if (perpos) {
+            $var: uint64 ln <- py_line_of(b, b.nb[i]);
+            p.pl.push(ln + line);
+            p.pc.push(b.nb[i] - b.lstart[ln - 1] + col);
+        } $else {
+            p.pl.push(line);
+            p.pc.push(col);
+        }
         i <- i + 1;
     }
     $ret noff;
@@ -77,8 +84,161 @@ $fn: pf_string_annotation(a: &mut PyAst, p: &mut Pf, node: uint64, si: uint64, l
     $var: uint64 st <- pf_litem(&b, root, 0, 0);
     $if (pf_llen(&b, root, 0) != 1 || pf_kind(&b, st) != PYK_EXPR) { _pf_forward_error(a, p, node, &s); $ret; }
     $var: uint64 ex <- pf_nf(&b, st, 0);
-    $var: uint64 off <- pf_graft(a, p, &b, line, col);
+    $var: uint64 off <- pf_graft(a, p, &b, line, col, false);
     pf_with_ann(a, p, AN_STRING, ex + off, node);
+}
+
+
+# ---------------------------------------------------------------- doctests (doctest.DocTestParser.get_examples and Checker.handleDoctests)
+$fn: pf_dt_spaces(l: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64 && l[i] == 32) { i <- i + 1; }
+    $ret i;
+}
+$fn: pf_dt_at(l: &$list[uint8], i: uint64, s: str) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < s.len) { $if (i + k >= l.len() as uint64 || l[i + k] != s[k]) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# the examples of a docstring: the source text, the line of the example and its indent; false for the ValueError of the parser
+$fn: pf_doctest_examples(text: &$list[uint8], srcs: &mut $list[$list[uint8]], lns: &mut $list[uint64], inds: &mut $list[uint64]) -> bool {
+    # str.expandtabs()
+    $var: $list[uint8] t <- [];
+    $var: uint64 col <- 0;
+    $var: uint64 i <- 0;
+    $while (i < text.len() as uint64) {
+        $var: uint8 c <- text[i];
+        $if (c == 9) { t.push(32); col <- col + 1; $while (col % 8 != 0) { t.push(32); col <- col + 1; } }
+        $elif (c == 10 || c == 13) { t.push(c); col <- 0; }
+        $else { t.push(c); $if ((c & 192) != 128) { col <- col + 1; } }
+        i <- i + 1;
+    }
+    $var: $list[$list[uint8]] lines <- [];
+    $var: $list[uint8] cur <- [];
+    i <- 0;
+    $while (i < t.len() as uint64) {
+        $if (t[i] == 10) { lines.push(cur); cur <- []; } $else { cur.push(t[i]); }
+        i <- i + 1;
+    }
+    lines.push(cur);
+    # the smallest indent of the lines that have text
+    $var: uint64 mi <- 0;
+    $var: bool have <- false;
+    i <- 0;
+    $while (i < lines.len() as uint64) {
+        $var: uint64 sp <- pf_dt_spaces(&lines[i]);
+        $if (sp < lines[i].len() as uint64 && !(lines[i][sp] >= 9 && lines[i][sp] <= 13)) {
+            $if (!have || sp < mi) { mi <- sp; have <- true; }
+        }
+        i <- i + 1;
+    }
+    $if (mi > 0) {
+        i <- 0;
+        $while (i < lines.len() as uint64) {
+            $var: $list[uint8] d <- [];
+            $var: uint64 q <- mi;
+            $while (q < lines[i].len() as uint64) { d.push(lines[i][q]); q <- q + 1; }
+            lines[i] <- d;
+            i <- i + 1;
+        }
+    }
+    $var: uint64 n <- lines.len() as uint64;
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 ind <- pf_dt_spaces(&lines[i]);
+        $if (!pf_dt_at(&lines[i], ind, ">>>")) { i <- i + 1; $continue; }
+        $var: uint64 j <- i + 1;
+        $while (j < n && pf_dt_at(&lines[j], pf_dt_spaces(&lines[j]), "...")) { j <- j + 1; }
+        # the prompt is followed by a blank, the continuation lines have the indent and a dot
+        $var: uint64 k <- i;
+        $while (k < j) {
+            $if (lines[k].len() as uint64 >= ind + 4 && lines[k][ind + 3] != 32) { $ret false; }
+            $if (k > i) {
+                $var: uint64 z <- 0;
+                $while (z < ind) { $if (z >= lines[k].len() as uint64 || lines[k][z] != 32) { $ret false; } z <- z + 1; }
+                $if (ind >= lines[k].len() as uint64 || lines[k][ind] != 46) { $ret false; }
+            }
+            k <- k + 1;
+        }
+        # the wanted output: lines with text that do not start a new example
+        $var: uint64 w <- j;
+        $while (w < n) {
+            $var: uint64 sp2 <- pf_dt_spaces(&lines[w]);
+            $if (sp2 == lines[w].len() as uint64 || pf_dt_at(&lines[w], sp2, ">>>")) { $break; }
+            $var: uint64 z2 <- 0;
+            $while (z2 < ind) { $if (z2 >= lines[w].len() as uint64 || lines[w][z2] != 32) { $ret false; } z2 <- z2 + 1; }
+            w <- w + 1;
+        }
+        $var: $list[uint8] src <- [];
+        k <- i;
+        $while (k < j) {
+            $if (k > i) { src.push(10); }
+            $var: uint64 q2 <- ind + 4;
+            $while (q2 < lines[k].len() as uint64) { src.push(lines[k][q2]); q2 <- q2 + 1; }
+            k <- k + 1;
+        }
+        # a source that is blank or a comment is no example
+        $var: uint64 s0 <- pf_dt_spaces(&src);
+        $var: bool skip <- false;
+        $if (s0 == src.len() as uint64 || src[s0] == 35) {
+            skip <- true;
+            $var: uint64 nl <- s0;
+            $while (nl < src.len() as uint64) { $if (src[nl] == 10) { skip <- false; } nl <- nl + 1; }
+        }
+        $if (!skip) {
+            $if (src.len() == 0 || src[src.len() as uint64 - 1] != 10) { src.push(10); }
+            srcs.push(src);
+            lns.push(i);
+            inds.push(mi + ind);
+        }
+        i <- w;
+    }
+    $ret true;
+}
+# Checker.handleDoctests: n is a function or class definition, bi the field of its body
+$fn: pf_doctests(a: &mut PyAst, p: &mut Pf, n: uint64, bi: uint64) -> void {
+    $if (pf_llen(a, n, bi) == 0) { $ret; }
+    $var: uint64 st <- pf_litem(a, n, bi, 0);
+    $if (pf_kind(a, st) != PYK_EXPR) { $ret; }
+    $var: uint64 si <- pf_const_str(a, pf_nf(a, st, 0));
+    $if (si == NIL) { $ret; }
+    $var: $list[$list[uint8]] srcs <- [];
+    $var: $list[uint64] lns <- [];
+    $var: $list[uint64] inds <- [];
+    $var: $list[uint8] text <- _uf_copy(&a.strs[si]);
+    $if (!pf_doctest_examples(&text, &mut srcs, &mut lns, &mut inds)) { $ret; }
+    $if (srcs.len() == 0) { $ret; }
+    $var: uint64 node_lineno <- p.pl[st] - 1;
+    $var: uint64 mod <- p.stack[0];
+    $var: $list[uint64] saved <- [];
+    $var: uint64 q <- 0;
+    $while (q < p.stack.len() as uint64) { saved.push(p.stack[q]); q <- q + 1; }
+    p.stack <- [];
+    p.stack.push(mod);
+    pf_push_scope(p, SK_DOCTEST);
+    $var: uint64 ds <- pf_top(p);
+    $var: uint64 us <- pf_intern_str(p, "_");
+    $if (sc_find(p, mod, us) == NIL) {
+        $var: uint64 ub <- pf_bind_new(p, BK_BUILTIN, us, NIL);
+        sc_set(p, ds, us, ub);
+    }
+    $var: uint64 e <- 0;
+    $while (e < srcs.len() as uint64) {
+        $var: PyAst b <- py_parse(&srcs[e], 0);
+        $if (!b.ok) {
+            $var: uint64 el <- py_line_of(&b, b.err_at);
+            $var: uint64 ec <- 0;
+            $var: uint64 z <- b.lstart[el - 1];
+            $while (z < b.err_at) { $if ((b.src[z] & 192) != 128) { ec <- ec + 1; } z <- z + 1; }
+            pf_report_at(p, node_lineno + lns[e] + el, inds[e] + 4 + ec + 1, "F721", &_uf_lit("syntax error in doctest"));
+        } $else {
+            $var: uint64 off <- pf_graft(a, p, &b, node_lineno + lns[e], inds[e] + 4, true);
+            pf_children(a, p, b.root + off, 0);
+        }
+        e <- e + 1;
+    }
+    pf_pop_scope(p);
+    p.stack <- saved;
 }
 
 $fn: pf_run_deferred(a: &mut PyAst, p: &mut Pf) -> void {
@@ -102,6 +262,8 @@ $fn: pf_run_deferred(a: &mut PyAst, p: &mut Pf) -> void {
             pf_pop_scope(p);
         } $elif (k == JOB_ANN) {
             pf_with_ann(a, p, AN_BARE, n, p.jp[i]);
+        } $elif (k == JOB_DOCTEST) {
+            pf_doctests(a, p, n, p.jp[i]);
         } $else {
             pf_string_annotation(a, p, n, p.jp[i], p.jl[i], p.jc[i]);
         }

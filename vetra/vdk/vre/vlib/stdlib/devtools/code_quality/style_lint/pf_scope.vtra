@@ -399,7 +399,7 @@ $fn: pf_store(a: &PyAst, p: &mut Pf, node: uint64) -> void {
         $while (i + 1 < p.stack.len() as uint64) {
             $var: uint64 sc <- p.stack[i];
             $var: uint64 sk <- p.sk[sc] as uint64;
-            $if (sk == SK_FUNCTION || sk == SK_MODULE) {
+            $if (sk == SK_FUNCTION || pf_modlike(sk)) {
                 $var: uint64 b <- sc_get(p, sc, name);
                 $if (b != NIL && p.bused[b] == 1 && p.bus[b] == top) {
                     $var: uint64 src <- p.bsrc[b];
@@ -426,7 +426,7 @@ $fn: pf_store(a: &PyAst, p: &mut Pf, node: uint64) -> void {
     $elif (psk == PYK_FOR || psk == PYK_ASYNCFOR || psk == PYK_COMPREHENSION || (parent_stmt != direct && !pf_is_literal_unpacking(a, parent_stmt))) {
         binding <- pf_bind_new(p, BK_BINDING, name, node);
     }
-    $elif (pf_is(p, name, "__all__") && p.sk[top] as uint64 == SK_MODULE && (pf_kind(a, direct) == PYK_ASSIGN || pf_kind(a, direct) == PYK_AUGASSIGN || pf_kind(a, direct) == PYK_ANNASSIGN)) {
+    $elif (pf_is(p, name, "__all__") && pf_modlike(p.sk[top] as uint64) && (pf_kind(a, direct) == PYK_ASSIGN || pf_kind(a, direct) == PYK_AUGASSIGN || pf_kind(a, direct) == PYK_ANNASSIGN)) {
         binding <- pf_export_new(a, p, name, direct, top);
     }
     $elif (psk == PYK_NAMEDEXPR) { binding <- pf_bind_new(p, BK_NAMEDEXPR, name, node); }

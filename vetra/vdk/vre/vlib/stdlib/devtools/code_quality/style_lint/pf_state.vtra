@@ -28,6 +28,7 @@ $const: uint64 SK_FUNCTION <- 2;
 $const: uint64 SK_GENERATOR <- 3;
 $const: uint64 SK_COMPREHENSION <- 4;
 $const: uint64 SK_TYPE <- 5;
+$const: uint64 SK_DOCTEST <- 6;
 # annotation state
 $const: uint64 AN_NONE <- 0;
 $const: uint64 AN_STRING <- 1;
@@ -36,6 +37,7 @@ $const: uint64 AN_BARE <- 2;
 $const: uint64 JOB_FUNC <- 0;
 $const: uint64 JOB_ANN <- 1;
 $const: uint64 JOB_STRANN <- 2;
+$const: uint64 JOB_DOCTEST <- 3;
 $const: uint64 NIL <- 18446744073709551615;
 
 $struct: Pf {
@@ -91,6 +93,7 @@ $struct: Pf {
     uint64 unique;                   # counter of keys that never compare equal
     uint64 is_init;                  # the file is __init__.py
     $list[uint64] builtins;
+    bool doctests;
     # messages
     $list[uint64] mline;
     $list[uint64] mcol;
@@ -276,6 +279,9 @@ $fn: pf_scope_new(p: &mut Pf, kind: uint64) -> uint64 {
     p.sip.push(e4);
     $ret id;
 }
+# ModuleScope and its subclass DoctestScope
+$fn: pf_modlike(sk: uint64) -> bool { $ret sk == SK_MODULE || sk == SK_DOCTEST; }
+$fn: pf_in_doctest(p: &Pf) -> bool { $ret p.stack.len() >= 2 && p.sk[p.stack[1]] as uint64 == SK_DOCTEST; }
 $fn: pf_top(p: &Pf) -> uint64 { $ret p.stack[p.stack.len() as uint64 - 1]; }
 $fn: pf_push_scope(p: &mut Pf, kind: uint64) -> void {
     $var: uint64 s <- pf_scope_new(p, kind);
@@ -407,5 +413,5 @@ $fn: pf_join_sorted(o: &mut $list[uint8], items: &$list[$list[uint8]]) -> void {
 $fn: pf_new() -> Pf {
     $ret Pf { nm: [], nt: [], smap: [], par: [], hp: [], dep: [], pl: [], pc: [], bk: [], bname: [], bsrc: [], bused: [], bus: [], bun: [], bfull: [], bmod: [], breal: [],
         bredef: [], bnames: [], sk: [], sstar: [], sloc: [], sfut: [], sann: [], sn: [], sb: [], sin: [], sip: [], stack: [], dead: [], jk: [], jn: [], jp: [], jl: [], jc: [], js: [],
-        jhead: 0, ann: 0, in_fstring: false, running_deferred: false, depth: 0, exc: [], root: 0, unique: 0, is_init: 0, builtins: [], mline: [], mcol: [], mtext: [], marg: [], sources: [] };
+        jhead: 0, ann: 0, in_fstring: false, running_deferred: false, depth: 0, exc: [], root: 0, unique: 0, is_init: 0, builtins: [], doctests: false, mline: [], mcol: [], mtext: [], marg: [], sources: [] };
 }

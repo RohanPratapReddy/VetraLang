@@ -44,6 +44,7 @@ $fn: fl_run_physical(c: &mut FlCtx, line: &$list[uint32]) -> void {
 # the logical line checks in flake8's order; the results become reports with their positions
 $fn: fl_run_logical(c: &mut FlCtx, o: &mut FlOut) -> void {
     $var: $list[uint32] comments <- [];
+    c.stat_logical <- c.stat_logical + 1;
     $var: bool have <- fl_build_logical(c, &mut comments);
     $if (!have) { $ret; }
     # update_state
@@ -132,6 +133,7 @@ $fn: fl_process_tokens(c: &mut FlCtx) -> void {
     $var: uint64 nt <- c.tk.ty.len() as uint64;
     $while (t < nt && c.tk.sr[t] <= c.total_lines) {
         _pr_read_to(c, c.tk.er[t]);
+        c.stat_tokens <- c.stat_tokens + 1;
         c.toks.push(t);
         $var: uint64 ty <- c.tk.ty[t] as uint64;
         # check_physical_eol

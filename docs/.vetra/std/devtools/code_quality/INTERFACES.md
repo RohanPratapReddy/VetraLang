@@ -21,7 +21,7 @@ Part `style_lint` of the module `code_quality`; the folder `style_lint/` has its
 
 | Python | Vetra | Reason |
 | :--- | :--- | :--- |
-| `flake8.main.cli.main(argv)` | `style_lint_main(argv, names, sources, cwd, stdin, &mut out, &mut err, &mut out_name, &mut out_file) -> int64` | no file system access: the files of the project are passed in (`names` relative to `cwd` or absolute, `sources` their bytes), the output comes back in lists; `out_name` / `out_file` hold the `--output-file` target and its text |
+| `flake8.main.cli.main(argv)` | `style_lint_main(argv, names, sources, bad_names, bad_reasons, cwd, home, stdin, &mut out, &mut err, &mut out_name, &mut out_file) -> int64` | no file system access: the files of the project are passed in (`names` relative to `cwd` or absolute, `sources` their bytes; `bad_names` / `bad_reasons` the files that exist but cannot be read, `home` the folder where the search for a configuration file stops), the output comes back in lists; `out_name` / `out_file` hold the `--output-file` target and its text |
 | `FileChecker.run_checks` | `sl_check_file(o, name, src, &mut f)` | one file: E999, or C901, F, E/W sorted by line and column |
 | `DecisionEngine` | `sl_decider_new(...)`, `sl_decide(d, code)` | select / ignore with the explicit and the longest prefix rules |
 | `Violation.is_inline_ignored` | `sl_inline_ignored(physical_line, code)` | `# noqa` regular expression by hand |

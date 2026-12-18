@@ -61,6 +61,44 @@ $fn: fl_utf8_encode(t: &$list[uint32]) -> $list[uint8] {
     $ret o;
 }
 # the coding cookie of tokenize.detect_encoding in the first two lines: 1 utf-8, 2 latin-1 (also ascii and unknown names fall to the latin-1 rule), 0 none
+# the codec of a coding cookie name: 1 utf-8, 2 latin-1, 3 ascii, 4 cp1252, 5 iso-8859-15, 6 cp1251, 7 not known (tokenize.open fails and flake8 reads the file as latin-1)
+$fn: fl_codec_id(nm: &$list[uint8]) -> uint64 {
+    # tokenize._get_normal_name, then the codecs registry: case, '-', '_' and ' ' do not matter
+    $var: $list[uint8] k <- [];
+    $var: uint64 i <- 0;
+    $while (i < nm.len() as uint64) { $if (nm[i] != '-' && nm[i] != '_' && nm[i] != ' ') { k.push(nm[i]); } i <- i + 1; }
+    $if (_uf_eq(&k, "utf8") || _uf_eq(&k, "u8") || _uf_eq(&k, "utf") || _uf_eq(&k, "utf8ucs2") || _uf_eq(&k, "utf8ucs4") || _uf_eq(&k, "cp65001") || _uf_starts(&k, "utf8")) { $ret 1; }
+    $if (_uf_eq(&k, "latin1") || _uf_eq(&k, "latin") || _uf_eq(&k, "l1") || _uf_eq(&k, "iso88591") || _uf_eq(&k, "iso8859") || _uf_eq(&k, "8859") || _uf_eq(&k, "cp819") || _uf_eq(&k, "isolatin1") || _uf_eq(&k, "iso885911987") || _uf_starts(&k, "latin1") || _uf_starts(&k, "iso88591")) { $ret 2; }
+    $if (_uf_eq(&k, "ascii") || _uf_eq(&k, "usascii") || _uf_eq(&k, "646") || _uf_eq(&k, "ansix3.41968") || _uf_eq(&k, "iso646.irv:1991") || _uf_eq(&k, "cp367")) { $ret 3; }
+    $if (_uf_eq(&k, "cp1252") || _uf_eq(&k, "windows1252") || _uf_eq(&k, "1252")) { $ret 4; }
+    $if (_uf_eq(&k, "iso885915") || _uf_eq(&k, "latin9") || _uf_eq(&k, "l9") || _uf_eq(&k, "iso8859x15")) { $ret 5; }
+    $if (_uf_eq(&k, "cp1251") || _uf_eq(&k, "windows1251") || _uf_eq(&k, "1251")) { $ret 6; }
+    $ret 7;
+}
+# a single byte codec: false when a byte has no character
+$fn: fl_sb_decode(s: &$list[uint8], codec: uint64, out: &mut $list[uint32]) -> bool {
+    $var: $list[uint32] c1252 <- [8364, 0, 8218, 402, 8222, 8230, 8224, 8225, 710, 8240, 352, 8249, 338, 0, 381, 0, 0, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 732, 8482, 353, 8250, 339, 0, 382, 376];
+    $var: $list[uint32] c1251 <- [1026, 1027, 8218, 1107, 8222, 8230, 8224, 8225, 8364, 8240, 1033, 8249, 1034, 1036, 1035, 1039, 1106, 8216, 8217, 8220, 8221, 8226, 8211, 8212, 0, 8482, 1113, 8250, 1114, 1116, 1115, 1119,
+        160, 1038, 1118, 1032, 164, 1168, 166, 167, 1025, 169, 1028, 171, 172, 173, 174, 1031, 176, 177, 1030, 1110, 1169, 181, 182, 183, 1105, 8470, 1108, 187, 1112, 1029, 1109, 1111];
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) {
+        $var: uint32 b <- s[i] as uint32;
+        $var: uint32 c <- b;
+        $if (codec == 3 && b >= 128) { $ret false; }
+        $if (codec == 4 && b >= 128 && b < 160) { c <- c1252[(b - 128) as uint64]; $if (c == 0) { $ret false; } }
+        $if (codec == 5) {
+            $if (b == 164) { c <- 8364; } $elif (b == 166) { c <- 352; } $elif (b == 168) { c <- 353; } $elif (b == 180) { c <- 381; }
+            $elif (b == 184) { c <- 382; } $elif (b == 188) { c <- 338; } $elif (b == 189) { c <- 339; } $elif (b == 190) { c <- 376; }
+        }
+        $if (codec == 6) {
+            $if (b >= 128 && b < 192) { c <- c1251[(b - 128) as uint64]; $if (c == 0) { $ret false; } }
+            $elif (b >= 192) { c <- 1040 + (b - 192); }
+        }
+        out.push(c);
+        i <- i + 1;
+    }
+    $ret true;
+}
 $fn: fl_cookie(s: &$list[uint8]) -> uint64 {
     $var: uint64 n <- s.len() as uint64;
     $var: uint64 line <- 0;
@@ -84,8 +122,7 @@ $fn: fl_cookie(s: &$list[uint8]) -> uint64 {
                         nm.push(ch);
                         q <- q + 1;
                     }
-                    $if (_uf_eq(&nm, "utf-8") || _uf_eq(&nm, "utf8") || _uf_starts(&nm, "utf-8-")) { $ret 1; }
-                    $if (nm.len() as uint64 > 0) { $ret 2; }
+                    $if (nm.len() as uint64 > 0) { $ret fl_codec_id(&nm); }
                 }
                 p <- p + 1;
             }
@@ -106,8 +143,10 @@ $fn: fl_read_text(s: &$list[uint8], out: &mut $list[uint32]) -> void {
     $while (i < s.len() as uint64) { body.push(s[i]); i <- i + 1; }
     $var: uint64 ck <- fl_cookie(&body);
     $var: bool ok <- false;
+    # a BOM with another codec, or a codec that is not known, is a SyntaxError of tokenize.open: the file is read as latin-1
     $if (ck == 2 && st == 0) { fl_latin1_decode(&body, &mut raw); ok <- true; }
-    $if (!ok) { ok <- fl_utf8_decode(&body, &mut raw); }
+    $elif (ck >= 3 && ck <= 6 && st == 0) { ok <- fl_sb_decode(&body, ck, &mut raw); }
+    $elif (ck == 0 || (ck == 1)) { ok <- fl_utf8_decode(&body, &mut raw); }
     $if (!ok) { raw <- []; fl_latin1_decode(s, &mut raw); }
     i <- 0;
     $while (i < raw.len() as uint64) {

@@ -26,7 +26,7 @@ Built: the rule engine pieces that are plain bytes and integers: code shape, sel
 
 ## Part `style_lint` (converted from flake8)
 
-Built: a port of flake8 7.5 with pycodestyle 2.15 (E1xx..E7xx, W1..W6, all logical and physical line checks), pyflakes 4.1 (F401..F901: scopes, bindings, deferred functions, string annotations, str.format and % format checks, doctest-free), mccabe 0.7 (C901) and the flake8 driver (E999, noqa, select/ignore, per-file-ignores, formats, configuration files, file discovery). `style_lint_main` is the command line (`vquality style`). Output was compared with flake8 itself: 400 stdlib files for E/W, F and C901 each, 737 pyflakes test snippets, 189 mixed files, 160 of 165 mutated files for E999, and 58 command line scenarios (`tests/vdk/vlib_run/style_lint_test.vtra`).
+Built: a port of flake8 7.5 with pycodestyle 2.15 (E1xx..E7xx, W1..W6, all logical and physical line checks), pyflakes 4.1 (F401..F901: scopes, bindings, deferred functions, string annotations, str.format and % format checks, doctests with `--doctests`), mccabe 0.7 (C901) and the flake8 driver (E999, noqa, select/ignore, per-file-ignores, formats, configuration files, file discovery). `style_lint_main` is the command line (`vquality style`). Output was compared with flake8 itself: 400 stdlib files for E/W, F and C901 each, 737 pyflakes test snippets, 189 mixed files, 160 of 165 mutated files for E999, and 58 command line scenarios (`tests/vdk/vlib_run/style_lint_test.vtra`).
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -36,14 +36,17 @@ Built: a port of flake8 7.5 with pycodestyle 2.15 (E1xx..E7xx, W1..W6, all logic
 | `# noqa`, `# noqa: E501,W291`, `# flake8: noqa`, `--disable-noqa`, the line mapping of multi line statements | built | `driver.vtra`, `sl_util.vtra` |
 | --select, --ignore, --extend-select, --extend-ignore, --per-file-ignores, default extend-ignore | built | `sl_util.vtra` (DecisionEngine with the longest prefix rule) |
 | --format (default, pylint, quiet-filename, quiet-nothing, format strings), --show-source, --statistics, --count, --exit-zero, --output-file, --tee, --color, -q | built | `driver.vtra` |
-| --config, --append-config, --isolated, setup.cfg, tox.ini, .flake8 (discovery upwards from the working folder), `_` or `-` in names | built | `sl_opts.vtra`; the home folder is not a stop of the upward search (no file system access) |
+| --config, --append-config, --isolated, setup.cfg, tox.ini, .flake8 (discovery upwards from the working folder), `_` or `-` in names | built | `sl_opts.vtra`; the upward search stops at the home folder (passed by the caller) |
 | files, folders, `--exclude`, `--extend-exclude`, `--filename`, `-` for standard input, `--stdin-display-name` | built | `driver.vtra` |
-| E999 syntax errors | subset | message and position match CPython in 160 of 165 mutated files; "Perhaps you forgot a comma?" and a few indentation error positions differ |
-| E902 | subset | a missing file only; token errors are E999 here |
-| --jobs | accepted | the files are checked one after the other |
-| plugin entry points (flake8.extension, flake8.report), local plugins, --enable-extensions, --require-plugins | out-of-scope | no package metadata; the options are accepted and ignored |
-| --doctests, --benchmark, --bug-report, -v logging | out-of-scope | not registered (the usage error of argparse); -v is counted and has no effect |
-| source encodings other than UTF-8 and Latin-1 (a coding comment) | out-of-scope | other files are read as Latin-1 as flake8 does after a decoding failure |
+| E999 syntax errors | subset | message and position match CPython on all but 1 of the 165 mutated files; the comma suggestion, "':' expected after dictionary key" and the positions of indentation errors are ported; one "expected an indented block" case after a comment line is one column off |
+| E902 | built | a missing file, and a file the caller could not read (`bad_names`, `bad_reasons` of `style_lint_main`); token errors are E999 as in flake8 |
+| --jobs, -v | accepted | the files are checked one after the other; -v only counts (logging has no effect on the output) |
+| plugin entry points (flake8.extension, flake8.report), `[flake8:local-plugins]`, --enable-extensions | out-of-scope | plugins are Python code; a local-plugins section produces a warning on standard error, the other options are accepted and ignored |
+| --require-plugins | built | only flake8, mccabe, pycodestyle and pyflakes count as installed; the error text and exit code are those of flake8 |
+| --doctests | built | `pf_run.vtra` (port of `doctest.DocTestParser.get_examples` and `handleDoctests`, F721 for a syntax error in an example) |
+| --bug-report | built | JSON as flake8 prints it, with the Vetra platform and the three plugin versions |
+| --benchmark | subset | the four statistics blocks of flake8; seconds have a resolution of one second (`$sys_time`) |
+| source encodings (a coding comment) | built | utf-8, latin-1, ascii, cp1252, iso-8859-15, cp1251; other names and failed decoding read as Latin-1 like flake8 does after a decoding failure |
 | `\w` and `str.isidentifier` for non ASCII text, float key repr in F601 | subset | approximations in `cp.vtra`, `pf_check.vtra` |
 
 ## Part `semantic_lint` (converted from pylint)
