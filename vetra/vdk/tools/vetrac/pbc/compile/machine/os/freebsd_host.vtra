@@ -85,29 +85,33 @@ $fn: fb_host(ptr cx, ptr r, int64 imm) -> void {
     }
     $if (imm == HOST_CPU_MASK) {
         # cpuset_getaffinity(the cpus of a thread, this one, mask size, mask) takes only the size of the kernel's set, which is not known here: sizes of 8 to 128 bytes are tried,
-        # for this thread and then for this process; the answer is the size, as on Linux
-        mov_load(cx, 8, temp_off(cx, rd(args, 0)));
+        # for this thread and then for this process; the answer is the size, as on Linux. The system clears the argument registers on return, so the size lives on the stack
+        ebytes2(cx, 0x6A, 0x08);
         $var: int64 d1 <- 0 - 1;
         $var: int64 d2 <- 0 - 1;
         $var: int64 which <- 1;
         $while (which <= 2) {
-            ebytes2(cx, 0x41, 0xBA); e32(cx, 8);
+            ebytes4(cx, 0x48, 0xC7, 0x04, 0x24); e32(cx, 8);
             $var: int64 top <- x_pos(cx);
+            mov_load(cx, 8, temp_off(cx, rd(args, 0)));
+            ebytes4(cx, 0x4C, 0x8B, 0x14, 0x24);
             eb(cx, 0xBF); e32(cx, 3);
             eb(cx, 0xBE); e32(cx, which);
             ebytes3(cx, 0x48, 0xC7, 0xC2); e32(cx, 0 - 1);
             fb_raw(cx, 487);
             ebytes3(cx, 0x48, 0x85, 0xC0);
             ebytes2(cx, 0x0F, 0x84); $var: int64 hit <- x_pos(cx); e32(cx, 0);
-            ebytes4(cx, 0x49, 0x83, 0xC2, 0x08);
-            ebytes3(cx, 0x49, 0x81, 0xFA); e32(cx, 128);
-            ebytes2(cx, 0x7E, (top - (x_pos(cx) + 2)) & 255);
+            ebytes4(cx, 0x48, 0x83, 0x04, 0x24); eb(cx, 8);
+            ebytes4(cx, 0x48, 0x81, 0x3C, 0x24); e32(cx, 128);
+            ebytes2(cx, 0x0F, 0x8E); e32(cx, top - (x_pos(cx) + 4));
             $if (which == 1) { d1 <- hit; } $else { d2 <- hit; }
             which <- which + 1;
         }
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x08);
         eb(cx, 0xE9); $var: int64 gone <- x_pos(cx); e32(cx, 0);
         patch32(cx, d1, x_pos(cx) - (d1 + 4)); patch32(cx, d2, x_pos(cx) - (d2 + 4));
-        ebytes3(cx, 0x4C, 0x89, 0xD0);
+        ebytes4(cx, 0x48, 0x8B, 0x04, 0x24);
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x08);
         patch32(cx, gone, x_pos(cx) - (gone + 4));
         $ret;
     }

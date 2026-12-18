@@ -64,20 +64,8 @@ $fn: nb_host(ptr cx, ptr r, int64 imm) -> void {
         fb_raw(cx, 166); $ret;
     }
     $if (imm == HOST_CPU_MASK) {
-        # _sched_getaffinity(this process, this thread, size, mask) takes only the size of the kernel's set: sizes of 4, 8, ... bytes are tried
-        mov_load(cx, 10, temp_off(cx, rd(args, 0)));
-        ebytes2(cx, 0x41, 0xB8); e32(cx, 4);
-        $var: int64 top <- x_pos(cx);
-        ebytes2(cx, 0x31, 0xFF); ebytes2(cx, 0x31, 0xF6);
-        ebytes3(cx, 0x4C, 0x89, 0xC2);
-        fb_raw(cx, 349);
-        ebytes3(cx, 0x48, 0x85, 0xC0);
-        ebytes2(cx, 0x74, 0x0F);
-        ebytes4(cx, 0x49, 0x83, 0xC0, 0x04);
-        ebytes3(cx, 0x49, 0x81, 0xF8); e32(cx, 128);
-        ebytes2(cx, 0x7E, (top - (x_pos(cx) + 2)) & 255);
-        ebytes2(cx, 0xEB, 0x03);
-        ebytes3(cx, 0x4C, 0x89, 0xC0);
+        # the kernel answers an empty set for a thread that was never bound, so the count of the processors gives the mask
+        bsd_cpu_count_mask(cx, args);
         $ret;
     }
     $if (imm == HOST_THREAD_SET_NAME) {

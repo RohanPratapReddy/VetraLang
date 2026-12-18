@@ -2,6 +2,30 @@
 # instruction in the list this system needs). A thread starts through __tfork, which gives the child the registers of the caller (the entry in r9, its argument
 # in r8, the id word in r12) on the stack the caller names; it ends with __threxit, which clears the id word (and wakes nobody: a wait with no limit looks at the word again every millisecond). Not here: the affinity and
 # the priority of one thread answer "no such call" (-38) at run time; the signal operations are refused by name.
+# the cpus of this process as a mask of the first n bits (n from sysctl hw.ncpu), in one word; the answer is 8 (bytes)
+$fn: bsd_cpu_count_mask(ptr cx, ptr args) -> void {
+    ebytes4(cx, 0x48, 0x83, 0xEC, 0x20);
+    ebytes3(cx, 0xC7, 0x04, 0x24); e32(cx, 6);
+    ebytes4(cx, 0xC7, 0x44, 0x24, 0x04); e32(cx, 3);
+    ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 0x10); e32(cx, 4);
+    ebytes3(cx, 0x48, 0x89, 0xE7);
+    eb(cx, 0xBE); e32(cx, 2);
+    ebytes4(cx, 0x48, 0x8D, 0x54, 0x24); eb(cx, 0x08);
+    ebytes4(cx, 0x4C, 0x8D, 0x54, 0x24); eb(cx, 0x10);
+    ebytes3(cx, 0x45, 0x31, 0xC0); ebytes3(cx, 0x45, 0x31, 0xC9);
+    fb_raw(cx, 202);
+    ebytes4(cx, 0x8B, 0x4C, 0x24, 0x08);
+    ebytes4(cx, 0x48, 0x83, 0xC4, 0x20);
+    eb(cx, 0xBA); e32(cx, 1);
+    ebytes3(cx, 0x48, 0xD3, 0xE2);
+    ebytes3(cx, 0x48, 0xFF, 0xCA);
+    ebytes3(cx, 0x83, 0xF9, 0x3F);
+    ebytes2(cx, 0x76, 0x07);
+    ebytes3(cx, 0x48, 0xC7, 0xC2); e32(cx, 0 - 1);
+    mov_load(cx, 0, temp_off(cx, rd(args, 0)));
+    ebytes3(cx, 0x48, 0x89, 0x10);
+    eb(cx, 0xB8); e32(cx, 8);
+}
 $fn: ob_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
     $if (imm == HOST_THREAD_START) {
@@ -69,28 +93,8 @@ $fn: ob_host(ptr cx, ptr r, int64 imm) -> void {
         fb_raw(cx, 83); $ret;
     }
     $if (imm == HOST_CPU_MASK) {
-        # no call reads the cpus a thread may use: the count of the processors (sysctl hw.ncpu) gives a mask of that many low bits, in one word
-        ebytes4(cx, 0x48, 0x83, 0xEC, 0x20);
-        ebytes3(cx, 0xC7, 0x04, 0x24); e32(cx, 6);
-        ebytes4(cx, 0xC7, 0x44, 0x24, 0x04); e32(cx, 3);
-        ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 0x10); e32(cx, 4);
-        ebytes3(cx, 0x48, 0x89, 0xE7);
-        eb(cx, 0xBE); e32(cx, 2);
-        ebytes4(cx, 0x48, 0x8D, 0x54, 0x24); eb(cx, 0x08);
-        ebytes4(cx, 0x4C, 0x8D, 0x54, 0x24); eb(cx, 0x10);
-        ebytes3(cx, 0x45, 0x31, 0xC0); ebytes3(cx, 0x45, 0x31, 0xC9);
-        fb_raw(cx, 202);
-        ebytes4(cx, 0x8B, 0x4C, 0x24, 0x08);
-        ebytes4(cx, 0x48, 0x83, 0xC4, 0x20);
-        eb(cx, 0xBA); e32(cx, 1);
-        ebytes3(cx, 0x48, 0xD3, 0xE2);
-        ebytes3(cx, 0x48, 0xFF, 0xCA);
-        ebytes3(cx, 0x83, 0xF9, 0x3F);
-        ebytes2(cx, 0x76, 0x07);
-        ebytes3(cx, 0x48, 0xC7, 0xC2); e32(cx, 0 - 1);
-        mov_load(cx, 0, temp_off(cx, rd(args, 0)));
-        ebytes3(cx, 0x48, 0x89, 0x10);
-        eb(cx, 0xB8); e32(cx, 8);
+        # no call reads the cpus a thread may use
+        bsd_cpu_count_mask(cx, args);
         $ret;
     }
     $if (imm == HOST_THREAD_SET_NAME) {

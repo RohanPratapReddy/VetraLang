@@ -1,0 +1,27 @@
+# [$sync]: [$all]
+$lang: 6;
+$buf[uint64:4] probe_words;
+$buf[uint8:32] probe_name;
+# temporary probe: single host operations, the status tells which one answered wrongly (or the process ends with a signal at it)
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 r <- 0;
+    r <- $host_thread_id();
+    $if (r <= 0) { $ret 1; }
+    r <- $host_yield();
+    $if (r != 0) { $ret 2; }
+    probe_words[1] <- 0;
+    probe_words[2] <- 5000000;
+    r <- $host_wait(&probe_words[0] as uint64, 0, &probe_words[1] as uint64);
+    $if (r != 0 - 110) { $ret 3; }
+    r <- $host_wake(&probe_words[0] as uint64, 1);
+    $if (r < 0) { $ret 4; }
+    probe_words[0] <- 7;
+    r <- $host_wait(&probe_words[0] as uint64, 0, 0);
+    $if (r == 0) { $ret 5; }
+    probe_name[0] <- 110; probe_name[1] <- 109; probe_name[2] <- 0;
+    r <- $host_thread_set_name(&probe_name[0] as uint64);
+    $if (r != 0 && r != 0 - 38) { $ret 6; }
+    r <- $host_thread_get_name(&probe_name[8] as uint64);
+    $if (r != 0 && r != 0 - 38) { $ret 7; }
+    $ret 0;
+}
