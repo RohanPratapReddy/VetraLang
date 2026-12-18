@@ -503,6 +503,26 @@ $fn: rv_host(ptr cx, ptr r, int64 imm) -> void {
     }
     $if (imm == HOST_THREAD_AFFINITY) { rv_ld(cx, 10, rd(args, 0)); rv_ld(cx, 11, rd(args, 8)); rv_ld(cx, 12, rd(args, 16)); rv_ecall(cx, 122); rv_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_THREAD_PRIORITY) { rv_ld(cx, 11, rd(args, 0)); rv_ld(cx, 12, rd(args, 8)); rv_li(cx, 10, 0); rv_ecall(cx, 140); rv_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_SIGNAL_SET) {
+        rv_ld(cx, 10, rd(args, 0)); rv_ld(cx, 5, rd(args, 8));
+        rv_move_sp(cx, -32);
+        rv_s(cx, 3, 5, 2, 0); rv_li(cx, 6, 0x10000000); rv_s(cx, 3, 6, 2, 8); rv_s(cx, 3, 0, 2, 16);
+        rv_mv(cx, 11, 2); rv_li(cx, 12, 0); rv_li(cx, 13, 8);
+        rv_ecall(cx, 134);
+        rv_move_sp(cx, 32);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_SIGNAL_GET) {
+        rv_ld(cx, 10, rd(args, 0));
+        rv_move_sp(cx, -32);
+        rv_li(cx, 11, 0); rv_mv(cx, 12, 2); rv_li(cx, 13, 8);
+        rv_ecall(cx, 134);
+        rv_load(cx, 3, 5, 2, 0);
+        rv_move_sp(cx, 32);
+        rv_ld(cx, 6, rd(args, 8));
+        rv_s(cx, 3, 5, 6, 0);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
     $if (imm == HOST_THREAD_ID) { rv_ecall(cx, 178); rv_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_YIELD) { rv_ecall(cx, 124); rv_st(cx, rd(r, 16)); $ret; }
     host_refuse(cx, imm, rd(r, 48));
@@ -557,6 +577,56 @@ $fn: rv_gen_syscall(ptr cx, ptr r) -> void {
         rv_stat_layout(cx, 31);
         rv_st(cx, rd(r, 16)); $ret;
     }
+    $if (imm == 7) {
+        # poll(fds, count, milliseconds) is ppoll with a timespec built below the stack pointer (none for a negative wait)
+        rv_move_sp(cx, -16);
+        $var: int64 forever <- rv_fwd(cx, 4, 12, 0);
+        rv_li(cx, 5, 1000);
+        rv_r(cx, 0x33, 4, 1, 6, 12, 5);
+        rv_r(cx, 0x33, 6, 1, 7, 12, 5);
+        rv_li(cx, 28, 1000000);
+        rv_r(cx, 0x33, 0, 1, 7, 7, 28);
+        rv_s(cx, 3, 6, 2, 0); rv_s(cx, 3, 7, 2, 8);
+        rv_mv(cx, 12, 2);
+        $var: int64 timed <- rv_fwd(cx, 0, 0, 0);
+        rv_here(cx, forever);
+        rv_li(cx, 12, 0);
+        rv_here(cx, timed);
+        rv_li(cx, 13, 0); rv_li(cx, 14, 8);
+        rv_ecall(cx, 73);
+        rv_move_sp(cx, 16);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == 13) {
+        # rt_sigaction: the record of the program is (handler, flags, restorer, mask); this kernel's has no restorer (handler, flags, mask) and returns through its own
+        rv_move_sp(cx, -64);
+        rv_mv(cx, 28, 11); rv_mv(cx, 29, 12);
+        $var: int64 noact <- rv_fwd(cx, 0, 28, 0);
+        rv_load(cx, 3, 5, 28, 0); rv_s(cx, 3, 5, 2, 0);
+        rv_load(cx, 3, 5, 28, 8); rv_li(cx, 6, ~0x04000000); rv_r(cx, 0x33, 7, 0, 5, 5, 6); rv_s(cx, 3, 5, 2, 8);
+        rv_load(cx, 3, 5, 28, 24); rv_s(cx, 3, 5, 2, 16);
+        rv_mv(cx, 11, 2);
+        $var: int64 acted <- rv_fwd(cx, 0, 0, 0);
+        rv_here(cx, noact);
+        rv_li(cx, 11, 0);
+        rv_here(cx, acted);
+        $var: int64 noold <- rv_fwd(cx, 0, 29, 0);
+        rv_i(cx, 0x13, 0, 12, 2, 32);
+        $var: int64 hadold <- rv_fwd(cx, 0, 0, 0);
+        rv_here(cx, noold);
+        rv_li(cx, 12, 0);
+        rv_here(cx, hadold);
+        rv_li(cx, 13, 8);
+        rv_ecall(cx, 134);
+        $var: int64 skip <- rv_fwd(cx, 0, 29, 0);
+        rv_load(cx, 3, 5, 2, 32); rv_s(cx, 3, 5, 29, 0);
+        rv_load(cx, 3, 5, 2, 40); rv_s(cx, 3, 5, 29, 8);
+        rv_s(cx, 3, 0, 29, 16);
+        rv_load(cx, 3, 5, 2, 48); rv_s(cx, 3, 5, 29, 24);
+        rv_here(cx, skip);
+        rv_move_sp(cx, 64);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
     $var: int64 nr <- 0 - 1;
     $if (imm != 13 && imm != 213 && imm != 232 && imm != 233 && imm != 281) { nr <- a_syscall_same(imm); }
     # the open flags of x86-64 are the generic ones of this system, so they pass unchanged
@@ -574,6 +644,17 @@ $fn: rv_gen_syscall(ptr cx, ptr r) -> void {
     $else $if (imm == 86) { rv_mv(cx, 13, 11); rv_mv(cx, 11, 10); rv_li(cx, 10, -100); rv_li(cx, 12, -100); rv_li(cx, 14, 0); nr <- 37; }
     $else $if (imm == 88) { rv_mv(cx, 12, 11); rv_li(cx, 11, -100); nr <- 36; }
     $else $if (imm == 22) { rv_li(cx, 11, 0); nr <- 59; }
+    $else $if (imm == 92 || imm == 94) { rv_mv(cx, 13, 12); rv_mv(cx, 12, 11); rv_mv(cx, 11, 10); rv_li(cx, 10, -100); rv_li(cx, 14, 0); $if (imm == 94) { rv_li(cx, 14, 0x100); } nr <- 54; }
+    $else $if (imm == 133) { rv_mv(cx, 13, 12); rv_mv(cx, 12, 11); rv_mv(cx, 11, 10); rv_li(cx, 10, -100); nr <- 33; }
+    $else $if (imm == 111) { rv_li(cx, 10, 0); nr <- 155; }
+    # dup2(oldfd, newfd) is dup3 when the two differ, and the descriptor itself when they do not
+    $else $if (imm == 33) {
+        $var: int64 same <- rv_fwd(cx, 0, 10, 11);
+        rv_li(cx, 12, 0);
+        rv_ecall(cx, 24);
+        rv_here(cx, same);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
     # fork is a clone that reports its end with SIGCHLD
     $else $if (imm == 57) { rv_li(cx, 10, 17); rv_li(cx, 11, 0); rv_li(cx, 12, 0); rv_li(cx, 13, 0); rv_li(cx, 14, 0); nr <- 220; }
     # clone: the thread pointer and the child's id word change places

@@ -776,7 +776,8 @@ $fn: h_run_env(args: &$list[str], env: &$list[str], capture: str, seconds: int64
             $host_dup2(fd, 2);
         }
         $if (seconds > 0) {
-            $host_alarm(seconds);
+            $var: Arr[int64:4] timer <- [0, 0, seconds as int64, 0];
+            $host_setitimer(0, &timer[0], 0);
         }
         $host_execve(program, block as ptr, environment);
         $sys_exit(127);

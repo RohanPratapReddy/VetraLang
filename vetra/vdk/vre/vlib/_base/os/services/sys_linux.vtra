@@ -132,14 +132,12 @@ $fn:"os_sys_sleep_ns"(uint64 ns) -> int64 {
 # sigaction(sig, handler, old): handler 0 default, 1 ignore; x86_64 needs SA_RESTORER for a real handler, so only default and ignore are offered here.
 # The kernel record is 32 bytes (handler, flags, restorer, 8 byte mask), so the previous action is read into a local 4 word record and only its handler word is stored in old.
 $fn:"os_sys_sigaction"(uint64 sig, uint64 handler, &uint64 old) -> int64 {
-    $var: Arr[uint64:4] act;
-    $var: Arr[uint64:4] prev;
-    $var: int64 r <- 0;
-    act[0] <- handler; act[1] <- 0; act[2] <- 0; act[3] <- 0;
-    prev[0] <- 0; prev[1] <- 0; prev[2] <- 0; prev[3] <- 0;
-    r <- $host_rt_sigaction(sig, &act[0], &prev[0], 8);
+    $var: uint64 prev <- 0;
+    $var: int64 r <- $host_signal_get(sig, &prev);
     $if (r < 0) { $ret r; }
-    *old <- prev[0];
+    r <- $host_signal_set(sig, handler);
+    $if (r < 0) { $ret r; }
+    *old <- prev;
     $ret r;
 }
 $fn:"os_sys_sigmask"(uint64 how, uint64 set, &uint64 old) -> int64 {

@@ -1,0 +1,22 @@
+# [$sync]: [$all]
+$lang: 6;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/process/host/callbacks;
+$import: ../../../vetra/vdk/vre/vlib/_base/os/process/host/signals;
+# a signal sent to the process runs the top half the host installed, and the bottom half hands it to the registered function
+$buf[uint64:1] hits;
+$fn: on_signal(sig: uint64) -> int64 { hits[0] <- hits[0] + sig; $ret 0; }
+$unsafe $fn: main(int64 argc, ptr argv) -> int64 {
+    $var: HostSignalHandlers t;
+    hits[0] <- 0;
+    host_signal_handlers_new(&mut t);
+    $if (register_signal_handler(&mut t, 10, on_signal) != 0) { $ret 1; }
+    $if (raise(10) != 0) { $ret 2; }
+    $if (signal_dispatch(&mut t) != 1) { $ret 3; }
+    $if (hits[0] != 10) { $ret 4; }
+    $if (signal_dispatch(&mut t) != 0) { $ret 5; }
+    $if (raise(10) != 0) { $ret 6; }
+    $if (raise(10) != 0) { $ret 7; }
+    $if (signal_dispatch(&mut t) != 1) { $ret 8; }
+    $if (restore_default(10) != 0) { $ret 9; }
+    $ret 0;
+}

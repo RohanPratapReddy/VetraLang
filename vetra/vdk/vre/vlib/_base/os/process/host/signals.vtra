@@ -1,24 +1,23 @@
 $lang: 6;
 # signals.vtra : the real signal calls of the process module (doc 5): masks, raise, alarm, interval timers, ignore, default, signalfd streams, and installed handlers.
 # Signal streams use signalfd(2) over a blocked set, so no handler runs: next / next_timeout / pending are reads and poll. Installed handlers (register_signal_handler)
-# use a hand assembled top half in an executable page (the kernel return trampoline SA_RESTORER and a handler that records the signal into a pending word with one `lock bts`);
-# the bottom half (signal_pending_take) reads and clears the word with the handled set blocked, so no signal is lost between the read and the clear.
+# use a top half written in this language (a function the host calls when the signal arrives: it records the signal in a pending word with one atomic or; the host
+# operation signal_set makes the target's own record and return path); the bottom half (signal_pending_take) takes and clears the word in one atomic exchange.
 # Results: >= 0 or 0 - ERR_*.
 $import: ../errors;
 $import: ../logic;
 $import: ./base;
 $import: ./sys;
 $import: ../../services;
+$import: ../../../sync/primitives/base/word_ops;
 
 $const: uint64 PROC_SIG_BLOCK <- 0;
 $const: uint64 PROC_SIG_UNBLOCK <- 1;
 $const: uint64 PROC_SIG_SETMASK <- 2;
-$const: uint64 PROC_SA_RESTART <- 0x10000000;
-$const: uint64 PROC_SA_RESTORER <- 0x04000000;
 $const: uint64 PROC_ITIMER_REAL <- 0;
 $const: uint64 PROC_ITIMER_VIRTUAL <- 1;
 $const: uint64 PROC_ITIMER_PROF <- 2;
-$buf[uint64:2] proc_host_sig_page;
+$buf[uint8:16] proc_host_sig_word;
 $buf[uint64:1] proc_host_sig_handled;
 
 $struct: HostSignalStream { int64 fd; uint64 set; uint64 old_mask; bool open; }
@@ -50,7 +49,12 @@ $fn:"raise"(uint64 sig) -> int64 {
     $ret proc_host_status(os_sys_raise(sig));
 }
 # alarm(seconds): the seconds that remained of the previous alarm (>= 0)
-$fn:"alarm"(uint64 seconds) -> int64 { $ret proc_host_status($host_alarm(seconds)); }
+$fn:"alarm"(uint64 seconds) -> int64 {
+    $var: uint64 old_us <- 0;
+    $var: int64 r <- set_itimer(PROC_ITIMER_REAL, seconds * 1000000, 0, &old_us);
+    $if (r < 0) { $ret r; }
+    $ret ((old_us + 999999) // 1000000) as int64;
+}
 # setitimer(which, value_us, interval_us): the previous remaining microseconds of the timer in `old_us`
 $fn:"set_itimer"(uint64 which, uint64 value_us, uint64 interval_us, &uint64 old_us) -> int64 {
     $var: Arr[uint64:4] nv;
@@ -65,25 +69,20 @@ $fn:"set_itimer"(uint64 which, uint64 value_us, uint64 interval_us, &uint64 old_
     *old_us <- ov[2] * 1000000 + ov[3];
     $ret 0;
 }
-$fn:"proc_host_sigaction"(uint64 sig, uint64 handler, uint64 flags, uint64 restorer, uint64 mask) -> int64 {
-    $var: Arr[uint64:4] act;
-    act[0] <- handler; act[1] <- flags; act[2] <- restorer; act[3] <- mask;
-    $ret $host_rt_sigaction(sig, &act[0], 0, 8);
-}
 $fn:"ignore"(uint64 sig) -> int64 {
     $if (!proc_signal_valid(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
-    $ret proc_host_status(proc_host_sigaction(sig, 1, 0, 0, 0));
+    $ret proc_host_status($host_signal_set(sig, 1));
 }
 $fn:"restore_default"(uint64 sig) -> int64 {
     $if (!proc_signal_valid(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
-    $ret proc_host_status(proc_host_sigaction(sig, 0, 0, 0, 0));
+    $ret proc_host_status($host_signal_set(sig, 0));
 }
 # the disposition of sig: 0 default, 1 ignore, 2 an installed handler
 $fn:"proc_host_getsignal"(uint64 sig) -> int64 {
     $var: Arr[uint64:4] old;
     $var: int64 r <- 0;
     $if (!proc_signal_valid(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
-    r <- $host_rt_sigaction(sig, 0, &old[0], 8);
+    r <- $host_signal_get(sig, &old[0]);
     $if (r < 0) { $ret proc_host_status(r); }
     $if (old[0] == 0) { $ret 0; }
     $if (old[0] == 1) { $ret 1; }
@@ -148,86 +147,25 @@ $fn:"host_signal_stream_close"(&HostSignalStream s) -> int64 {
     $ret restore_signal_mask(s.old_mask);
 }
 
-# ---- installed handlers: executable top half ----
-# page layout: +0 return trampoline (mov eax,15; syscall), +0x40 handler (lea ecx,[rdi-1]; lock bts [rip+0x34],rcx; ret), +0x80 the pending word
-$fn:"proc_host_poke"(uint64 addr, &[uint8] code) -> int64 {
-    $var: Arr[uint8:8] pp;
-    $var: int64 r <- os_sys_pipe(pp[0:8]);
-    $var: int64 rd <- 0;
-    $var: int64 wr <- 0;
-    $if (r < 0) { $ret r; }
-    rd <- proc_host_get_u32(pp[0:8], 0) as int64; wr <- proc_host_get_u32(pp[0:8], 4) as int64;
-    r <- proc_sys_write(wr, code.ptr, code.len);
-    $if (r == code.len as int64) { r <- proc_sys_read(rd, addr as ptr, code.len); }
-    proc_sys_close(rd); proc_sys_close(wr);
-    $if (r < 0) { $ret r; }
-    $ret 0;
-}
-$fn:"proc_host_peek_word"(uint64 addr, &uint64 v) -> int64 {
-    $var: Arr[uint8:8] pp;
-    $var: Arr[uint8:8] b;
-    $var: int64 r <- os_sys_pipe(pp[0:8]);
-    $var: int64 rd <- 0;
-    $var: int64 wr <- 0;
-    $if (r < 0) { $ret r; }
-    rd <- proc_host_get_u32(pp[0:8], 0) as int64; wr <- proc_host_get_u32(pp[0:8], 4) as int64;
-    r <- proc_sys_write(wr, addr as ptr, 8);
-    $if (r == 8) { r <- proc_sys_read(rd, &b[0], 8); }
-    proc_sys_close(rd); proc_sys_close(wr);
-    $if (r < 8) { $ret r; }
-    *v <- proc_host_get_u64(b[0:8], 0);
-    $ret 0;
-}
-$fn:"proc_host_sig_page_ready"() -> int64 {
-    $var: Arr[uint8:16] tramp;
-    $var: Arr[uint8:16] hand;
-    $var: Arr[uint8:8] zero;
-    $var: int64 a <- 0;
-    $var: int64 r <- 0;
-    $var: uint64 i <- 0;
-    $if (proc_host_sig_page[0] != 0) { $ret 0; }
-    a <- os_sys_mmap(4096, 7, 0x22, -1, 0);
-    $if (a < 0) { $ret proc_host_status(a); }
-    tramp[0] <- 0x48; tramp[1] <- 0xC7; tramp[2] <- 0xC0; tramp[3] <- 15; tramp[4] <- 0; tramp[5] <- 0; tramp[6] <- 0; tramp[7] <- 0x0F; tramp[8] <- 0x05;
-    hand[0] <- 0x8D; hand[1] <- 0x4F; hand[2] <- 0xFF; hand[3] <- 0xF0; hand[4] <- 0x48; hand[5] <- 0x0F; hand[6] <- 0xAB; hand[7] <- 0x0D;
-    hand[8] <- 0x34; hand[9] <- 0; hand[10] <- 0; hand[11] <- 0; hand[12] <- 0xC3;
-    r <- proc_host_poke(a as uint64, tramp[0:9]);
-    $if (r < 0) { os_sys_munmap(a as uint64, 4096); $ret proc_host_status(r); }
-    r <- proc_host_poke((a as uint64) + 0x40, hand[0:13]);
-    $if (r < 0) { os_sys_munmap(a as uint64, 4096); $ret proc_host_status(r); }
-    $while (i < 8) { zero[i] <- 0; i += 1; }
-    r <- proc_host_poke((a as uint64) + 0x80, zero[0:8]);
-    $if (r < 0) { os_sys_munmap(a as uint64, 4096); $ret proc_host_status(r); }
-    proc_host_sig_page[0] <- a as uint64;
-    $ret 0;
+# ---- installed handlers: the top half ----
+# the host calls this when a handled signal arrives: bit sig-1 of the pending word is set (signals coalesce like the kernel's)
+$fn:"proc_host_sig_top"(int64 sig) -> void {
+    atomic_fetch_or_u64(&proc_host_sig_word[0], 1 <&s ((sig - 1) as uint64));
+    $ret;
 }
 # installs the top half for sig: later deliveries set bit sig-1 of the pending word (coalescing like the kernel); fault signals and SIGKILL/SIGSTOP are refused
 $fn:"signal_top_half_install"(uint64 sig) -> int64 {
     $var: int64 r <- 0;
     $if (!proc_signal_catchable(sig) || proc_host_sig_fault(sig)) { $ret 0 - ERR_SYSPROC_SIGNAL_INVALID; }
     $if (os_sys_gate() != 0) { $ret 0 - ERR_PROC_NOT_SUPPORTED; }
-    r <- proc_host_sig_page_ready();
-    $if (r < 0) { $ret r; }
-    r <- proc_host_sigaction(sig, proc_host_sig_page[0] + 0x40, PROC_SA_RESTORER | PROC_SA_RESTART, proc_host_sig_page[0], 0);
+    $var: $fn(int64) -> void top <- &proc_host_sig_top;
+    r <- $host_signal_set(sig, top as ptr as uint64);
     $if (r < 0) { $ret proc_host_status(r); }
     proc_host_sig_handled[0] <- proc_sigset_add(proc_host_sig_handled[0], sig);
     $ret 0;
 }
 # the bottom half: the set of recorded signals since the last take (cleared); delivery of the handled set is held off during the read and the clear
 $fn:"signal_pending_take"(&uint64 taken) -> int64 {
-    $var: uint64 old <- 0;
-    $var: uint64 w <- 0;
-    $var: Arr[uint8:8] zero;
-    $var: uint64 i <- 0;
-    $var: int64 r <- 0;
-    $if (proc_host_sig_page[0] == 0) { *taken <- 0; $ret 0; }
-    r <- block_signals(proc_host_sig_handled[0], &old);
-    $if (r < 0) { $ret r; }
-    r <- proc_host_peek_word(proc_host_sig_page[0] + 0x80, &w);
-    $while (i < 8) { zero[i] <- 0; i += 1; }
-    $if (r >= 0 && w != 0) { r <- proc_host_poke(proc_host_sig_page[0] + 0x80, zero[0:8]); }
-    restore_signal_mask(old);
-    $if (r < 0) { $ret proc_host_status(r); }
-    *taken <- w;
+    *taken <- atomic_exchange_u64(&proc_host_sig_word[0], 0);
     $ret 0;
 }

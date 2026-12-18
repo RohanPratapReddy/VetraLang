@@ -61,18 +61,17 @@ $fn: bd_ended(child: int64, who: &mut int64, code: &mut int64) -> bool {
 $fn: bd_heeded() -> uint64 {
     $var: Arr[int64:4] numbers <- [1, 2, 3, 15];
     $var: Arr[uint64:4] bits <- [1, 2, 4, 16384];
-    $var: int64 old <- $sys_mmap(4096);
+    $var: uint64 old <- 0;
     $var: uint64 set <- 0;
     $var: uint64 i <- 0;
     $while (i < 4) {
-        $host_rt_sigaction(numbers[i], 0, old as ptr, 8);
+        $host_signal_get(numbers[i], &old);
         # a handler of one is SIG_IGN
-        $if (load_i64(old as ptr) != 1) {
+        $if (old != 1) {
             set <- set + bits[i];
         }
         i <- i + 1;
     }
-    $sys_munmap(old as ptr, 4096);
     $ret set;
 }
 
