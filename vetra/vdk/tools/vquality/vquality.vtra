@@ -10,7 +10,9 @@ $lang: 6;
 #   vquality security [-C <folder>] [bandit options] TARGET...              the security checks of bandit 1.9.4 (see devtools/code_quality/security_lint); -c, --ini, -b name files of the project, -o a file written
 #   vquality style [-C <folder>] [flake8 options] FILE|FOLDER...             flake8 7.5: pycodestyle E/W, pyflakes F, mccabe C901, E999 (see devtools/code_quality/style_lint); reads setup.cfg, tox.ini, .flake8 of the project
 #   vquality fast [-C <folder>] [ruff check options] FILE|FOLDER...         ruff 0.17 check: pyflakes, pycodestyle, mccabe, bugbear, simplify, comprehensions, pyupgrade, pep8-naming, isort (see devtools/code_quality/fast_lint)
-# A PATH that is a folder stands for every .py file below it.
+#   vquality sem [-C <folder>] [vsem options] FILE|FOLDER...                the Vetra linter (semantic_lint) on .vtra files; --fix[=all] writes the files, --baseline=F, --write-baseline=F
+#   vquality spell words|idents [-C <folder>] [vspell options] FILE|FOLDER...  the spell checkers (word_spell, identifier_spell) on the text files; -w writes the fixes
+# A PATH that is a folder stands for every .py file below it (for sem every .vtra file, for spell every text file).
 # -C names the project folder (default: the working folder); every file of the project that a check reads is loaded first, the checks themselves never touch the disk.
 # --site names a folder of installed distributions (a site-packages) for deps: the *.dist-info folders give the names, top level modules and RECORD files of the packages.
 # The standard output is the report of the check, the standard error its warnings. Exit: 0 clean, 1 findings, 2 usage or a file that cannot be read.
@@ -26,12 +28,15 @@ $import: ../../vre/vlib/stdlib/devtools/code_quality/dead/remove/api;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/security_lint/api;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/style_lint/driver;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/fast_lint/rf_main;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/semantic_lint/sv_main;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/word_spell/ws_main;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/identifier_spell/is_main;
 
 $const: uint64 VQ_FILE_LIMIT <- 16777216;
 $const: uint64 VQ_DIR_LIMIT <- 200000;
 
 $fn: vq_usage() -> int64 {
-    h_err("usage: vquality deps|imports|unused|complexity|gate|dead|security|style|fast [-C <folder>] ... (see the header of vquality.vtra)\n");
+    h_err("usage: vquality deps|imports|unused|complexity|gate|dead|security|style|fast|sem|spell [-C <folder>] ... (see the header of vquality.vtra)\n");
     $ret 2;
 }
 $fn: vq_err_bytes(l: &$list[uint8]) -> void { $if (l.len() > 0) { h_write_fd(2, l.data, l.len()); } }
@@ -387,6 +392,141 @@ $fn: vq_fast(args: &$list[str]) -> int64 {
     h_out_bytes(&out);
     $ret rc;
 }
+# every file below rel whose name ends with suffix (any file that is text when suffix is empty) is loaded
+$fn: vq_walk_ext(root: str, rel: str, suffix: str, names: &mut $list[$list[uint8]], srcs: &mut $list[$list[uint8]], bad: &mut uint64) -> void {
+    $var: str full <- root;
+    $if (rel.length > 0) { full <- h_join(root, rel); }
+    $var: HostStat st <- h_stat(full);
+    $if (st.kind == H_FILE) {
+        $var: $list[uint8] data <- [];
+        $if (h_read_file(full, VQ_FILE_LIMIT, &mut data) == H_READ_OK) { names.push(h_bytes(rel)); srcs.push(data); }
+        $else { h_err("cannot read "); h_err(full); h_err("\n"); *bad <- *bad + 1; }
+        $ret;
+    }
+    $if (st.kind != H_DIR) { h_err("no such file or folder: "); h_err(full); h_err("\n"); *bad <- *bad + 1; $ret; }
+    $var: $list[str] entries <- [];
+    $if (!h_list_dir(full, VQ_DIR_LIMIT, &mut entries)) { h_err("cannot read the folder "); h_err(full); h_err("\n"); *bad <- *bad + 1; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < entries.len()) {
+        $var: str e <- entries[i];
+        $var: str r <- e;
+        $if (rel.length > 0) { r <- h_join(rel, e); }
+        $var: HostStat es <- h_stat(h_join(root, r));
+        $if (es.kind == H_DIR) { $if (!vq_eq(e, ".git")) { vq_walk_ext(root, r, suffix, names, srcs, bad); } }
+        $elif (es.kind == H_FILE && (suffix.length == 0 || vq_ends(e, suffix))) {
+            $var: $list[uint8] data <- [];
+            $if (h_read_file(h_join(root, r), VQ_FILE_LIMIT, &mut data) == H_READ_OK) {
+                $var: bool text <- true;
+                $var: uint64 k <- 0;
+                $while (suffix.length == 0 && k < data.len() as uint64 && k < 4096) { $if (data[k] == 0) { text <- false; } k <- k + 1; }
+                $if (text) { names.push(h_bytes(r)); srcs.push(data); }
+            }
+        }
+        i <- i + 1;
+    }
+}
+# a file is replaced by a new one written beside it
+$fn: vq_replace(path: str, data: &$list[uint8]) -> bool {
+    $var: str tmp <- h_join(h_parent(path), ".vquality-new");
+    h_unlink(tmp);
+    $if (!h_write_new(tmp, data.data, data.len(), 420)) { $ret false; }
+    $ret h_rename(tmp, path);
+}
+$fn: vq_write_fixed(root: str, names: &$list[$list[uint8]], fixed: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < fixed.len() as uint64) {
+        $if (fixed[i].len() > 0 && !vq_replace(h_join(root, h_str_range(&names[i], 0, names[i].len())), &fixed[i])) { h_err("vquality: cannot write a fixed file\n"); $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+$fn: vq_sem(args: &$list[str]) -> int64 {
+    $var: str root <- h_working_folder();
+    $var: $list[$list[uint8]] av <- [_uf_lit("vsem")];
+    $var: $list[str] paths <- [];
+    $var: str base_path <- "";
+    $var: str wbase_path <- "";
+    $var: uint64 i <- 2;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (vq_eq(a, "-C") && i < args.len()) { root <- args[i]; i <- i + 1; $continue; }
+        $if (a.length > 11 && a.starts_with("--baseline=")) { base_path <- a.slice(11, a.length); }
+        $if (a.length > 17 && a.starts_with("--write-baseline=")) { wbase_path <- a.slice(17, a.length); }
+        $if ((vq_eq(a, "--allow") || vq_eq(a, "--warn") || vq_eq(a, "--deny") || vq_eq(a, "--forbid") || vq_eq(a, "--cap-lints") || vq_eq(a, "--explain")) && i < args.len()) {
+            av.push(h_bytes(a)); av.push(h_bytes(args[i])); i <- i + 1; $continue;
+        }
+        $if (a.length > 1 && a.byte_at(0) == 45) { av.push(h_bytes(a)); } $else { paths.push(a); }
+    }
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $var: uint64 bad <- 0;
+    i <- 0;
+    $while (i < paths.len()) { vq_walk_ext(root, paths[i], ".vtra", &mut names, &mut srcs, &mut bad); i <- i + 1; }
+    $var: $list[uint8] base_text <- [];
+    $if (base_path.length > 0 && !vq_load(h_join(root, base_path), &mut base_text)) { h_err("vquality: cannot read the baseline file\n"); $ret 2; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    $var: $list[$list[uint8]] fixed <- [];
+    $var: $list[uint8] wbase <- [];
+    $var: int64 rc <- semantic_lint_main_ex(&av, &names, &srcs, &mut out, &mut errs, &mut fixed, &base_text, &mut wbase);
+    vq_err_bytes(&errs);
+    h_out_bytes(&out);
+    $if (!vq_write_fixed(root, &names, &fixed)) { $ret 2; }
+    $if (wbase_path.length > 0 && !vq_replace(h_join(root, wbase_path), &wbase)) { h_err("vquality: cannot write the baseline file\n"); $ret 2; }
+    $if (bad > 0) { $ret 2; }
+    $ret rc;
+}
+$fn: vq_spell(args: &$list[str]) -> int64 {
+    $if (args.len() < 3 || (!vq_eq(args[2], "words") && !vq_eq(args[2], "idents"))) { h_err("usage: vquality spell words|idents [options] FILE|FOLDER...\n"); $ret 2; }
+    $var: bool words <- vq_eq(args[2], "words");
+    $var: str root <- h_working_folder();
+    $var: $list[$list[uint8]] av <- [];
+    $var: $list[str] paths <- [];
+    $var: $list[$list[uint8]] dicts <- [];
+    $var: $list[uint8] ignore_text <- [];
+    $var: $list[uint8] config_text <- [];
+    $var: uint64 i <- 3;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (vq_eq(a, "-C") && i < args.len()) { root <- args[i]; i <- i + 1; $continue; }
+        $if ((vq_eq(a, "-D") || vq_eq(a, "--dictionary")) && i < args.len()) {
+            $var: $list[uint8] t <- [];
+            $if (!vq_load(h_join(root, args[i]), &mut t)) { h_err("vquality: cannot read the dictionary\n"); $ret 2; }
+            dicts.push(t);
+            i <- i + 1;
+            $continue;
+        }
+        $if ((vq_eq(a, "-I") || vq_eq(a, "--ignore-words")) && i < args.len()) {
+            $if (!vq_load(h_join(root, args[i]), &mut ignore_text)) { h_err("vquality: cannot read the ignore words file\n"); $ret 2; }
+            i <- i + 1;
+            $continue;
+        }
+        $if (a.length > 9 && a.starts_with("--config=")) {
+            $if (!vq_load(h_join(root, a.slice(9, a.length)), &mut config_text)) { h_err("vquality: cannot read the configuration file\n"); $ret 2; }
+            $continue;
+        }
+        $if ((vq_eq(a, "-q") || vq_eq(a, "-L")) && i < args.len()) { $var: $list[uint8] o <- h_bytes(a); _uf_cat(&mut o, args[i]); av.push(o); i <- i + 1; $continue; }
+        $if (a.length > 1 && a.byte_at(0) == 45) { av.push(h_bytes(a)); } $else { paths.push(a); }
+    }
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $var: uint64 bad <- 0;
+    i <- 0;
+    $while (i < paths.len()) { vq_walk_ext(root, paths[i], "", &mut names, &mut srcs, &mut bad); i <- i + 1; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    $var: $list[$list[uint8]] fixed <- [];
+    $var: int64 rc <- 0;
+    $if (words) { rc <- word_spell_main_ex(&av, &names, &srcs, &dicts, &ignore_text, &mut out, &mut errs, &mut fixed); }
+    $else { rc <- identifier_spell_main_ex(&av, &names, &srcs, &dicts, &config_text, &mut out, &mut errs, &mut fixed); }
+    vq_err_bytes(&errs);
+    h_out_bytes(&out);
+    $if (!vq_write_fixed(root, &names, &fixed)) { $ret 2; }
+    $if (bad > 0) { $ret 2; }
+    $ret rc;
+}
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $if (args.len() < 2) { $ret vq_usage(); }
@@ -399,5 +539,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (vq_eq(args[1], "security")) { $ret vq_security(&args); }
     $if (vq_eq(args[1], "style")) { $ret vq_style(&args, h_env(argc, argv, "HOME")); }
     $if (vq_eq(args[1], "fast")) { $ret vq_fast(&args); }
+    $if (vq_eq(args[1], "sem")) { $ret vq_sem(&args); }
+    $if (vq_eq(args[1], "spell")) { $ret vq_spell(&args); }
     $ret vq_usage();
 }
