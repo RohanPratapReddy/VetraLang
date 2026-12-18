@@ -1,6 +1,6 @@
 # The host operations (shared/container/vir.vtra) on x86-64 OpenBSD, with the kernel's own numbers (the helpers are those of freebsd_host, which pin each call
 # instruction in the list this system needs). A thread starts through __tfork, which gives the child the registers of the caller (the entry in r9, its argument
-# in r8, the id word in r12) on the stack the caller names; it ends with __threxit, which clears the id word and wakes its waiters. Not here: the affinity and
+# in r8, the id word in r12) on the stack the caller names; it ends with __threxit, which clears the id word (and wakes nobody: a wait with no limit looks at the word again every millisecond). Not here: the affinity and
 # the priority of one thread answer "no such call" (-38) at run time; the signal operations are refused by name.
 $fn: ob_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
@@ -31,10 +31,36 @@ $fn: ob_host(ptr cx, ptr r, int64 imm) -> void {
     }
     $if (imm == HOST_THREAD_EXIT) { ebytes2(cx, 0x31, 0xFF); fb_raw(cx, 302); $ret; }
     $if (imm == HOST_WAIT) {
+        # a thread that ends has its id word cleared by the system without a wake, so a wait with no limit is a series of waits of a millisecond with a look at the word between them
         mov_load(cx, 7, temp_off(cx, rd(args, 0))); mov_load(cx, 2, temp_off(cx, rd(args, 8))); mov_load(cx, 10, temp_off(cx, rd(args, 16)));
+        ebytes3(cx, 0x4D, 0x85, 0xD2);
+        ebytes2(cx, 0x0F, 0x85); $var: int64 direct <- x_pos(cx); e32(cx, 0);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x10);
+        ebytes4(cx, 0x48, 0xC7, 0x04, 0x24); e32(cx, 0);
+        ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 8); e32(cx, 1000000);
+        $var: int64 again <- x_pos(cx);
+        ebytes3(cx, 0x49, 0x89, 0xE2);
         eb(cx, 0xBE); e32(cx, 1);
         ebytes3(cx, 0x45, 0x31, 0xC0);
-        fb_raw(cx, 83); $ret;
+        fb_raw(cx, 83);
+        ebytes4(cx, 0x48, 0x83, 0xF8, 0x92);
+        ebytes2(cx, 0x0F, 0x85); $var: int64 out <- x_pos(cx); e32(cx, 0);
+        mov_load(cx, 7, temp_off(cx, rd(args, 0))); mov_load(cx, 2, temp_off(cx, rd(args, 8)));
+        ebytes2(cx, 0x8B, 0x07);
+        ebytes2(cx, 0x39, 0xD0);
+        ebytes2(cx, 0x0F, 0x85); $var: int64 woke <- x_pos(cx); e32(cx, 0);
+        eb(cx, 0xE9); e32(cx, again - (x_pos(cx) + 4));
+        patch32(cx, woke, x_pos(cx) - (woke + 4));
+        ebytes2(cx, 0x31, 0xC0);
+        patch32(cx, out, x_pos(cx) - (out + 4));
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x10);
+        eb(cx, 0xE9); $var: int64 end <- x_pos(cx); e32(cx, 0);
+        patch32(cx, direct, x_pos(cx) - (direct + 4));
+        eb(cx, 0xBE); e32(cx, 1);
+        ebytes3(cx, 0x45, 0x31, 0xC0);
+        fb_raw(cx, 83);
+        patch32(cx, end, x_pos(cx) - (end + 4));
+        $ret;
     }
     $if (imm == HOST_WAKE) {
         mov_load(cx, 7, temp_off(cx, rd(args, 0))); mov_load(cx, 2, temp_off(cx, rd(args, 8)));

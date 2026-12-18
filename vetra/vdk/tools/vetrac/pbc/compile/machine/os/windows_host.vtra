@@ -1,0 +1,132 @@
+# The host operations (shared/container/vir.vtra) on x86-64 Windows. A thread is made with CreateThread, which runs a small routine of the program that calls the entry with its argument
+# (from a record at the top of the memory the caller names), then clears the id word; waiting is done by looking at the word again and again with a sleep of one millisecond between
+# the looks (the callers re-check after every wake, so no wake call is needed: it does nothing); a wait with a limit gives up after that many looks and answers -110. The count of
+# processors comes from the process block. Not here: names, the affinity and the priority of one thread (they answer "no such call", -38), the end of one's own thread (refused by
+# name), the signal operations (refused by name), and Windows on ARM64 (refused by name).
+$fn: win_x_call_aligned(ptr cx, int64 idx) -> void {
+    eb(cx, 0x53);
+    ebytes3(cx, 0x48, 0x89, 0xE3);
+    ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0);
+    ebytes4(cx, 0x48, 0x83, 0xEC, 0x20);
+    win_x_imp(cx, idx);
+    ebytes3(cx, 0x48, 0x89, 0xDC);
+    eb(cx, 0x5B);
+}
+
+$fn: win_x_host(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: int64 pos <- rd(r, 48);
+    $if (imm == HOST_THREAD_START) {
+        eb(cx, 0xE9); $var: int64 over <- x_pos(cx); e32(cx, 0);
+        $var: int64 stub <- x_pos(cx);
+        # keeps every register a caller may count on (the entry does not), makes room for the call, calls the entry with its argument, clears the id word, returns 0
+        eb(cx, 0x53); eb(cx, 0x57); eb(cx, 0x56); eb(cx, 0x55); ebytes2(cx, 0x41, 0x54); ebytes2(cx, 0x41, 0x55); ebytes2(cx, 0x41, 0x56); ebytes2(cx, 0x41, 0x57);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x28);
+        ebytes4(cx, 0x48, 0x89, 0x4C, 0x24); eb(cx, 0x20);
+        ebytes3(cx, 0x48, 0x8B, 0x01);
+        ebytes4(cx, 0x48, 0x8B, 0x79, 0x08);
+        ebytes2(cx, 0xFF, 0xD0);
+        ebytes4(cx, 0x48, 0x8B, 0x4C, 0x24); eb(cx, 0x20);
+        ebytes4(cx, 0x48, 0x8B, 0x41, 0x10);
+        ebytes3(cx, 0x48, 0xC7, 0x00); e32(cx, 0);
+        ebytes2(cx, 0x31, 0xC0);
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x28);
+        ebytes2(cx, 0x41, 0x5F); ebytes2(cx, 0x41, 0x5E); ebytes2(cx, 0x41, 0x5D); ebytes2(cx, 0x41, 0x5C);
+        eb(cx, 0x5D); eb(cx, 0x5E); eb(cx, 0x5F); eb(cx, 0x5B); eb(cx, 0xC3);
+        patch32(cx, over, x_pos(cx) - (over + 4));
+        mov_load(cx, 1, temp_off(cx, rd(args, 16)));
+        ebytes4(cx, 0x48, 0x83, 0xE9, 0x20);
+        mov_load(cx, 0, temp_off(cx, rd(args, 0))); ebytes3(cx, 0x48, 0x89, 0x01);
+        mov_load(cx, 0, temp_off(cx, rd(args, 8))); ebytes4(cx, 0x48, 0x89, 0x41, 0x08);
+        mov_load(cx, 2, temp_off(cx, rd(args, 24)));
+        ebytes3(cx, 0x48, 0xC7, 0x02); e32(cx, 1);
+        ebytes4(cx, 0x48, 0x89, 0x51, 0x10);
+        ebytes3(cx, 0x49, 0x89, 0xC9);
+        eb(cx, 0x53);
+        ebytes3(cx, 0x48, 0x89, 0xE3);
+        ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x30);
+        ebytes4(cx, 0x48, 0x89, 0x54, 0x24); eb(cx, 40);
+        ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, 32); e32(cx, 0);
+        ebytes2(cx, 0x31, 0xC9);
+        ebytes2(cx, 0x31, 0xD2);
+        ebytes3(cx, 0x4C, 0x8D, 0x05); e32(cx, stub - (x_pos(cx) + 4));
+        win_x_imp(cx, 37);
+        ebytes3(cx, 0x48, 0x85, 0xC0);
+        ebytes2(cx, 0x0F, 0x84); $var: int64 failed <- x_pos(cx); e32(cx, 0);
+        ebytes3(cx, 0x48, 0x89, 0xC1);
+        win_x_imp(cx, 5);
+        eb(cx, 0xB8); e32(cx, 1);
+        eb(cx, 0xE9); $var: int64 done <- x_pos(cx); e32(cx, 0);
+        patch32(cx, failed, x_pos(cx) - (failed + 4));
+        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 11);
+        patch32(cx, done, x_pos(cx) - (done + 4));
+        ebytes3(cx, 0x48, 0x89, 0xDC);
+        eb(cx, 0x5B);
+        $ret;
+    }
+    $if (imm == HOST_WAIT) {
+        eb(cx, 0x53); ebytes2(cx, 0x41, 0x54); ebytes2(cx, 0x41, 0x55); ebytes2(cx, 0x41, 0x56);
+        ebytes3(cx, 0x49, 0x89, 0xE6);
+        ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0);
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x20);
+        mov_load(cx, 3, temp_off(cx, rd(args, 0)));
+        mov_load(cx, 12, temp_off(cx, rd(args, 8)));
+        mov_load(cx, 1, temp_off(cx, rd(args, 16)));
+        ebytes3(cx, 0x49, 0xC7, 0xC5); e32(cx, 0 - 1);
+        ebytes3(cx, 0x48, 0x85, 0xC9);
+        ebytes2(cx, 0x0F, 0x84); $var: int64 nolimit <- x_pos(cx); e32(cx, 0);
+        ebytes4(cx, 0x48, 0x8B, 0x41, 0x08);
+        ebytes2(cx, 0x31, 0xD2);
+        ebytes2(cx, 0x41, 0xB8); e32(cx, 1000000);
+        ebytes3(cx, 0x49, 0xF7, 0xF0);
+        ebytes3(cx, 0x49, 0x89, 0xC5);
+        ebytes3(cx, 0x48, 0x8B, 0x01);
+        ebytes3(cx, 0x48, 0x69, 0xC0); e32(cx, 1000);
+        ebytes3(cx, 0x49, 0x01, 0xC5);
+        ebytes3(cx, 0x49, 0xFF, 0xC5);
+        patch32(cx, nolimit, x_pos(cx) - (nolimit + 4));
+        $var: int64 look <- x_pos(cx);
+        ebytes2(cx, 0x8B, 0x03);
+        ebytes3(cx, 0x44, 0x39, 0xE0);
+        ebytes2(cx, 0x0F, 0x85); $var: int64 changed <- x_pos(cx); e32(cx, 0);
+        ebytes4(cx, 0x49, 0x83, 0xFD, 0xFF);
+        ebytes2(cx, 0x0F, 0x84); $var: int64 unlimited <- x_pos(cx); e32(cx, 0);
+        ebytes3(cx, 0x4D, 0x85, 0xED);
+        ebytes2(cx, 0x0F, 0x8E); $var: int64 timeout <- x_pos(cx); e32(cx, 0);
+        ebytes3(cx, 0x49, 0xFF, 0xCD);
+        patch32(cx, unlimited, x_pos(cx) - (unlimited + 4));
+        eb(cx, 0xB9); e32(cx, 1);
+        win_x_imp(cx, 18);
+        eb(cx, 0xE9); e32(cx, look - (x_pos(cx) + 4));
+        patch32(cx, timeout, x_pos(cx) - (timeout + 4));
+        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 110);
+        ebytes2(cx, 0xEB, 0x02);
+        patch32(cx, changed, x_pos(cx) - (changed + 4));
+        ebytes2(cx, 0x31, 0xC0);
+        ebytes3(cx, 0x4C, 0x89, 0xF4);
+        ebytes2(cx, 0x41, 0x5E); ebytes2(cx, 0x41, 0x5D); ebytes2(cx, 0x41, 0x5C); eb(cx, 0x5B);
+        $ret;
+    }
+    $if (imm == HOST_WAKE) { ebytes2(cx, 0x31, 0xC0); $ret; }
+    $if (imm == HOST_CPU_MASK) {
+        ebytes4(cx, 0x65, 0x48, 0x8B, 0x04); ebytes4(cx, 0x25, 0x60, 0x00, 0x00); eb(cx, 0x00);
+        ebytes2(cx, 0x8B, 0x88); e32(cx, 0xB8);
+        eb(cx, 0xBA); e32(cx, 1);
+        ebytes3(cx, 0x48, 0xD3, 0xE2);
+        ebytes3(cx, 0x48, 0xFF, 0xCA);
+        ebytes3(cx, 0x83, 0xF9, 0x3F);
+        ebytes2(cx, 0x76, 0x07);
+        ebytes3(cx, 0x48, 0xC7, 0xC2); e32(cx, 0 - 1);
+        mov_load(cx, 0, temp_off(cx, rd(args, 0)));
+        ebytes3(cx, 0x48, 0x89, 0x10);
+        eb(cx, 0xB8); e32(cx, 8);
+        $ret;
+    }
+    $if (imm == HOST_THREAD_ID) { win_x_call_aligned(cx, 11); ebytes2(cx, 0x89, 0xC0); $ret; }
+    $if (imm == HOST_YIELD) { win_x_call_aligned(cx, 9); ebytes2(cx, 0x31, 0xC0); $ret; }
+    $if (imm == HOST_THREAD_SET_NAME || imm == HOST_THREAD_GET_NAME || imm == HOST_THREAD_AFFINITY || imm == HOST_THREAD_PRIORITY) {
+        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 38); $ret;
+    }
+    host_refuse(cx, imm, pos);
+}
