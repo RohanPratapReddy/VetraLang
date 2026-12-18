@@ -57,17 +57,22 @@ Part `security_lint` of the module `code_quality`; all parts share the facade `v
 
 Functions: `security_lint_parse_id`, `security_lint_level_from_flags`, `security_lint_issue_reported`, `security_lint_id_in_list`, `security_lint_skip_matches`, `security_lint_exit_code`; built: `security_lint_main`, `security_lint_scan_source`, `security_lint_blacklist_records`, `security_lint_baseline_parse`, `security_lint_baseline_compare`, `security_lint_issue_equal`, `security_lint_config_yaml`, `security_lint_config_ini`. Existing modules reused: none.
 
-## Part `code_format` (converted from black)
+## Part `code_format` (a formatter for Vetra sources)
 
-Import `$import: $sd::code_formatter;` (`--root sd=<vetra>/std/devtools`). Nothing allocates or calls the operating system; out buffers are the caller's. Black is a formatter that other tools mention; the Vetra formatter itself is a separate module, only the decision rules are kept here.
+Import `$import: $sd::code_quality;` and use the names below. The texts are `$list[uint8]`; the library reads and writes a file only in `code_format_format_file_in_place`.
 
-| Final spelling in the document | Spelling here | Removal condition |
-| :--- | :--- | :--- |
-| `Mode(line_length=88, ...)` dataclass | `uint64 mode` handle (stubs) and `CODE_FORMAT_DEFAULT_LINE_LENGTH` | records as arguments, strings as values |
-| `format_str(src, mode) -> str` | `code_format_format_str` stub with out buffer | parser and line splitter |
-| exceptions `InvalidInput`, `NothingChanged` | status `ERR_CODE_FORMAT_*` | exceptions |
+| Name | Meaning |
+| :--- | :--- |
+| `code_format_format_str(&src, &out) -> int64` | 0 and the canonical text appended to `out`, or `ERR_CODE_FORMAT_CANNOT_PARSE` |
+| `code_format_format_file_contents(&src, &out, &changed) -> int64` | the same; `out` is written only when `changed` |
+| `code_format_check(&src) -> int64` | 0 or `ERR_CODE_FORMAT_WOULD_REFORMAT` |
+| `code_format_diff(&name, &before, &after, &out) -> bool` | unified diff, true when they differ |
+| `code_format_format_file_in_place(path, check_only, &changed) -> int64` | |
+| `code_format_assert_equivalent(&before, &after) -> int64` | 0, `ERR_CODE_FORMAT_CANNOT_PARSE` or `ERR_CODE_FORMAT_INVALID_INPUT` (the tokens differ) |
+| `code_format_assert_stable(&dst) -> int64` | 0 or `ERR_CODE_FORMAT_WOULD_REFORMAT` |
+| `code_format_main_ex(&argv, &names, &srcs, &out, &err, &formatted) -> int64` | the command on texts the caller has read; `formatted[i]` is the new text of file i when `--emit=files` changes it |
 
-Functions: `code_format_line_fits`, `code_format_magic_trailing_comma`, `code_format_blank_lines`, `code_format_normalize_prefix`; stubs `code_format_format_str`, `code_format_format_file_contents`, `code_format_format_file_in_place`, `code_format_assert_equivalent`, `code_format_assert_stable`, `code_format_main`.
+Helpers kept from black: `code_format_line_fits`, `code_format_magic_trailing_comma`, `code_format_blank_lines`, `code_format_normalize_prefix`.
 
 ## Part `identifier_spell` (converted from typos)
 

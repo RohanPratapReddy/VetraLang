@@ -1,0 +1,198 @@
+$lang: 6;
+# cf_main.vtra : the formatter of Vetra sources as a library: the canonical text of a source text, the check that a text is canonical, the proofs that a
+# formatting kept the tokens (equivalence, up to the closed list of edits of section 11.1 of the formatter specification) and is stable, the unified diff, a
+# file in place, and the command (the same options and exit codes as tools/vfmt).
+# The rules are docs/platform/vdk/21-vetra-fmt-formatter-specification.md and live in tools/vfmt/format.vtra, which is the only formatter: the command and the
+# library share it, so a text that the command leaves alone is a text that the library leaves alone.
+$import: ./errors;
+$import: ../unused_find/scan;
+$import: ../../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../../tools/vfmt/format::*;
+$import: ../../../../../../tools/vfmt/text::*;
+
+$const: int64 CODE_FORMAT_EXIT_CHANGED <- 9;
+$const: uint64 CODE_FORMAT_FILE_LIMIT <- 16777216;
+
+# the canonical text of src into out; ERR_CODE_FORMAT_CANNOT_PARSE when the text is refused (an unbalanced delimiter, an unterminated string or comment)
+$fn: code_format_format_str(src: &$list[uint8], out: &mut $list[uint8]) -> int64 {
+    $var: bool ok <- true;
+    $var: $list[uint8] r <- format_text(_uf_copy(src), &mut ok);
+    $if (!ok) { $ret ERR_CODE_FORMAT_CANNOT_PARSE; }
+    _uf_catl(out, &r);
+    $ret 0;
+}
+# the same, and changed tells whether the canonical text differs from src (out is written only when it does)
+$fn: code_format_format_file_contents(src: &$list[uint8], out: &mut $list[uint8], changed: &mut bool) -> int64 {
+    $var: $list[uint8] r <- [];
+    $var: int64 rc <- code_format_format_str(src, &mut r);
+    $if (rc != 0) { $ret rc; }
+    *changed <- !_uf_same(&r, src);
+    $if (*changed) { _uf_catl(out, &r); }
+    $ret 0;
+}
+# is the text already canonical; ERR_CODE_FORMAT_WOULD_REFORMAT when not
+$fn: code_format_check(src: &$list[uint8]) -> int64 {
+    $var: $list[uint8] r <- [];
+    $var: bool ch <- false;
+    $var: int64 rc <- code_format_format_file_contents(src, &mut r, &mut ch);
+    $if (rc != 0) { $ret rc; }
+    $if (ch) { $ret ERR_CODE_FORMAT_WOULD_REFORMAT; }
+    $ret 0;
+}
+# the unified diff of before and after for the file `name`; true when they differ
+$fn: code_format_diff(name: &$list[uint8], before: &$list[uint8], after: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $ret unified_diff(h_cstr(h_str_range(name, 0, name.len())), before, after, out);
+}
+
+# a file is replaced by writing a new file beside it and renaming it over the old one
+$fn: cf_replace(path: str, data: &$list[uint8]) -> bool {
+    $var: str tmp <- h_join(h_parent(path), ".code-format-new");
+    h_unlink(tmp);
+    $if (!h_write_new(tmp, data.data, data.len(), 420)) { $ret false; }
+    $ret h_rename(tmp, path);
+}
+# the file is read, formatted and (unless check_only) written when the canonical text differs; changed tells whether it differs
+$fn: code_format_format_file_in_place(path: str, check_only: bool, changed: &mut bool) -> int64 {
+    $var: $list[uint8] src <- [];
+    *changed <- false;
+    $if (h_read_file(path, CODE_FORMAT_FILE_LIMIT, &mut src) != H_READ_OK) { $ret ERR_CODE_FORMAT_INVALID_INPUT; }
+    $var: $list[uint8] out <- [];
+    $var: int64 rc <- code_format_format_file_contents(&src, &mut out, changed);
+    $if (rc != 0) { $ret rc; }
+    $if (*changed && !check_only) {
+        $if (!cf_replace(path, &out)) { $ret ERR_CODE_FORMAT_INVALID_INPUT; }
+    }
+    $ret 0;
+}
+
+# ---- equivalence: the tokens of the two texts are the same, up to the closed list of edits of 11.1 (inserted or deleted `;`, `{`, `}` and member separators, reordered
+# imports and exports): the multiset of the units that are not one of these, as a count and two order independent sums of a hash of each unit
+$fn: cf_unit_hash(f: &mut VfFmt, i: uint64) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: int64 k <- f.start[i];
+    $while (k < f.stop[i]) {
+        h <- (h ^ (f.src[k as uint64] as uint64)) *% 1099511628211;
+        k <- k + 1;
+    }
+    h <- h ^ (h / 536870912);
+    h <- h *% 13787848793156543929;
+    $ret h ^ (h / 4294967296);
+}
+$fn: cf_bag(src: &$list[uint8], count: &mut uint64, s1: &mut uint64, s2: &mut uint64) -> bool {
+    $var: VfFmt f <- vf_new(_uf_copy(src), 1);
+    $if (!vf_scan(&mut f)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < f.kind.len() as uint64) {
+        $var: int64 kd <- f.kind[i];
+        $var: bool skip <- kd == VF_K_SEMI || kd == VF_K_COMMA;
+        $if ((kd == VF_K_OPEN || kd == VF_K_CLOSE) && f.stop[i] - f.start[i] == 1) {
+            $var: uint8 c <- f.src[f.start[i] as uint64];
+            $if (c == '{' || c == '}') { skip <- true; }
+        }
+        $if (!skip) {
+            $var: uint64 h <- cf_unit_hash(&mut f, i);
+            *count <- *count + 1;
+            *s1 <- *s1 +% h;
+            *s2 <- *s2 +% ((h ^ (h / 131072)) *% 6364136223846793005);
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# 0 when the tokens of after are those of before (up to 11.1); ERR_CODE_FORMAT_CANNOT_PARSE when a text is refused; ERR_CODE_FORMAT_INVALID_INPUT when they differ
+$fn: code_format_assert_equivalent(before: &$list[uint8], after: &$list[uint8]) -> int64 {
+    $var: uint64 c1 <- 0;
+    $var: uint64 a1 <- 0;
+    $var: uint64 b1 <- 0;
+    $var: uint64 c2 <- 0;
+    $var: uint64 a2 <- 0;
+    $var: uint64 b2 <- 0;
+    $if (!cf_bag(before, &mut c1, &mut a1, &mut b1) || !cf_bag(after, &mut c2, &mut a2, &mut b2)) { $ret ERR_CODE_FORMAT_CANNOT_PARSE; }
+    $if (c1 != c2 || a1 != a2 || b1 != b2) { $ret ERR_CODE_FORMAT_INVALID_INPUT; }
+    $ret 0;
+}
+# 0 when formatting dst gives dst again (the formatter is idempotent on its own output)
+$fn: code_format_assert_stable(dst: &$list[uint8]) -> int64 {
+    $var: $list[uint8] r <- [];
+    $var: int64 rc <- code_format_format_str(dst, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $if (!_uf_same(&r, dst)) { $ret ERR_CODE_FORMAT_WOULD_REFORMAT; }
+    $ret 0;
+}
+
+# ---- the command (the options and the exit codes of tools/vfmt: 0, 9 when --check or --emit=diff finds a text that would change, 1 when a text is refused, 2 for a bad option)
+$fn: cf_json_line(out: &mut $list[uint8], name: &$list[uint8], status: str) -> void {
+    _uf_cat(out, "{\"file\":\"");
+    $var: uint64 k <- 0;
+    $while (k < name.len() as uint64) {
+        $if (name[k] == '"' || name[k] == '\\') { out.push('\\'); }
+        out.push(name[k]);
+        k <- k + 1;
+    }
+    _uf_cat(out, "\",\"fmt_ident\":\"vfmt::0:0:0\",\"status\":\"");
+    _uf_cat(out, status);
+    _uf_cat(out, "\"}\n");
+}
+# argv is the options and nothing else; names and srcs are the files the caller has read ("<stdin>" for a text from the standard input).
+# The formatted texts that differ from their sources come back in formatted (an empty text for a file that is the same, or for a check)
+$fn: code_format_main_ex(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], srcs: &$list[$list[uint8]], out: &mut $list[uint8], err: &mut $list[uint8],
+        formatted: &mut $list[$list[uint8]]) -> int64 {
+    $var: bool check <- false;
+    $var: bool json <- false;
+    $var: uint64 emit <- 0;
+    $var: uint64 i <- 0;
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] a <- _uf_copy(&argv[i]);
+        $if (_uf_eq(&a, "--print-ident")) { _uf_cat(out, "vfmt::0:0:0\n"); $ret 0; }
+        $if (_uf_starts(&a, "--ident=")) {
+            $var: $list[uint8] v <- [];
+            $var: uint64 k <- 8;
+            $while (k < a.len() as uint64) { v.push(a[k]); k <- k + 1; }
+            $if (!_uf_eq(&v, "vfmt::0:0:0")) { _uf_cat(err, "ERR_DCV_FORMATTER_MISMATCH: this formatter is vfmt::0:0:0\n"); $ret 1; }
+        } $elif (_uf_eq(&a, "--emit=files")) { emit <- 1; }
+        $elif (_uf_eq(&a, "--emit=stdout")) { emit <- 2; }
+        $elif (_uf_eq(&a, "--emit=diff")) { emit <- 3; }
+        $elif (_uf_starts(&a, "--emit=")) { _uf_cat(err, "vfmt: --emit is files, stdout or diff\n"); $ret 2; }
+        $elif (_uf_eq(&a, "--check")) { check <- true; }
+        $elif (_uf_eq(&a, "--json")) { json <- true; }
+        i <- i + 1;
+    }
+    $while (formatted.len() > 0) { formatted.pop(); }
+    $if (names.len() == 0) { _uf_cat(err, "vfmt: no file (use --stdin or give files)\n"); $ret 1; }
+    $var: int64 status <- 0;
+    i <- 0;
+    $while (i < names.len() as uint64) {
+        formatted.push(_uf_lit(""));
+        $var: $list[uint8] res <- [];
+        $var: int64 rc <- code_format_format_str(&srcs[i], &mut res);
+        $if (rc != 0) {
+            $if (json) { cf_json_line(out, &names[i], "refused"); }
+            $else { _uf_cat(err, "vfmt: cannot scan "); _uf_catl(err, &names[i]); err.push(10); }
+            status <- 1;
+            i <- i + 1;
+            $continue;
+        }
+        $var: bool same <- _uf_same(&res, &srcs[i]);
+        $if (json) {
+            $if (same) { cf_json_line(out, &names[i], "unchanged"); } $else { cf_json_line(out, &names[i], "changed"); }
+        }
+        $if (check || emit == 3) {
+            $if (!same) {
+                $if (emit == 3 && !json) {
+                    $var: $list[uint8] d <- [];
+                    code_format_diff(&names[i], &srcs[i], &res, &mut d);
+                    _uf_catl(out, &d);
+                } $elif (!json) {
+                    _uf_cat(out, "would change: "); _uf_catl(out, &names[i]); out.push(10);
+                }
+                $if (status == 0) { status <- CODE_FORMAT_EXIT_CHANGED; }
+            }
+        } $elif (emit == 1) {
+            $if (!same) { formatted[i] <- _uf_copy(&res); }
+        } $elif (!json) {
+            _uf_catl(out, &res);
+        }
+        i <- i + 1;
+    }
+    $ret status;
+}

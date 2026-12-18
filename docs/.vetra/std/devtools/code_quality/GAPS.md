@@ -101,24 +101,26 @@ Port of bandit 1.9.4, checked against bandit on 400 files of the CPython library
 | `-p/--profile`, `profiles`, `blacklist_calls`, `blacklist_imports` | not built | legacy keys; reported as an error |
 | stdin target `-`, plugin entry points, `-d` debug log | not built | |
 
-## Part `code_format` (converted from black)
+## Part `code_format` (a formatter for Vetra sources)
 
-Built: four decision rules. Black appears in the source note only in passing (ruff format replaces it), so the surface is the stable API plus the command line.
+The formatter of Vetra sources is `vetra fmt` (`vdk/tools/vfmt`, rules in `docs/platform/vdk/21-vetra-fmt-formatter-specification.md`). The library is that formatter as in-memory functions; the command and the library share `tools/vfmt/format.vtra` (the rules) and `tools/vfmt/text.vtra` (the text level and the unified diff), so there is one formatter. Python black is not ported: it formats Python, and the spec forbids what black does (no wrapping or joining of lines, no line length).
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| format_str | stub | needs the parser and the recursive line splitter |
-| format_file_contents | stub | same; raises NothingChanged as a status |
-| format_file_in_place | stub | file system |
-| assert_equivalent / assert_stable | stub | need two trees |
-| main (CLI: --check, --diff, --line-length, --target-version, --skip-string-normalization, --skip-magic-trailing-comma, --preview, --fast/--safe, --include/--exclude, --quiet/--verbose, --config, --stdin-filename) | stub | needs argv strings and files |
-| default line length 88 | built | `CODE_FORMAT_DEFAULT_LINE_LENGTH`, `code_format_line_fits` |
-| magic trailing comma | subset | `code_format_magic_trailing_comma`, strings and comments not skipped |
-| empty line rules (EmptyLineTracker) | subset | `code_format_blank_lines`, no overload or comment rules |
-| string prefix normalisation | built | `code_format_normalize_prefix` |
-| Mode, TargetVersion, Feature, WriteBack | out-of-scope | enums and dataclasses of the Python API |
-| black.cache | out-of-scope | file cache in the user directory |
-| blackd (HTTP server), black-primer | out-of-scope | network service |
+| `code_format_format_str(src, &out)` | built | the canonical text; `ERR_CODE_FORMAT_CANNOT_PARSE` for an unbalanced delimiter or an unterminated string or comment (spec 2.4); a file written with `$layout: indented` follows its own rules |
+| `code_format_format_file_contents(src, &out, &changed)` | built | `changed` replaces the `NothingChanged` exception |
+| `code_format_check(src)` | built | 0, or `ERR_CODE_FORMAT_WOULD_REFORMAT` |
+| `code_format_diff(name, before, after, &out)` | built | unified diff |
+| `code_format_format_file_in_place(path, check_only, &changed)` | built | writes a new file beside the old one and renames it |
+| `code_format_assert_equivalent(before, after)` | built | compares the units that are not `;`, `,`, `{`, `}` (the closed list of 11.1) as a multiset: a count and two order independent sums of a 64 bit hash, so a lost, changed or added token is seen, a moved import is not; a collision is possible in principle, not found |
+| `code_format_assert_stable(dst)` | built | formatting `dst` gives `dst` |
+| `code_format_main_ex(argv, names, srcs, &out, &err, &formatted)` | built | `--check`, `--emit=files\|stdout\|diff`, `--json`, `--ident=`, `--print-ident`; exit 0, 9 (would change), 1 (refused), 2 (bad option); the caller reads and writes the files |
+| `--config=FILE`, `--stdin`, `--write`, `--files=` | in the command only | file and process level (`vfmt`) |
+| `--modernize` (13.3) | not built | not part of the canonical function |
+| rules of black (line length 88, magic trailing comma, blank lines, prefix normalisation) | kept as helpers | `code_format_line_fits`, `code_format_magic_trailing_comma`, `code_format_blank_lines`, `code_format_normalize_prefix`; they are not used by the Vetra formatter |
+| Mode, TargetVersion, Feature, WriteBack, black.cache, blackd, black-primer | out-of-scope | Python API, cache and service of black |
+
+The library imports the tools folder (`vdk/tools/vfmt`) because the formatter was written there first; moving the engine into `vlib` is a rename of two imports.
 
 ## Part `identifier_spell` (converted from typos)
 

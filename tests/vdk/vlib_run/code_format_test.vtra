@@ -1,0 +1,66 @@
+$lang: 6;
+# code_format_test.vtra : the Vetra formatter library (devtools/code_quality/code_format) on small sources. The canonical texts are those of
+# docs/platform/vdk/21-vetra-fmt-formatter-specification.md (4 space indent, spacing of 6, mandatory braces 4.5, one blank line B-1, the comment text kept 9.1).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/code_format/cf_main;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/code_quality/unused_find/scan;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+
+$fn: fmt(tag: str, src: str, want: str) -> uint64 {
+    $var: $list[uint8] text <- _uf_lit(src);
+    $var: $list[uint8] out <- [];
+    $var: int64 rc <- code_format_format_str(&text, &mut out);
+    $if (rc != 0 || !_uf_eq(&out, want)) {
+        say(tag); say(": got "); $sys_call(1, 1, out.ptr, out.len()); say(" want "); say(want); say("\n");
+        $ret 1;
+    }
+    # what the formatter writes, it keeps; and it keeps the tokens
+    $var: int64 st <- code_format_assert_stable(&out);
+    $var: int64 eq <- code_format_assert_equivalent(&text, &out);
+    $if (st != 0 || eq != 0) { say(tag); say(": not stable or not equivalent\n"); $ret 1; }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    bad <- bad + fmt("spacing", "$fn: f( a:int64 ) -> int64 {  $ret  a+1 ; }\n", "$fn: f(a: int64) -> int64 {\n    $ret a + 1;\n}\n");
+    bad <- bad + fmt("already canonical", "$fn: f() -> int64 {\n    $ret 1;\n}\n", "$fn: f() -> int64 {\n    $ret 1;\n}\n");
+    bad <- bad + fmt("one statement per line", "$fn: f() -> int64 { $var: int64 a <- 1; $var: int64 b <- 2; $ret a + b; }\n", "$fn: f() -> int64 {\n    $var: int64 a <- 1;\n    $var: int64 b <- 2;\n    $ret a + b;\n}\n");
+    bad <- bad + fmt("blank lines become one (B-1)", "$fn: f() -> int64 {\n    $ret 1;\n}\n\n\n\n\n$fn: g() -> int64 {\n    $ret 2;\n}\n", "$fn: f() -> int64 {\n    $ret 1;\n}\n\n$fn: g() -> int64 {\n    $ret 2;\n}\n");
+    bad <- bad + fmt("a comment stays", "$fn: f() -> int64 {\n  # keep\n  $ret 1; # this too\n}\n", "$fn: f() -> int64 {\n    # keep\n    $ret 1;  # this too\n}\n");
+    # check and diff
+    $var: $list[uint8] ugly <- _uf_lit("$fn: f( ) -> int64 { $ret 1; }\n");
+    $var: $list[uint8] good <- _uf_lit("$fn: f() -> int64 {\n    $ret 1;\n}\n");
+    $if (code_format_check(&ugly) != ERR_CODE_FORMAT_WOULD_REFORMAT) { say("check of an ugly text\n"); bad <- bad + 1; }
+    $if (code_format_check(&good) != 0) { say("check of a good text\n"); bad <- bad + 1; }
+    $var: $list[uint8] d <- [];
+    $if (!code_format_diff(&_uf_lit("a.vtra"), &ugly, &good, &mut d) || !_uf_contains(&d, "+    $ret 1;")) { say("diff\n"); bad <- bad + 1; }
+    # a refused text
+    $var: $list[uint8] broken <- _uf_lit("$fn: f( -> int64 {\n");
+    $var: $list[uint8] sink <- [];
+    $if (code_format_format_str(&broken, &mut sink) != ERR_CODE_FORMAT_CANNOT_PARSE) { say("a broken text must be refused\n"); bad <- bad + 1; }
+    # equivalence sees a lost or changed token, not a moved semicolon or a reordering of imports
+    $var: $list[uint8] a1 <- _uf_lit("$fn: f() -> int64 { $ret 1; }\n");
+    $var: $list[uint8] a2 <- _uf_lit("$fn: f() -> int64 { $ret 2; }\n");
+    $if (code_format_assert_equivalent(&a1, &a2) == 0) { say("equivalence must see 1 against 2\n"); bad <- bad + 1; }
+    $var: $list[uint8] i1 <- _uf_lit("$import: ./b;\n$import: ./a;\n");
+    $var: $list[uint8] i2 <- _uf_lit("$import: ./a;\n$import: ./b;\n");
+    $if (code_format_assert_equivalent(&i1, &i2) != 0) { say("equivalence must allow the reordering of imports\n"); bad <- bad + 1; }
+    # the command
+    $var: $list[$list[uint8]] names <- [_uf_lit("a.vtra"), _uf_lit("b.vtra")];
+    $var: $list[$list[uint8]] srcs <- [_uf_copy(&ugly), _uf_copy(&good)];
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] err <- [];
+    $var: $list[$list[uint8]] fixed <- [];
+    $var: $list[$list[uint8]] av <- [_uf_lit("--check")];
+    $var: int64 rc <- code_format_main_ex(&av, &names, &srcs, &mut out, &mut err, &mut fixed);
+    $if (rc != 9 || !_uf_contains(&out, "would change: a.vtra") || _uf_contains(&out, "b.vtra")) { say("--check\n"); bad <- bad + 1; }
+    out <- []; av <- [_uf_lit("--emit=files")];
+    rc <- code_format_main_ex(&av, &names, &srcs, &mut out, &mut err, &mut fixed);
+    $if (rc != 0 || !_uf_same(&fixed[0], &good) || fixed[1].len() != 0) { say("--emit=files\n"); bad <- bad + 1; }
+    out <- []; av <- [_uf_lit("--json")];
+    rc <- code_format_main_ex(&av, &names, &srcs, &mut out, &mut err, &mut fixed);
+    $if (!_uf_contains(&out, "\"status\":\"changed\"") || !_uf_contains(&out, "\"status\":\"unchanged\"")) { say("--json\n"); bad <- bad + 1; }
+    srcs <- [_uf_copy(&broken)]; names <- [_uf_lit("c.vtra")]; av <- [_uf_lit("--check")];
+    rc <- code_format_main_ex(&av, &names, &srcs, &mut out, &mut err, &mut fixed);
+    $if (rc != 1 || err.len() == 0) { say("a refused file\n"); bad <- bad + 1; }
+    $ret bad as int64;
+}
