@@ -76,6 +76,16 @@ $fn: sv_scan(src: &$list[uint8]) -> SvSrc {
         }
         last_code_line <- line;
         $var: uint64 st <- i;
+        # a loop label: an apostrophe and a name that no apostrophe closes ('outer); 'a' is a character
+        $if (c == 39 && i + 1 < n && (_uf_alpha(src[i + 1]) || src[i + 1] == '_')) {
+            $var: uint64 e <- i + 1;
+            $while (e < n && sv_word_char(src[e]) && src[e] != '$') { e <- e + 1; }
+            $if (e >= n || src[e] != 39) {
+                i <- e;
+                sv_add(&mut s, SV_WORD, st, i, line, ls);
+                $continue;
+            }
+        }
         $if (c == '"' || c == 39) {
             $var: bool three <- i + 2 < n && src[i + 1] == c && src[i + 2] == c;
             i <- sv_text_end(src, i, c, three);
@@ -86,6 +96,13 @@ $fn: sv_scan(src: &$list[uint8]) -> SvSrc {
         }
         $if (sv_word_start(c)) {
             $while (i < n && sv_word_char(src[i])) { i <- i + 1; }
+            # a raw identifier: r# and the name
+            $if (i - st == 1 && src[st] == 'r' && i + 1 < n && src[i] == '#' && sv_word_start(src[i + 1])) {
+                i <- i + 1;
+                $while (i < n && sv_word_char(src[i])) { i <- i + 1; }
+                sv_add(&mut s, SV_WORD, st, i, line, ls);
+                $continue;
+            }
             # a prefix letter in front of a quote belongs to the text
             $if (i < n && (src[i] == '"' || src[i] == 39) && i - st <= 2 && (_uf_alpha(src[st]))) {
                 $var: uint8 q <- src[i];
@@ -160,13 +177,17 @@ $fn: sv_range_same(s: &SvSrc, a: uint64, b: uint64, c: uint64, d: uint64) -> boo
     $ret true;
 }
 
+# the declaration words of functions: $fn and the three routines
+$fn: sv_fn_word(s: &SvSrc, i: uint64) -> bool { $ret sv_is(s, i, "$fn") || sv_is(s, i, "$routine") || sv_is(s, i, "$micro_routine") || sv_is(s, i, "$nano_routine"); }
 # a statement that is closed by its block: the words that open one
 $fn: sv_compound(s: &SvSrc, i: uint64) -> bool {
     $if (s.kind[i] != SV_WORD) { $ret false; }
     $if (sv_is(s, i, "$if") || sv_is(s, i, "$elif") || sv_is(s, i, "$else") || sv_is(s, i, "$while") || sv_is(s, i, "$for") || sv_is(s, i, "$loop") || sv_is(s, i, "$switch")
         || sv_is(s, i, "$case") || sv_is(s, i, "$match") || sv_is(s, i, "$fn") || sv_is(s, i, "$struct") || sv_is(s, i, "$enum") || sv_is(s, i, "$class")
+        || sv_is(s, i, "$routine") || sv_is(s, i, "$micro_routine") || sv_is(s, i, "$nano_routine") || sv_is(s, i, "$select") || sv_is(s, i, "$par_for")
         || sv_is(s, i, "$cls") || sv_is(s, i, "$trait") || sv_is(s, i, "$impl") || sv_is(s, i, "$extern") || sv_is(s, i, "$stmac")) { $ret true; }
     $if (sv_is(s, i, "else") && sv_is(s, i + 1, ":")) { $ret true; }
+    $if ((sv_is(s, i, "case") || sv_is(s, i, "$default")) && !sv_is(s, i + 1, "<-")) { $ret true; }
     $ret false;
 }
 # one past the statement that starts at unit i, inside a block that ends at unit hi

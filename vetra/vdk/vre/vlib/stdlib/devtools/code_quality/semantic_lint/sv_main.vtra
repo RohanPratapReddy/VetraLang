@@ -8,6 +8,8 @@ $lang: 6;
 #            --type-case=snake|pascal (R11-NAME-01)   --max-cyclomatic/arguments/function-lines/nesting/file-lines/name-length=N
 #            --message-format=short|json|sarif   --error-format=short|json|sarif (json here is the vetra.diagnostic/1 record, the json of --message-format is the flat record of the CLI)
 #   exit     0 clean, 1 stopped at --max-errors, 2 usage, 9 a denied or forbidden lint fired (with --deny-warnings any lint)
+#            --fix (apply the machine_applicable edits) and --fix=all (also the maybe_incorrect ones): semantic_lint_main_ex returns the new text of each file it changed
+#            --baseline=PATH (the caller passes the text of the file) and --write-baseline=PATH (the findings come back as a baseline text, nothing is reported, exit 0)
 #   short    path:line:col: severity[code]: message        code is the tag L_NAME of a lint, E0816 .. E0818 for the lexical errors
 $import: ../unused_find/scan;
 $import: ./sv_scan;
@@ -15,6 +17,7 @@ $import: ./sv_names;
 $import: ./sv_core;
 $import: ./sv_decl;
 $import: ./sv_rules;
+$import: ./sv_fix;
 
 $const: uint64 SV_F_SHORT <- 0;
 $const: uint64 SV_F_FLAT <- 1;
@@ -138,7 +141,7 @@ $fn: sv_json_s(o: &mut $list[uint8], t: str) -> void { sv_json(o, &_uf_lit(t)); 
 $fn: sv_key(o: &mut $list[uint8], k: str) -> void { sv_json_s(o, k); o.push(':'); }
 $fn: sv_kv_n(o: &mut $list[uint8], k: str, v: uint64) -> void { sv_key(o, k); _uf_num(o, v); }
 $fn: sv_severity(d: &SvDiag) -> str {
-    $if (d.level >= SV_LV_DENY || d.rule >= SV_R_NON_ASCII && d.rule <= SV_R_RESERVED) { $ret "error"; }
+    $if (d.level >= SV_LV_DENY || sv_rule_hard(d.rule)) { $ret "error"; }
     $ret "warning";
 }
 # the message with the repeat note
@@ -158,7 +161,24 @@ $fn: sv_doc_url(d: &SvDiag, o: &mut $list[uint8]) -> void {
     }
 }
 # one finding in the form chosen
-$fn: sv_emit(out: &mut $list[uint8], fmt: uint64, name: &$list[uint8], d: &SvDiag) -> void {
+# the line and column (1-based) of a byte of the source
+$fn: sv_line_col(src: &$list[uint8], at: uint64, line: &mut uint64, col: &mut uint64) -> void {
+    $var: uint64 l <- 1;
+    $var: uint64 c <- 1;
+    $var: uint64 k <- 0;
+    $while (k < at && k < src.len() as uint64) {
+        $if (src[k] == 10) { l <- l + 1; c <- 1; } $else { c <- c + 1; }
+        k <- k + 1;
+    }
+    *line <- l;
+    *col <- c;
+}
+$fn: sv_applicability(d: &SvDiag, dash: bool) -> str {
+    $if (d.fmode == 1) { $if (dash) { $ret "machine-applicable"; } $ret "machine_applicable"; }
+    $if (dash) { $ret "maybe-incorrect"; }
+    $ret "maybe_incorrect";
+}
+$fn: sv_emit(out: &mut $list[uint8], fmt: uint64, name: &$list[uint8], src: &$list[uint8], d: &SvDiag) -> void {
     $if (fmt == SV_F_SHORT) {
         _uf_catl(out, name); out.push(':'); _uf_num(out, d.line); out.push(':'); _uf_num(out, d.col); _uf_cat(out, ": ");
         _uf_cat(out, sv_severity(d)); out.push('['); _uf_catl(out, &sv_rule_tag(d.rule)); _uf_cat(out, "]: "); _uf_catl(out, &sv_message(d)); out.push(10);
@@ -172,7 +192,17 @@ $fn: sv_emit(out: &mut $list[uint8], fmt: uint64, name: &$list[uint8], d: &SvDia
         _uf_cat(out, ","); sv_kv_n(out, "line", d.line); _uf_cat(out, ","); sv_kv_n(out, "col", d.col);
         _uf_cat(out, ","); sv_kv_n(out, "end_line", d.eline); _uf_cat(out, ","); sv_kv_n(out, "end_col", d.ecol);
         _uf_cat(out, ","); sv_key(out, "help"); $if (d.help.len() > 0) { sv_json(out, &d.help); } $else { _uf_cat(out, "null"); }
-        _uf_cat(out, ",\"fixits\":[],\"related\":[],"); sv_key(out, "rule"); sv_json_s(out, sv_rule_id(d.rule));
+        _uf_cat(out, ",\"fixits\":[");
+        $var: uint64 fx <- 0;
+        $while (fx < d.fstart.len() as uint64) {
+            $if (fx > 0) { out.push(','); }
+            out.push('{'); sv_key(out, "file"); sv_json(out, name);
+            _uf_cat(out, ","); sv_kv_n(out, "start", d.fstart[fx]); _uf_cat(out, ","); sv_kv_n(out, "end", d.fend[fx]);
+            _uf_cat(out, ","); sv_key(out, "replacement"); sv_json(out, &d.ftext[fx]);
+            _uf_cat(out, ","); sv_key(out, "applicability"); sv_json_s(out, sv_applicability(d, true)); out.push('}');
+            fx <- fx + 1;
+        }
+        _uf_cat(out, "],\"related\":[],"); sv_key(out, "rule"); sv_json_s(out, sv_rule_id(d.rule));
         _uf_cat(out, ","); sv_key(out, "lint"); sv_json_s(out, sv_rule_name(d.rule));
         _uf_cat(out, "}\n");
     } $else {
@@ -185,9 +215,34 @@ $fn: sv_emit(out: &mut $list[uint8], fmt: uint64, name: &$list[uint8], d: &SvDia
         _uf_cat(out, ","); sv_kv_n(out, "line_start", d.line); _uf_cat(out, ","); sv_kv_n(out, "col_start", d.col);
         _uf_cat(out, ","); sv_kv_n(out, "line_end", d.eline); _uf_cat(out, ","); sv_kv_n(out, "col_end", d.ecol);
         _uf_cat(out, ","); sv_kv_n(out, "byte_start", d.bstart); _uf_cat(out, ","); sv_kv_n(out, "byte_end", d.bend);
-        _uf_cat(out, ",\"is_primary\":true,\"label\":\"\"}],\"children\":[");
+        _uf_cat(out, ",\"is_primary\":true,\"label\":\"\"}");
+        # the spans of the edits follow the primary span; a suggestion points at its span
+        $var: uint64 fx <- 0;
+        $while (fx < d.fstart.len() as uint64) {
+            $var: uint64 l1 <- 0;
+            $var: uint64 c1 <- 0;
+            $var: uint64 l2 <- 0;
+            $var: uint64 c2 <- 0;
+            sv_line_col(src, d.fstart[fx], &mut l1, &mut c1);
+            sv_line_col(src, d.fend[fx], &mut l2, &mut c2);
+            _uf_cat(out, ",{"); sv_key(out, "file"); sv_json(out, name);
+            _uf_cat(out, ","); sv_kv_n(out, "line_start", l1); _uf_cat(out, ","); sv_kv_n(out, "col_start", c1);
+            _uf_cat(out, ","); sv_kv_n(out, "line_end", l2); _uf_cat(out, ","); sv_kv_n(out, "col_end", c2);
+            _uf_cat(out, ","); sv_kv_n(out, "byte_start", d.fstart[fx]); _uf_cat(out, ","); sv_kv_n(out, "byte_end", d.fend[fx]);
+            _uf_cat(out, ",\"is_primary\":false,\"label\":\"edit\"}");
+            fx <- fx + 1;
+        }
+        _uf_cat(out, "],\"children\":[");
         $if (d.help.len() > 0) { _uf_cat(out, "{\"severity\":\"help\",\"message\":"); sv_json(out, &d.help); _uf_cat(out, ",\"spans\":[]}"); }
-        _uf_cat(out, "],\"suggestions\":[],"); sv_key(out, "rule"); sv_json_s(out, sv_rule_id(d.rule));
+        _uf_cat(out, "],\"suggestions\":[");
+        fx <- 0;
+        $while (fx < d.fstart.len() as uint64) {
+            $if (fx > 0) { out.push(','); }
+            out.push('{'); sv_key(out, "applicability"); sv_json_s(out, sv_applicability(d, false));
+            _uf_cat(out, ","); sv_kv_n(out, "span_index", fx + 1); _uf_cat(out, ","); sv_key(out, "replacement"); sv_json(out, &d.ftext[fx]); out.push('}');
+            fx <- fx + 1;
+        }
+        _uf_cat(out, "],"); sv_key(out, "rule"); sv_json_s(out, sv_rule_id(d.rule));
         _uf_cat(out, ","); sv_key(out, "lint"); sv_json_s(out, sv_rule_name(d.rule));
         sv_doc_url(d, out);
         _uf_cat(out, "}\n");
@@ -203,7 +258,20 @@ $fn: sv_sarif_result(o: &mut $list[uint8], name: &$list[uint8], d: &SvDiag) -> v
     _uf_cat(o, "},\"region\":{"); sv_kv_n(o, "startLine", d.line); _uf_cat(o, ","); sv_kv_n(o, "startColumn", d.col);
     _uf_cat(o, ","); sv_kv_n(o, "endLine", d.eline); _uf_cat(o, ","); sv_kv_n(o, "endColumn", d.ecol);
     _uf_cat(o, ","); sv_kv_n(o, "charOffset", d.bstart); _uf_cat(o, ","); sv_kv_n(o, "charLength", d.bend - d.bstart);
-    _uf_cat(o, "}}}]}");
+    _uf_cat(o, "}}}]");
+    $if (d.fstart.len() > 0) {
+        _uf_cat(o, ",\"fixes\":[{\"description\":{"); sv_key(o, "text"); sv_json_s(o, sv_applicability(d, false));
+        _uf_cat(o, "},\"artifactChanges\":[{\"artifactLocation\":{"); sv_key(o, "uri"); sv_json(o, name); _uf_cat(o, "},\"replacements\":[");
+        $var: uint64 fx <- 0;
+        $while (fx < d.fstart.len() as uint64) {
+            $if (fx > 0) { o.push(','); }
+            _uf_cat(o, "{\"deletedRegion\":{"); sv_kv_n(o, "charOffset", d.fstart[fx]); _uf_cat(o, ","); sv_kv_n(o, "charLength", d.fend[fx] - d.fstart[fx]);
+            _uf_cat(o, "},\"insertedContent\":{"); sv_key(o, "text"); sv_json(o, &d.ftext[fx]); _uf_cat(o, "}}");
+            fx <- fx + 1;
+        }
+        _uf_cat(o, "]}]}]");
+    }
+    o.push('}');
 }
 $fn: sv_sarif_log(o: &mut $list[uint8], results: &$list[uint8]) -> void {
     _uf_cat(o, "{\"version\":\"2.1.0\",\"$schema\":\"https://json.schemastore.org/sarif-2.1.0.json\",\"runs\":[{\"tool\":{\"driver\":{\"name\":\"vsem\",\"rules\":[");
@@ -248,8 +316,12 @@ $fn: sv_explain(o: &mut $list[uint8], c: &SvCfg, r: uint64) -> void {
     _uf_cat(o, "group: "); _uf_cat(o, sv_rule_group(r)); _uf_cat(o, "   default level: "); _uf_cat(o, sv_level_text(c.level[r])); o.push(10);
     _uf_cat(o, sv_rule_doc(r)); o.push(10);
 }
-$fn: semantic_lint_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], srcs: &$list[$list[uint8]], out: &mut $list[uint8], err: &mut $list[uint8]) -> int64 {
+$fn: semantic_lint_main_ex(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], srcs: &$list[$list[uint8]], out: &mut $list[uint8], err: &mut $list[uint8],
+        fixed: &mut $list[$list[uint8]], baseline: &$list[uint8], wbase: &mut $list[uint8]) -> int64 {
     $var: SvCfg c <- sv_cfg_new();
+    $var: uint64 fixmode <- 0;
+    $var: bool use_base <- false;
+    $var: bool write_base <- false;
     $var: uint64 fmt <- SV_F_SHORT;
     $var: bool deny_warnings <- false;
     $var: uint64 max_errors <- 100;
@@ -262,6 +334,8 @@ $fn: semantic_lint_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]],
         i <- i + 1;
         $if (_uf_eq(&a, "--deny-warnings")) { deny_warnings <- true; $continue; }
         $if (_uf_eq(&a, "--strict-naming")) { sv_strict_naming(&mut c); $continue; }
+        $if (_uf_eq(&a, "--fix")) { fixmode <- 1; $continue; }
+        $if (_uf_eq(&a, "--fix=all")) { fixmode <- 2; $continue; }
         $if (_uf_eq(&a, "--list-rules")) {
             $var: uint64 r <- 0;
             $while (r < SV_RULES) {
@@ -294,6 +368,8 @@ $fn: semantic_lint_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]],
             cap <- sv_level_find(&v);
             $if (cap > 3) { _uf_cat(err, "semantic_lint: unknown level "); _uf_catl(err, &v); err.push(10); $ret 2; }
         } $elif (_uf_eq(&k, "--dependency")) { deps.push(_uf_copy(&v)); }
+        $elif (_uf_eq(&k, "--baseline")) { use_base <- true; }
+        $elif (_uf_eq(&k, "--write-baseline")) { write_base <- true; }
         $elif (_uf_eq(&k, "--type-case")) {
             $if (_uf_eq(&v, "snake")) { c.type_case <- 0; } $elif (_uf_eq(&v, "pascal")) { c.type_case <- 1; }
             $else { _uf_cat(err, "semantic_lint: the type case is snake or pascal\n"); $ret 2; }
@@ -308,6 +384,16 @@ $fn: semantic_lint_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]],
             _uf_cat(err, "semantic_lint: unknown option "); _uf_catl(err, &a); err.push(10); $ret 2;
         } $else { files.push(a); }
     }
+    $var: $list[$list[uint8]] bl <- [];
+    $var: $list[bool] used <- [];
+    $if (use_base) {
+        semantic_lint_baseline_lines(baseline, &mut bl);
+        $var: uint64 u0 <- 0;
+        $while (u0 < bl.len() as uint64) { used.push(false); u0 <- u0 + 1; }
+    }
+    $while (fixed.len() > 0) { fixed.pop(); }
+    $var: uint64 f0 <- 0;
+    $while (f0 < names.len() as uint64) { fixed.push(_uf_lit("")); f0 <- f0 + 1; }
     $var: uint64 denied <- 0;
     $var: uint64 warned <- 0;
     $var: uint64 fi <- 0;
@@ -322,24 +408,37 @@ $fn: semantic_lint_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]],
             z <- 0;
             $while (z < deps.len() as uint64) { $if (sv_prefix(&names[fi], &deps[z])) { dep <- true; } z <- z + 1; }
             $var: $list[SvDiag] d <- [];
-            semantic_lint_check_source(&srcs[fi], &c, &mut d);
+            $var: $list[uint8] cur <- _uf_copy(&srcs[fi]);
+            $if (fixmode > 0) {
+                $var: $list[uint8] nt <- [];
+                $var: uint64 ap <- semantic_lint_apply_fixes(&srcs[fi], &c, fixmode == 2, &mut nt);
+                $if (ap > 0) {
+                    cur <- _uf_copy(&nt);
+                    fixed[fi] <- _uf_copy(&nt);
+                    _uf_cat(err, "semantic_lint: fixed "); _uf_num(err, ap); _uf_cat(err, " findings in "); _uf_catl(err, &names[fi]); err.push(10);
+                }
+            }
+            semantic_lint_check_source(&cur, &c, &mut d);
             sv_check_file(&names[fi], &c, &mut d);
             $var: uint64 k <- 0;
             $while (k < d.len() as uint64 && !stopped) {
-                $if (dep && cap < 3 && d[k].level > cap && !(d[k].rule >= SV_R_NON_ASCII && d[k].rule <= SV_R_RESERVED)) { d[k].level <- cap; }
+                $if (dep && cap < 3 && d[k].level > cap && !sv_rule_hard(d[k].rule)) { d[k].level <- cap; }
                 $if (d[k].level == SV_LV_ALLOW) { k <- k + 1; $continue; }
+                $if (write_base) { _uf_catl(wbase, &sv_bl_key(&names[fi], &d[k])); wbase.push(10); k <- k + 1; $continue; }
+                $if (use_base && semantic_lint_baseline_take(&bl, &mut used, &sv_bl_key(&names[fi], &d[k]))) { k <- k + 1; $continue; }
                 $var: bool bad <- d[k].level >= SV_LV_DENY;
                 $if (bad) { denied <- denied + 1; } $else { warned <- warned + 1; }
                 $if (fmt == SV_F_SARIF) {
                     $if (results.len() > 0) { results.push(','); }
                     sv_sarif_result(&mut results, &names[fi], &d[k]);
-                } $else { sv_emit(out, fmt, &names[fi], &d[k]); }
+                } $else { sv_emit(out, fmt, &names[fi], &cur, &d[k]); }
                 $if (bad && denied >= max_errors && max_errors > 0) { stopped <- true; }
                 k <- k + 1;
             }
         }
         fi <- fi + 1;
     }
+    $if (write_base) { $ret 0; }
     $if (fmt == SV_F_SARIF) { sv_sarif_log(out, &results); }
     $if (stopped) {
         $if (fmt == SV_F_SHORT) { _uf_cat(out, "aborting due to "); _uf_num(out, denied); _uf_cat(out, " previous errors\n"); }
@@ -347,4 +446,9 @@ $fn: semantic_lint_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]],
     }
     $if (denied > 0 || (deny_warnings && warned > 0)) { $ret 9; }
     $ret 0;
+}
+$fn: semantic_lint_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], srcs: &$list[$list[uint8]], out: &mut $list[uint8], err: &mut $list[uint8]) -> int64 {
+    $var: $list[$list[uint8]] fixed <- [];
+    $var: $list[uint8] wb <- [];
+    $ret semantic_lint_main_ex(argv, names, srcs, out, err, &mut fixed, &_uf_lit(""), &mut wb);
 }

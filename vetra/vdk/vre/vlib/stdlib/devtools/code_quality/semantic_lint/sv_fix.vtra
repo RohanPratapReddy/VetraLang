@@ -1,0 +1,112 @@
+$lang: 6;
+# sv_fix.vtra : the fixes and the baseline of the Vetra linter.
+#   fixes     a finding that carries edits (sv_decl: renames to the case the convention asks for, the @link_name of a foreign name) is mended by semantic_lint_apply_fixes.
+#             machine_applicable edits are applied always; maybe_incorrect ones (a name that other files may use, a type, a name that the new spelling already takes) only with all = true.
+#             The edits of one finding are applied together or not at all; two findings that ask for the same edit share it; a finding whose edits overlap an edit already taken is skipped.
+#   baseline  a text of lines `rule id TAB path TAB message`, one line for each finding that a project accepts for now; a finding that a line covers is not reported again (line numbers are
+#             not part of the key, so moving code does not wake it), and each line covers one finding.
+$import: ../unused_find/scan;
+$import: ./sv_scan;
+$import: ./sv_core;
+$import: ./sv_rules;
+
+# the edit k of d is the same as the edit j of the kept edits
+$fn: sv_edit_same(a: uint64, b: uint64, t: &$list[uint8], ks: &$list[uint64], ke: &$list[uint64], kt: &$list[$list[uint8]], j: uint64) -> bool {
+    $ret ks[j] == a && ke[j] == b && _uf_same(&kt[j], t);
+}
+# findings with a fix: the number applied. The edited text is written to out (the source itself when nothing was applied)
+$fn: semantic_lint_apply_fixes(src: &$list[uint8], cfg: &SvCfg, all: bool, out: &mut $list[uint8]) -> uint64 {
+    $var: $list[SvDiag] d <- [];
+    semantic_lint_check_source(src, cfg, &mut d);
+    $var: $list[uint64] ks <- [];
+    $var: $list[uint64] ke <- [];
+    $var: $list[$list[uint8]] kt <- [];
+    $var: uint64 applied <- 0;
+    $var: uint64 i <- 0;
+    $while (i < d.len() as uint64) {
+        $if (d[i].fmode != 0 && (d[i].fmode == 1 || all) && d[i].fstart.len() > 0) {
+            $var: bool ok <- true;
+            $var: uint64 e <- 0;
+            $while (e < d[i].fstart.len() as uint64 && ok) {
+                $var: uint64 a <- d[i].fstart[e];
+                $var: uint64 b <- d[i].fend[e];
+                $var: uint64 j <- 0;
+                $while (j < ks.len() as uint64 && ok) {
+                    $if (!sv_edit_same(a, b, &d[i].ftext[e], &ks, &ke, &kt, j)) {
+                        $if ((a < ke[j] && ks[j] < b) || (a == b && ks[j] == a) || (ks[j] == ke[j] && a == ks[j])) { ok <- false; }
+                    }
+                    j <- j + 1;
+                }
+                e <- e + 1;
+            }
+            $if (ok) {
+                e <- 0;
+                $while (e < d[i].fstart.len() as uint64) {
+                    $var: uint64 a <- d[i].fstart[e];
+                    $var: uint64 b <- d[i].fend[e];
+                    $var: bool have <- false;
+                    $var: uint64 j <- 0;
+                    $while (j < ks.len() as uint64) { $if (sv_edit_same(a, b, &d[i].ftext[e], &ks, &ke, &kt, j)) { have <- true; } j <- j + 1; }
+                    $if (!have) { ks.push(a); ke.push(b); kt.push(_uf_copy(&d[i].ftext[e])); }
+                    e <- e + 1;
+                }
+                applied <- applied + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    # the edits in the order of the text
+    $var: $list[uint64] ix <- [];
+    i <- 0;
+    $while (i < ks.len() as uint64) { ix.push(i); i <- i + 1; }
+    i <- 1;
+    $while (i < ix.len() as uint64) {
+        $var: uint64 v <- ix[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && ks[v] < ks[ix[j - 1]]) { ix[j] <- ix[j - 1]; j <- j - 1; }
+        ix[j] <- v;
+        i <- i + 1;
+    }
+    $var: uint64 pos <- 0;
+    i <- 0;
+    $while (i < ix.len() as uint64) {
+        $var: uint64 a <- ks[ix[i]];
+        $while (pos < a) { out.push(src[pos]); pos <- pos + 1; }
+        _uf_catl(out, &kt[ix[i]]);
+        pos <- ke[ix[i]];
+        i <- i + 1;
+    }
+    $while (pos < src.len() as uint64) { out.push(src[pos]); pos <- pos + 1; }
+    $ret applied;
+}
+
+# ---------------------------------------------------------------- baseline
+# the line that stands for a finding of the file: rule id, path, message (without the repeat note)
+$fn: sv_bl_key(path: &$list[uint8], d: &SvDiag) -> $list[uint8] {
+    $var: $list[uint8] k <- _uf_lit(sv_rule_id(d.rule));
+    k.push(9);
+    _uf_catl(&mut k, path);
+    k.push(9);
+    _uf_catl(&mut k, &d.text);
+    $ret k;
+}
+# the lines of a baseline text
+$fn: semantic_lint_baseline_lines(text: &$list[uint8], lines: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 a <- 0;
+    $var: uint64 n <- text.len() as uint64;
+    $while (a < n) {
+        $var: uint64 e <- a;
+        $while (e < n && text[e] != 10) { e <- e + 1; }
+        $if (e > a) { lines.push(sv_slice_bytes(text, a, e)); }
+        a <- e + 1;
+    }
+}
+# does an unused line of the baseline cover the finding; the line is used up
+$fn: semantic_lint_baseline_take(lines: &$list[$list[uint8]], used: &mut $list[bool], key: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < lines.len() as uint64) {
+        $if (!used[i] && _uf_same(&lines[i], key)) { used[i] <- true; $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}

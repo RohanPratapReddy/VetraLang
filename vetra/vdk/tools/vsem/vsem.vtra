@@ -4,7 +4,8 @@ $lang: 6;
 #   vsem [-C <folder>] [--allow=R] [--warn=R] [--deny=R] [--forbid=R] [--deny-warnings] [--strict-naming] [--cap-lints=L --dependency=PATH] [--max-errors=N]
 #        [--message-format=short|json|sarif] [--error-format=short|json|sarif] [--type-case=snake|pascal] [--max-cyclomatic=N] [--max-arguments=N]
 #        [--max-function-lines=N] [--max-nesting=N] [--max-file-lines=N] [--max-name-length=N] [--config=<file>] FILE|FOLDER...
-#   vsem --list-rules | --explain=R
+#   vsem --fix | --fix=all (write the machine_applicable edits, or all of them, back to the files)   --baseline=FILE (findings that FILE lists are not reported)
+#   vsem --write-baseline=FILE (write the findings as a baseline and report nothing)   vsem --list-rules | --explain=R
 # The .vtra files of the files and folders named are read first; the rules themselves never touch the disk. R is a rule id (UNUSED-L01) or a lint name (unused_variables), or
 # "warnings" for every rule that is not denied. --config names a settings file (lines `rule = level` and `thresholds.name = N`, see semantic_lint_load_config).
 # Exit: 0 clean, 2 usage or a file that cannot be read, 9 a denied lint fired (with --deny-warnings any lint).
@@ -29,6 +30,13 @@ $fn: vs_eq(a: str, b: str) -> bool {
     $var: uint64 k <- 0;
     $while (k < a.length) { $if (a.byte_at(k) != b.byte_at(k)) { $ret false; } k <- k + 1; }
     $ret true;
+}
+# write a file by way of a new file beside it, then rename over the old one; false when it cannot be written
+$fn: vs_replace(path: str, data: &$list[uint8]) -> bool {
+    $var: str tmp <- h_join(h_parent(path), ".vsem-new");
+    h_unlink(tmp);
+    $if (!h_write_new(tmp, data.data, data.len(), 420)) { $ret false; }
+    $ret h_rename(tmp, path);
 }
 $fn: vs_walk(root: str, rel: str, names: &mut $list[$list[uint8]], srcs: &mut $list[$list[uint8]], bad: &mut uint64) -> void {
     $var: str full <- root;
@@ -80,12 +88,16 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[$list[uint8]] av <- [_uf_lit("vsem")];
     $var: $list[str] paths <- [];
     $var: str config <- "";
+    $var: str base_path <- "";
+    $var: str wbase_path <- "";
     $var: uint64 i <- 1;
     $while (i < args.len()) {
         $var: str a <- args[i];
         i <- i + 1;
         $if (vs_eq(a, "-C") && i < args.len()) { root <- args[i]; i <- i + 1; $continue; }
         $if (a.length > 9 && a.starts_with("--config=")) { config <- a.slice(9, a.length); $continue; }
+        $if (a.length > 11 && a.starts_with("--baseline=")) { base_path <- a.slice(11, a.length); }
+        $if (a.length > 17 && a.starts_with("--write-baseline=")) { wbase_path <- a.slice(17, a.length); }
         # an option that takes its value as the next word: --deny warnings
         $if ((vs_eq(a, "--allow") || vs_eq(a, "--warn") || vs_eq(a, "--deny") || vs_eq(a, "--forbid") || vs_eq(a, "--cap-lints") || vs_eq(a, "--explain")) && i < args.len()) {
             av.push(h_bytes(a)); av.push(h_bytes(args[i])); i <- i + 1; $continue;
@@ -118,9 +130,19 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $while (q < av.len()) { pre.push(_uf_copy(&av[q])); q <- q + 1; }
         av <- pre;
     }
-    $var: int64 rc <- semantic_lint_main(&av, &names, &srcs, &mut out, &mut errs);
+    $var: $list[uint8] base_text <- [];
+    $if (base_path.length > 0 && h_read_file(h_join(root, base_path), VS_FILE_LIMIT, &mut base_text) != H_READ_OK) { h_err("vsem: cannot read the baseline file\n"); $ret 2; }
+    $var: $list[$list[uint8]] fixed <- [];
+    $var: $list[uint8] wbase <- [];
+    $var: int64 rc <- semantic_lint_main_ex(&av, &names, &srcs, &mut out, &mut errs, &mut fixed, &base_text, &mut wbase);
     $if (errs.len() > 0) { h_write_fd(2, errs.data, errs.len()); }
     h_out_bytes(&out);
+    i <- 0;
+    $while (i < fixed.len()) {
+        $if (fixed[i].len() > 0 && !vs_replace(h_join(root, h_str_range(&names[i], 0, names[i].len())), &fixed[i])) { h_err("vsem: cannot write a fixed file\n"); $ret 2; }
+        i <- i + 1;
+    }
+    $if (wbase_path.length > 0 && !vs_replace(h_join(root, wbase_path), &wbase)) { h_err("vsem: cannot write the baseline file\n"); $ret 2; }
     $if (bad > 0 && rc == 0) { $ret 2; }
     $ret rc;
 }

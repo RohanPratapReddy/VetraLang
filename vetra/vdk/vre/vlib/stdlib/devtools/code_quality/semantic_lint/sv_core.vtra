@@ -12,7 +12,7 @@ $const: uint64 SV_LV_ALLOW <- 0;
 $const: uint64 SV_LV_WARN <- 1;
 $const: uint64 SV_LV_DENY <- 2;
 $const: uint64 SV_LV_FORBID <- 3;
-$const: uint64 SV_RULES <- 37;
+$const: uint64 SV_RULES <- 47;
 $const: uint64 SV_R_UNREACHABLE <- 0;
 $const: uint64 SV_R_SWITCH <- 1;
 $const: uint64 SV_R_UNUSED_VAR <- 2;
@@ -50,6 +50,21 @@ $const: uint64 SV_R_NON_ASCII <- 33;
 $const: uint64 SV_R_TOO_LONG <- 34;
 $const: uint64 SV_R_RESERVED <- 35;
 $const: uint64 SV_R_UNFULFILLED <- 36;
+$const: uint64 SV_R_DIGIT <- 37;
+$const: uint64 SV_R_LABEL_SHADOW <- 38;
+$const: uint64 SV_R_LABEL_UNDECLARED <- 39;
+$const: uint64 SV_R_LABEL_ACROSS <- 40;
+$const: uint64 SV_R_UNREACHABLE_ARM <- 41;
+$const: uint64 SV_R_CANCEL_DROPPED <- 42;
+$const: uint64 SV_R_SELECT_NO_DEFAULT <- 43;
+$const: uint64 SV_R_YIELD_OUTSIDE <- 44;
+$const: uint64 SV_R_PAR_MUT <- 45;
+$const: uint64 SV_R_RAW_IDENT <- 46;
+# the kinds of function that a declaration keyword opens
+$const: uint64 SV_FK_FN <- 0;
+$const: uint64 SV_FK_ROUTINE <- 1;
+$const: uint64 SV_FK_MICRO <- 2;
+$const: uint64 SV_FK_NANO <- 3;
 
 $struct: SvCfg {
     $list[uint64] level;
@@ -61,19 +76,26 @@ $struct: SvCfg {
 # one finding: the rule, its level after the attributes, the span (1-based line and column, byte offsets), the message, the help text and how often it was repeated
 $struct: SvDiag {
     uint64 rule; uint64 level; uint64 line; uint64 col; uint64 eline; uint64 ecol; uint64 bstart; uint64 bend; $list[uint8] text; $list[uint8] help; uint64 reps;
+    # the fix: edits of the source (byte range and new text), and how far it can be trusted: 0 none, 1 machine_applicable, 2 maybe_incorrect
+    $list[uint64] fstart; $list[uint64] fend; $list[$list[uint8]] ftext; uint64 fmode;
 }
 $struct: SvRun {
     SvSrc s; SvCfg cfg; $list[SvDiag] out; $list[$list[uint8]] exported;
     # the attribute scopes: the units they cover, the rule or group they name, the kind (0 allow, 1 expect, 2 deny, 3 forbid, 4 warn), the unit of the attribute, whether it matched
     $list[uint64] sc_lo; $list[uint64] sc_hi; $list[$list[uint8]] sc_sel; $list[uint64] sc_kind; $list[uint64] sc_at; $list[bool] sc_fired;
     bool in_extern; bool generated;
+    # the loop labels in scope (units of the label words), where the labels of the current function start, and the kind of the current function
+    $list[uint64] labels; uint64 label_base; uint64 fn_kind;
+    # the variants of the enums declared in the source, as pairs: the enum of entry k and its variant
+    $list[$list[uint8]] en_name; $list[$list[uint8]] en_var;
 }
 $struct: SvFn { uint64 cyc; uint64 deepest; }
 
 $fn: sv_rule_id(r: uint64) -> str {
     $var: $list[str] t <- ["FLOW-L01", "FLOW-L04", "UNUSED-L01", "UNUSED-L04", "BUG-L04", "BUG-L05", "BUG-L06", "IMPORT-L02", "SAFE-L03", "DOC-L01", "CPLX-L01", "CPLX-L03", "CPLX-L04", "CPLX-L05", "CPLX-L06",
         "NAME-L01", "NAME-L02", "NAME-L03", "NAME-L04", "NAME-L05", "NAME-L06", "NAME-L07", "NAME-L08", "NAME-L09", "NAME-L10", "NAME-L11", "NAME-L12", "NAME-L13",
-        "LOOP-L01", "LOOP-L02", "LOOP-L03", "SUSP-L01", "SUSP-L02", "E0816", "E0817", "E0818", "LINT-L01"];
+        "LOOP-L01", "LOOP-L02", "LOOP-L03", "SUSP-L01", "SUSP-L02", "E0816", "E0817", "E0818", "LINT-L01",
+        "NAME-L14", "LOOP-L04", "LABEL-L01", "LABEL-L02", "FLOW-L06", "ASYNC-L01", "ASYNC-L02", "ASYNC-L03", "PAR-L01", "RAW-L01"];
     $ret t[r];
 }
 $fn: sv_rule_name(r: uint64) -> str {
@@ -81,13 +103,15 @@ $fn: sv_rule_name(r: uint64) -> str {
         "hardcoded_secret", "missing_docs", "cyclomatic_complexity", "too_many_arguments", "function_length", "nesting_depth", "file_length",
         "non_snake_case", "non_upper_case_globals", "non_snake_case_types", "non_snake_case_variants", "non_snake_case_type_params", "acronym_run", "trailing_underscore_misuse",
         "identifier_length", "shadows_builtin", "confusable_case", "foreign_name_unmapped", "generated_code_naming", "non_snake_case_file",
-        "shadow_loop_var", "always_true_cond", "spin_wait", "shadows_keyword_alias", "float_equality", "ident_non_ascii", "ident_too_long", "ident_reserved_form", "unfulfilled_lint_expectation"];
+        "shadow_loop_var", "always_true_cond", "spin_wait", "shadows_keyword_alias", "float_equality", "ident_non_ascii", "ident_too_long", "ident_reserved_form", "unfulfilled_lint_expectation",
+        "digit_separated", "label_shadow", "undeclared_label", "label_across_fn", "unreachable_arm", "cancel_dropped", "select_no_default", "yield_outside_routine", "par_for_mut_capture", "invalid_raw_identifier"];
     $ret t[r];
 }
 $fn: sv_rule_group(r: uint64) -> str {
     $var: $list[str] t <- ["correctness", "pedantic", "style", "pedantic", "suspicious", "suspicious", "suspicious", "style", "unsafe", "docs", "complexity", "pedantic", "complexity", "complexity", "complexity",
         "naming", "naming", "naming", "naming", "naming", "naming", "naming", "pedantic", "suspicious", "suspicious", "naming", "naming", "naming",
-        "suspicious", "suspicious", "suspicious", "suspicious", "suspicious", "lexical", "lexical", "lexical", "suspicious"];
+        "suspicious", "suspicious", "suspicious", "suspicious", "suspicious", "lexical", "lexical", "lexical", "suspicious",
+        "naming", "suspicious", "correctness", "correctness", "correctness", "suspicious", "suspicious", "suspicious", "correctness", "lexical"];
     $ret t[r];
 }
 # what the rule says, for --explain
@@ -129,10 +153,22 @@ $fn: sv_rule_doc(r: uint64) -> str {
         "E0816: a non-ASCII character stands next to or inside an identifier. Unicode is legal only in texts and comments. No level.",
         "E0817: an identifier is longer than 255 symbols. No level.",
         "E0818: a declaration uses a reserved form: three or more leading underscores, a leading double underscore, an underscore before a capital, or consecutive underscores inside the name. No level.",
-        "A @warn.expect(x) names a rule that did not fire in its scope."];
+        "A @warn.expect(x) names a rule that did not fire in its scope.",
+        "A digit run is separated from the letters before it: write sha256 and utf8, not sha_256 and utf_8 (an independent number such as sha3_256 or x86_64 is fine). Off unless asked for, because only the writer knows whether the digits are a number of their own.",
+        "An inner loop reuses the label of an outer loop (W_LABEL_SHADOW).",
+        "A break or continue names a loop label that no enclosing loop of the function declares (E_UNDECLARED_LABEL).",
+        "A break or continue names the label of a loop outside the function it stands in (E_LABEL_ACROSS_FN).",
+        "A catch-all arm (else:, $default, _ =>) follows arms that already cover every variant of an enum, Option or Result declared or known in the file (L_UNREACHABLE_ARM).",
+        "A function that takes a deadline or a cancel token awaits and never reads it, so the cancellation is dropped (L_CANCEL_DROPPED).",
+        "A $select in a $nano_routine has no $default and no $timeout arm, so it blocks forever.",
+        "A $yield stands in a plain $fn: it belongs in a routine (a generator yields a value with $yld).",
+        "A $par_for body writes a variable declared outside it, or indexes an outside array with something other than the loop index, and the write is not atomic: a data race.",
+        "A raw identifier r#name is not allowed: r#self, r#Self, r#super, r#_ and a $-sigil after r# are rejected."];
     $ret t[r];
 }
 # the tag of a lint in the output: L_ and the upper-case name; the lexical errors keep their code
+# the lexical errors: no level, always an error
+$fn: sv_rule_hard(r: uint64) -> bool { $ret (r >= SV_R_NON_ASCII && r <= SV_R_RESERVED) || r == SV_R_RAW_IDENT; }
 $fn: sv_rule_tag(r: uint64) -> $list[uint8] {
     $if (r >= SV_R_NON_ASCII && r <= SV_R_RESERVED) { $ret _uf_lit(sv_rule_id(r)); }
     $var: $list[uint8] o <- _uf_lit("L_");
@@ -155,7 +191,8 @@ $fn: sv_cfg_new() -> SvCfg {
     $var: SvCfg c <- SvCfg { level: [], cyclomatic: 15, arguments: 7, fn_lines: 150, nesting: 5, file_lines: 2000, type_case: 0, name_length: 63 };
     $var: $list[uint64] d <- [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
         1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
-        1, 1, 1, 1, 1, 3, 3, 3, 1];
+        1, 1, 1, 1, 1, 3, 3, 3, 1,
+        0, 1, 2, 2, 1, 1, 1, 1, 2, 3];
     $var: uint64 i <- 0;
     $while (i < SV_RULES) { c.level.push(d[i]); i <- i + 1; }
     $ret c;
@@ -222,16 +259,29 @@ $fn: sv_level_at(r: &mut SvRun, rule: uint64, u: uint64) -> uint64 {
     $ret lvl;
 }
 # one finding at unit u: a message in one line, lower-case first word, at most 120 symbols, no final period (error-handling-and-diagnostics.md 3.4)
-$fn: sv_report_h(r: &mut SvRun, rule: uint64, u: uint64, text: &$list[uint8], help: &$list[uint8]) -> void {
+$fn: sv_diag_copy(d: &SvDiag) -> SvDiag {
+    $var: SvDiag c <- SvDiag { rule: d.rule, level: d.level, line: d.line, col: d.col, eline: d.eline, ecol: d.ecol, bstart: d.bstart, bend: d.bend, text: _uf_copy(&d.text), help: _uf_copy(&d.help),
+        reps: d.reps, fstart: [], fend: [], ftext: [], fmode: d.fmode };
+    $var: uint64 i <- 0;
+    $while (i < d.fstart.len() as uint64) { c.fstart.push(d.fstart[i]); c.fend.push(d.fend[i]); c.ftext.push(_uf_copy(&d.ftext[i])); i <- i + 1; }
+    $ret c;
+}
+$fn: sv_fix_add(d: &mut SvDiag, a: uint64, b: uint64, text: &$list[uint8]) -> void {
+    d.fstart.push(a); d.fend.push(b); d.ftext.push(_uf_copy(text));
+}
+# one finding; true when it was kept (its level is not allow)
+$fn: sv_report_h(r: &mut SvRun, rule: uint64, u: uint64, text: &$list[uint8], help: &$list[uint8]) -> bool {
     $var: uint64 lvl <- sv_level_at(r, rule, u);
-    $if (lvl == SV_LV_ALLOW) { $ret; }
+    $if (lvl == SV_LV_ALLOW) { $ret false; }
     $var: $list[uint8] m <- _uf_copy(text);
     $if (m.len() > 120) { m <- sv_slice_bytes(&m, 0, 120); }
     $while (m.len() > 0 && m[m.len() as uint64 - 1] == '.') { m.pop(); }
     $var: uint64 el <- 0;
     $var: uint64 ec <- 0;
     sv_end_pos(&r.s, u, &mut el, &mut ec);
-    r.out.push(SvDiag { rule: rule, level: lvl, line: r.s.line[u], col: r.s.col[u], eline: el, ecol: ec, bstart: r.s.start[u], bend: r.s.stop[u], text: m, help: _uf_copy(help), reps: 1 });
+    r.out.push(SvDiag { rule: rule, level: lvl, line: r.s.line[u], col: r.s.col[u], eline: el, ecol: ec, bstart: r.s.start[u], bend: r.s.stop[u], text: m, help: _uf_copy(help), reps: 1,
+        fstart: [], fend: [], ftext: [], fmode: 0 });
+    $ret true;
 }
-$fn: sv_report(r: &mut SvRun, rule: uint64, u: uint64, text: &$list[uint8]) -> void { sv_report_h(r, rule, u, text, &_uf_lit("")); }
-$fn: sv_report_s(r: &mut SvRun, rule: uint64, u: uint64, text: str) -> void { sv_report_h(r, rule, u, &_uf_lit(text), &_uf_lit("")); }
+$fn: sv_report(r: &mut SvRun, rule: uint64, u: uint64, text: &$list[uint8]) -> void { $var: bool kept <- sv_report_h(r, rule, u, text, &_uf_lit("")); }
+$fn: sv_report_s(r: &mut SvRun, rule: uint64, u: uint64, text: str) -> void { $var: bool kept <- sv_report_h(r, rule, u, &_uf_lit(text), &_uf_lit("")); }

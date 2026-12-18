@@ -127,6 +127,28 @@ $fn: sv_keyword_alias(t: &$list[uint8]) -> bool {
     $ret false;
 }
 
+# a digit run set apart from letters that have no digit: utf_8, sha_256 (x86_64, sha3_256 and mat_4x4 are fine: the word before has a digit, or the word is not only digits)
+$fn: sv_digit_sep(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 a <- 0;
+    $var: bool prev_letters <- false;
+    $var: uint64 k <- 0;
+    $while (k <= n) {
+        $if (k == n || t[k] == '_') {
+            $if (k > a) {
+                $var: bool all_digits <- true;
+                $var: bool all_letters <- true;
+                $var: uint64 z <- a;
+                $while (z < k) { $if (!sv_dc(t[z])) { all_digits <- false; } $if (!(sv_lc(t[z]) || sv_uc(t[z]))) { all_letters <- false; } z <- z + 1; }
+                $if (all_digits && prev_letters) { $ret true; }
+                prev_letters <- all_letters;
+            }
+            a <- k + 1;
+        }
+        k <- k + 1;
+    }
+    $ret false;
+}
 # the mechanical conversion: a word boundary stands before a capital that follows a lowercase letter or a digit, and before the last capital of a run when a lowercase letter follows it
 $fn: sv_convert(t: &$list[uint8], upper: bool) -> $list[uint8] {
     $var: $list[uint8] o <- [];

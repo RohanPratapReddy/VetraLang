@@ -47,6 +47,43 @@ $fn: runm(tag: str, name: str, src: str, args: str, want_rc: int64, want: str) -
     }
     $ret 0;
 }
+# the text after the fixes
+$fn: runf(tag: str, src: str, all: bool, want: str) -> uint64 {
+    $var: SvCfg c <- sv_cfg_new();
+    $var: $list[uint8] text <- _uf_lit(src);
+    $var: $list[uint8] out <- [];
+    $var: uint64 n <- semantic_lint_apply_fixes(&text, &c, all, &mut out);
+    $if (!_uf_eq(&out, want)) {
+        say(tag); say(": got "); $sys_call(1, 1, out.ptr, out.len()); say(" want "); say(want); say("\n");
+        $ret 1;
+    }
+    $ret 0;
+}
+# the command with a baseline text: the output must contain the text, the new baseline text is returned through wb
+$fn: runb(tag: str, src: str, args: str, base: str, want_rc: int64, want_out: str, want_wb: str) -> uint64 {
+    $var: $list[$list[uint8]] argv <- [_uf_lit("vsem")];
+    $var: $list[uint8] w <- [];
+    $var: $list[uint8] a <- _uf_lit(args);
+    $var: uint64 i <- 0;
+    $while (i <= a.len() as uint64) {
+        $if (i == a.len() as uint64 || a[i] == ' ') { $if (w.len() > 0) { argv.push(_uf_copy(&w)); w <- []; } } $else { w.push(a[i]); }
+        i <- i + 1;
+    }
+    $var: $list[$list[uint8]] names <- [_uf_lit("a.vtra")];
+    $var: $list[$list[uint8]] srcs <- [_uf_lit(src)];
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] err <- [];
+    $var: $list[$list[uint8]] fixed <- [];
+    $var: $list[uint8] wb <- [];
+    $var: $list[uint8] bt <- _uf_lit(base);
+    $var: int64 rc <- semantic_lint_main_ex(&argv, &names, &srcs, &mut out, &mut err, &mut fixed, &bt, &mut wb);
+    $var: bool same_out <- _uf_contains(&out, want_out) && (want_out.len > 0 || out.len() == 0);
+    $if (rc != want_rc || !same_out || !_uf_eq(&wb, want_wb)) {
+        say(tag); say(": rc "); $var: $list[uint8] n <- []; _uf_num(&mut n, rc as uint64); $sys_call(1, 1, n.ptr, n.len()); say(" output "); $sys_call(1, 1, out.ptr, out.len()); say(" baseline "); $sys_call(1, 1, wb.ptr, wb.len()); say("\n");
+        $ret 1;
+    }
+    $ret 0;
+}
 $fn: main() -> int64 {
     $var: uint64 bad <- 0;
     bad <- bad + run("unreachable after ret", "$fn: f() -> int64 {\n    $ret 1;\n    $ret 2;\n}\n", "", "3:5 FLOW-L01");
@@ -127,6 +164,49 @@ $fn: main() -> int64 {
     bad <- bad + run("a spin wait", "$fn: f(flag: &int64) -> int64 {\n    $while (!flag.load(1)) { }\n    $ret 0;\n}\n", "", "2:5 LOOP-L03");
     bad <- bad + run("a float compared with a literal", "$fn: f(x: float64) -> bool {\n    $ret x == 0.0;\n}\n", "", "2:12 SUSP-L02");
     bad <- bad + run("an integer compared with a literal", "$fn: f(x: int64) -> bool {\n    $ret x == 0;\n}\n", "", "");
+    # labels, raw identifiers, digits
+    bad <- bad + run("a character is not a label", "$fn: f() -> uint8 {\n    $var: uint8 c <- 'a';\n    $ret c;\n}\n", "", "");
+    bad <- bad + run("an inner label hides an outer one", "$fn: f() -> int64 {\n    'a: $loop {\n        'a: $loop { $break 'a; }\n        $break 'a;\n    }\n    $ret 0;\n}\n", "", "3:9 LOOP-L04");
+    bad <- bad + run("a label that no loop has", "$fn: f() -> int64 {\n    $loop {\n        $break 'zz;\n    }\n    $ret 0;\n}\n", "", "3:16 LABEL-L01!");
+    bad <- bad + run("a label across a function", "$fn: f() -> int64 {\n    'a: $loop {\n        $fn: g() -> int64 {\n            $loop { $break 'a; }\n            $ret 0;\n        }\n        $break 'a;\n    }\n    $ret 0;\n}\n", "", "4:28 LABEL-L02!");
+    bad <- bad + run("a label in camel case", "$fn: f() -> int64 {\n    'Outer: $loop { $break 'Outer; }\n    $ret 0;\n}\n", "", "2:5 NAME-L01");
+    bad <- bad + run("a raw identifier for a keyword", "$struct: hdr { r#type: int64; }\n", "", "");
+    bad <- bad + run("r#self is rejected", "$fn: f() -> int64 {\n    $var: int64 r#self <- 1;\n    $ret r#self;\n}\n", "", "2:17 RAW-L01!");
+    bad <- bad + run("a digit run set apart", "$fn: f() -> int64 {\n    $var: int64 utf_8 <- 1;\n    $var: int64 x86_64 <- 2;\n    $var: int64 sha3_256 <- 3;\n    $ret utf_8 + x86_64 + sha3_256;\n}\n", "digit_separated = warn", "2:17 NAME-L14");
+    bad <- bad + run("the digit rule is off by default", "$fn: f() -> int64 {\n    $var: int64 utf_8 <- 1;\n    $ret utf_8;\n}\n", "", "");
+    # arms, async, par_for
+    bad <- bad + run("a catch-all after every variant", "$enum: mode : u8 { fast = 0, slow = 1 }\n$fn: f(m: int64) -> int64 {\n    $switch (m) {\n        case mode::fast: { $ret 1; }\n        case mode::slow: { $ret 2; }\n        else: { $ret 3; }\n    }\n    $ret 0;\n}\n", "", "6:9 FLOW-L06");
+    bad <- bad + run("a catch-all after some of the variants", "$enum: mode : u8 { fast = 0, slow = 1 }\n$fn: f(m: int64) -> int64 {\n    $switch (m) {\n        case mode::fast: { $ret 1; }\n        else: { $ret 3; }\n    }\n    $ret 0;\n}\n", "", "");
+    bad <- bad + run("a catch-all after Some and None", "$fn: f(o: int64) -> int64 {\n    $match (o) {\n        Some(x) => { $ret x; },\n        None => { $ret 0; },\n        _ => { $ret 1; }\n    }\n    $ret 2;\n}\n", "", "5:9 FLOW-L06");
+    bad <- bad + run("a guarded arm does not cover", "$fn: f(o: int64) -> int64 {\n    $match (o) {\n        Some(x) if x > 1 => { $ret x; },\n        None => { $ret 0; },\n        _ => { $ret 1; }\n    }\n    $ret 2;\n}\n", "", "");
+    bad <- bad + run("a deadline that is dropped", "$fn: f(deadline: int64) -> int64 {\n    $var: int64 v <- $await g();\n    $ret v;\n}\n", "", "1:8 ASYNC-L01");
+    bad <- bad + run("a deadline that is passed on", "$fn: f(deadline: int64) -> int64 {\n    $var: int64 v <- $await g(deadline);\n    $ret v;\n}\n", "", "");
+    bad <- bad + run("a select without default in a nano routine", "$nano_routine: \"w\"(c: int64) -> int64 {\n    $select {\n        case c <- c: { $ret 1; }\n    }\n    $ret 0;\n}\n", "", "2:5 ASYNC-L02");
+    bad <- bad + run("a select with a default", "$nano_routine: \"w\"(c: int64) -> int64 {\n    $select {\n        case c <- c: { $ret 1; }\n        $default: { $ret 2; }\n    }\n    $ret 0;\n}\n", "", "");
+    bad <- bad + run("a select in a routine needs no default", "$routine: \"w\"(c: int64) -> int64 {\n    $select {\n        case c <- c: { $ret 1; }\n    }\n    $ret 0;\n}\n", "", "");
+    bad <- bad + run("a yield in a plain function", "$fn: f() -> int64 {\n    $yield;\n    $ret 0;\n}\n", "", "2:5 ASYNC-L03");
+    bad <- bad + run("a yield in a routine", "$routine: \"r\"() -> int64 {\n    $yield;\n    $ret 0;\n}\n", "", "");
+    bad <- bad + run("a par_for that writes a shared variable", "$fn: f(out: &int64, n: int64) -> int64 {\n    $var: int64 total <- 0;\n    $par_for: ($idx in 0..n; $pool <- \"p\") {\n        total <- total + 1;\n        out[$idx] <- 2;\n    }\n    $ret total;\n}\n", "", "4:9 PAR-L01!");
+    bad <- bad + run("a par_for with an add-assign", "$fn: f(n: int64) -> int64 {\n    $var: int64 total <- 0;\n    $par_for: ($idx in 0..n; $pool <- \"p\") {\n        total += 1;\n    }\n    $ret total;\n}\n", "", "4:9 PAR-L01!");
+    bad <- bad + run("a par_for with an atomic", "$fn: f(n: int64) -> int64 {\n    $var: $atomic[int64] total <- 0;\n    $par_for: ($idx in 0..n; $pool <- \"p\") {\n        total <- total + 1;\n    }\n    $ret total;\n}\n", "", "");
+    bad <- bad + run("a par_for that indexes by something else", "$fn: f(out: &int64, n: int64) -> int64 {\n    $par_for: ($idx in 0..n; $pool <- \"p\") {\n        out[0] <- 2;\n    }\n    $ret 0;\n}\n", "", "3:9 PAR-L01!");
+    # fixes
+    bad <- bad + runf("a variable is renamed", "$fn: f() -> int64 {\n    $var: int64 Count <- 1;\n    $ret Count;\n}\n", false, "$fn: f() -> int64 {\n    $var: int64 count <- 1;\n    $ret count;\n}\n");
+    bad <- bad + runf("a parameter is renamed everywhere", "$fn: f(rxBytes: int64) -> int64 { $ret rxBytes; }\n", false, "$fn: f(rx_bytes: int64) -> int64 { $ret rx_bytes; }\n");
+    bad <- bad + runf("a label is renamed", "$fn: f() -> int64 {\n    'Outer: $loop { $break 'Outer; }\n    $ret 0;\n}\n", false, "$fn: f() -> int64 {\n    'outer: $loop { $break 'outer; }\n    $ret 0;\n}\n");
+    bad <- bad + runf("two underscores inside a name", "$fn: f() -> int64 {\n    $var: int64 a__b <- 1;\n    $ret a__b;\n}\n", false, "$fn: f() -> int64 {\n    $var: int64 a_b <- 1;\n    $ret a_b;\n}\n");
+    bad <- bad + runf("a name that the new spelling already takes is left alone", "$fn: f() -> int64 {\n    $var: int64 Count <- 1;\n    $var: int64 count <- 2;\n    $ret Count + count;\n}\n", false, "$fn: f() -> int64 {\n    $var: int64 Count <- 1;\n    $var: int64 count <- 2;\n    $ret Count + count;\n}\n");
+    bad <- bad + runf("... and renamed with fix=all", "$fn: f() -> int64 {\n    $var: int64 Count <- 1;\n    $var: int64 count <- 2;\n    $ret Count + count;\n}\n", true, "$fn: f() -> int64 {\n    $var: int64 count <- 1;\n    $var: int64 count <- 2;\n    $ret count + count;\n}\n");
+    bad <- bad + runf("a constant is only renamed with fix=all", "$const: int64 max_size <- 4;\n", false, "$const: int64 max_size <- 4;\n");
+    bad <- bad + runf("a constant with fix=all", "$const: int64 max_size <- 4;\n", true, "$const: int64 MAX_SIZE <- 4;\n");
+    bad <- bad + runf("a type with fix=all", "$struct: LinkStats { int64 rx; }\n", true, "$struct: link_stats { int64 rx; }\n");
+    bad <- bad + runf("a foreign name gets a link name", "$extern: \"C\" {\n    $fn: CreateFileW(a: int64) -> int64;\n}\n", false, "$extern: \"C\" {\n    @link_name(\"CreateFileW\")\n    $fn: create_file_w(a: int64) -> int64;\n}\n");
+    bad <- bad + runf("nothing to fix", "$fn: f() -> int64 { $ret 1; }\n", true, "$fn: f() -> int64 { $ret 1; }\n");
+    bad <- bad + runb("the findings as a baseline", "$fn: f() -> int64 {\n    $var: int64 x <- 1;\n    $ret 0;\n}\n", "--write-baseline=b.txt", "", 0, "", "UNUSED-L01\ta.vtra\tthe variable x is never read\n");
+    bad <- bad + runb("a baseline covers a finding", "$fn: f() -> int64 {\n    $var: int64 x <- 1;\n    $ret 0;\n}\n", "--baseline=b.txt --deny-warnings", "UNUSED-L01\ta.vtra\tthe variable x is never read\n", 0, "", "");
+    bad <- bad + runb("a new finding is reported", "$fn: f() -> int64 {\n    $var: int64 x <- 1;\n    $var: int64 y <- 1;\n    $ret 0;\n}\n", "--baseline=b.txt --deny-warnings", "UNUSED-L01\ta.vtra\tthe variable x is never read\n", 9, "the variable y is never read", "");
+    bad <- bad + runb("a moved finding stays covered", "$lang: 6;\n\n$fn: f() -> int64 {\n    $var: int64 x <- 1;\n    $ret 0;\n}\n", "--baseline=b.txt --deny-warnings", "UNUSED-L01\ta.vtra\tthe variable x is never read\n", 0, "", "");
+    bad <- bad + runb("the fix record", "$fn: f() -> int64 {\n    $var: int64 Count <- 1;\n    $ret Count;\n}\n", "--message-format=json", "", 0, "\"applicability\":\"machine-applicable\"", "");
     # the command
     bad <- bad + runm("a file name", "Bad_Name.vtra", "$lang: 6;\n", "", 0, "Bad_Name.vtra:1:1: warning[L_NON_SNAKE_CASE_FILE]: the file name Bad_Name is not snake_case");
     bad <- bad + runm("strict naming", "a.vtra", "$fn: f() -> int64 {\n    $var: int64 Count <- 1;\n    $ret Count;\n}\n", "--strict-naming", 9, "a.vtra:2:17: error[L_NON_SNAKE_CASE]");

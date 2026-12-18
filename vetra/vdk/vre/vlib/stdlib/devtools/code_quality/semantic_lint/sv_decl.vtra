@@ -17,9 +17,10 @@ $const: uint64 SV_K_VARIANT <- 6;
 $const: uint64 SV_K_TPARAM <- 7;
 $const: uint64 SV_K_MODULE <- 8;
 $const: uint64 SV_K_ATTR <- 9;
+$const: uint64 SV_K_LABEL <- 10;
 
 $fn: sv_kind_text(k: uint64) -> str {
-    $var: $list[str] t <- ["variable", "parameter", "function", "field", "constant", "type", "variant", "type parameter", "module", "attribute"];
+    $var: $list[str] t <- ["variable", "parameter", "function", "field", "constant", "type", "variant", "type parameter", "module", "attribute", "label"];
     $ret t[k];
 }
 # the last word at bracket depth zero in units a..b, up to the first `<-`, `=`, `;` after it; SV_NONE when none
@@ -50,6 +51,8 @@ $fn: sv_pascal_ok(t: &$list[uint8]) -> bool {
 $fn: sv_name_text(s: &SvSrc, u: uint64) -> $list[uint8] {
     $var: $list[uint8] nm <- sv_text(s, u);
     $if (s.kind[u] == SV_STR && nm.len() >= 2) { nm <- sv_slice_bytes(&nm, 1, nm.len() as uint64 - 1); }
+    $if (s.kind[u] == SV_WORD && nm.len() >= 2 && nm[0] == 39) { nm <- sv_slice_bytes(&nm, 1, nm.len() as uint64); }
+    $if (s.kind[u] == SV_WORD && nm.len() >= 3 && nm[0] == 'r' && nm[1] == '#') { nm <- sv_slice_bytes(&nm, 2, nm.len() as uint64); }
     $ret nm;
 }
 $fn: sv_name_msg_l(kind: uint64, nm: &$list[uint8], tail: &$list[uint8]) -> $list[uint8] {
@@ -67,19 +70,87 @@ $fn: sv_help_rename(to: &$list[uint8]) -> $list[uint8] {
     _uf_catl(&mut h, to);
     $ret h;
 }
+# the unit k spells the name (a label with its apostrophe and a raw identifier with its r# do not)
+$fn: sv_name_eq(s: &SvSrc, k: uint64, name: &$list[uint8]) -> bool {
+    $if (s.kind[k] != SV_WORD) { $ret false; }
+    $var: uint64 a <- s.start[k];
+    $if (s.src[a] == 39) { a <- a + 1; }
+    $if (s.stop[k] - a != name.len() as uint64) { $ret false; }
+    $if (s.stop[k] - s.start[k] >= 3 && s.src[s.start[k]] == 'r' && s.src[s.start[k] + 1] == '#') { $ret false; }
+    $var: uint64 z <- 0;
+    $while (z < name.len() as uint64) { $if (s.src[a + z] != name[z]) { $ret false; } z <- z + 1; }
+    $ret true;
+}
+$fn: sv_name_taken(s: &SvSrc, name: &$list[uint8]) -> bool {
+    $var: uint64 k <- 0;
+    $while (k < sv_n(s)) { $if (sv_name_eq(s, k, name)) { $ret true; } k <- k + 1; }
+    $ret false;
+}
+# the fix of the last finding (made at unit u): every spelling of the name in the source becomes `to`. A name that `to` already is in the source makes it maybe_incorrect
+$fn: sv_fix_rename(r: &mut SvRun, u: uint64, to: &$list[uint8], mode: uint64) -> void {
+    $if (r.out.len() == 0 || to.len() == 0) { $ret; }
+    $var: uint64 last <- r.out.len() as uint64 - 1;
+    $var: $list[uint8] from <- sv_name_text(&r.s, u);
+    $if (_uf_same(&from, to)) { $ret; }
+    $var: uint64 m <- mode;
+    $if (sv_name_taken(&r.s, to)) { m <- 2; }
+    $var: uint64 k <- 0;
+    $while (k < sv_n(&r.s)) {
+        $if (sv_name_eq(&r.s, k, &from)) {
+            $var: $list[uint8] t <- [];
+            $if (r.s.src[r.s.start[k]] == 39) { t.push(39); }
+            _uf_catl(&mut t, to);
+            sv_fix_add(&mut r.out[last], r.s.start[k], r.s.stop[k], &t);
+        } $elif (k == u && r.s.kind[k] == SV_STR) {
+            sv_fix_add(&mut r.out[last], r.s.start[k] + 1, r.s.stop[k] - 1, to);
+        }
+        k <- k + 1;
+    }
+    r.out[last].fmode <- m;
+}
+# a finding with the rename that mends it (to empty: no fix)
+$fn: sv_rep_fix(r: &mut SvRun, rule: uint64, u: uint64, text: &$list[uint8], help: &$list[uint8], to: &$list[uint8], mode: uint64, kind: uint64) -> void {
+    $var: bool kept <- sv_report_h(r, rule, u, text, help);
+    $if (kept && kind != SV_K_MODULE && kind != SV_K_ATTR) { sv_fix_rename(r, u, to, mode); }
+}
+$fn: sv_mode_of(kind: uint64) -> uint64 {
+    $if (kind == SV_K_VAR || kind == SV_K_PARAM || kind == SV_K_TPARAM || kind == SV_K_LABEL) { $ret 1; }
+    $ret 2;
+}
+$fn: sv_strip_last(t: &$list[uint8]) -> $list[uint8] { $ret sv_slice_bytes(t, 0, t.len() as uint64 - 1); }
+$fn: sv_collapse(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 k <- 0;
+    $while (k < t.len() as uint64) {
+        $if (!(t[k] == '_' && o.len() > 0 && o[o.len() as uint64 - 1] == '_')) { o.push(t[k]); }
+        k <- k + 1;
+    }
+    $ret o;
+}
 # the casing rules of one declared name of the given kind. mapped: the declaration carries @link_name
 $fn: sv_check_name(r: &mut SvRun, u: uint64, kind: uint64, mapped: bool) -> void {
     $var: $list[uint8] nm <- sv_name_text(&r.s, u);
+    $var: bool raw <- r.s.kind[u] == SV_WORD && r.s.stop[u] - r.s.start[u] >= 3 && r.s.src[r.s.start[u]] == 'r' && r.s.src[r.s.start[u] + 1] == '#';
+    $if (raw) {
+        $if (_uf_eq(&nm, "self") || _uf_eq(&nm, "Self") || _uf_eq(&nm, "super") || _uf_eq(&nm, "_") || nm[0] == '$' || sv_is_dunder(&nm)) {
+            sv_report_h(r, SV_R_RAW_IDENT, u, &sv_name_msg(kind, &nm, "cannot be a raw identifier"), &_uf_lit("r#self, r#Self, r#super, r#_, a $-sigil and a dunder name are rejected"));
+            $ret;
+        }
+    }
     $if (nm.len() == 0 || nm[0] == '$' || nm[0] == '@' || sv_dc(nm[0])) { $ret; }
     $var: uint64 rf <- sv_reserved_form(&nm);
     $if (rf != SV_RF_NONE) {
-        sv_report_h(r, SV_R_RESERVED, u, &sv_name_msg(kind, &nm, "uses a reserved form"), &_uf_lit(sv_reserved_text(rf)));
+        $var: $list[uint8] fixed <- [];
+        $if (rf == SV_RF_INNER) { fixed <- sv_collapse(&nm); } $elif (rf == SV_RF_CAPITAL) { fixed <- sv_to_snake(&nm); }
+        $var: uint64 fm <- 2;
+        $if (rf == SV_RF_INNER) { fm <- sv_mode_of(kind); }
+        sv_rep_fix(r, SV_R_RESERVED, u, &sv_name_msg(kind, &nm, "uses a reserved form"), &_uf_lit(sv_reserved_text(rf)), &fixed, fm, kind);
         $ret;
     }
     $if (sv_is_dunder(&nm)) { $ret; }
     $var: bool pascal <- r.cfg.type_case == 1;
     $if (kind == SV_K_CONST) {
-        $if (!sv_screaming_ok(&nm)) { sv_report_h(r, SV_R_UPPER, u, &sv_name_msg(kind, &nm, "is not SCREAMING_SNAKE_CASE"), &sv_help_rename(&sv_to_screaming(&nm))); }
+        $if (!sv_screaming_ok(&nm)) { sv_rep_fix(r, SV_R_UPPER, u, &sv_name_msg(kind, &nm, "is not SCREAMING_SNAKE_CASE"), &sv_help_rename(&sv_to_screaming(&nm)), &sv_to_screaming(&nm), 2, kind); }
         $ret;
     }
     $if (kind == SV_K_TYPE || kind == SV_K_VARIANT || kind == SV_K_TPARAM) {
@@ -94,38 +165,47 @@ $fn: sv_check_name(r: &mut SvRun, u: uint64, kind: uint64, mapped: bool) -> void
             $if (pascal) { tail <- _uf_lit("is not PascalCase"); } $else { tail <- _uf_lit("is not snake_case"); }
             $var: $list[uint8] help <- _uf_lit("use PascalCase");
             $if (!pascal) { help <- sv_help_rename(&sv_to_snake(&nm)); }
-            sv_report_h(r, rule, u, &sv_name_msg_l(kind, &nm, &tail), &help);
+            $var: $list[uint8] to <- [];
+            $if (!pascal) { to <- sv_to_snake(&nm); }
+            $var: uint64 tm <- 2;
+            $if (kind == SV_K_TPARAM) { tm <- 1; }
+            sv_rep_fix(r, rule, u, &sv_name_msg_l(kind, &nm, &tail), &help, &to, tm, kind);
             $if (sv_acronym_run(&nm) && !sv_screaming_ok(&nm)) {
-                sv_report_h(r, SV_R_ACRONYM, u, &sv_name_msg(kind, &nm, "has two capitals in a row: write an acronym as one word"), &sv_help_rename(&sv_to_snake(&nm)));
+                sv_rep_fix(r, SV_R_ACRONYM, u, &sv_name_msg(kind, &nm, "has two capitals in a row: write an acronym as one word"), &sv_help_rename(&sv_to_snake(&nm)), &to, tm, kind);
             }
         }
         $if (kind == SV_K_TYPE && sv_builtin(&nm)) { sv_report_s(r, SV_R_BUILTIN, u, "this name is already provided by the prelude or the primitive types"); }
         $ret;
     }
     $if (sv_trailing_both(&nm)) {
-        sv_report_h(r, SV_R_TRAILING, u, &sv_name_msg(kind, &nm, "has a leading and a trailing underscore"), &_uf_lit("keep one: a leading underscore marks it module private"));
+        sv_rep_fix(r, SV_R_TRAILING, u, &sv_name_msg(kind, &nm, "has a leading and a trailing underscore"), &_uf_lit("keep one: a leading underscore marks it module private"), &sv_strip_last(&nm), 2, kind);
         $ret;
     }
     $if (!sv_snake_ok(&nm)) {
         $var: uint64 rule <- SV_R_SNAKE;
         $if (kind == SV_K_FN && r.in_extern && !mapped) { rule <- SV_R_FOREIGN; }
+        $var: $list[uint8] to <- sv_to_snake(&nm);
+        $if (!sv_snake_ok(&to)) { to <- []; }
         $if (rule == SV_R_FOREIGN) {
-            sv_report_h(r, rule, u, &sv_name_msg(kind, &nm, "is a foreign name without @link_name"), &sv_help_rename(&sv_to_snake(&nm)));
+            sv_rep_fix(r, rule, u, &sv_name_msg(kind, &nm, "is a foreign name without @link_name"), &sv_help_rename(&sv_to_snake(&nm)), &to, 1, kind);
         } $else {
-            sv_report_h(r, rule, u, &sv_name_msg(kind, &nm, "is not snake_case"), &sv_help_rename(&sv_to_snake(&nm)));
+            sv_rep_fix(r, rule, u, &sv_name_msg(kind, &nm, "is not snake_case"), &sv_help_rename(&sv_to_snake(&nm)), &to, sv_mode_of(kind), kind);
         }
         $if (sv_acronym_run(&nm) && !sv_screaming_ok(&nm)) {
-            sv_report_h(r, SV_R_ACRONYM, u, &sv_name_msg(kind, &nm, "has two capitals in a row: write an acronym as one word"), &sv_help_rename(&sv_to_snake(&nm)));
+            sv_rep_fix(r, SV_R_ACRONYM, u, &sv_name_msg(kind, &nm, "has two capitals in a row: write an acronym as one word"), &sv_help_rename(&sv_to_snake(&nm)), &to, sv_mode_of(kind), kind);
         }
         $ret;
     }
-    $if (sv_trailing_one(&nm) && kind != SV_K_FIELD) {
-        sv_report_h(r, SV_R_TRAILING, u, &sv_name_msg(kind, &nm, "ends with an underscore, which only a field may do"), &_uf_lit("a trailing underscore marks a field that is skipped on an object copy"));
+    $if (sv_digit_sep(&nm)) {
+        sv_report_h(r, SV_R_DIGIT, u, &sv_name_msg(kind, &nm, "sets a digit run apart from its letters"), &_uf_lit("write sha256, not sha_256, unless the digits are a number of their own"));
     }
-    $if ((kind == SV_K_VAR || kind == SV_K_PARAM || kind == SV_K_FN) && sv_builtin(&nm)) {
+    $if (sv_trailing_one(&nm) && kind != SV_K_FIELD) {
+        sv_rep_fix(r, SV_R_TRAILING, u, &sv_name_msg(kind, &nm, "ends with an underscore, which only a field may do"), &_uf_lit("a trailing underscore marks a field that is skipped on an object copy"), &sv_strip_last(&nm), 2, kind);
+    }
+    $if (!raw && (kind == SV_K_VAR || kind == SV_K_PARAM || kind == SV_K_FN) && sv_builtin(&nm)) {
         sv_report_h(r, SV_R_BUILTIN, u, &sv_name_msg(kind, &nm, "takes the name of a primitive type or a prelude name"), &_uf_lit("choose another name"));
     }
-    $if ((kind == SV_K_VAR || kind == SV_K_PARAM) && sv_keyword_alias(&nm)) {
+    $if (!raw && (kind == SV_K_VAR || kind == SV_K_PARAM) && sv_keyword_alias(&nm)) {
         sv_report_h(r, SV_R_KEYWORD_ALIAS, u, &sv_name_msg(kind, &nm, "is a bare statement keyword"), &_uf_lit("choose another name"));
     }
 }
@@ -312,8 +392,7 @@ $fn: sv_pass_generated(r: &mut SvRun) -> void {
             hits <- hits + 1;
             $if (first == SV_NONE) { first <- i; }
         } $else {
-            keep.push(SvDiag { rule: ru, level: r.out[i].level, line: r.out[i].line, col: r.out[i].col, eline: r.out[i].eline, ecol: r.out[i].ecol, bstart: r.out[i].bstart, bend: r.out[i].bend,
-                text: _uf_copy(&r.out[i].text), help: _uf_copy(&r.out[i].help), reps: 1 });
+            keep.push(sv_diag_copy(&r.out[i]));
         }
         i <- i + 1;
     }
@@ -323,14 +402,14 @@ $fn: sv_pass_generated(r: &mut SvRun) -> void {
     _uf_cat(&mut m, " names of this generated file break the naming rules");
     $if (r.cfg.level[SV_R_GENERATED] != SV_LV_ALLOW) {
         keep.push(SvDiag { rule: SV_R_GENERATED, level: r.cfg.level[SV_R_GENERATED], line: r.out[first].line, col: r.out[first].col, eline: r.out[first].eline, ecol: r.out[first].ecol,
-            bstart: r.out[first].bstart, bend: r.out[first].bend, text: m, help: _uf_lit("regenerate the file with conforming names or map them with @link_name"), reps: 1 });
+            bstart: r.out[first].bstart, bend: r.out[first].bend, text: m, help: _uf_lit("regenerate the file with conforming names or map them with @link_name"), reps: 1,
+            fstart: [], fend: [], ftext: [], fmode: 0 });
     }
     # the list of the run is rebuilt element by element (a whole-list assignment would alias)
     $while (r.out.len() > 0) { r.out.pop(); }
     i <- 0;
     $while (i < keep.len() as uint64) {
-        r.out.push(SvDiag { rule: keep[i].rule, level: keep[i].level, line: keep[i].line, col: keep[i].col, eline: keep[i].eline, ecol: keep[i].ecol, bstart: keep[i].bstart, bend: keep[i].bend,
-            text: _uf_copy(&keep[i].text), help: _uf_copy(&keep[i].help), reps: 1 });
+        r.out.push(sv_diag_copy(&keep[i]));
         i <- i + 1;
     }
 }
@@ -442,7 +521,7 @@ $fn: sv_file_text(problem: uint64, what: str, nm: &$list[uint8]) -> $list[uint8]
 $fn: sv_file_push(cfg: &SvCfg, out: &mut $list[SvDiag], text: &$list[uint8], to: &$list[uint8]) -> void {
     $var: $list[uint8] h <- _uf_lit("rename it to ");
     _uf_catl(&mut h, to);
-    out.push(SvDiag { rule: SV_R_FILE_NAME, level: cfg.level[SV_R_FILE_NAME], line: 1, col: 1, eline: 1, ecol: 1, bstart: 0, bend: 0, text: _uf_copy(text), help: h, reps: 1 });
+    out.push(SvDiag { rule: SV_R_FILE_NAME, level: cfg.level[SV_R_FILE_NAME], line: 1, col: 1, eline: 1, ecol: 1, bstart: 0, bend: 0, text: _uf_copy(text), help: h, reps: 1, fstart: [], fend: [], ftext: [], fmode: 0 });
 }
 # NAME-L13: the file stem and the folder that holds it, for a path of a .vtra, .vbf or .vbfs file (the extension is not part of the name)
 $fn: sv_check_file(path: &$list[uint8], cfg: &SvCfg, out: &mut $list[SvDiag]) -> void {
