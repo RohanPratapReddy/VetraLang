@@ -1,0 +1,129 @@
+$lang: 6;
+# rf_rules_a.vtra : pyupgrade's annotation rules (UP006 builtin generics, UP007 Union, UP045 Optional, UP037 quoted annotations) as ruff implements them.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ./rf_ast;
+$import: ./rf_msg;
+$import: ./rf_rules_e;
+$import: ./rf_rules_b;
+
+# the replacement for a typing alias that stands for a builtin or collections class; empty when there is none
+$fn: rf_generic_repl(q: &$list[uint8]) -> $list[uint8] {
+    $var: $list[str] tb <- ["typing.List", "list", "typing.Dict", "dict", "typing.Set", "set", "typing.FrozenSet", "frozenset", "typing.Tuple", "tuple", "typing.Type", "type",
+        "typing.Deque", "collections.deque", "typing.DefaultDict", "collections.defaultdict", "typing.OrderedDict", "collections.OrderedDict", "typing.Counter", "collections.Counter", "typing.ChainMap", "collections.ChainMap"];
+    $var: uint64 i <- 0;
+    $while (i + 1 < tb.len) { $if (_uf_eq(q, tb[i])) { $ret _uf_lit(tb[i + 1]); } i <- i + 2; }
+    $ret [];
+}
+
+$fn: rf_ann_walk(a: &PyAst, c: &RfCtx, n: uint64, fut: bool, h: &mut $list[RfHit]) -> void {
+    $if (n == PY_NIL) { $ret; }
+    $var: uint64 k <- py_kind(a, n);
+    $if (k == PYK_NAME || k == PYK_ATTRIBUTE) {
+        $var: $list[uint8] q <- rf_qualified(a, c, n);
+        $var: $list[uint8] r <- rf_generic_repl(&q);
+        $if (r.len() > 0) {
+            $var: $list[uint8] m <- _uf_lit("Use ");
+            rf_bt(&mut m, &r);
+            _uf_cat(&mut m, " instead of ");
+            $var: $list[uint8] src <- rf_node_src(a, n);
+            rf_bt(&mut m, &src);
+            _uf_cat(&mut m, " for type annotation");
+            rf_hit(h, "UP006", &m, a.nb[n]);
+        }
+    } $elif (k == PYK_SUBSCRIPT) {
+        $var: uint64 v <- rf_nd(a, n, 0);
+        $var: uint64 s <- rf_nd(a, n, 1);
+        $var: $list[uint8] q <- rf_qualified(a, c, v);
+        $if (_uf_eq(&q, "typing.Optional")) {
+            rf_hit_s(h, "UP045", "Use `X | None` for type annotations", a.nb[n]);
+            rf_ann_walk(a, c, s, fut, h);
+        } $elif (_uf_eq(&q, "typing.Union")) {
+            $if (rf_is(a, s, PYK_TUPLE) && rf_count(a, s, 0) >= 2) { rf_hit_s(h, "UP007", "Use `X | Y` for type annotations", a.nb[n]); }
+            rf_ann_walk(a, c, s, fut, h);
+        } $elif (_uf_eq(&q, "typing.Literal") || _uf_eq(&q, "typing_extensions.Literal")) {
+            $ret;
+        } $elif (_uf_eq(&q, "typing.Annotated") || _uf_eq(&q, "typing_extensions.Annotated")) {
+            $if (rf_is(a, s, PYK_TUPLE) && rf_count(a, s, 0) > 0) { rf_ann_walk(a, c, rf_item(a, s, 0, 0), fut, h); }
+        } $else {
+            rf_ann_walk(a, c, v, fut, h);
+            rf_ann_walk(a, c, s, fut, h);
+        }
+    } $elif (k == PYK_TUPLE || k == PYK_LIST) {
+        $var: uint64 i <- 0;
+        $while (i < rf_count(a, n, 0)) { rf_ann_walk(a, c, rf_item(a, n, 0, i), fut, h); i <- i + 1; }
+    } $elif (k == PYK_BINOP) {
+        rf_ann_walk(a, c, rf_nd(a, n, 0), fut, h);
+        rf_ann_walk(a, c, rf_nd(a, n, 2), fut, h);
+    } $elif (k == PYK_CONSTANT) {
+        $if (py_get_tag(a, n, 0) != PYV_STR) { $ret; }
+        $if (fut) { rf_hit_s(h, "UP037", "Remove quotes from type annotation", a.nb[n]); }
+        # the text of a plain quoted annotation is itself an annotation
+        $var: $list[uint8] val <- rf_s(a, n, 0);
+        $var: uint64 ql <- 1;
+        $if (a.nb[n] + 2 < a.ne[n] && a.src[a.nb[n]] == a.src[a.nb[n] + 1] && a.src[a.nb[n]] == a.src[a.nb[n] + 2] && a.ne[n] - a.nb[n] >= 6) { ql <- 3; }
+        $if ((a.src[a.nb[n]] == '"' || a.src[a.nb[n]] == '\'') && a.ne[n] - a.nb[n] == 2 * ql + val.len() as uint64 && val.len() > 0) {
+            $var: PyAst ia <- py_parse(&val, 1);
+            $if (ia.ok) {
+                $var: RfCtx cx2 <- RfCtx { order: [], parent: [], bn: [], bo: [], bi: [], bs: [], in_name: [], in_qual: [] };
+                rf_ctx_build(&ia, &mut cx2);
+                cx2.in_name <- c.in_name;
+                cx2.in_qual <- c.in_qual;
+                $var: $list[RfHit] ih <- [];
+                rf_ann_walk(&ia, &cx2, rf_nd(&ia, ia.root, 0), false, &mut ih);
+                $var: uint64 q <- 0;
+                $while (q < ih.len() as uint64) { ih[q].off <- ih[q].off + a.nb[n] + ql; h.push(ih[q]); q <- q + 1; }
+            }
+        }
+    }
+}
+
+$fn: rf_ann_args(a: &PyAst, c: &RfCtx, args: uint64, fut: bool, h: &mut $list[RfHit]) -> void {
+    $var: uint64 fl <- 0;
+    $while (fl < 6) {
+        $if (fl == 4) { fl <- fl + 1; $continue; }
+        $if (fl == 2 || fl == 5) {
+            $var: uint64 x <- rf_nd(a, args, fl);
+            $if (x != PY_NIL) { rf_ann_walk(a, c, rf_nd(a, x, 1), fut, h); }
+        } $else {
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, args, fl)) { rf_ann_walk(a, c, rf_nd(a, rf_item(a, args, fl, j), 1), fut, h); j <- j + 1; }
+        }
+        fl <- fl + 1;
+    }
+}
+
+$fn: rf_rules_a(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit]) -> void {
+    $var: bool fut <- false;
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $if (py_kind(a, n) == PYK_IMPORTFROM && _uf_eq(&rf_s(a, n, 0), "__future__")) {
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, n, 1)) { $if (_uf_eq(&rf_s(a, rf_item(a, n, 1, j), 0), "annotations")) { fut <- true; } j <- j + 1; }
+        }
+    }
+    i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_NAME || k == PYK_ATTRIBUTE) {
+            $var: $list[uint8] q0 <- rf_qualified(a, c, n);
+            $if (_uf_eq(&q0, "typing.Text") || _uf_eq(&q0, "typing_extensions.Text")) {
+                rf_hit_s(h, "UP019", "`typing.Text` is deprecated, use `str`", a.nb[n]);
+            }
+        }
+        $if (rf_is_func(a, n)) {
+            rf_ann_args(a, c, rf_nd(a, n, 1), fut, h);
+            rf_ann_walk(a, c, rf_nd(a, n, 4), fut, h);
+        } $elif (k == PYK_ASSIGN && rf_is(a, rf_nd(a, n, 1), PYK_SUBSCRIPT)) {
+            rf_ann_walk(a, c, rf_nd(a, n, 1), false, h);
+        } $elif (k == PYK_ANNASSIGN) {
+            rf_ann_walk(a, c, rf_nd(a, n, 1), fut, h);
+        }
+    }
+}

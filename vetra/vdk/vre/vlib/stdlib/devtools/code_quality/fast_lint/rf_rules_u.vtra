@@ -364,13 +364,14 @@ $fn: rf_rules_u(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit]) -> void {
                     rf_hit(h, "UP010", &m, a.nb[n]);
                 }
             }
-            $if (lv == 0 && _uf_eq(&md, "builtins")) {
+            $if (lv == 0 && (_uf_eq(&md, "builtins") || _uf_eq(&md, "six.moves") || _uf_eq(&md, "future.builtins") || _uf_eq(&md, "six"))) {
                 $var: $list[$list[uint8]] bad <- [];
                 $var: uint64 j <- 0;
                 $while (j < rf_count(a, n, 1)) {
                     $var: uint64 al <- rf_item(a, n, 1, j);
                     $var: $list[uint8] nm <- rf_s(a, al, 0);
                     $var: $list[str] bn <- ["ascii", "bytes", "chr", "dict", "filter", "hex", "input", "int", "isinstance", "list", "map", "max", "min", "next", "object", "oct", "open", "pow", "range", "round", "str", "super", "zip"];
+                    $if (_uf_eq(&md, "six")) { bn <- ["callable"]; }
                     $var: uint64 q <- 0;
                     $while (q < bn.len) { $if (_uf_eq(&nm, bn[q]) && rf_s(a, al, 1).len() == 0) { bad.push(nm); } q <- q + 1; }
                     j <- j + 1;

@@ -1,0 +1,154 @@
+$lang: 6;
+# rf_rules_t.vtra : pyupgrade's import and version rules (UP035 deprecated imports, UP036 outdated version blocks) as ruff implements them.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ./rf_ast;
+$import: ./rf_msg;
+$import: ./rf_rules_e;
+$import: ./rf_rules_b;
+
+$fn: rf_name_in(t: &$list[uint8], l: &$list[str]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < l.len) { $if (_uf_eq(t, l[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+$fn: rf_abc_names() -> $list[str] {
+    $ret ["AsyncGenerator", "AsyncIterable", "AsyncIterator", "Awaitable", "Callable", "Collection", "Container", "Coroutine", "Generator", "Hashable", "ItemsView", "Iterable", "Iterator", "KeysView", "Mapping", "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Reversible", "Sequence", "Sized", "ValuesView"];
+}
+
+# one "Import from `X` instead: ..." diagnostic
+$fn: rf_import_instead(h: &mut $list[RfHit], target: str, names: &$list[$list[uint8]], off: uint64) -> void {
+    $if (names.len() == 0) { $ret; }
+    $var: $list[uint8] m <- _uf_lit("Import from ");
+    $var: $list[uint8] tg <- _uf_lit(target);
+    rf_bt(&mut m, &tg);
+    _uf_cat(&mut m, " instead: ");
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) { $if (i > 0) { _uf_cat(&mut m, ", "); } rf_bt(&mut m, &names[i]); i <- i + 1; }
+    rf_hit(h, "UP035", &m, off);
+}
+$fn: rf_deprecated(h: &mut $list[RfHit], mod: str, name: &$list[uint8], use: str, off: uint64) -> void {
+    $var: $list[uint8] m <- [];
+    $var: $list[uint8] full <- _uf_lit(mod);
+    full.push('.'); _uf_catl(&mut full, name);
+    rf_bt(&mut m, &full);
+    _uf_cat(&mut m, " is deprecated, use ");
+    $var: $list[uint8] u <- _uf_lit(use);
+    rf_bt(&mut m, &u);
+    _uf_cat(&mut m, " instead");
+    rf_hit(h, "UP035", &m, off);
+}
+
+$fn: rf_import_from_rules(a: &PyAst, n: uint64, h: &mut $list[RfHit]) -> void {
+    $if (py_get_val(a, n, 2) != 0) { $ret; }
+    $var: $list[uint8] md <- rf_s(a, n, 0);
+    $var: $list[uint8] names <- [];
+    $var: uint64 cnt <- rf_count(a, n, 1);
+    $var: $list[str] abc <- rf_abc_names();
+    $var: $list[$list[uint8]] to_abc <- [];
+    $var: $list[$list[uint8]] to_coll <- [];
+    $var: $list[$list[uint8]] to_re <- [];
+    $var: $list[$list[uint8]] to_typing <- [];
+    $var: $list[$list[uint8]] to_shlex <- [];
+    $var: $list[$list[uint8]] dep <- [];
+    $var: $list[str] dep_use <- [];
+    $var: uint64 j <- 0;
+    $while (j < cnt) {
+        $var: $list[uint8] nm <- rf_s(a, rf_item(a, n, 1, j), 0);
+        j <- j + 1;
+        $if (_uf_eq(&md, "typing")) {
+            $if (rf_name_in(&nm, &abc) || _uf_eq(&nm, "ByteString") && false) { to_abc.push(nm); }
+            $elif (_uf_eq(&nm, "ChainMap") || _uf_eq(&nm, "Counter") || _uf_eq(&nm, "OrderedDict")) { to_coll.push(nm); }
+            $elif (_uf_eq(&nm, "Pattern") || _uf_eq(&nm, "Match")) { to_re.push(nm); }
+            $elif (_uf_eq(&nm, "AbstractSet")) { dep.push(nm); dep_use.push("collections.abc.Set"); }
+            $elif (_uf_eq(&nm, "DefaultDict")) { dep.push(nm); dep_use.push("collections.defaultdict"); }
+            $elif (_uf_eq(&nm, "Deque")) { dep.push(nm); dep_use.push("collections.deque"); }
+            $elif (_uf_eq(&nm, "Dict")) { dep.push(nm); dep_use.push("dict"); }
+            $elif (_uf_eq(&nm, "FrozenSet")) { dep.push(nm); dep_use.push("frozenset"); }
+            $elif (_uf_eq(&nm, "List")) { dep.push(nm); dep_use.push("list"); }
+            $elif (_uf_eq(&nm, "Set")) { dep.push(nm); dep_use.push("set"); }
+            $elif (_uf_eq(&nm, "Tuple")) { dep.push(nm); dep_use.push("tuple"); }
+            $elif (_uf_eq(&nm, "Type")) { dep.push(nm); dep_use.push("type"); }
+            $elif (_uf_eq(&nm, "ContextManager")) { dep.push(nm); dep_use.push("contextlib.AbstractContextManager"); }
+            $elif (_uf_eq(&nm, "AsyncContextManager")) { dep.push(nm); dep_use.push("contextlib.AbstractAsyncContextManager"); }
+        } $elif (_uf_eq(&md, "collections")) {
+            $if (rf_name_in(&nm, &abc) || _uf_eq(&nm, "ByteString") || _uf_eq(&nm, "Set")) { to_abc.push(nm); }
+        } $elif (_uf_eq(&md, "typing_extensions")) {
+            $var: $list[str] te <- ["Literal", "Final", "final", "Annotated", "TypeAlias", "Concatenate", "TypeGuard", "Self", "LiteralString", "Never", "Required", "NotRequired", "Deque", "DefaultDict", "OrderedDict", "Counter", "ChainMap", "Text", "Type", "List", "Dict", "Awaitable", "Coroutine", "AsyncIterable", "AsyncIterator", "get_args", "get_origin", "NewType", "overload", "Generic", "Any", "NoReturn", "ClassVar", "assert_never", "assert_type", "reveal_type", "get_overloads", "clear_overloads"];
+            $if (rf_name_in(&nm, &te)) { to_typing.push(nm); }
+        } $elif (_uf_eq(&md, "pipes")) {
+            $if (_uf_eq(&nm, "quote")) { to_shlex.push(nm); }
+        } $elif (_uf_eq(&md, "mypy_extensions")) {
+            $if (_uf_eq(&nm, "TypedDict") || _uf_eq(&nm, "NoReturn")) { to_typing.push(nm); }
+        }
+    }
+    $var: uint64 off <- a.nb[n];
+    rf_import_instead(h, "collections.abc", &to_abc, off);
+    rf_import_instead(h, "collections", &to_coll, off);
+    rf_import_instead(h, "re", &to_re, off);
+    rf_import_instead(h, "typing", &to_typing, off);
+    rf_import_instead(h, "shlex", &to_shlex, off);
+    j <- 0;
+    $while (j < dep.len() as uint64) { rf_deprecated(h, "typing", &dep[j], dep_use[j], off); j <- j + 1; }
+}
+
+# ---------------------------------------------------------------- UP036
+$fn: rf_int_const(a: &PyAst, n: uint64, v: &mut uint64) -> bool {
+    $if (!rf_is(a, n, PYK_CONSTANT) || py_get_tag(a, n, 0) != PYV_INT) { $ret false; }
+    *v <- py_get_val(a, n, 0);
+    $ret true;
+}
+$fn: rf_version_test(a: &PyAst, c: &RfCtx, t: uint64) -> bool {
+    $if (!rf_is(a, t, PYK_COMPARE) || rf_count(a, t, 1) != 1) { $ret false; }
+    $var: uint64 op <- rf_item(a, t, 1, 0);
+    $var: uint64 l <- rf_nd(a, t, 0);
+    $var: uint64 r <- rf_item(a, t, 2, 0);
+    $var: uint64 v <- 0;
+    $if (rf_q_is(a, c, l, "sys.version_info") && rf_is(a, r, PYK_TUPLE)) {
+        $var: uint64 cnt <- rf_count(a, r, 0);
+        $if (cnt == 1) { $ret rf_int_const(a, rf_item(a, r, 0, 0), &mut v) && v == 3; }
+        $if (cnt == 2 && (op == PYE_GTE || op == PYE_LT)) {
+            $var: uint64 mj <- 0;
+            $var: uint64 mn <- 0;
+            $ret rf_int_const(a, rf_item(a, r, 0, 0), &mut mj) && rf_int_const(a, rf_item(a, r, 0, 1), &mut mn) && mj == 3 && mn <= 11;
+        }
+        $ret false;
+    }
+    $if (rf_is(a, l, PYK_SUBSCRIPT) && rf_q_is(a, c, rf_nd(a, l, 0), "sys.version_info")) {
+        $var: uint64 sl <- rf_nd(a, l, 1);
+        $if (rf_is(a, sl, PYK_SLICE)) {
+            $var: uint64 up <- rf_nd(a, sl, 1);
+            $if (rf_nd(a, sl, 0) == PY_NIL && up != PY_NIL && rf_int_const(a, up, &mut v) && v == 2 && rf_is(a, r, PYK_TUPLE) && rf_count(a, r, 0) == 2 && (op == PYE_GTE || op == PYE_LT)) {
+                $var: uint64 mj <- 0;
+                $var: uint64 mn <- 0;
+                $ret rf_int_const(a, rf_item(a, r, 0, 0), &mut mj) && rf_int_const(a, rf_item(a, r, 0, 1), &mut mn) && mj == 3 && mn <= 11;
+            }
+            $ret false;
+        }
+        $if (rf_int_const(a, sl, &mut v) && v == 0 && rf_int_const(a, r, &mut v)) {
+            $ret true;
+        }
+        $ret false;
+    }
+    $if (rf_is(a, l, PYK_ATTRIBUTE) && _uf_eq(&rf_s(a, l, 1), "major") && rf_q_is(a, c, rf_nd(a, l, 0), "sys.version_info") && rf_int_const(a, r, &mut v)) {
+        $ret op == PYE_GTE && v == 3;
+    }
+    $ret false;
+}
+
+$fn: rf_rules_t(a: &PyAst, c: &RfCtx, h: &mut $list[RfHit]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_IMPORTFROM) { rf_import_from_rules(a, n, h); }
+        $elif (k == PYK_IF) {
+            $var: uint64 t <- rf_nd(a, n, 0);
+            $if (rf_version_test(a, c, t)) { rf_hit_s(h, "UP036", "Version block is outdated for minimum Python version", a.nb[t]); }
+        }
+    }
+}
