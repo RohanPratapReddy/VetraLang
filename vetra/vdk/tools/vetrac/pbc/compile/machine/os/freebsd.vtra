@@ -271,6 +271,58 @@ $fn: bsd_x_dirent_shift5(ptr cx, bool u16_namlen) -> void {
 
 # the call with the Linux number nr, its arguments already in rdi, rsi, rdx, r10, r8, r9 (FreeBSD takes them in the same registers); the
 # result is in rax, a failure as the negative Linux error number
+# kevent(kq, changes, nchanges, events, nevents, timeout) with the portable 32 byte event records. The call of this system that stays when its older
+# compatibility layers go has 64 byte records: the same first 32 bytes, then four words of extension. The changes (at most 8) and the events (at
+# most 32) are copied into a frame, the call is made on the copies, and the events that come back are copied out. This system clears r8 to r10
+# after a call, so nothing is kept in them
+$fn: fb_x_kevent(ptr cx) -> void {
+    eb(cx, 0x53); ebytes2(cx, 0x41, 0x54); ebytes2(cx, 0x41, 0x55); ebytes2(cx, 0x41, 0x56);
+    ebytes3(cx, 0x48, 0x89, 0xF3); ebytes3(cx, 0x4D, 0x89, 0xD4); ebytes3(cx, 0x4D, 0x89, 0xC5); ebytes3(cx, 0x49, 0x89, 0xD6);
+    # sub rsp, 2560 (8 changes of 64 bytes, then 32 events of 64 bytes)
+    ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, 2560);
+    ebytes4(cx, 0x49, 0x83, 0xFE, 0x08); ebytes2(cx, 0x76, 0x06); ebytes2(cx, 0x41, 0xBE); e32(cx, 8);
+    ebytes4(cx, 0x49, 0x83, 0xFD, 0x20); ebytes2(cx, 0x76, 0x06); ebytes2(cx, 0x41, 0xBD); e32(cx, 32);
+    # mov rsi, rsp; mov rcx, r14
+    ebytes3(cx, 0x48, 0x89, 0xE6); ebytes3(cx, 0x4C, 0x89, 0xF1);
+    $var: int64 top1 <- x_pos(cx);
+    ebytes3(cx, 0x48, 0x85, 0xC9);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 end1 <- x_pos(cx); e32(cx, 0);
+    # the four words of the record, then four zero words
+    $var: int64 d <- 0;
+    $while (d < 32) { ebytes4(cx, 0x48, 0x8B, 0x43, d); ebytes4(cx, 0x48, 0x89, 0x46, d); d <- d + 8; }
+    ebytes2(cx, 0x31, 0xC0);
+    $while (d < 64) { ebytes4(cx, 0x48, 0x89, 0x46, d); d <- d + 8; }
+    # add rbx, 32; add rsi, 64; dec rcx; jmp top1
+    ebytes4(cx, 0x48, 0x83, 0xC3, 0x20); ebytes4(cx, 0x48, 0x83, 0xC6, 0x40); ebytes3(cx, 0x48, 0xFF, 0xC9);
+    eb(cx, 0xE9); e32(cx, top1 - (x_pos(cx) + 4));
+    patch32(cx, end1, x_pos(cx) - (end1 + 4));
+    # mov rdx, r14; mov rsi, rsp; lea r10, [rsp+512]; mov r8, r13
+    ebytes3(cx, 0x4C, 0x89, 0xF2); ebytes3(cx, 0x48, 0x89, 0xE6);
+    ebytes3(cx, 0x4C, 0x8D, 0x94); eb(cx, 0x24); e32(cx, 512);
+    ebytes3(cx, 0x4D, 0x89, 0xE8);
+    # the timeout is in r9, which this system keeps
+    eb(cx, 0xB8); e32(cx, 560); ebytes2(cx, 0x0F, 0x05);
+    ebytes3(cx, 0x49, 0x89, 0xC6);
+    ebytes2(cx, 0x0F, 0x83); $var: int64 okp <- x_pos(cx); e32(cx, 0);
+    eb(cx, 0xE8); e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
+    eb(cx, 0xE9); $var: int64 cleanp <- x_pos(cx); e32(cx, 0);
+    patch32(cx, okp, x_pos(cx) - (okp + 4));
+    # lea rsi, [rsp+512]; mov rdi, r12; mov rdx, r14
+    ebytes3(cx, 0x48, 0x8D, 0xB4); eb(cx, 0x24); e32(cx, 512);
+    ebytes3(cx, 0x4C, 0x89, 0xE7); ebytes3(cx, 0x4C, 0x89, 0xF2);
+    $var: int64 top2 <- x_pos(cx);
+    ebytes3(cx, 0x48, 0x85, 0xD2);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 end2 <- x_pos(cx); e32(cx, 0);
+    $var: int64 e <- 0;
+    $while (e < 32) { ebytes4(cx, 0x48, 0x8B, 0x46, e); ebytes4(cx, 0x48, 0x89, 0x47, e); e <- e + 8; }
+    ebytes4(cx, 0x48, 0x83, 0xC6, 0x40); ebytes4(cx, 0x48, 0x83, 0xC7, 0x20); ebytes3(cx, 0x48, 0xFF, 0xCA);
+    eb(cx, 0xE9); e32(cx, top2 - (x_pos(cx) + 4));
+    patch32(cx, end2, x_pos(cx) - (end2 + 4));
+    ebytes3(cx, 0x4C, 0x89, 0xF0);
+    patch32(cx, cleanp, x_pos(cx) - (cleanp + 4));
+    ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 2560);
+    ebytes2(cx, 0x41, 0x5E); ebytes2(cx, 0x41, 0x5D); ebytes2(cx, 0x41, 0x5C); eb(cx, 0x5B);
+}
 $fn: fb_call(ptr cx, int64 nr, int64 pos) -> void {
     # gettid: thr_self stores the identifier through a pointer
     $if (nr == 186) {
@@ -360,6 +412,7 @@ $fn: fb_call(ptr cx, int64 nr, int64 pos) -> void {
         e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
         $ret;
     }
+    $if (nr == 503) { fb_x_kevent(cx); $ret; }
     $var: int64 n <- fb_number(nr);
     $if (n < 0) { bsd_unsupported_call(cx, pos, "this system call on x86_64-freebsd (its structures or values differ and no translation is written)"); $ret; }
     $var: int64 bad <- 0 - 1;
