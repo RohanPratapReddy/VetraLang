@@ -1,0 +1,266 @@
+$lang: 6;
+# style_lint_pf_run.vtra : the pyflakes checker as a whole: set up, the walk, the deferred function bodies and annotations, and the report on the dead scopes
+#   (unused imports and variables, undefined names in __all__).
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_stmt;
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./pf_state;
+$import: ./pf_fmt;
+$import: ./pf_scope;
+$import: ./pf_check;
+
+# the nodes of tree b appended to a; the new node ids start at the returned offset
+$fn: pf_graft(a: &mut PyAst, p: &mut Pf, b: &PyAst, line: uint64, col: uint64) -> uint64 {
+    $var: uint64 noff <- a.nk.len() as uint64;
+    $var: uint64 soff <- a.strs.len() as uint64;
+    $var: uint64 loff <- a.lists.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < b.strs.len() as uint64) { a.strs.push(_uf_copy(&b.strs[i])); i <- i + 1; }
+    i <- 0;
+    $while (i < b.lists.len() as uint64) {
+        $var: $list[uint64] l <- [];
+        $var: uint64 j <- 0;
+        $while (j < b.lists[i].len() as uint64) { l.push(b.lists[i][j]); j <- j + 1; }
+        a.lists.push(l);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < b.nk.len() as uint64) {
+        $var: uint64 k <- b.nk[i] as uint64;
+        a.nk.push(b.nk[i]);
+        a.nb.push(b.nb[i]);
+        a.ne.push(b.ne[i]);
+        a.nf.push(a.ft.len() as uint64);
+        $var: uint64 nf <- py_kind_nfields(k);
+        $var: uint64 f <- 0;
+        $while (f < nf) {
+            $var: uint64 tag <- py_get_tag(b, i, f);
+            $var: uint64 v <- py_get_val(b, i, f);
+            $if (tag == PYV_NODE) { v <- v + noff; }
+            $elif (tag == PYV_LIST) {
+                v <- v + loff;
+                $var: uint64 fk <- py_field_kind(k, f);
+                $var: uint64 j <- 0;
+                $while (j < a.lists[v].len() as uint64) {
+                    $if (fk == 1 && a.lists[v][j] != NIL) { a.lists[v][j] <- a.lists[v][j] + noff; }
+                    $elif (fk == 2) { a.lists[v][j] <- a.lists[v][j] + soff; }
+                    j <- j + 1;
+                }
+            }
+            $elif (tag == PYV_STR || tag == PYV_BYTES || tag == PYV_BIGINT || tag == PYV_FLOAT || tag == PYV_COMPLEX) { v <- v + soff; }
+            a.ft.push(tag as uint8);
+            a.fv.push(v);
+            f <- f + 1;
+        }
+        p.par.push(NIL);
+        p.hp.push(0);
+        p.dep.push(0);
+        p.pl.push(line);
+        p.pc.push(col);
+        i <- i + 1;
+    }
+    $ret noff;
+}
+
+$fn: _pf_forward_error(a: &PyAst, p: &mut Pf, node: uint64, s: &$list[uint8]) -> void {
+    $var: $list[uint8] m <- _uf_lit("syntax error in forward annotation ");
+    _uf_catl(&mut m, &pf_repr_utf8(s));
+    pf_report(p, node, "F722", &m);
+}
+$fn: pf_string_annotation(a: &mut PyAst, p: &mut Pf, node: uint64, si: uint64, line: uint64, col: uint64) -> void {
+    $var: $list[uint8] s <- _uf_copy(&a.strs[si]);
+    $var: PyAst b <- py_parse(&s, 0);
+    $if (!b.ok) { _pf_forward_error(a, p, node, &s); $ret; }
+    $var: uint64 root <- b.root;
+    $var: uint64 st <- pf_litem(&b, root, 0, 0);
+    $if (pf_llen(&b, root, 0) != 1 || pf_kind(&b, st) != PYK_EXPR) { _pf_forward_error(a, p, node, &s); $ret; }
+    $var: uint64 ex <- pf_nf(&b, st, 0);
+    $var: uint64 off <- pf_graft(a, p, &b, line, col);
+    pf_with_ann(a, p, AN_STRING, ex + off, node);
+}
+
+$fn: pf_run_deferred(a: &mut PyAst, p: &mut Pf) -> void {
+    p.running_deferred <- true;
+    $var: $list[uint64] orig <- [];
+    $var: uint64 q <- 0;
+    $while (q < p.stack.len() as uint64) { orig.push(p.stack[q]); q <- q + 1; }
+    $while (p.jhead < p.jk.len() as uint64) {
+        $var: uint64 i <- p.jhead;
+        p.jhead <- p.jhead + 1;
+        $var: $list[uint64] st <- [];
+        q <- 0;
+        $while (q < p.js[i].len() as uint64) { st.push(p.js[i][q]); q <- q + 1; }
+        p.stack <- st;
+        $var: uint64 k <- p.jk[i] as uint64;
+        $var: uint64 n <- p.jn[i];
+        $if (k == JOB_FUNC) {
+            pf_push_scope(p, SK_FUNCTION);
+            $if (pf_kind(a, n) == PYK_LAMBDA) { pf_children(a, p, n, 0); }
+            $else { pf_children(a, p, n, 88); }
+            pf_pop_scope(p);
+        } $elif (k == JOB_ANN) {
+            pf_with_ann(a, p, AN_BARE, n, p.jp[i]);
+        } $else {
+            pf_string_annotation(a, p, n, p.jp[i], p.jl[i], p.jc[i]);
+        }
+    }
+    p.stack <- orig;
+}
+
+$fn: _pf_always_used(p: &Pf, name: uint64) -> bool {
+    $ret pf_is(p, name, "__tracebackhide__") || pf_is(p, name, "__traceback_info__") || pf_is(p, name, "__traceback_supplement__") || pf_is(p, name, "__debuggerskip__");
+}
+$fn: pf_check_dead(a: &PyAst, p: &mut Pf) -> void {
+    $var: uint64 di <- 0;
+    $while (di < p.dead.len() as uint64) {
+        $var: uint64 s <- p.dead[di];
+        di <- di + 1;
+        $var: uint64 sk <- p.sk[s] as uint64;
+        $if (sk == SK_CLASS || sk == SK_FUNCTION) {
+            $var: uint64 j <- 0;
+            $while (j < p.sin[s].len() as uint64) {
+                $var: $list[uint8] m <- _uf_lit("`");
+                $if (pf_kind(a, p.sip[s][j]) == PYK_GLOBAL) { _uf_cat(&mut m, "global "); } $else { _uf_cat(&mut m, "nonlocal "); }
+                _uf_catl(&mut m, &p.nm[p.sin[s][j]]);
+                _uf_cat(&mut m, "` is unused: name is never assigned in scope");
+                pf_report(p, p.sip[s][j], "F824", &m);
+                j <- j + 1;
+            }
+        }
+        $if (sk != SK_CLASS) {
+            $if (sk == SK_FUNCTION) {
+                $var: uint64 j <- 0;
+                $while (j < p.sn[s].len() as uint64) {
+                    $var: uint64 b <- p.sb[s][j];
+                    $var: uint64 name <- p.sn[s][j];
+                    $if (p.bused[b] == 0 && !pf_is(p, name, "_") && !_pf_always_used(p, name) && p.sloc[s] == 0 && bk_is_assignment(p.bk[b] as uint64)) {
+                        $var: $list[uint8] m <- _uf_lit("local variable ");
+                        _uf_catl(&mut m, &pf_q(p, name));
+                        _uf_cat(&mut m, " is assigned to but never used");
+                        pf_report(p, p.bsrc[b], "F841", &m);
+                    }
+                    j <- j + 1;
+                }
+                j <- 0;
+                $while (j < p.sn[s].len() as uint64) {
+                    $var: uint64 b <- p.sb[s][j];
+                    $var: uint64 name <- p.sn[s][j];
+                    $if (p.bused[b] == 0 && p.bk[b] as uint64 == BK_ANNOTATION) {
+                        $var: $list[uint8] m <- _uf_lit("local variable ");
+                        _uf_catl(&mut m, &pf_q(p, name));
+                        _uf_cat(&mut m, " is annotated but never used");
+                        pf_report(p, p.bsrc[b], "F842", &m);
+                    }
+                    j <- j + 1;
+                }
+            }
+            $var: uint64 allname <- pf_intern(p, &_uf_lit("__all__"));
+            $var: uint64 ab <- sc_get(p, s, allname);
+            $if (ab != NIL && p.bk[ab] as uint64 != BK_EXPORT) { ab <- NIL; }
+            $var: $list[uint64] undefined <- [];
+            $if (ab != NIL) {
+                $var: uint64 j <- 0;
+                $while (j < p.bnames[ab].len() as uint64) {
+                    $if (!sc_has(p, s, p.bnames[ab][j])) { undefined.push(p.bnames[ab][j]); }
+                    j <- j + 1;
+                }
+            }
+            $if (undefined.len() > 0) {
+                $if (p.sstar[s] == 0 && p.is_init == 0) {
+                    $var: uint64 j <- 0;
+                    $while (j < undefined.len() as uint64) {
+                        $var: $list[uint8] m <- _uf_lit("undefined name ");
+                        _uf_catl(&mut m, &pf_repr_utf8(&p.nm[undefined[j]]));
+                        _uf_cat(&mut m, " in __all__");
+                        pf_report(p, p.bsrc[ab], "F822", &m);
+                        j <- j + 1;
+                    }
+                }
+                $if (p.sstar[s] == 1) {
+                    $var: $list[$list[uint8]] from_list <- [];
+                    $var: uint64 j <- 0;
+                    $while (j < p.sb[s].len() as uint64) {
+                        $var: uint64 bb <- p.sb[s][j];
+                        $if (p.bk[bb] as uint64 == BK_STAR) {
+                            p.bused[bb] <- 1;
+                            from_list.push(_uf_copy(&p.nm[p.bfull[bb]]));
+                        }
+                        j <- j + 1;
+                    }
+                    j <- 0;
+                    $while (j < undefined.len() as uint64) {
+                        $var: $list[uint8] m <- pf_q(p, undefined[j]);
+                        _uf_cat(&mut m, " may be undefined, or defined from star imports: ");
+                        pf_join_sorted(&mut m, &from_list);
+                        pf_report(p, p.bsrc[ab], "F405", &m);
+                        j <- j + 1;
+                    }
+                }
+            }
+            $var: uint64 j <- 0;
+            $while (j < p.sb[s].len() as uint64) {
+                $var: uint64 v <- p.sb[s][j];
+                $if (bk_is_importation(p.bk[v] as uint64) && p.bused[v] == 0) {
+                    $var: bool in_all <- false;
+                    $if (ab != NIL) {
+                        $var: uint64 z <- 0;
+                        $while (z < p.bnames[ab].len() as uint64) { $if (p.bnames[ab][z] == p.bname[v]) { in_all <- true; } z <- z + 1; }
+                    }
+                    $if (!in_all) {
+                        $var: $list[uint8] m <- pf_repr_utf8(&pf_imported_name(p, v));
+                        _uf_cat(&mut m, " imported but unused");
+                        pf_report(p, p.bsrc[v], "F401", &m);
+                        $var: uint64 z <- 0;
+                        $while (z < p.bredef[v].len() as uint64) {
+                            pf_report(p, p.bredef[v][z], "F811", &pf_msg_q_line(p, p.bname[v], p.pl[p.bsrc[v]], "redefinition of unused ", " from line ", ""));
+                            z <- z + 1;
+                        }
+                    }
+                }
+                j <- j + 1;
+            }
+        }
+    }
+}
+
+# pyflakes over a parsed module; the messages are in p
+$fn: pf_check_tree(a: &mut PyAst, p: &mut Pf, is_init: bool) -> void {
+    $var: uint64 n <- a.nk.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        p.par.push(NIL);
+        p.hp.push(0);
+        p.dep.push(0);
+        $var: uint64 ln <- py_line_of(a, a.nb[i]);
+        p.pl.push(ln);
+        p.pc.push(a.nb[i] - a.lstart[ln - 1]);
+        i <- i + 1;
+    }
+    p.root <- a.root;
+    $if (is_init) { p.is_init <- 1; }
+    $var: $list[uint64] noexc <- [];
+    p.exc.push(noexc);
+    pf_push_scope(p, SK_MODULE);
+    $var: uint64 ms <- pf_top(p);
+    $var: $list[str] bn <- pf_builtin_names();
+    i <- 0;
+    $while (i < bn.len()) {
+        $var: uint64 nm <- pf_intern_str(p, bn[i]);
+        $var: uint64 b <- pf_bind_new(p, BK_BUILTIN, nm, NIL);
+        sc_set(p, ms, nm, b);
+        i <- i + 1;
+    }
+    # --builtins: the names that the caller added (interned before the run)
+    i <- 0;
+    $while (i < p.builtins.len() as uint64) {
+        $var: uint64 b2 <- pf_bind_new(p, BK_BUILTIN, p.builtins[i], NIL);
+        sc_set(p, ms, p.builtins[i], b2);
+        i <- i + 1;
+    }
+    pf_children(a, p, a.root, 0);
+    pf_run_deferred(a, p);
+    pf_pop_scope(p);
+    pf_check_dead(a, p);
+}

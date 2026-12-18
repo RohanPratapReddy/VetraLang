@@ -193,6 +193,15 @@ $fn: py_fail(a: &mut PyAst, at: uint64, m: str) -> void {
     a.err_at <- at;
     a.error <- py_str_bytes(m);
 }
+# the same with a message built at run time
+$fn: py_fail_b(a: &mut PyAst, at: uint64, m: &$list[uint8]) -> void {
+    $if (!a.ok) { $ret; }
+    a.ok <- false;
+    a.err_at <- at;
+    a.error <- [];
+    $var: uint64 i <- 0;
+    $while (i < m.len() as uint64) { a.error.push(m[i]); i <- i + 1; }
+}
 # line (1 based) of a byte offset
 $fn: py_line_of(a: &PyAst, off: uint64) -> uint64 {
     $var: uint64 lo <- 0;

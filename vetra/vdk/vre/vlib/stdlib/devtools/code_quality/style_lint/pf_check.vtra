@@ -1,0 +1,1221 @@
+$lang: 6;
+# style_lint_pf_check.vtra : the node handlers of the pyflakes checker (pyflakes 4.1 on Python 3.14) over the PyAst of syntax_tree, and the check of the
+#   dead scopes. The messages are collected in Pf (F codes of flake8).
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_stmt;
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./pf_state;
+$import: ./pf_fmt;
+$import: ./pf_scope;
+
+# ---------------------------------------------------------------- traversal
+$fn: pf_bit(m: uint64, f: uint64) -> bool {
+    $var: uint64 v <- m;
+    $var: uint64 i <- 0;
+    $while (i < f) { v <- v // 2; i <- i + 1; }
+    $ret v % 2 == 1;
+}
+$fn: pf_children(a: &mut PyAst, p: &mut Pf, n: uint64, omit: uint64) -> void {
+    $var: uint64 k <- pf_kind(a, n);
+    $var: uint64 nf <- py_kind_nfields(k);
+    $var: uint64 f <- 0;
+    $while (f < nf) {
+        $if (!pf_bit(omit, f)) {
+            $var: uint64 tag <- py_get_tag(a, n, f);
+            $if (tag == PYV_NODE) { pf_node(a, p, py_get_val(a, n, f), n); }
+            $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+                $var: uint64 l <- py_get_val(a, n, f);
+                $var: uint64 j <- 0;
+                $while (j < a.lists[l].len() as uint64) {
+                    $var: uint64 c <- a.lists[l][j];
+                    $if (c != NIL) { pf_node(a, p, c, n); }
+                    j <- j + 1;
+                }
+            }
+        }
+        f <- f + 1;
+    }
+}
+$fn: pf_with_ann(a: &mut PyAst, p: &mut Pf, st: uint64, n: uint64, parent: uint64) -> void {
+    $var: uint64 old <- p.ann;
+    p.ann <- st;
+    pf_node(a, p, n, parent);
+    p.ann <- old;
+}
+$fn: pf_children_ann(a: &mut PyAst, p: &mut Pf, st: uint64, n: uint64) -> void {
+    $var: uint64 old <- p.ann;
+    p.ann <- st;
+    pf_children(a, p, n, 0);
+    p.ann <- old;
+}
+$fn: pf_defer(p: &mut Pf, kind: uint64, n: uint64, par: uint64, line: uint64, col: uint64) -> void {
+    p.jk.push(kind as uint8);
+    p.jn.push(n);
+    p.jp.push(par);
+    p.jl.push(line);
+    p.jc.push(col);
+    $var: $list[uint64] st <- [];
+    $var: uint64 i <- 0;
+    $while (i < p.stack.len() as uint64) { st.push(p.stack[i]); i <- i + 1; }
+    p.js.push(st);
+}
+$fn: pf_is_docstring(a: &PyAst, n: uint64) -> bool {
+    $if (pf_kind(a, n) != PYK_EXPR) { $ret false; }
+    $ret pf_const_str(a, pf_nf(a, n, 0)) != NIL;
+}
+$fn: pf_name_or_attr(a: &PyAst, p: &mut Pf, n: uint64, name: str) -> bool {
+    $if (n == NIL) { $ret false; }
+    $var: uint64 k <- pf_kind(a, n);
+    $if (k == PYK_NAME) { $ret pf_is(p, pf_fname(a, p, n, 0), name); }
+    $if (k == PYK_ATTRIBUTE) { $ret pf_is(p, pf_fname(a, p, n, 1), name); }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- constants
+$fn: pf_is_singleton(a: &PyAst, n: uint64) -> bool {
+    $if (pf_kind(a, n) != PYK_CONSTANT) { $ret false; }
+    $var: uint64 t <- py_get_tag(a, n, 0);
+    $ret t == PYV_BOOL || t == PYV_ELLIPSIS || t == PYV_NULL;
+}
+$fn: pf_is_constant(a: &PyAst, n: uint64) -> bool {
+    $var: uint64 k <- pf_kind(a, n);
+    $if (k == PYK_CONSTANT) { $ret true; }
+    $if (k == PYK_TUPLE) {
+        $var: uint64 i <- 0;
+        $while (i < pf_llen(a, n, 0)) {
+            $if (!pf_is_constant(a, pf_litem(a, n, 0, i))) { $ret false; }
+            i <- i + 1;
+        }
+        $ret true;
+    }
+    $ret false;
+}
+$fn: pf_const_non_singleton(a: &PyAst, n: uint64) -> bool { $ret pf_is_constant(a, n) && !pf_is_singleton(a, n); }
+
+# ---------------------------------------------------------------- dictionary keys
+# a canonical text of a key or value such that equal Python values give equal texts; unique texts for values pyflakes does not compare
+$fn: _pf_dec_norm(t: &$list[uint8], o: &mut $list[uint8]) -> bool {
+    # a decimal float literal as digits and exponent; false when it is not a plain decimal
+    $var: $list[uint8] d <- [];
+    $var: int64 exp <- 0;
+    $var: bool dot <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64 && (t[i] as uint64) != 101 && (t[i] as uint64) != 69) {
+        $var: uint64 c <- t[i] as uint64;
+        $if (c == 95) { i <- i; }
+        $elif (c == 46) { dot <- true; }
+        $elif (c >= 48 && c <= 57) { d.push(t[i]); $if (dot) { exp <- exp - 1; } }
+        $else { $ret false; }
+        i <- i + 1;
+    }
+    $if (i < t.len() as uint64) {
+        i <- i + 1;
+        $var: bool neg <- false;
+        $if (i < t.len() as uint64 && ((t[i] as uint64) == 43 || (t[i] as uint64) == 45)) { neg <- (t[i] as uint64) == 45; i <- i + 1; }
+        $var: int64 e <- 0;
+        $while (i < t.len() as uint64) {
+            $var: uint64 c <- t[i] as uint64;
+            $if (c >= 48 && c <= 57) { e <- e * 10 + (c as int64 - 48); }
+            $elif (c != 95) { $ret false; }
+            i <- i + 1;
+        }
+        $if (neg) { exp <- exp - e; } $else { exp <- exp + e; }
+    }
+    # strip leading and trailing zeros
+    $var: uint64 s <- 0;
+    $while (s < d.len() as uint64 && (d[s] as uint64) == 48) { s <- s + 1; }
+    $var: uint64 e2 <- d.len() as uint64;
+    $while (e2 > s && (d[e2 - 1] as uint64) == 48) { e2 <- e2 - 1; exp <- exp + 1; }
+    $if (s >= e2) { o.push(48); $ret true; }
+    $var: uint64 q <- s;
+    $if (exp >= 0 && exp < 400) {
+        $while (q < e2) { o.push(d[q]); q <- q + 1; }
+        $var: int64 z <- 0;
+        $while (z < exp) { o.push(48); z <- z + 1; }
+        $ret true;
+    }
+    $ret false;
+}
+$fn: pf_key_text(a: &PyAst, p: &mut Pf, n: uint64, o: &mut $list[uint8]) -> void {
+    $if (n == NIL) { _uf_cat(o, "U"); _uf_catl(o, &pf_int_text(p.unique)); p.unique <- p.unique + 1; $ret; }
+    $var: uint64 k <- pf_kind(a, n);
+    $if (k == PYK_CONSTANT) {
+        $var: uint64 t <- py_get_tag(a, n, 0);
+        $if (t == PYV_NULL) { _uf_cat(o, "N"); }
+        $elif (t == PYV_BOOL) { _uf_cat(o, "I"); o.push((48 + py_get_val(a, n, 0)) as uint8); }
+        $elif (t == PYV_INT) { _uf_cat(o, "I"); _uf_catl(o, &pf_int_text(py_get_val(a, n, 0))); }
+        $elif (t == PYV_BIGINT) { _uf_cat(o, "I"); _uf_catl(o, &a.strs[py_get_val(a, n, 0)]); }
+        $elif (t == PYV_FLOAT) {
+            $var: $list[uint8] nt <- [];
+            $if (_pf_dec_norm(&a.strs[py_get_val(a, n, 0)], &mut nt)) { _uf_cat(o, "I"); _uf_catl(o, &nt); }
+            $else { _uf_cat(o, "F"); _uf_catl(o, &a.strs[py_get_val(a, n, 0)]); }
+        }
+        $elif (t == PYV_COMPLEX) { _uf_cat(o, "C"); _uf_catl(o, &a.strs[py_get_val(a, n, 0)]); }
+        $elif (t == PYV_STR) { _uf_cat(o, "S"); _uf_catl(o, &a.strs[py_get_val(a, n, 0)]); }
+        $elif (t == PYV_BYTES) { _uf_cat(o, "B"); _uf_catl(o, &a.strs[py_get_val(a, n, 0)]); }
+        $else { _uf_cat(o, "E"); }
+        $ret;
+    }
+    $if (k == PYK_TUPLE) {
+        $var: $list[uint8] sub <- [];
+        $var: uint64 i <- 0;
+        $var: bool ok <- true;
+        $while (i < pf_llen(a, n, 0)) {
+            $var: uint64 e <- pf_litem(a, n, 0, i);
+            $var: uint64 ek <- pf_kind(a, e);
+            $if (ek != PYK_CONSTANT && ek != PYK_TUPLE && ek != PYK_NAME) { ok <- false; }
+            $var: $list[uint8] one <- [];
+            pf_key_text(a, p, e, &mut one);
+            _uf_catl(&mut sub, &pf_int_text(one.len() as uint64));
+            sub.push(58);
+            _uf_catl(&mut sub, &one);
+            i <- i + 1;
+        }
+        $if (!ok) { _uf_cat(o, "U"); _uf_catl(o, &pf_int_text(p.unique)); p.unique <- p.unique + 1; $ret; }
+        _uf_cat(o, "T");
+        _uf_catl(o, &sub);
+        $ret;
+    }
+    $if (k == PYK_NAME) { _uf_cat(o, "V"); _uf_catl(o, &p.nm[pf_fname(a, p, n, 0)]); $ret; }
+    _uf_cat(o, "U");
+    _uf_catl(o, &pf_int_text(p.unique));
+    p.unique <- p.unique + 1;
+}
+# repr of the value of a key node
+$fn: _pf_bytes_repr(b: &$list[uint8]) -> $list[uint8] {
+    $var: bool sq <- false;
+    $var: bool dq <- false;
+    $var: uint64 i <- 0;
+    $while (i < b.len() as uint64) { $if ((b[i] as uint64) == 39) { sq <- true; } $if ((b[i] as uint64) == 34) { dq <- true; } i <- i + 1; }
+    $var: uint64 q <- 39;
+    $if (sq && !dq) { q <- 34; }
+    $var: $list[uint8] o <- [];
+    o.push(98);
+    o.push(q as uint8);
+    i <- 0;
+    $while (i < b.len() as uint64) {
+        $var: uint64 c <- b[i] as uint64;
+        $if (c == q || c == 92) { o.push(92); o.push(c as uint8); }
+        $elif (c == 10) { _uf_cat(&mut o, "\\n"); }
+        $elif (c == 13) { _uf_cat(&mut o, "\\r"); }
+        $elif (c == 9) { _uf_cat(&mut o, "\\t"); }
+        $elif (c < 32 || c >= 127) {
+            _uf_cat(&mut o, "\\x");
+            $var: uint64 h <- c // 16;
+            $var: uint64 l <- c % 16;
+            $if (h < 10) { o.push((48 + h) as uint8); } $else { o.push((87 + h) as uint8); }
+            $if (l < 10) { o.push((48 + l) as uint8); } $else { o.push((87 + l) as uint8); }
+        }
+        $else { o.push(c as uint8); }
+        i <- i + 1;
+    }
+    o.push(q as uint8);
+    $ret o;
+}
+$fn: _pf_float_repr(t: &$list[uint8]) -> $list[uint8] {
+    # the literal in the form of repr(float) for the plain cases: digits with a point, no exponent when the value is between 1e-4 and 1e16
+    $var: $list[uint8] o <- [];
+    $var: bool plain <- true;
+    $var: bool dot <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint64 c <- t[i] as uint64;
+        $if (c == 46) { dot <- true; }
+        $elif (c == 95) { c <- c; }
+        $elif (c < 48 || c > 57) { plain <- false; }
+        i <- i + 1;
+    }
+    $if (!plain) { _uf_catl(&mut o, t); $ret o; }
+    $var: $list[uint8] ip <- [];
+    $var: $list[uint8] fp <- [];
+    $var: bool seen <- false;
+    i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint64 c <- t[i] as uint64;
+        $if (c == 46) { seen <- true; }
+        $elif (c != 95) { $if (seen) { fp.push(t[i]); } $else { ip.push(t[i]); } }
+        i <- i + 1;
+    }
+    $var: uint64 s <- 0;
+    $while (s + 1 < ip.len() as uint64 && (ip[s] as uint64) == 48) { s <- s + 1; }
+    $var: uint64 e <- fp.len() as uint64;
+    $while (e > 0 && (fp[e - 1] as uint64) == 48) { e <- e - 1; }
+    $if (ip.len() as uint64 - s > 16) { _uf_catl(&mut o, t); $ret o; }
+    i <- s;
+    $while (i < ip.len() as uint64) { o.push(ip[i]); i <- i + 1; }
+    o.push(46);
+    $if (e == 0) { o.push(48); }
+    i <- 0;
+    $while (i < e) { o.push(fp[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: pf_key_repr(a: &PyAst, p: &mut Pf, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 k <- pf_kind(a, n);
+    $if (k == PYK_CONSTANT) {
+        $var: uint64 t <- py_get_tag(a, n, 0);
+        $if (t == PYV_NULL) { _uf_cat(&mut o, "None"); }
+        $elif (t == PYV_BOOL) { $if (py_get_val(a, n, 0) == 1) { _uf_cat(&mut o, "True"); } $else { _uf_cat(&mut o, "False"); } }
+        $elif (t == PYV_INT) { _uf_catl(&mut o, &pf_int_text(py_get_val(a, n, 0))); }
+        $elif (t == PYV_BIGINT) { _uf_catl(&mut o, &a.strs[py_get_val(a, n, 0)]); }
+        $elif (t == PYV_FLOAT) { _uf_catl(&mut o, &_pf_float_repr(&a.strs[py_get_val(a, n, 0)])); }
+        $elif (t == PYV_COMPLEX) { _uf_catl(&mut o, &a.strs[py_get_val(a, n, 0)]); }
+        $elif (t == PYV_STR) { _uf_catl(&mut o, &pf_repr_utf8(&a.strs[py_get_val(a, n, 0)])); }
+        $elif (t == PYV_BYTES) { _uf_catl(&mut o, &_pf_bytes_repr(&a.strs[py_get_val(a, n, 0)])); }
+        $else { _uf_cat(&mut o, "Ellipsis"); }
+        $ret o;
+    }
+    $if (k == PYK_TUPLE) {
+        o.push(40);
+        $var: uint64 c <- pf_llen(a, n, 0);
+        $var: uint64 i <- 0;
+        $while (i < c) {
+            $if (i > 0) { o.push(44); o.push(32); }
+            _uf_catl(&mut o, &pf_key_repr(a, p, pf_litem(a, n, 0, i)));
+            i <- i + 1;
+        }
+        $if (c == 1) { o.push(44); }
+        o.push(41);
+        $ret o;
+    }
+    $if (k == PYK_NAME) { _uf_catl(&mut o, &p.nm[pf_fname(a, p, n, 0)]); }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- str.format and % checks
+$fn: _pf_pyint(b: &$list[uint8], v: &mut int64) -> bool {
+    $var: uint64 s <- 0;
+    $var: uint64 e <- b.len() as uint64;
+    $while (s < e && ((b[s] as uint64) == 32 || ((b[s] as uint64) >= 9 && (b[s] as uint64) <= 13))) { s <- s + 1; }
+    $while (e > s && ((b[e - 1] as uint64) == 32 || ((b[e - 1] as uint64) >= 9 && (b[e - 1] as uint64) <= 13))) { e <- e - 1; }
+    $var: bool neg <- false;
+    $if (s < e && ((b[s] as uint64) == 43 || (b[s] as uint64) == 45)) { neg <- (b[s] as uint64) == 45; s <- s + 1; }
+    $if (s >= e || e - s > 18) { $ret false; }
+    $var: int64 r <- 0;
+    $var: bool prev_us <- true;
+    $var: uint64 i <- s;
+    $while (i < e) {
+        $var: uint64 c <- b[i] as uint64;
+        $if (c == 95) { $if (prev_us) { $ret false; } prev_us <- true; }
+        $elif (c >= 48 && c <= 57) { r <- r * 10 + (c as int64 - 48); prev_us <- false; }
+        $else { $ret false; }
+        i <- i + 1;
+    }
+    $if (prev_us) { $ret false; }
+    $if (neg) { r <- 0 - r; }
+    *v <- r;
+    $ret true;
+}
+$struct: PfKeys {
+    $list[int64] pos;
+    $list[$list[uint8]] named;
+    uint8 auto;                      # 0 None, 1 True, 2 False
+    int64 next_auto;
+}
+$fn: _pf_kn_has(k: &PfKeys, b: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < k.named.len() as uint64) { $if (_uf_same(&k.named[i], b)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: _pf_kp_has(k: &PfKeys, v: int64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < k.pos.len() as uint64) { $if (k.pos[i] == v) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# _add_key: true when an error was reported
+$fn: _pf_add_key(p: &mut Pf, node: uint64, k: &mut PfKeys, key0: &$list[uint8]) -> bool {
+    $var: $list[uint8] key <- [];
+    $var: uint64 i <- 0;
+    $while (i < key0.len() as uint64 && (key0[i] as uint64) != 46) { i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j < i && (key0[j] as uint64) != 91) { key.push(key0[j]); j <- j + 1; }
+    $var: int64 iv <- 0;
+    $var: bool is_int <- _pf_pyint(&key, &mut iv);
+    $if (is_int) {
+        $if (k.auto == 1) { pf_report(p, node, "F525", &_uf_lit("'...'.format(...) mixes automatic and manual numbering")); $ret true; }
+        k.auto <- 2;
+    }
+    $if (!is_int && key.len() == 0) {
+        $if (k.auto == 2) { pf_report(p, node, "F525", &_uf_lit("'...'.format(...) mixes automatic and manual numbering")); $ret true; }
+        k.auto <- 1;
+        iv <- k.next_auto;
+        k.next_auto <- k.next_auto + 1;
+        is_int <- true;
+    }
+    $if (is_int) { $if (!_pf_kp_has(k, iv)) { k.pos.push(iv); } }
+    $else { $if (!_pf_kn_has(k, &key)) { k.named.push(key); } }
+    $ret false;
+}
+$fn: _pf_int64_text(v: int64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (v < 0) { o.push(45); _uf_catl(&mut o, &pf_int_text((0 - v) as uint64)); }
+    $else { _uf_catl(&mut o, &pf_int_text(v as uint64)); }
+    $ret o;
+}
+$fn: _pf_fmt_error(p: &mut Pf, node: uint64, e: &$list[uint8]) -> void {
+    $var: $list[uint8] m <- _uf_lit("'...'.format(...) has invalid format string: ");
+    _uf_catl(&mut m, e);
+    pf_report(p, node, "F521", &m);
+}
+$fn: pf_dot_format(a: &PyAst, p: &mut Pf, node: uint64) -> void {
+    $var: uint64 fn_ <- pf_nf(a, node, 0);
+    $var: uint64 si <- pf_const_str(a, pf_nf(a, fn_, 0));
+    $var: PfFmt f <- PfFmt { name: [], spec: [], has_spec: [], err: [] };
+    $if (!pf_fmt_parse(&a.strs[si], &mut f)) { _pf_fmt_error(p, node, &f.err); $ret; }
+    $var: PfKeys k <- PfKeys { pos: [], named: [], auto: 0, next_auto: 0 };
+    $var: uint64 i <- 0;
+    $while (i < f.name.len() as uint64) {
+        $if (_pf_add_key(p, node, &mut k, &f.name[i])) { $ret; }
+        $if (f.has_spec[i] == 1) {
+            $var: PfFmt g <- PfFmt { name: [], spec: [], has_spec: [], err: [] };
+            $if (!pf_fmt_parse(&f.spec[i], &mut g)) { _pf_fmt_error(p, node, &g.err); $ret; }
+            $var: uint64 q <- 0;
+            $while (q < g.name.len() as uint64) {
+                $if (g.has_spec[q] == 1) {
+                    $var: uint64 z <- 0;
+                    $while (z < g.spec[q].len() as uint64) {
+                        $if ((g.spec[q][z] as uint64) == 123) {
+                            _pf_fmt_error(p, node, &_uf_lit("Max string recursion exceeded"));
+                            $ret;
+                        }
+                        z <- z + 1;
+                    }
+                }
+                $if (_pf_add_key(p, node, &mut k, &g.name[q])) { $ret; }
+                q <- q + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    # *args and **kwargs: nothing more can be said
+    $var: uint64 na <- pf_llen(a, node, 1);
+    $var: uint64 nk <- pf_llen(a, node, 2);
+    i <- 0;
+    $while (i < na) { $if (pf_kind(a, pf_litem(a, node, 1, i)) == PYK_STARRED) { $ret; } i <- i + 1; }
+    i <- 0;
+    $while (i < nk) { $if (py_get_tag(a, pf_litem(a, node, 2, i), 0) != PYV_STR) { $ret; } i <- i + 1; }
+    $var: $list[$list[uint8]] extra_pos <- [];
+    $var: uint64 q2 <- 0;
+    $while (q2 < na) { $if (!_pf_kp_has(&k, q2 as int64)) { extra_pos.push(pf_int_text(q2)); } q2 <- q2 + 1; }
+    $var: $list[$list[uint8]] extra_named <- [];
+    $var: $list[$list[uint8]] sub_named <- [];
+    i <- 0;
+    $while (i < nk) {
+        $var: $list[uint8] kn <- _uf_copy(&a.strs[py_get_val(a, pf_litem(a, node, 2, i), 0)]);
+        $if (!_pf_kn_has(&k, &kn)) { $var: bool dup <- false; $var: uint64 d <- 0; $while (d < extra_named.len() as uint64) { $if (_uf_same(&extra_named[d], &kn)) { dup <- true; } d <- d + 1; } $if (!dup) { extra_named.push(_uf_copy(&kn)); } }
+        sub_named.push(kn);
+        i <- i + 1;
+    }
+    $var: $list[$list[uint8]] missing <- [];
+    i <- 0;
+    $while (i < k.pos.len() as uint64) {
+        $if (k.pos[i] < 0 || k.pos[i] >= na as int64) { missing.push(_pf_int64_text(k.pos[i])); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < k.named.len() as uint64) {
+        $var: bool found <- false;
+        $var: uint64 d2 <- 0;
+        $while (d2 < sub_named.len() as uint64) { $if (_uf_same(&sub_named[d2], &k.named[i])) { found <- true; } d2 <- d2 + 1; }
+        $if (!found) { missing.push(_uf_copy(&k.named[i])); }
+        i <- i + 1;
+    }
+    $if (extra_pos.len() > 0) {
+        $var: $list[uint8] m <- _uf_lit("'...'.format(...) has unused arguments at position(s): ");
+        pf_join_sorted(&mut m, &extra_pos);
+        pf_report(p, node, "F523", &m);
+    }
+    $if (extra_named.len() > 0) {
+        $var: $list[uint8] m <- _uf_lit("'...'.format(...) has unused named argument(s): ");
+        pf_join_sorted(&mut m, &extra_named);
+        pf_report(p, node, "F522", &m);
+    }
+    $if (missing.len() > 0) {
+        $var: $list[uint8] m <- _uf_lit("'...'.format(...) is missing argument(s) for placeholder(s): ");
+        pf_join_sorted(&mut m, &missing);
+        pf_report(p, node, "F524", &m);
+    }
+}
+
+$fn: _pf_valid_conv(c: &$list[uint8]) -> bool {
+    $if (c.len() != 1) { $ret false; }
+    $var: $list[uint8] v <- _uf_lit("diouxXeEfFgGcrsa%");
+    $var: uint64 i <- 0;
+    $while (i < v.len() as uint64) { $if (v[i] == c[0]) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: pf_percent_format(a: &PyAst, p: &mut Pf, node: uint64) -> void {
+    $var: uint64 si <- pf_const_str(a, pf_nf(a, node, 0));
+    $var: PfPct f <- PfPct { has_key: [], key: [], star_w: [], star_p: [], conv: [], has_conv: [] };
+    $if (!pf_pct_parse(&a.strs[si], &mut f)) {
+        pf_report(p, node, "F501", &_uf_lit("'...' % ... has invalid format string: incomplete format"));
+        $ret;
+    }
+    $var: $list[$list[uint8]] named <- [];
+    $var: uint64 pcount <- 0;
+    $var: uint64 positional <- 0;              # 0 None, 1 True, 2 False
+    $var: uint64 i <- 0;
+    $while (i < f.conv.len() as uint64) {
+        $if (!_uf_eq(&f.conv[i], "%")) {
+            $if (!_pf_valid_conv(&f.conv[i])) {
+                $var: $list[uint8] m <- _uf_lit("'...' % ... has unsupported format character ");
+                _uf_catl(&mut m, &pf_repr_utf8(&f.conv[i]));
+                pf_report(p, node, "F509", &m);
+            }
+            $if (positional == 0) { $if (f.has_key[i] == 0) { positional <- 1; } $else { positional <- 2; } }
+            $var: uint64 part <- 0;
+            $while (part < 2) {
+                $var: uint8 star <- f.star_w[i];
+                $if (part == 1) { star <- f.star_p[i]; }
+                $if (star == 1) {
+                    $if (positional != 1) { pf_report(p, node, "F508", &_uf_lit("'...' % ... `*` specifier requires sequence")); }
+                    $else { pcount <- pcount + 1; }
+                }
+                part <- part + 1;
+            }
+            $if (positional == 1 && f.has_key[i] == 1) { pf_report(p, node, "F506", &_uf_lit("'...' % ... has mixed positional and named placeholders")); $ret; }
+            $elif (positional != 1 && f.has_key[i] == 0) { pf_report(p, node, "F506", &_uf_lit("'...' % ... has mixed positional and named placeholders")); $ret; }
+            $if (positional == 1) { pcount <- pcount + 1; }
+            $else {
+                $var: bool dup <- false;
+                $var: uint64 d <- 0;
+                $while (d < named.len() as uint64) { $if (_uf_same(&named[d], &f.key[i])) { dup <- true; } d <- d + 1; }
+                $if (!dup) { named.push(_uf_copy(&f.key[i])); }
+            }
+        }
+        i <- i + 1;
+    }
+    $var: uint64 r <- pf_nf(a, node, 2);
+    $var: uint64 rk <- pf_kind(a, r);
+    $if (rk == PYK_LIST || rk == PYK_TUPLE) {
+        $var: bool star <- false;
+        $var: uint64 q <- 0;
+        $while (q < pf_llen(a, r, 0)) { $if (pf_kind(a, pf_litem(a, r, 0, q)) == PYK_STARRED) { star <- true; } q <- q + 1; }
+        $if (!star) {
+            $var: uint64 sc <- pf_llen(a, r, 0);
+            $if (positional == 1 && pcount != sc) {
+                $var: $list[uint8] m <- _uf_lit("'...' % ... has ");
+                _uf_catl(&mut m, &pf_int_text(pcount));
+                _uf_cat(&mut m, " placeholder(s) but ");
+                _uf_catl(&mut m, &pf_int_text(sc));
+                _uf_cat(&mut m, " substitution(s)");
+                pf_report(p, node, "F507", &m);
+            } $elif (positional != 1) {
+                pf_report(p, node, "F502", &_uf_lit("'...' % ... expected mapping but got sequence"));
+            }
+        }
+    }
+    $if (rk == PYK_DICT) {
+        $var: bool all_str <- true;
+        $var: uint64 q <- 0;
+        $while (q < pf_llen(a, r, 0)) {
+            $var: uint64 kk <- pf_litem(a, r, 0, q);
+            $if (kk == NIL || pf_const_str(a, kk) == NIL) { all_str <- false; }
+            q <- q + 1;
+        }
+        $if (all_str) {
+            $if (positional == 1 && pcount > 1) { pf_report(p, node, "F503", &_uf_lit("'...' % ... expected sequence but got mapping")); $ret; }
+            $var: $list[$list[uint8]] extra <- [];
+            $var: $list[$list[uint8]] missing <- [];
+            $var: $list[$list[uint8]] subs <- [];
+            q <- 0;
+            $while (q < pf_llen(a, r, 0)) {
+                $var: $list[uint8] kv <- _uf_copy(&a.strs[pf_const_str(a, pf_litem(a, r, 0, q))]);
+                $var: bool dup2 <- false;
+                $var: uint64 d2 <- 0;
+                $while (d2 < subs.len() as uint64) { $if (_uf_same(&subs[d2], &kv)) { dup2 <- true; } d2 <- d2 + 1; }
+                $if (!dup2) { subs.push(kv); }
+                q <- q + 1;
+            }
+            q <- 0;
+            $while (q < subs.len() as uint64) {
+                $var: bool inn <- false;
+                $var: uint64 d3 <- 0;
+                $while (d3 < named.len() as uint64) { $if (_uf_same(&named[d3], &subs[q])) { inn <- true; } d3 <- d3 + 1; }
+                $if (!inn) { extra.push(_uf_copy(&subs[q])); }
+                q <- q + 1;
+            }
+            q <- 0;
+            $while (q < named.len() as uint64) {
+                $var: bool ins <- false;
+                $var: uint64 d4 <- 0;
+                $while (d4 < subs.len() as uint64) { $if (_uf_same(&subs[d4], &named[q])) { ins <- true; } d4 <- d4 + 1; }
+                $if (!ins) { missing.push(_uf_copy(&named[q])); }
+                q <- q + 1;
+            }
+            $if (positional != 1 && extra.len() > 0) {
+                $var: $list[uint8] m <- _uf_lit("'...' % ... has unused named argument(s): ");
+                pf_join_sorted(&mut m, &extra);
+                pf_report(p, node, "F504", &m);
+            }
+            $if (positional != 1 && missing.len() > 0) {
+                $var: $list[uint8] m <- _uf_lit("'...' % ... is missing argument(s) for placeholder(s): ");
+                pf_join_sorted(&mut m, &missing);
+                pf_report(p, node, "F505", &m);
+            }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- handlers
+$fn: pf_h_subscript(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 v <- pf_nf(a, n, 0);
+    $var: uint64 sl <- pf_nf(a, n, 1);
+    $if (pf_name_or_attr(a, p, v, "Literal")) {
+        pf_node(a, p, v, n);
+        pf_with_ann(a, p, AN_NONE, sl, n);
+    } $elif (pf_name_or_attr(a, p, v, "Annotated")) {
+        pf_node(a, p, v, n);
+        $if (sl == NIL || pf_kind(a, sl) != PYK_TUPLE || pf_llen(a, sl, 0) < 2) { pf_node(a, p, sl, n); }
+        $else {
+            pf_node(a, p, pf_litem(a, sl, 0, 0), n);
+            $var: uint64 old <- p.ann;
+            p.ann <- AN_NONE;
+            $var: uint64 i <- 1;
+            $while (i < pf_llen(a, sl, 0)) { pf_node(a, p, pf_litem(a, sl, 0, i), n); i <- i + 1; }
+            p.ann <- old;
+        }
+    } $else {
+        $if (pf_is_typing(a, p, v, "")) { pf_children_ann(a, p, AN_BARE, n); }
+        $else { pf_children(a, p, n, 0); }
+    }
+}
+
+# the arguments list of a call: the helpers of CALL
+$fn: _pf_args_ann(a: &mut PyAst, p: &mut Pf, call: uint64, from: uint64, to: uint64, st: uint64) -> void {
+    $var: uint64 i <- from;
+    $while (i < to && i < pf_llen(a, call, 1)) { pf_with_ann(a, p, st, pf_litem(a, call, 1, i), call); i <- i + 1; }
+}
+$fn: _pf_kw_ann(a: &mut PyAst, p: &mut Pf, call: uint64, st: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, call, 2)) { pf_with_ann(a, p, st, pf_litem(a, call, 2, i), call); i <- i + 1; }
+}
+# keywords: those named in `names` (up to two, "" for none) get the annotation state, the others none
+$fn: _pf_kw_named(a: &mut PyAst, p: &mut Pf, call: uint64, n1: str, n2: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, call, 2)) {
+        $var: uint64 kw <- pf_litem(a, call, 2, i);
+        $var: uint64 an <- pf_fname(a, p, kw, 0);
+        $if (an != NIL && (pf_is(p, an, n1) || (n2.len > 0 && pf_is(p, an, n2)))) { pf_with_ann(a, p, AN_BARE, kw, call); }
+        $else { pf_with_ann(a, p, AN_NONE, kw, call); }
+        i <- i + 1;
+    }
+}
+$fn: pf_h_call(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 fnc <- pf_nf(a, n, 0);
+    $if (pf_kind(a, fnc) == PYK_ATTRIBUTE) {
+        $var: uint64 v <- pf_nf(a, fnc, 0);
+        $if (pf_const_str(a, v) != NIL && pf_is(p, pf_fname(a, p, fnc, 1), "format")) { pf_dot_format(a, p, n); }
+    }
+    $var: uint64 na <- pf_llen(a, n, 1);
+    $if (pf_is_typing(a, p, fnc, "cast")) {
+        pf_with_ann(a, p, AN_NONE, fnc, n);
+        _pf_args_ann(a, p, n, 0, 1, AN_BARE);
+        _pf_args_ann(a, p, n, 1, na, AN_NONE);
+        _pf_kw_named(a, p, n, "typ", "");
+    } $elif (pf_is_typing(a, p, fnc, "assert_type")) {
+        pf_with_ann(a, p, AN_NONE, fnc, n);
+        _pf_args_ann(a, p, n, 0, 1, AN_NONE);
+        _pf_args_ann(a, p, n, 1, na, AN_BARE);
+        _pf_kw_ann(a, p, n, AN_NONE);
+    } $elif (pf_is_typing(a, p, fnc, "TypeVar")) {
+        pf_with_ann(a, p, AN_NONE, fnc, n);
+        _pf_args_ann(a, p, n, 0, 1, AN_NONE);
+        _pf_args_ann(a, p, n, 1, na, AN_BARE);
+        _pf_kw_named(a, p, n, "bound", "default");
+    } $elif (pf_is_typing(a, p, fnc, "ParamSpec") || pf_is_typing(a, p, fnc, "TypeVarTuple")) {
+        pf_with_ann(a, p, AN_NONE, fnc, n);
+        _pf_args_ann(a, p, n, 0, na, AN_NONE);
+        _pf_kw_named(a, p, n, "bound", "default");
+    } $elif (pf_is_typing(a, p, fnc, "NewType")) {
+        pf_with_ann(a, p, AN_NONE, fnc, n);
+        _pf_args_ann(a, p, n, 0, 1, AN_NONE);
+        _pf_args_ann(a, p, n, 1, na, AN_BARE);
+        _pf_kw_named(a, p, n, "tp", "");
+    } $elif (pf_is_typing(a, p, fnc, "TypedDict")) {
+        pf_with_ann(a, p, AN_NONE, fnc, n);
+        _pf_args_ann(a, p, n, 0, 1, AN_NONE);
+        $var: uint64 a1 <- pf_litem(a, n, 1, 1);
+        $if (na > 1 && pf_kind(a, a1) == PYK_DICT) {
+            $var: uint64 i <- 0;
+            $while (i < pf_llen(a, a1, 0)) {
+                pf_with_ann(a, p, AN_NONE, pf_litem(a, a1, 0, i), n);
+                pf_with_ann(a, p, AN_BARE, pf_litem(a, a1, 1, i), n);
+                i <- i + 1;
+            }
+            _pf_args_ann(a, p, n, 2, na, AN_NONE);
+        } $else { _pf_args_ann(a, p, n, 1, na, AN_NONE); }
+        _pf_kw_ann(a, p, n, AN_NONE);
+    } $elif (pf_is_typing(a, p, fnc, "NamedTuple")) {
+        pf_with_ann(a, p, AN_NONE, fnc, n);
+        _pf_args_ann(a, p, n, 0, 1, AN_NONE);
+        $var: uint64 a1 <- pf_litem(a, n, 1, 1);
+        $if (na > 1 && (pf_kind(a, a1) == PYK_TUPLE || pf_kind(a, a1) == PYK_LIST)) {
+            $var: uint64 i <- 0;
+            $while (i < pf_llen(a, a1, 0)) {
+                $var: uint64 el <- pf_litem(a, a1, 0, i);
+                $if (pf_kind(a, el) == PYK_TUPLE || pf_kind(a, el) == PYK_LIST) {
+                    $if (pf_llen(a, el, 0) > 0) { pf_with_ann(a, p, AN_NONE, pf_litem(a, el, 0, 0), n); }
+                    $var: uint64 j <- 1;
+                    $while (j < pf_llen(a, el, 0)) { pf_with_ann(a, p, AN_BARE, pf_litem(a, el, 0, j), n); j <- j + 1; }
+                } $else { pf_with_ann(a, p, AN_NONE, el, n); }
+                i <- i + 1;
+            }
+            _pf_args_ann(a, p, n, 2, na, AN_NONE);
+        } $else { _pf_args_ann(a, p, n, 1, na, AN_NONE); }
+        _pf_kw_ann(a, p, n, AN_BARE);
+    } $else {
+        pf_children(a, p, n, 0);
+    }
+}
+
+$fn: pf_h_binop(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $if (pf_enum(a, n, 1) == PYE_MOD && pf_const_str(a, pf_nf(a, n, 0)) != NIL) { pf_percent_format(a, p, n); }
+    pf_children(a, p, n, 0);
+}
+$fn: pf_h_constant(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $if (py_get_tag(a, n, 0) == PYV_STR && p.ann != AN_NONE) {
+        pf_defer(p, JOB_STRANN, n, py_get_val(a, n, 0), p.pl[n], p.pc[n]);
+    }
+}
+$fn: pf_h_raise(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    pf_children(a, p, n, 0);
+    $var: uint64 e <- pf_nf(a, n, 0);
+    $if (e == NIL) { $ret; }
+    $var: uint64 target <- e;
+    $if (pf_kind(a, e) == PYK_CALL) { target <- pf_nf(a, e, 0); }
+    $if (pf_kind(a, target) == PYK_NAME && pf_is(p, pf_fname(a, p, target, 0), "NotImplemented")) {
+        pf_report(p, n, "F901", &_uf_lit("'raise NotImplemented' should be 'raise NotImplementedError'"));
+    }
+}
+$fn: pf_h_fstring(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: bool tmpl <- pf_kind(a, n) == PYK_TEMPLATESTR;
+    $var: bool any <- false;
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, n, 0)) {
+        $var: uint64 k <- pf_kind(a, pf_litem(a, n, 0, i));
+        $if ((!tmpl && k == PYK_FORMATTEDVALUE) || (tmpl && k == PYK_INTERPOLATION)) { any <- true; }
+        i <- i + 1;
+    }
+    $if (!p.in_fstring && !any && !tmpl) { pf_report(p, n, "F541", &_uf_lit("f-string is missing placeholders")); }
+    $if (tmpl && !any) { pf_report(p, n, "F542", &_uf_lit("t-string is missing placeholders")); }
+    $var: bool old <- p.in_fstring;
+    p.in_fstring <- true;
+    pf_children(a, p, n, 0);
+    p.in_fstring <- old;
+}
+$fn: pf_h_dict(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 cnt <- pf_llen(a, n, 0);
+    $var: $list[$list[uint8]] keys <- [];
+    $var: uint64 i <- 0;
+    $while (i < cnt) {
+        $var: $list[uint8] t <- [];
+        pf_key_text(a, p, pf_litem(a, n, 0, i), &mut t);
+        keys.push(t);
+        i <- i + 1;
+    }
+    $var: $list[uint8] done <- [];
+    i <- 0;
+    $while (i < cnt) { done.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < cnt) {
+        $if (done[i] == 0) {
+            $var: $list[uint64] idx <- [];
+            $var: uint64 j <- i;
+            $while (j < cnt) {
+                $if (done[j] == 0 && _uf_same(&keys[j], &keys[i])) { idx.push(j); done[j] <- 1; }
+                j <- j + 1;
+            }
+            $if (idx.len() > 1) {
+                $var: $list[$list[uint8]] vals <- [];
+                $var: $list[uint64] vcnt <- [];
+                $var: uint64 q <- 0;
+                $while (q < idx.len() as uint64) {
+                    $var: $list[uint8] vt <- [];
+                    pf_key_text(a, p, pf_litem(a, n, 1, idx[q]), &mut vt);
+                    $var: bool found <- false;
+                    $var: uint64 z <- 0;
+                    $while (z < vals.len() as uint64) {
+                        $if (_uf_same(&vals[z], &vt)) { vcnt[z] <- vcnt[z] + 1; found <- true; }
+                        z <- z + 1;
+                    }
+                    $if (!found) { vals.push(vt); vcnt.push(1); }
+                    q <- q + 1;
+                }
+                $var: bool one <- false;
+                q <- 0;
+                $while (q < vcnt.len() as uint64) { $if (vcnt[q] == 1) { one <- true; } q <- q + 1; }
+                $if (one) {
+                    $var: uint64 first <- pf_litem(a, n, 0, idx[0]);
+                    q <- 0;
+                    $while (q < idx.len() as uint64) {
+                        $var: uint64 kn <- pf_litem(a, n, 0, idx[q]);
+                        $if (pf_kind(a, first) == PYK_NAME) {
+                            $var: $list[uint8] m <- _uf_lit("dictionary key variable ");
+                            _uf_catl(&mut m, &p.nm[pf_fname(a, p, first, 0)]);
+                            _uf_cat(&mut m, " repeated with different values");
+                            pf_report(p, kn, "F602", &m);
+                        } $else {
+                            $var: $list[uint8] m <- _uf_lit("dictionary key ");
+                            _uf_catl(&mut m, &pf_key_repr(a, p, first));
+                            _uf_cat(&mut m, " repeated with different values");
+                            pf_report(p, kn, "F601", &m);
+                        }
+                        q <- q + 1;
+                    }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < cnt) {
+        pf_node(a, p, pf_litem(a, n, 0, i), n);
+        pf_node(a, p, pf_litem(a, n, 1, i), n);
+        i <- i + 1;
+    }
+}
+$fn: pf_h_global(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 gs <- p.stack[0];
+    $var: uint64 top <- pf_top(p);
+    $if (top == gs) { $ret; }
+    $var: uint64 l <- pf_list(a, n, 0);
+    $var: uint64 i <- 0;
+    $while (i < a.lists[l].len() as uint64) {
+        $var: uint64 name <- pf_sname(a, p, a.lists[l][i]);
+        $var: uint64 b <- pf_bind_new(p, BK_ASSIGN, name, n);
+        $var: $list[uint8] nm2 <- [];
+        $var: $list[uint64] ma <- [];
+        $var: $list[uint8] mt <- [];
+        $var: $list[$list[uint8]] ntext <- [];
+        $var: $list[uint64] ml <- [];
+        $var: $list[uint64] mc <- [];
+        $var: uint64 q <- 0;
+        $while (q < p.mtext.len() as uint64) {
+            $if (p.marg[q] != name) {
+                ma.push(p.marg[q]);
+                ntext.push(_uf_copy(&p.mtext[q]));
+                ml.push(p.mline[q]);
+                mc.push(p.mcol[q]);
+            }
+            q <- q + 1;
+        }
+        p.marg <- ma;
+        p.mtext <- ntext;
+        p.mline <- ml;
+        p.mcol <- mc;
+        sc_setdefault(p, gs, name, b);
+        pf_set_used(p, b, gs, n);
+        $var: uint64 j <- 1;
+        $while (j < p.stack.len() as uint64) { sc_set(p, p.stack[j], name, b); j <- j + 1; }
+        pf_indirect_set(p, top, name, n);
+        i <- i + 1;
+    }
+}
+$fn: pf_h_comp(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 k <- pf_kind(a, n);
+    $var: uint64 gf <- 1;
+    $if (k == PYK_DICTCOMP) { gf <- 2; }
+    $var: uint64 g0 <- pf_litem(a, n, gf, 0);
+    pf_node(a, p, pf_nf(a, g0, 1), g0);
+    $if (k == PYK_GENERATOREXP) { pf_push_scope(p, SK_GENERATOR); } $else { pf_push_scope(p, SK_COMPREHENSION); }
+    pf_children(a, p, g0, 2);
+    $var: uint64 i <- 1;
+    $while (i < pf_llen(a, n, gf)) { pf_node(a, p, pf_litem(a, n, gf, i), n); i <- i + 1; }
+    $if (gf == 1) { pf_children(a, p, n, 2); } $else { pf_children(a, p, n, 4); }
+    pf_pop_scope(p);
+}
+$fn: pf_h_name(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 ctx <- pf_enum(a, n, 1);
+    $if (ctx == PYE_LOAD) {
+        pf_load(a, p, n, pf_get_parent(a, p, n));
+        $var: uint64 top <- pf_top(p);
+        $if (pf_is(p, pf_fname(a, p, n, 0), "locals") && p.sk[top] as uint64 == SK_FUNCTION && pf_kind(a, p.par[n]) == PYK_CALL) { p.sloc[top] <- 1; }
+    } $elif (ctx == PYE_STORE) { pf_store(a, p, n); }
+    $elif (ctx == PYE_DEL) { pf_delete(a, p, n); }
+}
+$fn: pf_h_loopctl(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 cur <- n;
+    $var: bool go <- true;
+    $while (go && p.hp[cur] == 1) {
+        $var: uint64 child <- cur;
+        cur <- p.par[cur];
+        $var: uint64 k <- pf_kind(a, cur);
+        $if (k == PYK_WHILE || k == PYK_FOR || k == PYK_ASYNCFOR) {
+            $var: uint64 of <- 2;
+            $if (k == PYK_WHILE) { of <- 2; } $else { of <- 3; }
+            $var: bool in_else <- false;
+            $var: uint64 i <- 0;
+            $while (i < pf_llen(a, cur, of)) { $if (pf_litem(a, cur, of, i) == child) { in_else <- true; } i <- i + 1; }
+            $if (!in_else) { $ret; }
+        }
+        $if (k == PYK_FUNCTIONDEF || k == PYK_CLASSDEF) { go <- false; }
+    }
+    $if (pf_kind(a, n) == PYK_CONTINUE) { pf_report(p, n, "F702", &_uf_lit("'continue' not properly in loop")); }
+    $else { pf_report(p, n, "F701", &_uf_lit("'break' outside loop")); }
+}
+$fn: pf_h_yield(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 sk <- p.sk[pf_top(p)] as uint64;
+    $if (sk == SK_CLASS || sk == SK_MODULE) {
+        $if (pf_kind(a, n) == PYK_RETURN) { pf_report(p, n, "F706", &_uf_lit("'return' outside function")); }
+        $else { pf_report(p, n, "F704", &_uf_lit("'yield' outside function")); }
+        $ret;
+    }
+    pf_node(a, p, pf_nf(a, n, 0), n);
+}
+$fn: pf_type_params(a: &mut PyAst, p: &mut Pf, n: uint64, f: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, n, f)) { pf_node(a, p, pf_litem(a, n, f, i), n); i <- i + 1; }
+}
+$fn: pf_h_lambda(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: bool lam <- pf_kind(a, n) == PYK_LAMBDA;
+    $var: uint64 af <- 1;
+    $if (lam) { af <- 0; }
+    $var: uint64 args <- pf_nf(a, n, af);
+    $var: $list[uint64] names <- [];
+    $var: $list[uint64] anns <- [];
+    $var: uint64 g <- 0;
+    $while (g < 4) {
+        $var: uint64 fi <- 0;
+        $if (g == 1) { fi <- 1; } $elif (g == 2) { fi <- 3; }
+        $if (g < 3) {
+            $var: uint64 i <- 0;
+            $while (i < pf_llen(a, args, fi)) {
+                $var: uint64 ar <- pf_litem(a, args, fi, i);
+                names.push(pf_fname(a, p, ar, 0));
+                anns.push(pf_nf(a, ar, 1));
+                i <- i + 1;
+            }
+        } $else {
+            $var: uint64 w <- 0;
+            $while (w < 2) {
+                $var: uint64 wf <- 2;
+                $if (w == 1) { wf <- 5; }
+                $var: uint64 ar <- pf_nf(a, args, wf);
+                $if (ar != NIL) { names.push(pf_fname(a, p, ar, 0)); anns.push(pf_nf(a, ar, 1)); }
+                w <- w + 1;
+            }
+        }
+        g <- g + 1;
+    }
+    $if (!lam) { anns.push(pf_nf(a, n, 4)); }
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $var: uint64 j <- 0;
+        $var: bool dup <- false;
+        $while (j < i) { $if (names[j] == names[i]) { dup <- true; } j <- j + 1; }
+        $if (dup) {
+            $var: $list[uint8] m <- _uf_lit("duplicate argument ");
+            _uf_catl(&mut m, &pf_q(p, names[i]));
+            _uf_cat(&mut m, " in function definition");
+            pf_report(p, n, "F831", &m);
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < anns.len() as uint64) {
+        $if (anns[i] != NIL) { pf_defer(p, JOB_ANN, anns[i], n, 0, 0); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < pf_llen(a, args, 6)) { pf_node(a, p, pf_litem(a, args, 6, i), n); i <- i + 1; }
+    i <- 0;
+    $while (i < pf_llen(a, args, 4)) { pf_node(a, p, pf_litem(a, args, 4, i), n); i <- i + 1; }
+    pf_defer(p, JOB_FUNC, n, NIL, 0, 0);
+}
+$fn: pf_h_funcdef(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, n, 3)) { pf_node(a, p, pf_litem(a, n, 3, i), n); i <- i + 1; }
+    pf_push_scope(p, SK_TYPE);
+    pf_type_params(a, p, n, 6);
+    pf_h_lambda(a, p, n);
+    pf_pop_scope(p);
+    $var: uint64 b <- pf_bind_new(p, BK_FUNCDEF, pf_fname(a, p, n, 0), n);
+    pf_add_binding(a, p, n, b);
+}
+$fn: pf_h_classdef(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, n, 4)) { pf_node(a, p, pf_litem(a, n, 4, i), n); i <- i + 1; }
+    pf_push_scope(p, SK_TYPE);
+    pf_type_params(a, p, n, 5);
+    i <- 0;
+    $while (i < pf_llen(a, n, 1)) { pf_node(a, p, pf_litem(a, n, 1, i), n); i <- i + 1; }
+    i <- 0;
+    $while (i < pf_llen(a, n, 2)) { pf_node(a, p, pf_litem(a, n, 2, i), n); i <- i + 1; }
+    pf_push_scope(p, SK_CLASS);
+    i <- 0;
+    $while (i < pf_llen(a, n, 3)) { pf_node(a, p, pf_litem(a, n, 3, i), n); i <- i + 1; }
+    pf_pop_scope(p);
+    pf_pop_scope(p);
+    $var: uint64 b <- pf_bind_new(p, BK_CLASSDEF, pf_fname(a, p, n, 0), n);
+    pf_add_binding(a, p, n, b);
+}
+$fn: pf_h_assign(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    pf_node(a, p, pf_nf(a, n, 1), n);
+    pf_children(a, p, n, 2);
+}
+$fn: pf_h_annassign(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 an <- pf_nf(a, n, 1);
+    pf_defer(p, JOB_ANN, an, n, 0, 0);
+    $var: uint64 v <- pf_nf(a, n, 2);
+    $if (v != NIL) {
+        $if (pf_is_typing(a, p, an, "TypeAlias")) { pf_with_ann(a, p, AN_BARE, v, n); }
+        $else { pf_node(a, p, v, n); }
+    }
+    pf_node(a, p, pf_nf(a, n, 0), n);
+}
+$fn: pf_h_tuple(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $if (pf_enum(a, n, 1) == PYE_STORE) {
+        $var: bool has_star <- false;
+        $var: int64 star_loc <- 0 - 1;
+        $var: uint64 i <- 0;
+        $var: bool stop <- false;
+        $while (i < pf_llen(a, n, 0) && !stop) {
+            $if (pf_kind(a, pf_litem(a, n, 0, i)) == PYK_STARRED) {
+                $if (has_star) {
+                    pf_report(p, n, "F622", &_uf_lit("two starred expressions in assignment"));
+                    stop <- true;
+                } $else { has_star <- true; star_loc <- i as int64; }
+            }
+            i <- i + 1;
+        }
+        $if (star_loc >= 256 || (pf_llen(a, n, 0) as int64 - star_loc - 1) >= 16777216) {
+            pf_report(p, n, "F621", &_uf_lit("too many expressions in star-unpacking assignment"));
+        }
+    }
+    pf_children(a, p, n, 0);
+}
+$fn: pf_h_import(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, n, 0)) {
+        $var: uint64 al <- pf_litem(a, n, 0, i);
+        $var: uint64 nm <- pf_fname(a, p, al, 0);
+        $var: uint64 asn <- pf_fname(a, p, al, 1);
+        $var: bool dotted <- false;
+        $var: uint64 j <- 0;
+        $while (j < p.nm[nm].len() as uint64) { $if ((p.nm[nm][j] as uint64) == 46) { dotted <- true; } j <- j + 1; }
+        $var: uint64 b <- NIL;
+        $if (dotted && asn == NIL) {
+            $var: $list[uint8] pk <- [];
+            j <- 0;
+            $while (j < p.nm[nm].len() as uint64 && (p.nm[nm][j] as uint64) != 46) { pk.push(p.nm[nm][j]); j <- j + 1; }
+            b <- pf_bind_new(p, BK_SUBMODULE, pf_intern(p, &pk), n);
+            p.bfull[b] <- nm;
+        } $else {
+            $var: uint64 bn <- nm;
+            $if (asn != NIL) { bn <- asn; }
+            b <- pf_bind_new(p, BK_IMPORT, bn, n);
+            p.bfull[b] <- nm;
+        }
+        pf_add_binding(a, p, n, b);
+        i <- i + 1;
+    }
+}
+$fn: pf_h_importfrom(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 top <- pf_top(p);
+    $var: uint64 mod <- pf_fname(a, p, n, 0);
+    $var: bool is_future <- mod != NIL && pf_is(p, mod, "__future__");
+    $if (is_future) {
+        $if (!(p.sk[top] as uint64 == SK_MODULE && p.sfut[top] == 1)) {
+            pf_report(p, n, "F404", &_uf_lit("from __future__ imports must occur at the beginning of the file"));
+        }
+    } $else {
+        $if (p.sk[top] as uint64 == SK_MODULE) { p.sfut[top] <- 0; }
+    }
+    $var: $list[uint8] modname <- [];
+    $var: uint64 lv <- 0;
+    $if (py_get_tag(a, n, 2) == PYV_INT) { lv <- py_get_val(a, n, 2); }
+    $while (lv > 0) { modname.push(46); lv <- lv - 1; }
+    $if (mod != NIL) { _uf_catl(&mut modname, &p.nm[mod]); }
+    $var: uint64 modid <- pf_intern(p, &modname);
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, n, 1)) {
+        $var: uint64 al <- pf_litem(a, n, 1, i);
+        $var: uint64 an <- pf_fname(a, p, al, 0);
+        $var: uint64 asn <- pf_fname(a, p, al, 1);
+        $var: uint64 name <- an;
+        $if (asn != NIL) { name <- asn; }
+        $var: uint64 b <- NIL;
+        $var: bool skip <- false;
+        $if (is_future) {
+            b <- pf_bind_new(p, BK_FUTURE, name, n);
+            p.bmod[b] <- modid;
+            p.breal[b] <- an;
+            $var: $list[uint8] ft <- _uf_lit("__future__.");
+            _uf_catl(&mut ft, &p.nm[an]);
+            p.bfull[b] <- pf_intern(p, &ft);
+            pf_set_used(p, b, top, n);
+            $var: $list[str] feats <- ["nested_scopes", "generators", "division", "absolute_import", "with_statement", "print_function", "unicode_literals", "barry_as_FLUFL", "generator_stop", "annotations"];
+            $var: bool known <- false;
+            $var: uint64 q <- 0;
+            $while (q < feats.len()) { $if (pf_is(p, an, feats[q])) { known <- true; } q <- q + 1; }
+            $if (!known) {
+                $var: $list[uint8] m <- _uf_lit("future feature ");
+                _uf_catl(&mut m, &p.nm[an]);
+                _uf_cat(&mut m, " is not defined");
+                pf_report(p, n, "F407", &m);
+            }
+            $if (pf_is(p, an, "annotations")) { p.sann[p.stack[0]] <- 1; }
+        } $elif (pf_is(p, an, "*")) {
+            $if (p.sk[top] as uint64 != SK_MODULE) {
+                $var: $list[uint8] m <- _uf_lit("'from ");
+                _uf_catl(&mut m, &p.nm[modid]);
+                _uf_cat(&mut m, " import *' only allowed at module level");
+                pf_report(p, n, "F406", &m);
+                skip <- true;
+            } $else {
+                p.sstar[top] <- 1;
+                $var: $list[uint8] m <- _uf_lit("'from ");
+                _uf_catl(&mut m, &p.nm[modid]);
+                _uf_cat(&mut m, " import *' used; unable to detect undefined names");
+                pf_report(p, n, "F403", &m);
+                $var: $list[uint8] sn <- _uf_copy(&p.nm[modid]);
+                _uf_cat(&mut sn, ".*");
+                b <- pf_bind_new(p, BK_STAR, pf_intern(p, &sn), n);
+                p.bfull[b] <- modid;
+            }
+        } $else {
+            b <- pf_bind_new(p, BK_IMPORTFROM, name, n);
+            p.bmod[b] <- modid;
+            p.breal[b] <- an;
+            $var: $list[uint8] fl <- _uf_copy(&p.nm[modid]);
+            $if (!(fl.len() > 0 && (fl[fl.len() as uint64 - 1] as uint64) == 46)) { fl.push(46); }
+            _uf_catl(&mut fl, &p.nm[an]);
+            p.bfull[b] <- pf_intern(p, &fl);
+        }
+        $if (!skip) { pf_add_binding(a, p, n, b); }
+        i <- i + 1;
+    }
+}
+$fn: pf_h_try(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: $list[uint64] names <- [];
+    $var: uint64 cnt <- pf_llen(a, n, 1);
+    $var: uint64 i <- 0;
+    $while (i < cnt) {
+        $var: uint64 h <- pf_litem(a, n, 1, i);
+        $var: uint64 t <- pf_nf(a, h, 0);
+        $if (t != NIL && pf_kind(a, t) == PYK_TUPLE) {
+            $var: uint64 j <- 0;
+            $while (j < pf_llen(a, t, 0)) { names.push(pf_node_name(a, p, pf_litem(a, t, 0, j))); j <- j + 1; }
+        } $elif (t != NIL) { names.push(pf_node_name(a, p, t)); }
+        $if (t == NIL && i + 1 < cnt) { pf_report(p, h, "F707", &_uf_lit("default 'except:' must be last")); }
+        i <- i + 1;
+    }
+    p.exc.push(names);
+    i <- 0;
+    $while (i < pf_llen(a, n, 0)) { pf_node(a, p, pf_litem(a, n, 0, i), n); i <- i + 1; }
+    p.exc.pop();
+    pf_children(a, p, n, 1);
+}
+$fn: pf_h_excepthandler(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 name <- pf_fname(a, p, n, 1);
+    $if (name == NIL) { pf_children(a, p, n, 0); $ret; }
+    $var: uint64 top <- pf_top(p);
+    $if (sc_has(p, top, name)) { pf_store(a, p, n); }
+    $var: uint64 prev <- sc_pop(p, top, name);
+    pf_store(a, p, n);
+    pf_children(a, p, n, 0);
+    $var: uint64 b <- sc_pop(p, top, name);
+    $if (b != NIL && p.bused[b] == 0) {
+        $var: $list[uint8] m <- _uf_lit("local variable ");
+        _uf_catl(&mut m, &pf_q(p, name));
+        _uf_cat(&mut m, " is assigned to but never used");
+        pf_report(p, n, "F841", &m);
+    }
+    $if (prev != NIL) { sc_set(p, top, name, prev); }
+}
+$fn: pf_h_compare(a: &mut PyAst, p: &mut Pf, n: uint64) -> void {
+    $var: uint64 left <- pf_nf(a, n, 0);
+    $var: uint64 ops <- pf_list(a, n, 1);
+    $var: uint64 i <- 0;
+    $while (i < a.lists[ops].len() as uint64) {
+        $var: uint64 right <- pf_litem(a, n, 2, i);
+        $var: uint64 op <- a.lists[ops][i];
+        $if ((op == PYE_IS || op == PYE_ISNOT) && (pf_const_non_singleton(a, left) || pf_const_non_singleton(a, right))) {
+            pf_report(p, n, "F632", &_uf_lit("use ==/!= to compare constant literals (str, bytes, int, float, tuple)"));
+        }
+        left <- right;
+        i <- i + 1;
+    }
+    pf_children(a, p, n, 0);
+}
+
+# ---------------------------------------------------------------- dispatch
+$fn: pf_node(a: &mut PyAst, p: &mut Pf, n: uint64, parent: uint64) -> void {
+    $if (n == NIL) { $ret; }
+    $var: uint64 k <- pf_kind(a, n);
+    $var: uint64 top <- pf_top(p);
+    $if (p.sk[top] as uint64 == SK_MODULE && p.sfut[top] == 1 && p.depth == 0 && k != PYK_IMPORTFROM && !pf_is_docstring(a, n)) { p.sfut[top] <- 0; }
+    p.depth <- p.depth + 1;
+    p.dep[n] <- p.depth;
+    p.par[n] <- parent;
+    p.hp[n] <- 1;
+    $if (k == PYK_PASS) { k <- k; }
+    $elif (k == PYK_FOR || k == PYK_ASYNCFOR || k == PYK_COMPREHENSION) {
+        pf_node(a, p, pf_nf(a, n, 1), n);
+        pf_children(a, p, n, 2);
+    }
+    $elif (k == PYK_SUBSCRIPT) { pf_h_subscript(a, p, n); }
+    $elif (k == PYK_CALL) { pf_h_call(a, p, n); }
+    $elif (k == PYK_BINOP) { pf_h_binop(a, p, n); }
+    $elif (k == PYK_CONSTANT) { pf_h_constant(a, p, n); }
+    $elif (k == PYK_RAISE) { pf_h_raise(a, p, n); }
+    $elif (k == PYK_JOINEDSTR || k == PYK_TEMPLATESTR) { pf_h_fstring(a, p, n); }
+    $elif (k == PYK_DICT) { pf_h_dict(a, p, n); }
+    $elif (k == PYK_IF || k == PYK_IFEXP) {
+        $var: uint64 t <- pf_nf(a, n, 0);
+        $if (pf_kind(a, t) == PYK_TUPLE && pf_llen(a, t, 0) > 0) { pf_report(p, n, "F634", &_uf_lit("'if tuple literal' is always true, perhaps remove accidental comma?")); }
+        pf_children(a, p, n, 0);
+    }
+    $elif (k == PYK_ASSERT) {
+        $var: uint64 t <- pf_nf(a, n, 0);
+        $if (pf_kind(a, t) == PYK_TUPLE && pf_llen(a, t, 0) > 0) { pf_report(p, n, "F631", &_uf_lit("assertion is always true, perhaps remove parentheses?")); }
+        pf_children(a, p, n, 0);
+    }
+    $elif (k == PYK_GLOBAL || k == PYK_NONLOCAL) { pf_h_global(a, p, n); }
+    $elif (k == PYK_GENERATOREXP || k == PYK_LISTCOMP || k == PYK_SETCOMP || k == PYK_DICTCOMP) { pf_h_comp(a, p, n); }
+    $elif (k == PYK_NAME) { pf_h_name(a, p, n); }
+    $elif (k == PYK_CONTINUE || k == PYK_BREAK) { pf_h_loopctl(a, p, n); }
+    $elif (k == PYK_RETURN || k == PYK_YIELD || k == PYK_AWAIT || k == PYK_YIELDFROM) { pf_h_yield(a, p, n); }
+    $elif (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) { pf_h_funcdef(a, p, n); }
+    $elif (k == PYK_LAMBDA) { pf_h_lambda(a, p, n); }
+    $elif (k == PYK_ARGUMENTS) { pf_children(a, p, n, 16 + 64); }
+    $elif (k == PYK_ARG) {
+        $var: uint64 b <- pf_bind_new(p, BK_ARGUMENT, pf_fname(a, p, n, 0), n);
+        pf_add_binding(a, p, n, b);
+    }
+    $elif (k == PYK_CLASSDEF) { pf_h_classdef(a, p, n); }
+    $elif (k == PYK_ASSIGN || k == PYK_NAMEDEXPR) { pf_h_assign(a, p, n); }
+    $elif (k == PYK_AUGASSIGN) {
+        pf_load(a, p, pf_nf(a, n, 0), n);
+        pf_node(a, p, pf_nf(a, n, 2), n);
+        pf_node(a, p, pf_nf(a, n, 0), n);
+    }
+    $elif (k == PYK_ANNASSIGN) { pf_h_annassign(a, p, n); }
+    $elif (k == PYK_TYPEALIAS) {
+        pf_push_scope(p, SK_TYPE);
+        pf_type_params(a, p, n, 1);
+        pf_defer(p, JOB_ANN, pf_nf(a, n, 2), n, 0, 0);
+        pf_pop_scope(p);
+        pf_node(a, p, pf_nf(a, n, 0), n);
+    }
+    $elif (k == PYK_TUPLE || k == PYK_LIST) { pf_h_tuple(a, p, n); }
+    $elif (k == PYK_IMPORT) { pf_h_import(a, p, n); }
+    $elif (k == PYK_IMPORTFROM) { pf_h_importfrom(a, p, n); }
+    $elif (k == PYK_TRY || k == PYK_TRYSTAR) { pf_h_try(a, p, n); }
+    $elif (k == PYK_EXCEPTHANDLER) { pf_h_excepthandler(a, p, n); }
+    $elif (k == PYK_COMPARE) { pf_h_compare(a, p, n); }
+    $elif (k == PYK_MATCHAS || k == PYK_MATCHMAPPING || k == PYK_MATCHSTAR) {
+        pf_store(a, p, n);
+        pf_children(a, p, n, 0);
+    }
+    $elif (k == PYK_TYPEVAR) {
+        pf_store(a, p, n);
+        pf_defer(p, JOB_ANN, pf_nf(a, n, 1), n, 0, 0);
+    }
+    $elif (k == PYK_PARAMSPEC || k == PYK_TYPEVARTUPLE) { pf_store(a, p, n); }
+    $else { pf_children(a, p, n, 0); }
+    p.depth <- p.depth - 1;
+}

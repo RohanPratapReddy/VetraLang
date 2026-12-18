@@ -1,0 +1,479 @@
+$lang: 6;
+# style_lint_sl_util.vtra : the helpers of the flake8 driver: fnmatch, path normalisation, configparser (RawConfigParser), the noqa regular expressions, the select / ignore decision engine,
+# the per-file-ignores mapping. Text is kept as UTF-8 bytes.
+$import: ../unused_find/scan;
+
+$fn: sl_lt(a: &$list[uint8], b: &$list[uint8]) -> bool { $ret _uf_cmp(a, b) < 0; }
+$fn: sl_isspace(c: uint8) -> bool { $ret c == 32 || (c >= 9 && c <= 13); }
+$fn: sl_upper(c: uint8) -> uint8 { $if (c >= 97 && c <= 122) { $ret c - 32; } $ret c; }
+$fn: sl_lower(c: uint8) -> uint8 { $if (c >= 65 && c <= 90) { $ret c + 32; } $ret c; }
+$fn: sl_isalpha(c: uint8) -> bool { $ret (c >= 65 && c <= 90) || (c >= 97 && c <= 122); }
+$fn: sl_isdigit(c: uint8) -> bool { $ret c >= 48 && c <= 57; }
+$fn: sl_strip(t: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 b <- 0;
+    $var: uint64 e <- t.len() as uint64;
+    $while (b < e && sl_isspace(t[b])) { b <- b + 1; }
+    $while (e > b && sl_isspace(t[e - 1])) { e <- e - 1; }
+    $var: $list[uint8] o <- [];
+    $while (b < e) { o.push(t[b]); b <- b + 1; }
+    $ret o;
+}
+$fn: sl_slice(t: &$list[uint8], b: uint64, e: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $while (b < e && b < t.len() as uint64) { o.push(t[b]); b <- b + 1; }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- fnmatch (Python's fnmatch.fnmatchcase on a POSIX path)
+# [seq] at p: the index after the closing bracket, or 0 when there is none; ok tells whether c is in the set
+$fn: sl_set_match(pat: &$list[uint8], p: uint64, c: uint8, ok: &mut bool) -> uint64 {
+    $var: uint64 n <- pat.len() as uint64;
+    $var: uint64 i <- p + 1;
+    $var: bool neg <- false;
+    $if (i < n && pat[i] == '!') { neg <- true; i <- i + 1; }
+    $var: uint64 first <- i;
+    $var: bool hit <- false;
+    $var: bool closed <- false;
+    $while (i < n) {
+        $if (pat[i] == ']' && i > first) { closed <- true; $break; }
+        $if (i + 2 < n && pat[i + 1] == '-' && pat[i + 2] != ']') {
+            $if (c >= pat[i] && c <= pat[i + 2]) { hit <- true; }
+            i <- i + 3;
+        } $else {
+            $if (c == pat[i]) { hit <- true; }
+            i <- i + 1;
+        }
+    }
+    $if (!closed) { $ret 0; }
+    *ok <- hit != neg;
+    $ret i + 1;
+}
+$fn: sl_fnmatch(name: &$list[uint8], pat: &$list[uint8]) -> bool {
+    $var: uint64 n <- name.len() as uint64;
+    $var: uint64 m <- pat.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 star <- m;
+    $var: uint64 mark <- 0;
+    $while (i < n) {
+        $var: bool adv <- false;
+        $if (j < m) {
+            $if (pat[j] == '*') { star <- j; mark <- i; j <- j + 1; $continue; }
+            $elif (pat[j] == '?') { i <- i + 1; j <- j + 1; adv <- true; }
+            $elif (pat[j] == '[') {
+                $var: bool ok <- false;
+                $var: uint64 nj <- sl_set_match(pat, j, name[i], &mut ok);
+                $if (nj == 0) {
+                    $if (name[i] == '[') { i <- i + 1; j <- j + 1; adv <- true; }
+                } $elif (ok) { i <- i + 1; j <- nj; adv <- true; }
+            }
+            $elif (pat[j] == name[i]) { i <- i + 1; j <- j + 1; adv <- true; }
+        }
+        $if (!adv) {
+            $if (star == m) { $ret false; }
+            mark <- mark + 1;
+            i <- mark;
+            j <- star + 1;
+        }
+    }
+    $while (j < m && pat[j] == '*') { j <- j + 1; }
+    $ret j == m;
+}
+# utils.fnmatch: true when there are no patterns
+$fn: sl_fnmatch_any(name: &$list[uint8], pats: &$list[$list[uint8]]) -> bool {
+    $if (pats.len() == 0) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < pats.len() as uint64) { $if (sl_fnmatch(name, &pats[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- paths
+# os.path.abspath(os.path.join(cwd, p)) on POSIX
+$fn: sl_abspath(cwd: &$list[uint8], p: &$list[uint8]) -> $list[uint8] {
+    $var: $list[$list[uint8]] parts <- [];
+    $var: $list[uint8] full <- [];
+    $if (p.len() > 0 && p[0] == '/') { full <- _uf_copy(p); }
+    $else { full <- _uf_copy(cwd); full.push('/'); _uf_catl(&mut full, p); }
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= full.len() as uint64) {
+        $if (i == full.len() as uint64 || full[i] == '/') {
+            $if (cur.len() == 0 || _uf_eq(&cur, ".")) { }
+            $elif (_uf_eq(&cur, "..")) { $if (parts.len() > 0) { parts.pop(); } }
+            $else { parts.push(_uf_copy(&cur)); }
+            cur <- [];
+        } $else { cur.push(full[i]); }
+        i <- i + 1;
+    }
+    $var: $list[uint8] o <- [];
+    i <- 0;
+    $while (i < parts.len() as uint64) { o.push('/'); _uf_catl(&mut o, &parts[i]); i <- i + 1; }
+    $if (o.len() == 0) { o.push('/'); }
+    $ret o;
+}
+$fn: sl_has_slash(p: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < p.len() as uint64) { $if (p[i] == '/') { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# utils.normalize_path
+$fn: sl_normalize_path(p: &$list[uint8], parent: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] r <- _uf_copy(p);
+    $if (_uf_eq(p, ".") || sl_has_slash(p)) { r <- sl_abspath(parent, p); }
+    $while (r.len() > 0 && r[r.len() as uint64 - 1] == '/') { r.pop(); }
+    $ret r;
+}
+$fn: sl_basename(p: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 i <- p.len() as uint64;
+    $while (i > 0 && p[i - 1] != '/') { i <- i - 1; }
+    $ret sl_slice(p, i, p.len() as uint64);
+}
+$fn: sl_dirname(p: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 i <- p.len() as uint64;
+    $while (i > 0 && p[i - 1] != '/') { i <- i - 1; }
+    $var: uint64 e <- i;
+    $while (e > 1 && p[e - 1] == '/') { e <- e - 1; }
+    $if (e == 0) { $ret []; }
+    $ret sl_slice(p, 0, e);
+}
+# os.path.join(a, b) for a relative b
+$fn: sl_join(a: &$list[uint8], b: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- _uf_copy(a);
+    $if (o.len() > 0 && o[o.len() as uint64 - 1] != '/') { o.push('/'); }
+    _uf_catl(&mut o, b);
+    $ret o;
+}
+# utils.matches_filename
+$fn: sl_matches_filename(cwd: &$list[uint8], path: &$list[uint8], pats: &$list[$list[uint8]]) -> bool {
+    $if (pats.len() == 0) { $ret false; }
+    $var: $list[uint8] base <- sl_basename(path);
+    $if (!_uf_eq(&base, ".") && !_uf_eq(&base, "..") && sl_fnmatch_any(&base, pats)) { $ret true; }
+    $var: $list[uint8] ab <- sl_abspath(cwd, path);
+    $ret sl_fnmatch_any(&ab, pats);
+}
+
+# ---------------------------------------------------------------- lists
+# utils.parse_comma_separated_list
+$fn: sl_split_list(t: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= t.len() as uint64) {
+        $if (i == t.len() as uint64 || t[i] == ',' || sl_isspace(t[i])) {
+            $var: $list[uint8] s <- sl_strip(&cur);
+            $if (s.len() > 0) { o.push(s); }
+            cur <- [];
+        } $else { cur.push(t[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: sl_list_copy(l: &$list[$list[uint8]]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { o.push(_uf_copy(&l[i])); i <- i + 1; }
+    $ret o;
+}
+$fn: sl_list_add(o: &mut $list[$list[uint8]], l: &$list[$list[uint8]]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { o.push(_uf_copy(&l[i])); i <- i + 1; }
+}
+# sorted(..., reverse=True)
+$fn: sl_sort_desc(l: &$list[$list[uint8]]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- sl_list_copy(l);
+    $var: uint64 i <- 1;
+    $while (i < o.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && sl_lt(&o[j - 1], &o[j])) {
+            $var: $list[uint8] t <- _uf_copy(&o[j]);
+            o[j] <- _uf_copy(&o[j - 1]);
+            o[j - 1] <- t;
+            j <- j - 1;
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: sl_starts_with_any(code: &$list[uint8], l: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) {
+        $if (code.len() >= l[i].len() && _uf_same(&sl_slice(code, 0, l[i].len() as uint64), &l[i])) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the first entry of l that code starts with
+$fn: sl_first_prefix(code: &$list[uint8], l: &$list[$list[uint8]]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) {
+        $if (code.len() >= l[i].len() && _uf_same(&sl_slice(code, 0, l[i].len() as uint64), &l[i])) { $ret l[i].len() as uint64; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- configparser.RawConfigParser
+$struct: SlIni { $list[$list[uint8]] sect; $list[uint64] osec; $list[$list[uint8]] key; $list[$list[uint8]] val; }
+$fn: sl_ini_new() -> SlIni { $ret SlIni { sect: [], osec: [], key: [], val: [] }; }
+$fn: sl_ini_has_section(g: &SlIni, name: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < g.sect.len() as uint64) { $if (_uf_eq(&g.sect[i], name)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: sl_find_sect(g: &SlIni, name: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < g.sect.len() as uint64) { $if (_uf_same(&g.sect[i], name)) { $ret i; } i <- i + 1; }
+    $ret g.sect.len() as uint64;
+}
+# reads text into g (later files override earlier ones); false when the file does not parse
+$fn: sl_ini_read(g: &mut SlIni, src: &$list[uint8]) -> bool {
+    $var: uint64 cur <- g.sect.len() as uint64;
+    $var: bool have_sect <- false;
+    $var: uint64 opt <- g.key.len() as uint64;
+    $var: bool have_opt <- false;
+    $var: uint64 indent_level <- 18446744073709551615;
+    $var: uint64 pos <- 0;
+    $var: uint64 n <- src.len() as uint64;
+    $if (n >= 3 && src[0] == 239 && src[1] == 187 && src[2] == 191) { pos <- 3; }
+    $while (pos < n) {
+        $var: uint64 e <- pos;
+        $while (e < n && src[e] != 10) { e <- e + 1; }
+        $var: $list[uint8] line <- sl_slice(src, pos, e);
+        pos <- e + 1;
+        $if (line.len() > 0 && line[line.len() as uint64 - 1] == 13) { line.pop(); }
+        $var: $list[uint8] value <- sl_strip(&line);
+        $if (value.len() > 0 && (value[0] == '#' || value[0] == ';')) { $continue; }
+        $if (value.len() == 0) {
+            $if (have_opt && have_sect) { g.val[opt].push(10); }
+            indent_level <- 18446744073709551615;
+            $continue;
+        }
+        $var: uint64 ind <- 0;
+        $while (ind < line.len() as uint64 && sl_isspace(line[ind])) { ind <- ind + 1; }
+        $if (have_sect && have_opt && ind > indent_level) {
+            g.val[opt].push(10);
+            _uf_catl(&mut g.val[opt], &value);
+            $continue;
+        }
+        indent_level <- ind;
+        $if (value[0] == '[' && value.len() > 2 && value[value.len() as uint64 - 1] == ']') {
+            $var: $list[uint8] nm <- sl_slice(&value, 1, value.len() as uint64 - 1);
+            cur <- sl_find_sect(g, &nm);
+            $if (cur == g.sect.len() as uint64) { g.sect.push(nm); }
+            have_sect <- true;
+            have_opt <- false;
+            $continue;
+        }
+        $if (!have_sect) { $ret false; }
+        $var: uint64 d <- 0;
+        $while (d < value.len() as uint64 && value[d] != '=' && value[d] != ':') { d <- d + 1; }
+        $if (d == value.len() as uint64) { $ret false; }
+        $var: $list[uint8] k <- _uf_lower(&sl_strip(&sl_slice(&value, 0, d)));
+        $var: $list[uint8] v <- sl_strip(&sl_slice(&value, d + 1, value.len() as uint64));
+        $var: uint64 at <- g.key.len() as uint64;
+        $var: uint64 q <- 0;
+        $while (q < g.key.len() as uint64) {
+            $if (g.osec[q] == cur && _uf_same(&g.key[q], &k)) { at <- q; $break; }
+            q <- q + 1;
+        }
+        $if (at == g.key.len() as uint64) { g.key.push(k); g.val.push(v); g.osec.push(cur); }
+        $else { g.val[at] <- v; }
+        opt <- at;
+        have_opt <- true;
+    }
+    # values end without their trailing blank lines
+    $var: uint64 z <- 0;
+    $while (z < g.val.len() as uint64) {
+        $while (g.val[z].len() > 0 && sl_isspace(g.val[z][g.val[z].len() as uint64 - 1])) { g.val[z].pop(); }
+        z <- z + 1;
+    }
+    $ret true;
+}
+$fn: sl_ini_get(g: &SlIni, sect: str, key: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: uint64 s <- sl_find_sect(g, &_uf_lit(sect));
+    $if (s == g.sect.len() as uint64) { $ret false; }
+    $var: uint64 q <- 0;
+    $while (q < g.key.len() as uint64) {
+        $if (g.osec[q] == s && _uf_same(&g.key[q], key)) { *out <- _uf_copy(&g.val[q]); $ret true; }
+        q <- q + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- noqa
+# the match of  # noqa(?::[\s]?(?P<codes>([A-Z]+[0-9]+(?:[,\s]+)?)+))?  (ignoring case) in text: found, and the codes group when present
+$fn: sl_noqa_search(t: &$list[uint8], has_codes: &mut bool, codes: &mut $list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i + 6 <= n) {
+        $if (t[i] == '#' && t[i + 1] == ' ' && sl_lower(t[i + 2]) == 'n' && sl_lower(t[i + 3]) == 'o' && sl_lower(t[i + 4]) == 'q' && sl_lower(t[i + 5]) == 'a') {
+            *has_codes <- false;
+            $var: uint64 p <- i + 6;
+            $if (p < n && t[p] == ':') {
+                p <- p + 1;
+                $if (p < n && sl_isspace(t[p])) { p <- p + 1; }
+                $var: uint64 cs <- p;
+                $var: uint64 last <- p;
+                $var: bool any <- false;
+                $while (p < n) {
+                    $var: uint64 q <- p;
+                    $while (q < n && sl_isalpha(t[q])) { q <- q + 1; }
+                    $if (q == p) { $break; }
+                    $var: uint64 d <- q;
+                    $while (d < n && sl_isdigit(t[d])) { d <- d + 1; }
+                    $if (d == q) { $break; }
+                    $while (d < n && (t[d] == ',' || sl_isspace(t[d]))) { d <- d + 1; }
+                    p <- d;
+                    last <- d;
+                    any <- true;
+                }
+                $if (any) { *has_codes <- true; *codes <- sl_slice(t, cs, last); }
+            }
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# Violation.is_inline_ignored
+$fn: sl_inline_ignored(line: &$list[uint8], code: &$list[uint8]) -> bool {
+    $var: bool hc <- false;
+    $var: $list[uint8] cs <- [];
+    $if (!sl_noqa_search(line, &mut hc, &mut cs)) { $ret false; }
+    $if (!hc) { $ret true; }
+    $var: $list[$list[uint8]] codes <- sl_split_list(&cs);
+    $ret sl_starts_with_any(code, &codes);
+}
+# NOQA_FILE.match(line):  \s*# flake8[:=]\s*noqa  (ignoring case)
+$fn: sl_noqa_file_at(t: &$list[uint8], from: uint64) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- from;
+    $while (i < n && sl_isspace(t[i])) { i <- i + 1; }
+    $if (i + 9 > n || t[i] != '#' || t[i + 1] != ' ') { $ret false; }
+    $var: $list[uint8] w <- _uf_lit("flake8");
+    $var: uint64 k <- 0;
+    $while (k < 6) { $if (sl_lower(t[i + 2 + k]) != w[k]) { $ret false; } k <- k + 1; }
+    i <- i + 8;
+    $if (t[i] != ':' && t[i] != '=') { $ret false; }
+    i <- i + 1;
+    $while (i < n && sl_isspace(t[i])) { i <- i + 1; }
+    $if (i + 4 > n) { $ret false; }
+    $ret sl_lower(t[i]) == 'n' && sl_lower(t[i + 1]) == 'o' && sl_lower(t[i + 2]) == 'q' && sl_lower(t[i + 3]) == 'a';
+}
+
+# ---------------------------------------------------------------- the decision engine (flake8.style_guide.DecisionEngine)
+$struct: SlDecider { $list[$list[uint8]] sel_exp; $list[$list[uint8]] ign_exp; $list[$list[uint8]] sel; $list[$list[uint8]] ign; }
+$fn: sl_default_ignore() -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[str] d <- ["E121", "E123", "E126", "E226", "E24", "E704", "W503", "W504"];
+    $var: uint64 i <- 0;
+    $while (i < d.len()) { o.push(_uf_lit(d[i])); i <- i + 1; }
+    $ret o;
+}
+$fn: sl_decider_new(has_select: bool, select: &$list[$list[uint8]], extend_select: &$list[$list[uint8]], has_ignore: bool, ignore: &$list[$list[uint8]], extend_ignore: &$list[$list[uint8]]) -> SlDecider {
+    $var: $list[$list[uint8]] se <- [];
+    $if (has_select) { sl_list_add(&mut se, select); }
+    sl_list_add(&mut se, extend_select);
+    $var: $list[$list[uint8]] ie <- [];
+    $if (has_ignore) { sl_list_add(&mut ie, ignore); }
+    sl_list_add(&mut ie, extend_ignore);
+    $var: $list[$list[uint8]] s <- [];
+    $if (has_select) { sl_list_add(&mut s, select); }
+    $else { s.push(_uf_lit("C90")); s.push(_uf_lit("E")); s.push(_uf_lit("F")); s.push(_uf_lit("W")); }
+    sl_list_add(&mut s, extend_select);
+    $var: $list[$list[uint8]] ig <- [];
+    $if (has_ignore) { sl_list_add(&mut ig, ignore); }
+    $else { sl_list_add(&mut ig, &sl_default_ignore()); }
+    sl_list_add(&mut ig, extend_ignore);
+    $ret SlDecider { sel_exp: sl_sort_desc(&se), ign_exp: sl_sort_desc(&ie), sel: sl_sort_desc(&s), ign: sl_sort_desc(&ig) };
+}
+# true when the code is selected
+$fn: sl_decide(d: &SlDecider, code: &$list[uint8]) -> bool {
+    # selected: 0 Selected.Explicitly, 1 Selected.Implicitly, 2 Ignored.Implicitly
+    $var: uint64 s <- 2;
+    $if (sl_starts_with_any(code, &d.sel_exp)) { s <- 0; }
+    $elif (sl_starts_with_any(code, &d.sel)) { s <- 1; }
+    # ignored: 0 Ignored.Explicitly, 1 Ignored.Implicitly, 2 Selected.Implicitly
+    $var: uint64 g <- 2;
+    $if (sl_starts_with_any(code, &d.ign_exp)) { g <- 0; }
+    $elif (sl_starts_with_any(code, &d.ign)) { g <- 1; }
+    $if (s != 2 && g == 2) { $ret true; }
+    $if (s == 2 && g != 2) { $ret false; }
+    $if (s == 0 && g != 0) { $ret true; }
+    $if (s != 0 && g == 0) { $ret false; }
+    $if (s == 2 && g == 2) { $ret false; }
+    $ret sl_first_prefix(code, &d.sel) > sl_first_prefix(code, &d.ign);
+}
+
+# ---------------------------------------------------------------- per-file-ignores (utils.parse_files_to_codes_mapping)
+$fn: sl_is_code_at(t: &$list[uint8], i: uint64, len: &mut uint64) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 j <- i;
+    $while (j < n && t[j] >= 65 && t[j] <= 90) { j <- j + 1; }
+    $if (j == i) { $ret false; }
+    $while (j < n && sl_isdigit(t[j])) { j <- j + 1; }
+    $if (j < n && !sl_isspace(t[j]) && t[j] != ',') { $ret false; }
+    *len <- j - i;
+    $ret true;
+}
+# the pairs of a pattern and its codes; false (and bad) when the text is not a mapping
+$fn: sl_parse_per_file(t: &$list[uint8], pats: &mut $list[$list[uint8]], codes: &mut $list[$list[$list[uint8]]]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: $list[uint8] stripped <- sl_strip(t);
+    $if (stripped.len() == 0) { $ret true; }
+    $var: bool seen_sep <- true;
+    $var: bool seen_colon <- false;
+    $var: $list[$list[uint8]] files <- [];
+    $var: $list[$list[uint8]] cs <- [];
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        # 0 eof 1 code 2 file 3 colon 4 comma 5 ws
+        $var: uint64 tp <- 0;
+        $var: $list[uint8] src <- [];
+        $if (i < n) {
+            $var: uint64 cl <- 0;
+            $var: uint64 j <- i;
+            $if (sl_is_code_at(t, i, &mut cl)) { tp <- 1; j <- i + cl; }
+            $elif (!sl_isspace(t[i]) && t[i] != ':' && t[i] != ',') {
+                $while (j < n && !sl_isspace(t[j]) && t[j] != ':' && t[j] != ',') { j <- j + 1; }
+                tp <- 2;
+            } $else {
+                # \s*:\s*  |  \s*,\s*  |  \s+
+                $var: uint64 k <- i;
+                $while (k < n && sl_isspace(t[k])) { k <- k + 1; }
+                $if (k < n && t[k] == ':') { tp <- 3; k <- k + 1; $while (k < n && sl_isspace(t[k])) { k <- k + 1; } }
+                $elif (k < n && t[k] == ',') { tp <- 4; k <- k + 1; $while (k < n && sl_isspace(t[k])) { k <- k + 1; } }
+                $else { tp <- 5; }
+                j <- k;
+            }
+            src <- sl_strip(&sl_slice(t, i, j));
+            i <- j;
+        } $else { i <- i + 1; }
+        $if (tp == 4 || tp == 5) { seen_sep <- true; }
+        $elif (!seen_colon) {
+            $if (tp == 3) { seen_colon <- true; seen_sep <- true; }
+            $elif (seen_sep && tp == 2) { files.push(src); seen_sep <- false; }
+            $else { $ret false; }
+        } $else {
+            $if (tp == 0) {
+                $if (cs.len() > 0) {
+                    $var: uint64 f <- 0;
+                    $while (f < files.len() as uint64) { pats.push(_uf_copy(&files[f])); codes.push(sl_list_copy(&cs)); f <- f + 1; }
+                }
+                seen_sep <- true; seen_colon <- false; files <- []; cs <- [];
+            }
+            $elif (seen_sep && tp == 1) { cs.push(src); seen_sep <- false; }
+            $elif (seen_sep && tp == 2) {
+                $if (cs.len() > 0) {
+                    $var: uint64 f2 <- 0;
+                    $while (f2 < files.len() as uint64) { pats.push(_uf_copy(&files[f2])); codes.push(sl_list_copy(&cs)); f2 <- f2 + 1; }
+                }
+                seen_sep <- true; seen_colon <- false; files <- []; cs <- [];
+                files.push(src);
+                seen_sep <- false;
+            }
+            $else { $ret false; }
+        }
+    }
+    $ret true;
+}

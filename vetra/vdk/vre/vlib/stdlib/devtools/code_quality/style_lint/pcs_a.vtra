@@ -1,0 +1,620 @@
+$lang: 6;
+# style_lint_pcs_a.vtra : the logical line (flake8's build_logical_line) and the first group of pycodestyle logical checks: E741/E742/E743, E722, E30x, E20x, E27x, E275,
+#   E11x, E401, E402, E70x, E502. Positions are offsets into the logical line (fl_emit_off) or (row, column) pairs (fl_emit_pos).
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./tok;
+$import: ./fctx;
+
+$const: uint64 PY_NONE_IDX <- 18446744073709551615;
+
+# ---------------------------------------------------------------- helpers for the pattern matchers
+$fn: lg_word(l: &$list[uint32], i: uint64) -> bool {
+    $if (i >= l.len() as uint64) { $ret false; }
+    $ret cp_isword(l[i]);
+}
+# \b at index i
+$fn: lg_bound(l: &$list[uint32], i: uint64) -> bool {
+    $var: bool a <- false;
+    $if (i > 0) { a <- lg_word(l, i - 1); }
+    $ret a != lg_word(l, i);
+}
+$fn: lg_space_at(l: &$list[uint32], i: uint64) -> bool {
+    $if (i >= l.len() as uint64) { $ret false; }
+    $ret cp_isspace(l[i]);
+}
+# end of the whitespace run that starts at i
+$fn: lg_ws_end(l: &$list[uint32], i: uint64) -> uint64 {
+    $var: uint64 p <- i;
+    $while (p < l.len() as uint64 && cp_isspace(l[p])) { p <- p + 1; }
+    $ret p;
+}
+# STARTSWITH_DEF_REGEX `^(async\s+def|def)\b` on l[from:]; returns the end of the match or PY_NONE_IDX
+$fn: lg_def_start(l: &$list[uint32], from: uint64) -> uint64 {
+    $if (cp_at(l, from, "def") && lg_bound(l, from + 3)) { $ret from + 3; }
+    $if (cp_at(l, from, "async")) {
+        $var: uint64 p <- lg_ws_end(l, from + 5);
+        $if (p > from + 5 && cp_at(l, p, "def") && lg_bound(l, p + 3)) { $ret p + 3; }
+    }
+    $ret PY_NONE_IDX;
+}
+# STARTSWITH_TOP_LEVEL_REGEX `^(async\s+def\s+|def\s+|class\s+|@)`
+$fn: lg_top_level(l: &$list[uint32]) -> bool {
+    $if (cp_at(l, 0, "@")) { $ret true; }
+    $if (cp_at(l, 0, "def") && lg_space_at(l, 3)) { $ret true; }
+    $if (cp_at(l, 0, "class") && lg_space_at(l, 5)) { $ret true; }
+    $if (cp_at(l, 0, "async")) {
+        $var: uint64 p <- lg_ws_end(l, 5);
+        $if (p > 5 && cp_at(l, p, "def") && lg_space_at(l, p + 3)) { $ret true; }
+    }
+    $ret false;
+}
+# DOCSTRING_REGEX `u?r?["']` at the start
+$fn: lg_docstring_start(l: &$list[uint32]) -> bool {
+    $var: uint64 p <- 0;
+    $if (cp_at(l, p, "u")) { p <- p + 1; }
+    $if (cp_at(l, p, "r")) { p <- p + 1; }
+    $if (p < l.len() as uint64 && (l[p] == 34 || l[p] == 39)) { $ret true; }
+    $ret false;
+}
+
+# mutate_string: the text of a string token with its contents replaced by x
+$fn: lg_mute(t: &$list[uint32]) -> $list[uint32] {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n == 0) { $ret cp_copy(t); }
+    $var: uint32 q <- t[n - 1];
+    $var: uint64 start <- 0;
+    $while (start < n && t[start] != q) { start <- start + 1; }
+    start <- start + 1;
+    $var: int64 en <- n as int64 - 1;
+    $var: int64 st <- start as int64;
+    $if (n >= 3 && t[n - 1] == t[n - 2] && t[n - 2] == t[n - 3] && (q == 34 || q == 39)) { st <- st + 2; en <- en - 2; }
+    $var: $list[uint32] o <- [];
+    $var: int64 i <- 0;
+    $while (i < st && i < n as int64) { o.push(t[i as uint64]); i <- i + 1; }
+    $var: int64 k <- st;
+    $while (k < en) { o.push(120); k <- k + 1; }
+    $var: int64 j <- en;
+    $if (j < 0) { j <- 0; }
+    $while (j < n as int64) { o.push(t[j as uint64]); j <- j + 1; }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- the logical line
+# builds c.logical_line and the mapping from c.toks; returns the comments' text joined in `comments`; false when the line has no tokens that count
+$fn: fl_build_logical(c: &mut FlCtx, comments: &mut $list[uint32]) -> bool {
+    $var: $list[uint32] logical <- [];
+    c.map_off <- [];
+    c.map_row <- [];
+    c.map_col <- [];
+    $var: bool have_map <- false;
+    $var: bool have_prev <- false;
+    $var: uint64 prow <- 0;
+    $var: uint64 pcol <- 0;
+    $var: uint64 k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $var: uint64 t <- c.toks[k];
+        $if (ty == FT_NL || ty == FT_NEWLINE || ty == FT_INDENT || ty == FT_DEDENT) { k <- k + 1; }
+        $else {
+            $if (!have_map) {
+                c.map_off.push(0); c.map_row.push(tk_sr(c, k)); c.map_col.push(tk_sc(c, k));
+                have_map <- true;
+            }
+            $if (ty == FT_COMMENT) {
+                $var: uint64 z <- c.tk.b[t];
+                $while (z < c.tk.e[t]) { comments.push(c.buf[z]); z <- z + 1; }
+                k <- k + 1;
+            } $else {
+                $var: uint64 erow <- tk_er(c, k);
+                $var: uint64 ecol <- tk_ec(c, k);
+                $var: uint64 b <- c.tk.b[t];
+                $var: uint64 e <- c.tk.e[t];
+                $var: uint64 tlen <- e - b;
+                $var: uint64 bc <- 0;
+                $if (ty == FT_FMIDDLE || ty == FT_TMIDDLE) {
+                    $var: uint64 z <- b;
+                    $while (z < e) { $if (c.buf[z] == 123 || c.buf[z] == 125) { bc <- bc + 1; } z <- z + 1; }
+                    ecol <- ecol + bc;
+                    tlen <- tlen + bc;
+                }
+                $var: bool lead <- false;
+                $if (have_prev) {
+                    $var: uint64 srow <- tk_sr(c, k);
+                    $var: uint64 scol <- tk_sc(c, k);
+                    $if (prow != srow) {
+                        $var: uint32 pt <- 0;
+                        $if (prow >= 1 && prow <= c.lines.len() as uint64) {
+                            $var: uint64 ln <- c.lines[prow - 1].len() as uint64;
+                            $if (pcol >= 1 && pcol - 1 < ln) { pt <- c.lines[prow - 1][pcol - 1]; }
+                            $elif (pcol == 0 && ln > 0) { pt <- c.lines[prow - 1][ln - 1]; }
+                        }
+                        # `text not in "}])"` on the (muted) text: the text is a substring of "}])" only when it is one of those characters in order
+                        $var: bool in_close <- false;
+                        $if (ty == FT_FMIDDLE || ty == FT_TMIDDLE) { in_close <- tlen == 0; }
+                        $elif (ty != FT_STRING) { in_close <- tok_in(c, t, "}])"); }
+                        $if (pt == 44 || (pt != 123 && pt != 91 && pt != 40 && !in_close)) { lead <- true; }
+                    } $elif (pcol != scol) {
+                        $var: uint64 gi <- pcol;
+                        $if (srow >= 1 && srow <= c.lines.len() as uint64) {
+                            $while (gi < scol && gi < c.lines[srow - 1].len() as uint64) { logical.push(c.lines[srow - 1][gi]); gi <- gi + 1; }
+                        }
+                    }
+                }
+                $if (lead) { logical.push(32); }
+                $if (ty == FT_FMIDDLE || ty == FT_TMIDDLE) {
+                    $var: uint64 z <- 0;
+                    $while (z < tlen) { logical.push(120); z <- z + 1; }
+                } $elif (ty == FT_STRING) {
+                    $var: $list[uint32] text <- cp_slice(&c.buf, b, e);
+                    $var: $list[uint32] mt <- lg_mute(&text);
+                    cp_cat(&mut logical, &mt);
+                } $else {
+                    $var: uint64 z <- b;
+                    $while (z < e) { logical.push(c.buf[z]); z <- z + 1; }
+                }
+                c.map_off.push(logical.len() as uint64); c.map_row.push(erow); c.map_col.push(ecol);
+                prow <- erow;
+                pcol <- ecol;
+                have_prev <- true;
+                k <- k + 1;
+            }
+        }
+    }
+    c.logical_line <- logical;
+    $ret have_map;
+}
+# flake8's find_offset: the (row, col) of an offset of the logical line; row 0 when out of range
+$fn: fl_find_offset(c: &FlCtx, off: uint64, row: &mut uint64, col: &mut uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.map_off.len() as uint64) {
+        $if (off <= c.map_off[i]) {
+            *row <- c.map_row[i];
+            *col <- c.map_col[i] + off - c.map_off[i];
+            $ret;
+        }
+        i <- i + 1;
+    }
+    *row <- 0;
+    *col <- 0;
+}
+
+# ---------------------------------------------------------------- E741 E742 E743
+$fn: _pa_ambig(t: &$list[uint32]) -> bool { $ret t.len() as uint64 == 1 && (t[0] == 108 || t[0] == 79 || t[0] == 73); }
+$fn: _pa_ambig_k(c: &FlCtx, k: uint64) -> bool {
+    $if (tk_len(c, k) != 1) { $ret false; }
+    $var: uint32 ch <- tk_ch(c, k, 0);
+    $ret ch == 108 || ch == 79 || ch == 73;
+}
+$fn: pcs_ambiguous_identifier(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: bool has_func <- false;
+    $var: uint64 func_depth <- 0;
+    $var: bool seen_colon <- false;
+    $var: int64 brace_depth <- 0;
+    $var: uint64 pk <- 0;
+    $var: uint64 n <- tk_n(c);
+    $var: uint64 index <- 1;
+    $while (index < n) {
+        $var: bool has_ident <- false;
+        $var: uint64 ik <- 0;
+        $var: uint64 prow <- 0;
+        $var: uint64 pcol <- 0;
+        $if (tk_is(c, pk, "def") || tk_is(c, pk, "lambda")) { has_func <- true; func_depth <- brace_depth as uint64; seen_colon <- false; }
+        $elif (has_func && tk_is(c, index, ":") && brace_depth == func_depth as int64) { seen_colon <- true; }
+        $if (tk_in(c, index, "([{")) { brace_depth <- brace_depth + 1; }
+        $elif (tk_in(c, index, ")]}")) { brace_depth <- brace_depth - 1; }
+        $if (tk_is(c, index, ":=") || (tk_is(c, index, "=") && brace_depth == 0)) {
+            $if (_pa_ambig_k(c, pk)) { has_ident <- true; ik <- pk; prow <- tk_sr(c, pk); pcol <- tk_sc(c, pk); }
+        }
+        $if (tk_is(c, pk, "as") || tk_is(c, pk, "for") || tk_is(c, pk, "global") || tk_is(c, pk, "nonlocal")) {
+            $if (_pa_ambig_k(c, index)) { has_ident <- true; ik <- index; prow <- tk_sr(c, index); pcol <- tk_sc(c, index); }
+        }
+        $if (has_func && !seen_colon && index + 1 < n) {
+            $if (tk_in(c, index + 1, ":,=)") && (tk_is(c, pk, "lambda") || tk_is(c, pk, ",") || tk_is(c, pk, "*") || tk_is(c, pk, "**") || tk_is(c, pk, "(")) && _pa_ambig_k(c, index)) {
+                has_ident <- true; ik <- index; prow <- tk_sr(c, index); pcol <- tk_sc(c, index);
+            }
+        }
+        $if (tk_is(c, pk, "class") && _pa_ambig_k(c, index)) {
+            $var: $list[uint8] m <- fl_lit("E742 ambiguous class definition '");
+            m.push(tk_ch(c, index, 0) as uint8); m.push(39);
+            fl_emit_pos(o, tk_sr(c, index), tk_sc(c, index), &m);
+        }
+        $if (tk_is(c, pk, "def") && _pa_ambig_k(c, index)) {
+            $var: $list[uint8] m <- fl_lit("E743 ambiguous function definition '");
+            m.push(tk_ch(c, index, 0) as uint8); m.push(39);
+            fl_emit_pos(o, tk_sr(c, index), tk_sc(c, index), &m);
+        }
+        $if (has_ident) {
+            $var: $list[uint8] m <- fl_lit("E741 ambiguous variable name '");
+            m.push(tk_ch(c, ik, 0) as uint8); m.push(39);
+            fl_emit_pos(o, prow, pcol, &m);
+        }
+        pk <- index;
+        index <- index + 1;
+    }
+}
+
+# ---------------------------------------------------------------- E722
+$fn: pcs_bare_except(c: &FlCtx, o: &mut FlOut) -> void {
+    $if (cp_at(&c.logical_line, 0, "except")) {
+        $var: uint64 p <- lg_ws_end(&c.logical_line, 6);
+        $if (p < c.logical_line.len() as uint64 && c.logical_line[p] == 58) { fl_emit_off(o, 0, &fl_lit("E722 do not use bare 'except'")); }
+    }
+}
+
+# ---------------------------------------------------------------- blank lines E301..E306
+$fn: _pa_is_one_liner(c: &FlCtx) -> bool {
+    $if (!lg_top_level(&c.logical_line)) { $ret false; }
+    $var: uint64 line_idx <- c.line_number - 1;
+    $var: uint64 prev_indent <- 0;
+    $if (c.line_number >= 2) { prev_indent <- fl_expand_indent(&c.lines[line_idx - 1]); }
+    $if (prev_indent > c.indent_level) { $ret false; }
+    $var: uint64 nl <- c.lines.len() as uint64;
+    $var: bool found <- false;
+    $while (line_idx < nl && !found) {
+        $var: $list[uint32] line <- cp_strip(&c.lines[line_idx]);
+        $if (!cp_starts(&line, "@") && lg_top_level(&line)) { found <- true; }
+        $else { line_idx <- line_idx + 1; }
+    }
+    $if (!found) { $ret false; }
+    $var: uint64 next_idx <- line_idx + 1;
+    $while (next_idx < nl) {
+        $var: $list[uint32] l2 <- cp_strip(&c.lines[next_idx]);
+        $if (l2.len() as uint64 > 0) { $ret fl_expand_indent(&c.lines[next_idx]) <= c.indent_level; }
+        next_idx <- next_idx + 1;
+    }
+    $ret true;
+}
+$fn: pcs_blank_lines(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 top <- 2;
+    $var: uint64 method <- 1;
+    $if (c.previous_logical.len() as uint64 == 0 && c.blank_before < top) { $ret; }
+    $if (cp_starts(&c.previous_logical, "@")) {
+        $if (c.blank_lines > 0) { fl_emit_off(o, 0, &fl_lit("E304 blank lines found after function decorator")); }
+    } $elif (c.blank_lines > top || (c.indent_level > 0 && c.blank_lines == method + 1)) {
+        fl_emit_off(o, 0, &fl_msg_n("E303 too many blank lines (", c.blank_lines, ")"));
+    } $elif (lg_top_level(&c.logical_line)) {
+        $if (_pa_is_one_liner(c) && c.blank_before == 0) { $ret; }
+        $if (c.indent_level > 0) {
+            $if (!(c.blank_before == method || c.previous_indent_level < c.indent_level || lg_docstring_start(&c.previous_logical))) {
+                $var: uint64 ancestor <- c.indent_level;
+                $var: bool nested <- false;
+                $var: int64 idx <- c.line_number as int64 - 2;
+                $var: int64 nlines <- c.lines.len() as int64;
+                $if (idx < 0) { idx <- idx + nlines; }
+                $if (idx >= nlines) { idx <- nlines - 1; }
+                $var: bool stop <- false;
+                $while (!stop && idx >= 0) {
+                    $var: $list[uint32] line <- cp_copy(&c.lines[idx as uint64]);
+                    $var: $list[uint32] st <- cp_strip(&line);
+                    $if (st.len() as uint64 > 0 && fl_expand_indent(&line) < ancestor) {
+                        ancestor <- fl_expand_indent(&line);
+                        $var: $list[uint32] ls <- cp_lstrip(&line);
+                        nested <- lg_def_start(&ls, 0) != PY_NONE_IDX;
+                        $if (nested || ancestor == 0) { stop <- true; }
+                    }
+                    idx <- idx - 1;
+                }
+                $if (nested) { fl_emit_off(o, 0, &fl_msg_n("E306 expected ", method, " blank line before a nested definition, found 0")); }
+                $else { fl_emit_off(o, 0, &fl_msg_n("E301 expected ", method, " blank line, found 0")); }
+            }
+        } $elif (c.blank_before != top) {
+            $var: $list[uint8] m <- fl_msg_n("E302 expected ", top, " blank lines, found ");
+            _uf_num(&mut m, c.blank_before);
+            fl_emit_off(o, 0, &m);
+        }
+    } $elif (c.logical_line.len() as uint64 > 0 && c.indent_level == 0 && c.blank_before != top
+             && (cp_starts(&c.previous_unindented_logical_line, "def ") || cp_starts(&c.previous_unindented_logical_line, "class "))) {
+        $var: $list[uint8] m <- fl_msg_n("E305 expected ", top, " blank lines after class or function definition, found ");
+        _uf_num(&mut m, c.blank_before);
+        fl_emit_off(o, 0, &m);
+    }
+}
+
+# ---------------------------------------------------------------- E201 E202 E203 E204
+$fn: pcs_extraneous_whitespace(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 n <- c.logical_line.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i + 1 < n) {
+        $var: uint32 a <- c.logical_line[i];
+        $var: uint32 b <- c.logical_line[i + 1];
+        $var: bool matched <- false;
+        $if ((a == 91 || a == 40 || a == 123) && (b == 32 || b == 9)) {
+            matched <- true;
+            $var: $list[uint8] m <- fl_lit("E201 whitespace after '");
+            m.push(a as uint8); m.push(39);
+            fl_emit_off(o, i + 1, &m);
+        } $elif ((a == 32 || a == 9) && (b == 93 || b == 125 || b == 41 || b == 44 || b == 59 || b == 58) && !(i + 2 < n && c.logical_line[i + 2] == 61)) {
+            matched <- true;
+            $var: uint32 prevc <- 0;
+            $if (i == 0) { prevc <- c.logical_line[n - 1]; } $else { prevc <- c.logical_line[i - 1]; }
+            $if (prevc != 44) {
+                $var: $list[uint8] m <- fl_lit("E203 whitespace before '");
+                $if (b == 125 || b == 93 || b == 41) { m <- fl_lit("E202 whitespace before '"); }
+                m.push(b as uint8); m.push(39);
+                fl_emit_off(o, i, &m);
+            }
+        }
+        $if (matched) { i <- i + 2; } $else { i <- i + 1; }
+    }
+    $if (cp_at(&c.logical_line, 0, "@") && lg_space_at(&c.logical_line, 1)) { fl_emit_off(o, 1, &fl_lit("E204 whitespace after decorator '@'")); }
+}
+
+# ---------------------------------------------------------------- E271 .. E274
+# the keyword (of KEYWORD_REGEX) that ends at or starts at j: its length, 0 when there is none with word boundaries
+$fn: _pa_kw_at(l: &$list[uint32], j: uint64) -> uint64 {
+    $if (j >= l.len() as uint64 || !cp_isword(l[j])) { $ret 0; }
+    $if (!lg_bound(l, j)) { $ret 0; }
+    $var: uint64 e <- j;
+    $while (e < l.len() as uint64 && cp_isword(l[e])) { e <- e + 1; }
+    $var: $list[uint32] w <- cp_slice(l, j, e);
+    $if (fl_in_keywords(&w)) { $ret e - j; }
+    $ret 0;
+}
+$fn: pcs_whitespace_around_keywords(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 n <- c.logical_line.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        $var: uint64 j <- lg_ws_end(&c.logical_line, i);
+        $var: uint64 kl <- _pa_kw_at(&c.logical_line, j);
+        $if (kl > 0) {
+            $var: uint64 e <- j + kl;
+            $var: uint64 f <- lg_ws_end(&c.logical_line, e);
+            $var: bool tab1 <- false;
+            $var: uint64 z <- i;
+            $while (z < j) { $if (c.logical_line[z] == 9) { tab1 <- true; } z <- z + 1; }
+            $if (tab1) { fl_emit_off(o, i, &fl_lit("E274 tab before keyword")); }
+            $elif (j - i > 1) { fl_emit_off(o, i, &fl_lit("E272 multiple spaces before keyword")); }
+            $var: bool tab2 <- false;
+            z <- e;
+            $while (z < f) { $if (c.logical_line[z] == 9) { tab2 <- true; } z <- z + 1; }
+            $if (tab2) { fl_emit_off(o, e, &fl_lit("E273 tab after keyword")); }
+            $elif (f - e > 1) { fl_emit_off(o, e, &fl_lit("E271 multiple spaces after keyword")); }
+            i <- f;
+        } $else {
+            $if (j > i) { i <- j + 1; } $else { i <- i + 1; }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- E275
+$fn: pcs_missing_whitespace_after_keyword(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 n <- tk_n(c);
+    $var: uint64 k <- 0;
+    $while (k + 1 < n) {
+        $if (tk_ty(c, k) == FT_NAME && tk_same_end_start(c, k, k + 1)) {
+            $var: uint64 t0 <- c.toks[k];
+            $var: uint64 t1 <- c.toks[k + 1];
+            $if (tok_iskeyword(c, t0) && !tok_singleton(c, t0) && !(tok_is(c, t0, "except") && tok_is(c, t1, "*")) && !(tok_is(c, t0, "yield") && tok_is(c, t1, ")"))
+                && tk_len(c, k + 1) > 0 && !tok_is(c, t1, ":") && !tok_is(c, t1, "\n")) {
+                fl_emit_pos(o, tk_er(c, k), tk_ec(c, k), &fl_lit("E275 missing whitespace after keyword"));
+            }
+        }
+        k <- k + 1;
+    }
+}
+
+# ---------------------------------------------------------------- E111 .. E117
+$fn: pcs_indentation(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: bool code <- c.logical_line.len() as uint64 > 0;
+    $var: uint64 add <- 0;
+    $if (!code) { add <- 3; }
+    $var: $list[uint8] suffix <- [];
+    $if (!code) { suffix <- fl_lit(" (comment)"); }
+    $if (c.indent_level % c.indent_size != 0) {
+        $var: $list[uint8] m <- fl_msg_n("E11", 1 + add, " indentation is not a multiple of ");
+        _uf_num(&mut m, c.indent_size);
+        _uf_catl(&mut m, &suffix);
+        fl_emit_off(o, 0, &m);
+    }
+    $var: bool expect <- cp_ends(&c.previous_logical, ":");
+    $if (expect && c.indent_level <= c.previous_indent_level) {
+        $var: $list[uint8] m <- fl_msg_n("E11", 2 + add, " expected an indented block");
+        _uf_catl(&mut m, &suffix);
+        fl_emit_off(o, 0, &m);
+    } $elif (!expect && c.indent_level > c.previous_indent_level) {
+        $var: $list[uint8] m <- fl_msg_n("E11", 3 + add, " unexpected indentation");
+        _uf_catl(&mut m, &suffix);
+        fl_emit_off(o, 0, &m);
+    }
+    $if (expect) {
+        $var: uint64 amount <- 4;
+        $if (c.indent_char == 9) { amount <- 8; }
+        $if (c.indent_level > c.previous_indent_level + amount) {
+            $var: $list[uint8] m <- fl_lit("E117 over-indented");
+            _uf_catl(&mut m, &suffix);
+            fl_emit_off(o, 0, &m);
+        }
+    }
+}
+
+# ---------------------------------------------------------------- E401
+$fn: pcs_imports_on_separate_lines(c: &FlCtx, o: &mut FlOut) -> void {
+    $if (cp_starts(&c.logical_line, "import ")) {
+        $var: uint64 found <- cp_find_ch(&c.logical_line, 44, 0);
+        $if (found != PY_NONE_IDX) {
+            $var: uint64 semi <- cp_find_ch(&c.logical_line, 59, 0);
+            $if (semi == PY_NONE_IDX || semi >= found) { fl_emit_off(o, found, &fl_lit("E401 multiple imports on one line")); }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- E402
+$fn: _pa_string_literal(l: &$list[uint32]) -> bool {
+    $if (l.len() as uint64 == 0) { $ret false; }
+    $var: uint32 f <- l[0];
+    $if (f == 117 || f == 85 || f == 98 || f == 66 || f == 114 || f == 82) {
+        $if (l.len() as uint64 < 2) { $ret false; }
+        f <- l[1];
+    }
+    $ret f == 34 || f == 39;
+}
+# DUNDER_REGEX `^__([^\s]+)__(?::\s*[a-zA-Z.0-9_\[\]\"]+)? = `
+$fn: _pa_dunder(l: &$list[uint32]) -> bool {
+    $if (!cp_at(l, 0, "__")) { $ret false; }
+    $var: uint64 n <- l.len() as uint64;
+    $var: uint64 w <- 2;
+    $while (w < n && !cp_isspace(l[w])) { w <- w + 1; }
+    $var: uint64 p <- w;
+    $while (p >= 5) {
+        $if (p >= 2 && l[p - 2] == 95 && l[p - 1] == 95) {
+            $var: uint64 after <- p;
+            $var: bool ok <- false;
+            $if (after < n && l[after] == 58) {
+                $var: uint64 q <- lg_ws_end(l, after + 1);
+                $var: uint64 r <- q;
+                $while (r < n && (cp_isalpha_ascii(l[r]) || cp_isdigit_ascii(l[r]) || l[r] == 46 || l[r] == 95 || l[r] == 91 || l[r] == 93 || l[r] == 34)) { r <- r + 1; }
+                $if (r > q && cp_at(l, r, " = ")) { ok <- true; }
+            }
+            $if (!ok && cp_at(l, after, " = ")) { ok <- true; }
+            $if (ok) { $ret true; }
+        }
+        p <- p - 1;
+    }
+    $ret false;
+}
+$fn: pcs_module_imports_on_top(c: &FlCtx, o: &mut FlOut) -> void {
+    $if (c.indent_level > 0) { $ret; }
+    $if (c.logical_line.len() as uint64 == 0) { $ret; }
+    $if (cp_starts(&c.logical_line, "import ") || cp_starts(&c.logical_line, "from ") || cp_starts(&c.logical_line, "lazy import ") || cp_starts(&c.logical_line, "lazy from ")) {
+        $if (o.seen_non_imports) { fl_emit_off(o, 0, &fl_lit("E402 module level import not at top of file")); }
+    } $elif (!o.seen_non_imports) {
+        $if (_pa_dunder(&c.logical_line)) { $ret; }
+        $if (cp_starts(&c.logical_line, "try") || cp_starts(&c.logical_line, "except") || cp_starts(&c.logical_line, "else") || cp_starts(&c.logical_line, "finally") || cp_starts(&c.logical_line, "with") || cp_starts(&c.logical_line, "if") || cp_starts(&c.logical_line, "elif")) { $ret; }
+        $if (_pa_string_literal(&c.logical_line)) {
+            $if (o.seen_docstring) { o.seen_non_imports <- true; } $else { o.seen_docstring <- true; }
+        } $else { o.seen_non_imports <- true; }
+    }
+}
+
+# ---------------------------------------------------------------- E701 .. E704, E731
+# STARTSWITH_INDENT_STATEMENT_REGEX `^\s*(def|async\s+def|for|async\s+for|if|elif|else|try|except|finally|with|async\s+with|class|while)\b`
+$fn: _pa_kwb(l: &$list[uint32], p: uint64, w: str) -> bool { $ret cp_at(l, p, w) && lg_bound(l, p + w.len); }
+$fn: _pa_indent_statement(l: &$list[uint32]) -> bool {
+    $var: uint64 p <- lg_ws_end(l, 0);
+    $if (_pa_kwb(l, p, "def") || _pa_kwb(l, p, "for") || _pa_kwb(l, p, "if") || _pa_kwb(l, p, "elif") || _pa_kwb(l, p, "else") || _pa_kwb(l, p, "try")
+        || _pa_kwb(l, p, "except") || _pa_kwb(l, p, "finally") || _pa_kwb(l, p, "with") || _pa_kwb(l, p, "class") || _pa_kwb(l, p, "while")) { $ret true; }
+    $if (cp_at(l, p, "async")) {
+        $var: uint64 q <- lg_ws_end(l, p + 5);
+        $if (q > p + 5) {
+            $if (_pa_kwb(l, q, "def") || _pa_kwb(l, q, "for") || _pa_kwb(l, q, "with")) { $ret true; }
+        }
+    }
+    $ret false;
+}
+# LAMBDA_REGEX.search(line, 0, endpos): the start of the first `\blambda\b` that ends within the first endpos characters, PY_NONE_IDX when none
+$fn: _pa_lambda(l: &$list[uint32], endpos: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i + 6 <= endpos) {
+        $if (cp_at(l, i, "lambda") && lg_bound(l, i)) {
+            $var: bool after <- false;
+            $if (i + 6 < endpos) { after <- lg_word(l, i + 6); }
+            $if (!after) { $ret i; }
+        }
+        i <- i + 1;
+    }
+    $ret PY_NONE_IDX;
+}
+$fn: pcs_compound_statements(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: int64 last_char <- c.logical_line.len() as int64 - 1;
+    $var: uint64 found <- cp_find_ch(&c.logical_line, 58, 0);
+    $var: uint64 prev_found <- 0;
+    $var: int64 c_lb <- 0;
+    $var: int64 c_rb <- 0;
+    $var: int64 c_ls <- 0;
+    $var: int64 c_rs <- 0;
+    $var: int64 c_lp <- 0;
+    $var: int64 c_rp <- 0;
+    $while (found != PY_NONE_IDX && (found as int64) < last_char) {
+        $var: uint64 z <- prev_found;
+        $while (z < found) {
+            $var: uint32 ch <- c.logical_line[z];
+            $if (ch == 123) { c_lb <- c_lb + 1; } $elif (ch == 125) { c_rb <- c_rb + 1; }
+            $elif (ch == 91) { c_ls <- c_ls + 1; } $elif (ch == 93) { c_rs <- c_rs + 1; }
+            $elif (ch == 40) { c_lp <- c_lp + 1; } $elif (ch == 41) { c_rp <- c_rp + 1; }
+            z <- z + 1;
+        }
+        $if (c_lb <= c_rb && c_ls <= c_rs && c_lp <= c_rp && c.logical_line[found + 1] != 61) {
+            $var: uint64 lk <- _pa_lambda(&c.logical_line, found);
+            $if (lk != PY_NONE_IDX) {
+                $var: $list[uint32] before <- cp_slice(&c.logical_line, 0, lk);
+                before <- cp_rstrip(&before);
+                $var: uint64 bn <- before.len() as uint64;
+                $if (bn > 0 && before[bn - 1] == 61) {
+                    $var: $list[uint32] nm <- cp_slice(&before, 0, bn - 1);
+                    nm <- cp_strip(&nm);
+                    $if (cp_isidentifier(&nm)) { fl_emit_off(o, 0, &fl_lit("E731 do not assign a lambda expression, use a def")); }
+                }
+                $break;
+            }
+            $if (lg_def_start(&c.logical_line, 0) != PY_NONE_IDX) { fl_emit_off(o, 0, &fl_lit("E704 multiple statements on one line (def)")); }
+            $elif (_pa_indent_statement(&c.logical_line)) { fl_emit_off(o, found, &fl_lit("E701 multiple statements on one line (colon)")); }
+        }
+        prev_found <- found;
+        found <- cp_find_ch(&c.logical_line, 58, found + 1);
+    }
+    found <- cp_find_ch(&c.logical_line, 59, 0);
+    $while (found != PY_NONE_IDX) {
+        $if ((found as int64) < last_char) { fl_emit_off(o, found, &fl_lit("E702 multiple statements on one line (semicolon)")); }
+        $else { fl_emit_off(o, found, &fl_lit("E703 statement ends with a semicolon")); }
+        found <- cp_find_ch(&c.logical_line, 59, found + 1);
+    }
+}
+
+# ---------------------------------------------------------------- E502
+# str.splitlines: the length of the last line
+$fn: _pa_last_line_len(t: &$list[uint32]) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 last <- 0;
+    $var: bool any <- false;
+    $while (i < n) {
+        $var: uint32 ch <- t[i];
+        $var: bool brk <- ch == 10 || ch == 13 || ch == 11 || ch == 12 || ch == 28 || ch == 29 || ch == 30 || ch == 133 || ch == 8232 || ch == 8233;
+        $if (brk) {
+            last <- i - start;
+            any <- true;
+            $if (ch == 13 && i + 1 < n && t[i + 1] == 10) { i <- i + 1; }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $if (start < n) { last <- n - start; any <- true; }
+    $if (!any) { $ret 0; }
+    $ret last;
+}
+$fn: pcs_explicit_line_join(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 prev_start <- 0;
+    $var: uint64 prev_end <- 0;
+    $var: int64 parens <- 0;
+    $var: bool comment <- false;
+    $var: bool has_bs <- false;
+    $var: uint64 bs_row <- 0;
+    $var: uint64 bs_col <- 0;
+    $var: uint64 k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $if (ty == FT_COMMENT) { comment <- true; }
+        $if (tk_sr(c, k) != prev_start && parens != 0 && has_bs && !comment) {
+            fl_emit_pos(o, bs_row, bs_col, &fl_lit("E502 the backslash is redundant between brackets"));
+        }
+        $if (tk_sr(c, k) != prev_start) { comment <- false; }
+        $if (tk_er(c, k) != prev_end) {
+            $var: $list[uint32] line <- tk_line(c, k);
+            $var: uint64 ln <- cp_rstrip_set(&line, "\r\n");
+            $if (ln > 0 && line[ln - 1] == 92) {
+                has_bs <- true;
+                bs_row <- tk_er(c, k);
+                bs_col <- _pa_last_line_len(&line) - 1;
+            } $else { has_bs <- false; }
+            prev_start <- tk_er(c, k);
+            prev_end <- tk_er(c, k);
+        } $else { prev_start <- tk_sr(c, k); }
+        $if (ty == FT_OP) {
+            $if (tk_in(c, k, "([{")) { parens <- parens + 1; }
+            $elif (tk_in(c, k, ")]}")) { parens <- parens - 1; }
+        }
+        k <- k + 1;
+    }
+}

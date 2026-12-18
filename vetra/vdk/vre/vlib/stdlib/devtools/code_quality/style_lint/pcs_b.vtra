@@ -1,0 +1,544 @@
+$lang: 6;
+# style_lint_pcs_b.vtra : the second group of pycodestyle logical checks: E711/E712, E713/E714, E721, E221..E224, E241/E242, E26x, E211, E251/E252, W605, W503/W504, W505.
+#   The regular expressions of pycodestyle are written out as scans that give the same matches (leftmost, greedy, with the backtracking the patterns need).
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./tok;
+$import: ./fctx;
+$import: ./pcs_a;
+
+# ---------------------------------------------------------------- E711 E712
+# COMPARE_SINGLETON_REGEX `(\bNone|\bFalse|\bTrue)?\s*([=!]=)\s*(?(1)|(None|False|True))\b`: the singleton at i (length) or 0
+$fn: _pb_singleton_at(l: &$list[uint32], i: uint64) -> uint64 {
+    $if (cp_at(l, i, "None") || cp_at(l, i, "True")) { $ret 4; }
+    $if (cp_at(l, i, "False")) { $ret 5; }
+    $ret 0;
+}
+$fn: pcs_comparison_to_singleton(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 n <- c.logical_line.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i <= n) {
+        $var: bool matched <- false;
+        $var: uint64 mend <- 0;
+        $var: uint64 opat <- 0;
+        $var: $list[uint32] single <- [];
+        # form A: the singleton first
+        $var: uint64 sl <- _pb_singleton_at(&c.logical_line, i);
+        $if (sl > 0 && lg_bound(&c.logical_line, i)) {
+            $var: uint64 p <- lg_ws_end(&c.logical_line, i + sl);
+            $if (p + 1 < n && (c.logical_line[p] == 61 || c.logical_line[p] == 33) && c.logical_line[p + 1] == 61) {
+                $var: uint64 q <- lg_ws_end(&c.logical_line, p + 2);
+                $if (q < n && lg_word(&c.logical_line, q)) {
+                    matched <- true; mend <- q; opat <- p; single <- cp_slice(&c.logical_line, i, i + sl);
+                }
+            }
+        }
+        # form B: the operator, then the singleton
+        $if (!matched) {
+            $var: uint64 p <- lg_ws_end(&c.logical_line, i);
+            $if (p + 1 < n && (c.logical_line[p] == 61 || c.logical_line[p] == 33) && c.logical_line[p + 1] == 61) {
+                $var: uint64 q <- lg_ws_end(&c.logical_line, p + 2);
+                $var: uint64 s2 <- _pb_singleton_at(&c.logical_line, q);
+                $if (s2 > 0 && !lg_word(&c.logical_line, q + s2)) {
+                    matched <- true; mend <- q + s2; opat <- p; single <- cp_slice(&c.logical_line, q, q + s2);
+                }
+            }
+        }
+        $if (matched) {
+            $var: bool same <- c.logical_line[opat] == 61;
+            $var: $list[uint8] msg <- fl_lit("'if cond is ");
+            $if (!same) { _uf_cat(&mut msg, "not "); }
+            fl_put(&mut msg, &single);
+            _uf_cat(&mut msg, ":'");
+            $var: $list[uint8] code <- fl_lit("E711");
+            $if (!cp_eq(&single, "None")) {
+                code <- fl_lit("E712");
+                $var: bool nonzero <- (cp_eq(&single, "True") && same) || (cp_eq(&single, "False") && !same);
+                _uf_cat(&mut msg, " or 'if ");
+                $if (!nonzero) { _uf_cat(&mut msg, "not "); }
+                _uf_cat(&mut msg, "cond:'");
+            }
+            $var: $list[uint8] m <- _uf_copy(&code);
+            _uf_cat(&mut m, " comparison to ");
+            fl_put(&mut m, &single);
+            _uf_cat(&mut m, " should be ");
+            _uf_catl(&mut m, &msg);
+            fl_emit_off(o, opat, &m);
+            $if (mend > i) { i <- mend; } $else { i <- i + 1; }
+        } $else { i <- i + 1; }
+    }
+}
+
+# ---------------------------------------------------------------- E713 E714
+# COMPARE_NEGATIVE_REGEX `\b(?<!is\s)(not)\s+[^][)(}{ ]+\s+(in|is)\s`
+$fn: _pb_neg_class(ch: uint32) -> bool { $ret ch != 93 && ch != 91 && ch != 41 && ch != 40 && ch != 125 && ch != 123 && ch != 32; }
+$fn: pcs_comparison_negative(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 n <- c.logical_line.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i + 3 <= n) {
+        $if (cp_at(&c.logical_line, i, "not") && lg_bound(&c.logical_line, i)) {
+            $var: bool lb <- i >= 3 && c.logical_line[i - 3] == 105 && c.logical_line[i - 2] == 115 && cp_isspace(c.logical_line[i - 1]);
+            $if (!lb) {
+                $var: uint64 w1 <- lg_ws_end(&c.logical_line, i + 3);
+                $var: uint64 a <- w1;
+                $while (a > i + 3) {
+                    $var: uint64 c1 <- a;
+                    $while (c1 < n && _pb_neg_class(c.logical_line[c1])) { c1 <- c1 + 1; }
+                    $var: uint64 m1 <- c1;
+                    $while (m1 > a) {
+                        $var: uint64 w2 <- lg_ws_end(&c.logical_line, m1);
+                        $var: uint64 b <- w2;
+                        $while (b > m1) {
+                            $if ((cp_at(&c.logical_line, b, "in") || cp_at(&c.logical_line, b, "is")) && lg_space_at(&c.logical_line, b + 2)) {
+                                $if (cp_at(&c.logical_line, b, "in")) { fl_emit_off(o, i, &fl_lit("E713 test for membership should be 'not in'")); }
+                                $else { fl_emit_off(o, i, &fl_lit("E714 test for object identity should be 'is not'")); }
+                                $ret;
+                            }
+                            b <- b - 1;
+                        }
+                        m1 <- m1 - 1;
+                    }
+                    a <- a - 1;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- E721
+# the capture of `\s*\(\s*([^)]*[^\s)])\s*\)` that starts at p (just after "type"): end of the match and the capture, false when it does not match
+$fn: _pb_type_call(l: &$list[uint32], p: uint64, mend: &mut uint64, cap: &mut $list[uint32]) -> bool {
+    $var: uint64 q <- lg_ws_end(l, p);
+    $var: uint64 n <- l.len() as uint64;
+    $if (q >= n || l[q] != 40) { $ret false; }
+    $var: uint64 s <- lg_ws_end(l, q + 1);
+    $var: uint64 r <- s;
+    $while (r < n && l[r] != 41) { r <- r + 1; }
+    $if (r >= n) { $ret false; }
+    $var: uint64 e <- r;
+    $while (e > s && cp_isspace(l[e - 1])) { e <- e - 1; }
+    $if (e <= s) { $ret false; }
+    *cap <- cp_slice(l, s, e);
+    *mend <- r + 1;
+    $ret true;
+}
+$fn: pcs_comparison_type(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 n <- c.logical_line.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: bool m1 <- false;
+        $var: $list[uint32] cap <- [];
+        $var: uint64 me <- 0;
+        $if (i + 1 < n && (c.logical_line[i] == 61 || c.logical_line[i] == 33) && c.logical_line[i + 1] == 61) {
+            $var: uint64 q <- lg_ws_end(&c.logical_line, i + 2);
+            $if (q > i + 2 && cp_at(&c.logical_line, q, "type")) { m1 <- _pb_type_call(&c.logical_line, q + 4, &mut me, &mut cap); }
+        }
+        $var: bool m2 <- false;
+        $if (!m1 && cp_at(&c.logical_line, i, "type") && !(i > 0 && c.logical_line[i - 1] == 46) && lg_bound(&c.logical_line, i)) {
+            $var: uint64 me2 <- 0;
+            $var: $list[uint32] cap2 <- [];
+            $if (_pb_type_call(&c.logical_line, i + 4, &mut me2, &mut cap2)) {
+                $var: uint64 q <- lg_ws_end(&c.logical_line, me2);
+                $if (q > me2 && q + 1 < n && (c.logical_line[q] == 61 || c.logical_line[q] == 33) && c.logical_line[q + 1] == 61) { m2 <- true; }
+            }
+        }
+        $if (m1 || m2) {
+            $if (m1 && cap.len() as uint64 > 0 && cp_isidentifier(&cap) && !fl_singleton(&cap)) { $ret; }
+            fl_emit_off(o, i, &fl_lit("E721 do not compare types, for exact checks use `is` / `is not`, for instance checks use `isinstance()`"));
+            $ret;
+        }
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- E221 .. E224
+$fn: _pb_opchar(ch: uint32) -> bool {
+    $ret ch == 45 || ch == 43 || ch == 42 || ch == 47 || ch == 124 || ch == 33 || ch == 60 || ch == 61 || ch == 62 || ch == 37 || ch == 38 || ch == 94;
+}
+$fn: pcs_whitespace_around_operator(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 n <- c.logical_line.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint32 ch <- c.logical_line[i];
+        $if (ch == 44 || cp_isspace(ch)) { i <- i + 1; }
+        $else {
+            $var: uint64 g1 <- i + 1;
+            $var: uint64 k <- lg_ws_end(&c.logical_line, g1);
+            $var: uint64 oe <- 0;
+            $if (k < n && _pb_opchar(c.logical_line[k])) {
+                oe <- k;
+                $while (oe < n && _pb_opchar(c.logical_line[oe])) { oe <- oe + 1; }
+            } $elif (cp_at(&c.logical_line, k, ":=")) { oe <- k + 2; }
+            $if (oe > 0) {
+                $var: uint64 g2 <- lg_ws_end(&c.logical_line, oe);
+                $var: bool tb <- false;
+                $var: uint64 z <- g1;
+                $while (z < k) { $if (c.logical_line[z] == 9) { tb <- true; } z <- z + 1; }
+                $if (tb) { fl_emit_off(o, g1, &fl_lit("E223 tab before operator")); }
+                $elif (k - g1 > 1) { fl_emit_off(o, g1, &fl_lit("E221 multiple spaces before operator")); }
+                $var: bool ta <- false;
+                z <- oe;
+                $while (z < g2) { $if (c.logical_line[z] == 9) { ta <- true; } z <- z + 1; }
+                $if (ta) { fl_emit_off(o, oe, &fl_lit("E224 tab after operator")); }
+                $elif (g2 - oe > 1) { fl_emit_off(o, oe, &fl_lit("E222 multiple spaces after operator")); }
+                i <- g2;
+            } $else { i <- i + 1; }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- E241 E242
+$fn: pcs_whitespace_around_comma(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 n <- c.logical_line.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (c.logical_line[i] == 44 || c.logical_line[i] == 59 || c.logical_line[i] == 58) {
+            $var: uint64 r <- lg_ws_end(&c.logical_line, i + 1);
+            $var: uint64 e <- r;
+            $var: uint64 mend <- 0;
+            $while (e > i + 1 && mend == 0) {
+                e <- e - 1;
+                $if (c.logical_line[e] == 9) { mend <- e + 1; }
+                $elif (c.logical_line[e] == 32 && e + 1 < n && c.logical_line[e + 1] == 32) { mend <- e + 2; }
+            }
+            $if (mend > 0) {
+                $var: bool tb <- false;
+                $var: uint64 z <- i;
+                $while (z < mend) { $if (c.logical_line[z] == 9) { tb <- true; } z <- z + 1; }
+                $var: $list[uint8] m <- fl_lit("E241 multiple spaces after '");
+                $if (tb) { m <- fl_lit("E242 tab after '"); }
+                m.push(c.logical_line[i] as uint8); m.push(39);
+                fl_emit_off(o, i + 1, &m);
+                i <- mend;
+            } $else { i <- i + 1; }
+        } $else { i <- i + 1; }
+    }
+}
+
+# ---------------------------------------------------------------- E261 E262 E265 E266
+$fn: pcs_whitespace_before_comment(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 prev_er <- 0;
+    $var: uint64 prev_ec <- 0;
+    $var: uint64 k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $if (ty == FT_COMMENT) {
+            $var: $list[uint32] line <- tk_line(c, k);
+            $var: $list[uint32] pre <- cp_slice(&line, 0, tk_sc(c, k));
+            pre <- cp_strip(&pre);
+            $var: bool inline <- pre.len() as uint64 > 0;
+            $if (inline) {
+                $if (prev_er == tk_sr(c, k) && tk_sc(c, k) < prev_ec + 2) { fl_emit_pos(o, prev_er, prev_ec, &fl_lit("E261 at least two spaces before inline comment")); }
+            }
+            $var: $list[uint32] text <- tk_text(c, k);
+            $var: uint64 sp <- cp_find_ch(&text, 32, 0);
+            $var: $list[uint32] symbol <- cp_copy(&text);
+            $var: $list[uint32] comment <- [];
+            $if (sp != 18446744073709551615) { symbol <- cp_slice(&text, 0, sp); comment <- cp_tail(&text, sp + 1); }
+            # bad_prefix: 0 none, else the character
+            $var: uint32 bad <- 0;
+            $if (!cp_in(&symbol, "#:")) {
+                $var: uint64 q <- 0;
+                $while (q < symbol.len() as uint64 && symbol[q] == 35) { q <- q + 1; }
+                $if (q < symbol.len() as uint64) { bad <- symbol[q]; } $else { bad <- 35; }
+            }
+            $var: bool cws <- comment.len() as uint64 > 0 && (comment[0] == 32 || comment[0] == 9 || comment[0] == 160);
+            $if (inline) {
+                $if (bad != 0 || cws) { fl_emit_pos(o, tk_sr(c, k), tk_sc(c, k), &fl_lit("E262 inline comment should start with '# '")); }
+            } $elif (bad != 0 && (bad != 33 || tk_sr(c, k) > 1)) {
+                $if (bad != 35) { fl_emit_pos(o, tk_sr(c, k), tk_sc(c, k), &fl_lit("E265 block comment should start with '# '")); }
+                $elif (comment.len() as uint64 > 0) { fl_emit_pos(o, tk_sr(c, k), tk_sc(c, k), &fl_lit("E266 too many leading '#' for block comment")); }
+            }
+        } $elif (ty != FT_NL) {
+            prev_er <- tk_er(c, k);
+            prev_ec <- tk_ec(c, k);
+        }
+        k <- k + 1;
+    }
+}
+
+# ---------------------------------------------------------------- E211
+$fn: pcs_whitespace_before_parameters(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 pk <- 0;
+    $var: uint64 index <- 1;
+    $while (index < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, index);
+        $if (ty == FT_OP && tk_in(c, index, "([") && !(tk_sr(c, index) == tk_er(c, pk) && tk_sc(c, index) == tk_ec(c, pk))
+            && (tk_ty(c, pk) == FT_NAME || tk_in(c, pk, "}])"))
+            && (index < 2 || !tk_is(c, index - 2, "class"))
+            && !tok_iskeyword(c, c.toks[pk])
+            && (tk_is(c, pk, "type") || !tok_issoftkeyword(c, c.toks[pk]))) {
+            $var: $list[uint8] m <- fl_lit("E211 whitespace before '");
+            m.push(tk_ch(c, index, 0) as uint8); m.push(39);
+            fl_emit_pos(o, tk_er(c, pk), tk_ec(c, pk), &m);
+        }
+        pk <- index;
+        index <- index + 1;
+    }
+}
+
+# ---------------------------------------------------------------- E251 E252
+# STARTSWITH_GENERIC_REGEX `^(async\s+def|def|class|type)\s+\w+\[`
+$fn: _pb_generic_start(l: &$list[uint32]) -> bool {
+    $var: uint64 p <- 0;
+    $var: bool ok <- false;
+    $if (cp_at(l, 0, "def")) { p <- 3; ok <- true; }
+    $elif (cp_at(l, 0, "class")) { p <- 5; ok <- true; }
+    $elif (cp_at(l, 0, "type")) { p <- 4; ok <- true; }
+    $elif (cp_at(l, 0, "async")) {
+        $var: uint64 q <- lg_ws_end(l, 5);
+        $if (q > 5 && cp_at(l, q, "def")) { p <- q + 3; ok <- true; }
+    }
+    $if (!ok) { $ret false; }
+    $var: uint64 q2 <- lg_ws_end(l, p);
+    $if (q2 == p) { $ret false; }
+    $var: uint64 w <- q2;
+    $while (w < l.len() as uint64 && cp_isword(l[w])) { w <- w + 1; }
+    $ret w > q2 && w < l.len() as uint64 && l[w] == 91;
+}
+$fn: pcs_whitespace_around_named_parameter_equals(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: $list[uint32] stack <- [];
+    $var: bool no_space <- false;
+    $var: bool require_space <- false;
+    $var: bool has_prev <- false;
+    $var: uint64 per <- 0;
+    $var: uint64 pec <- 0;
+    $var: bool annotated <- false;
+    $var: bool in_def <- lg_def_start(&c.logical_line, 0) != 18446744073709551615;
+    $var: bool in_generic <- _pb_generic_start(&c.logical_line);
+    $var: $list[uint8] message <- fl_lit("E251 unexpected spaces around keyword / parameter equals");
+    $var: $list[uint8] missing <- fl_lit("E252 missing whitespace around parameter equals");
+    $var: uint64 k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $if (ty != FT_NL) {
+            $var: bool at_prev <- has_prev && tk_sr(c, k) == per && tk_sc(c, k) == pec;
+            $if (no_space) {
+                no_space <- false;
+                $if (!at_prev) { fl_emit_pos(o, per, pec, &message); }
+            }
+            $if (require_space) {
+                require_space <- false;
+                $if (at_prev) { fl_emit_pos(o, per, pec, &missing); }
+            }
+            $if (ty == FT_OP) {
+                $var: uint64 sl <- stack.len() as uint64;
+                $if (tk_in(c, k, "([")) { stack.push(tk_ch(c, k, 0)); }
+                $elif (tk_in(c, k, ")]") && sl > 0) { stack.pop(); }
+                $elif (tk_is(c, k, ":") && in_def && sl == 1 && stack[0] == 40) { annotated <- true; }
+                $elif (sl == 1 && tk_is(c, k, ",")) { annotated <- false; }
+                $elif (sl > 0 && tk_is(c, k, "=")) {
+                    $if ((in_generic && sl == 1 && stack[0] == 91) || (annotated && sl == 1 && stack[0] == 40)) {
+                        require_space <- true;
+                        $if (at_prev) { fl_emit_pos(o, per, pec, &missing); }
+                    } $else {
+                        no_space <- true;
+                        $if (!at_prev) { fl_emit_pos(o, per, pec, &message); }
+                    }
+                }
+                $if (stack.len() as uint64 == 0) { annotated <- false; }
+            }
+            per <- tk_er(c, k);
+            pec <- tk_ec(c, k);
+            has_prev <- true;
+        }
+        k <- k + 1;
+    }
+}
+
+# ---------------------------------------------------------------- W605
+$fn: _pb_valid_escape(ch: uint32) -> bool {
+    $ret cp_one_of(ch, "\n\\'\"abfnrtv01234567xNuU");
+}
+$fn: pcs_invalid_escape(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: $list[uint8] raws <- [];
+    $var: uint64 k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $var: $list[uint32] text <- [];
+        $if (ty == FT_STRING || ty == FT_FSTART || ty == FT_TSTART || ty == FT_FMIDDLE || ty == FT_TMIDDLE || ty == FT_FEND || ty == FT_TEND) { text <- tk_text(c, k); }
+        $if (ty == FT_STRING || ty == FT_FSTART || ty == FT_TSTART) {
+            $var: bool has_r <- false;
+            $var: uint64 p <- 0;
+            $var: uint64 tn <- text.len() as uint64;
+            $var: uint32 last <- text[tn - 1];
+            $while (p < tn && text[p] != last) { $if ((text[p] | 32) == 114) { has_r <- true; } p <- p + 1; }
+            raws.push(0);
+            $if (has_r) { raws[raws.len() as uint64 - 1] <- 1; }
+        }
+        $if (ty == FT_STRING || ty == FT_FMIDDLE || ty == FT_TMIDDLE) {
+            $if (raws[raws.len() as uint64 - 1] == 0) {
+                $var: uint64 sline <- tk_sr(c, k);
+                $var: uint64 scol <- tk_sc(c, k);
+                $var: uint64 pos <- cp_find_ch(&text, 92, 0);
+                $while (pos != 18446744073709551615) {
+                    pos <- pos + 1;
+                    $if (pos < text.len() as uint64 && !_pb_valid_escape(text[pos])) {
+                        $var: uint64 nls <- 0;
+                        $var: uint64 lastnl <- 18446744073709551615;
+                        $var: uint64 z <- 0;
+                        $while (z < pos) { $if (text[z] == 10) { nls <- nls + 1; lastnl <- z; } z <- z + 1; }
+                        $var: uint64 line <- sline + nls;
+                        $var: int64 col <- 0;
+                        $if (line == sline) { col <- scol as int64 + pos as int64; }
+                        $else { col <- pos as int64 - lastnl as int64 - 1; }
+                        $var: $list[uint8] m <- fl_lit("W605 invalid escape sequence '\\");
+                        fl_put_cp(&mut m, text[pos]);
+                        m.push(39);
+                        fl_emit_pos(o, line, (col - 1) as uint64, &m);
+                    }
+                    $var: uint64 nx <- 18446744073709551615;
+                    $if (pos + 1 <= text.len() as uint64) { nx <- cp_find_ch(&text, 92, pos + 1); }
+                    pos <- nx;
+                }
+            }
+        }
+        $if (ty == FT_STRING || ty == FT_FEND || ty == FT_TEND) { $if (raws.len() as uint64 > 0) { raws.pop(); } }
+        k <- k + 1;
+    }
+}
+
+# ---------------------------------------------------------------- W503 W504
+$fn: _pb_symbolic(t: &$list[uint32]) -> bool {
+    $if (cp_eq(t, "...")) { $ret true; }
+    $if (t.len() as uint64 != 1) { $ret false; }
+    $ret cp_one_of(t[0], "()[]{},:.;@=%~");
+}
+$fn: _pb_binary_op(ty: uint64, has: bool, t: &$list[uint32]) -> bool {
+    $if (!has) { $ret false; }
+    $ret (ty == FT_OP || cp_eq(t, "and") || cp_eq(t, "or")) && !_pb_symbolic(t);
+}
+# the token contexts of _break_around_binary_operators: for each token that is not a line break: its index, the previous such token, line_break and unary_context
+$struct: PbCtx { $list[uint64] k; $list[uint64] pk; $list[uint8] has_prev; $list[uint8] lbrk; $list[uint8] unary; }
+$fn: _pb_symbolic_k(c: &FlCtx, t: uint64) -> bool {
+    $if (tok_is(c, t, "...")) { $ret true; }
+    $if (c.tk.e[t] - c.tk.b[t] != 1) { $ret false; }
+    $ret cp_one_of(c.buf[c.tk.b[t]], "()[]{},:.;@=%~");
+}
+$fn: _pb_binary_k(c: &FlCtx, t: uint64) -> bool {
+    $ret (c.tk.ty[t] as uint64 == FT_OP || tok_is(c, t, "and") || tok_is(c, t, "or")) && !_pb_symbolic_k(c, t);
+}
+$fn: _pb_contexts(c: &FlCtx) -> PbCtx {
+    $var: PbCtx x <- PbCtx { k: [], pk: [], has_prev: [], lbrk: [], unary: [] };
+    $var: bool line_break <- false;
+    $var: bool unary <- true;
+    $var: bool has_prev <- false;
+    $var: uint64 pt <- 0;
+    $var: uint64 k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $if (ty != FT_COMMENT) {
+            $var: uint64 t <- c.toks[k];
+            $var: bool nl <- false;
+            $var: uint64 z <- c.tk.b[t];
+            $while (z < c.tk.e[t]) { $if (c.buf[z] == 10 || c.buf[z] == 13) { nl <- true; } z <- z + 1; }
+            $if (nl && ty != FT_STRING) { line_break <- true; }
+            $else {
+                x.k.push(t); x.pk.push(pt);
+                x.has_prev.push(0); $if (has_prev) { x.has_prev[x.has_prev.len() as uint64 - 1] <- 1; }
+                x.lbrk.push(0); $if (line_break) { x.lbrk[x.lbrk.len() as uint64 - 1] <- 1; }
+                x.unary.push(0); $if (unary) { x.unary[x.unary.len() as uint64 - 1] <- 1; }
+                unary <- tok_in(c, t, "([{,;");
+                line_break <- false;
+                pt <- t;
+                has_prev <- true;
+            }
+        }
+        k <- k + 1;
+    }
+    $ret x;
+}
+$fn: pcs_break_before_binary(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: PbCtx x <- _pb_contexts(c);
+    $var: uint64 i <- 0;
+    $while (i < x.k.len() as uint64) {
+        $if (x.lbrk[i] == 1 && x.unary[i] == 0 && _pb_binary_k(c, x.k[i]) && !(x.has_prev[i] == 1 && _pb_binary_k(c, x.pk[i]))) {
+            fl_emit_pos(o, c.tk.sr[x.k[i]], c.tk.sc[x.k[i]], &fl_lit("W503 line break before binary operator"));
+        }
+        i <- i + 1;
+    }
+}
+$fn: pcs_break_after_binary(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: PbCtx x <- _pb_contexts(c);
+    $var: uint64 psr <- 0;
+    $var: uint64 psc <- 0;
+    $var: uint64 i <- 0;
+    $while (i < x.k.len() as uint64) {
+        $if (x.has_prev[i] == 1 && x.lbrk[i] == 1 && x.unary[i] == 0 && _pb_binary_k(c, x.pk[i]) && !_pb_binary_k(c, x.k[i])) {
+            fl_emit_pos(o, psr, psc, &fl_lit("W504 line break after binary operator"));
+        }
+        psr <- c.tk.sr[x.k[i]];
+        psc <- c.tk.sc[x.k[i]];
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- W505
+$fn: pcs_maximum_doc_length(c: &FlCtx, o: &mut FlOut) -> void {
+    $if (c.max_doc_length == 0) { $ret; }
+    $var: $list[$list[uint32]] skip <- [];
+    $var: uint64 k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $if (!(ty == FT_NL || ty == FT_NEWLINE || ty == FT_INDENT || ty == FT_DEDENT || ty == FT_COMMENT || ty == FT_STRING)) { skip.push(tk_line(c, k)); }
+        k <- k + 1;
+    }
+    $var: bool have_prev <- false;
+    $var: uint64 prev_ty <- 0;
+    k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $if (!(ty == FT_STRING && skip.len() as uint64 > 0)) {
+            $if (ty == FT_STRING || ty == FT_COMMENT) {
+                $if (!have_prev || prev_ty == FT_NL || prev_ty == FT_NEWLINE || prev_ty == FT_INDENT || prev_ty == FT_DEDENT) {
+                    $var: $list[uint32] line <- tk_line(c, k);
+                    $var: $list[$list[uint32]] parts <- [];
+                    _pb_splitlines(&line, &mut parts);
+                    $var: uint64 ln <- 0;
+                    $while (ln < parts.len() as uint64) {
+                        $if (tk_sr(c, k) + ln == 1 && cp_starts(&line, "#!")) { $ret; }
+                        $var: uint64 length <- parts[ln].len() as uint64;
+                        $var: $list[$list[uint32]] chunks <- [];
+                        cp_split_ws(&parts[ln], &mut chunks);
+                        $var: bool skip_it <- false;
+                        $if (ty == FT_COMMENT) {
+                            $if (chunks.len() as uint64 == 2 && length - chunks[1].len() as uint64 < 72) { skip_it <- true; }
+                        }
+                        $if (!skip_it && chunks.len() as uint64 == 1 && ln + 1 < parts.len() as uint64) {
+                            $if (length - chunks[0].len() as uint64 < 72) { skip_it <- true; }
+                        }
+                        $if (!skip_it && length > c.max_doc_length) {
+                            $var: $list[uint8] m <- fl_lit("W505 doc line too long (");
+                            _uf_num(&mut m, length);
+                            _uf_cat(&mut m, " > ");
+                            _uf_num(&mut m, c.max_doc_length);
+                            _uf_cat(&mut m, " characters)");
+                            fl_emit_pos(o, tk_sr(c, k) + ln, c.max_doc_length, &m);
+                        }
+                        ln <- ln + 1;
+                    }
+                }
+            }
+            prev_ty <- ty;
+            have_prev <- true;
+        }
+        k <- k + 1;
+    }
+}
+# str.splitlines()
+$fn: _pb_splitlines(t: &$list[uint32], out: &mut $list[$list[uint32]]) -> void {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint32 ch <- t[i];
+        $if (ch == 10 || ch == 13 || ch == 11 || ch == 12 || ch == 28 || ch == 29 || ch == 30 || ch == 133 || ch == 8232 || ch == 8233) {
+            out.push(cp_slice(t, start, i));
+            $if (ch == 13 && i + 1 < n && t[i + 1] == 10) { i <- i + 1; }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $if (start < n) { out.push(cp_slice(t, start, n)); }
+}

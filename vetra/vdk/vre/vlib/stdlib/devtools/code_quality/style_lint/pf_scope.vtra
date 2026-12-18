@@ -1,0 +1,455 @@
+$lang: 6;
+# style_lint_pf_scope.vtra : the scope and binding rules of the pyflakes checker (addBinding, handleNodeLoad, handleNodeStore, handleNodeDelete, the typing module
+#   tests and the tree relations the rules use).
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ./pf_state;
+
+# ---------------------------------------------------------------- tree relations
+# getCommonAncestor (iterative): NIL for none
+$fn: pf_common_ancestor(p: &Pf, l0: uint64, r0: uint64, stop: uint64) -> uint64 {
+    $var: uint64 l <- l0;
+    $var: uint64 r <- r0;
+    $while (true) {
+        $if (l == NIL || r == NIL) { $ret NIL; }
+        $if (stop == l || stop == r || p.hp[l] == 0 || p.hp[r] == 0) { $ret NIL; }
+        $if (l == r) { $ret l; }
+        $if (p.dep[l] > p.dep[r]) { l <- p.par[l]; }
+        $elif (p.dep[l] < p.dep[r]) { r <- p.par[r]; }
+        $else { l <- p.par[l]; r <- p.par[r]; }
+    }
+    $ret NIL;
+}
+$fn: pf_descendant_of(p: &Pf, n: uint64, items: &$list[uint64], stop: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < items.len() as uint64) {
+        $if (pf_common_ancestor(p, n, items[i], stop) != NIL) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the lists of statements of the alternatives of an If, Try or Match (getAlternatives)
+$fn: pf_alternatives(a: &PyAst, anc: uint64, parts: &mut $list[$list[uint64]]) -> bool {
+    $if (anc == NIL) { $ret false; }
+    $var: uint64 k <- pf_kind(a, anc);
+    $if (k == PYK_IF) {
+        $var: $list[uint64] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < pf_llen(a, anc, 1)) { b.push(pf_litem(a, anc, 1, i)); i <- i + 1; }
+        parts.push(b);
+        $ret true;
+    }
+    $if (k == PYK_TRY) {
+        $var: $list[uint64] b <- [];
+        $var: uint64 i <- 0;
+        $while (i < pf_llen(a, anc, 0)) { b.push(pf_litem(a, anc, 0, i)); i <- i + 1; }
+        i <- 0;
+        $while (i < pf_llen(a, anc, 2)) { b.push(pf_litem(a, anc, 2, i)); i <- i + 1; }
+        parts.push(b);
+        i <- 0;
+        $while (i < pf_llen(a, anc, 1)) {
+            $var: $list[uint64] h <- [];
+            h.push(pf_litem(a, anc, 1, i));
+            parts.push(h);
+            i <- i + 1;
+        }
+        $ret parts.len() > 0;
+    }
+    $if (k == PYK_MATCH) {
+        $var: uint64 i <- 0;
+        $while (i < pf_llen(a, anc, 1)) {
+            $var: uint64 mc <- pf_litem(a, anc, 1, i);
+            $var: $list[uint64] b <- [];
+            $var: uint64 j <- 0;
+            $while (j < pf_llen(a, mc, 2)) { b.push(pf_litem(a, mc, 2, j)); j <- j + 1; }
+            parts.push(b);
+            i <- i + 1;
+        }
+        $ret parts.len() > 0;
+    }
+    $ret false;
+}
+$fn: pf_different_forks(a: &PyAst, p: &Pf, l: uint64, r: uint64) -> bool {
+    $var: uint64 anc <- pf_common_ancestor(p, l, r, p.root);
+    $var: $list[$list[uint64]] parts <- [];
+    $if (!pf_alternatives(a, anc, &mut parts)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < parts.len() as uint64) {
+        $var: bool x <- pf_descendant_of(p, l, &parts[i], anc);
+        $var: bool y <- pf_descendant_of(p, r, &parts[i], anc);
+        $if (x != y) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- typing
+$fn: _pf_typing_module(p: &Pf, id: uint64) -> bool { $ret pf_is(p, id, "typing") || pf_is(p, id, "typing_extensions"); }
+# is `node` the member `attr` (any member when attr is NIL) of typing or typing_extensions
+$fn: pf_is_typing(a: &PyAst, p: &mut Pf, node: uint64, attr: str) -> bool {
+    $if (node == NIL) { $ret false; }
+    $var: uint64 k <- pf_kind(a, node);
+    $if (k == PYK_NAME) {
+        $var: uint64 name <- pf_fname(a, p, node, 0);
+        $var: uint64 i <- p.stack.len() as uint64;
+        $while (i > 0) {
+            i <- i - 1;
+            $var: uint64 b <- sc_get(p, p.stack[i], name);
+            $if (b != NIL) {
+                $if (!bk_is_importfrom(p.bk[b] as uint64) || !_pf_typing_module(p, p.bmod[b])) { $ret false; }
+                $ret attr.len == 0 || pf_is(p, p.breal[b], attr);
+            }
+        }
+        $ret false;
+    }
+    $if (k == PYK_ATTRIBUTE) {
+        $var: uint64 v <- pf_nf(a, node, 0);
+        $if (v == NIL || pf_kind(a, v) != PYK_NAME) { $ret false; }
+        $var: uint64 name <- pf_fname(a, p, v, 0);
+        $var: uint64 i <- p.stack.len() as uint64;
+        $while (i > 0) {
+            i <- i - 1;
+            $var: uint64 b <- sc_get(p, p.stack[i], name);
+            $if (b != NIL) {
+                $if (!bk_is_importation(p.bk[b] as uint64) || !_pf_typing_module(p, p.bfull[b])) { $ret false; }
+                $ret attr.len == 0 || pf_is(p, pf_fname(a, p, node, 1), attr);
+            }
+        }
+        $ret false;
+    }
+    $ret false;
+}
+$fn: pf_is_overload(a: &PyAst, p: &mut Pf, b: uint64) -> bool {
+    $var: uint64 src <- p.bsrc[b];
+    $if (src == NIL) { $ret false; }
+    $var: uint64 k <- pf_kind(a, src);
+    $if (k != PYK_FUNCTIONDEF && k != PYK_ASYNCFUNCTIONDEF) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, src, 3)) {
+        $if (pf_is_typing(a, p, pf_litem(a, src, 3, i), "overload")) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- bindings
+$fn: _pf_last_component_is(p: &Pf, full: uint64, name: uint64) -> bool {
+    $var: uint64 n <- p.nm[full].len() as uint64;
+    $var: uint64 s <- n;
+    $while (s > 0 && (p.nm[full][s - 1] as uint64) != 46) { s <- s - 1; }
+    $var: uint64 m <- n - s;
+    $if (m != p.nm[name].len() as uint64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < m) { $if (p.nm[full][s + i] != p.nm[name][i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: pf_has_alias(p: &Pf, b: uint64) -> bool { $ret !_pf_last_component_is(p, p.bfull[b], p.bname[b]); }
+
+# the "source_statement" parts are not needed; imported_name is (the text of an UnusedImport message)
+$fn: pf_imported_name(p: &Pf, b: uint64) -> $list[uint8] {
+    $var: uint64 k <- p.bk[b] as uint64;
+    $var: $list[uint8] o <- [];
+    $if (k == BK_SUBMODULE) { _uf_catl(&mut o, &p.nm[p.bfull[b]]); $ret o; }
+    $if (k == BK_STAR) {
+        $var: uint64 n <- p.nm[p.bfull[b]].len() as uint64;
+        $if (n > 0 && (p.nm[p.bfull[b]][n - 1] as uint64) == 46) {
+            _uf_cat(&mut o, "from ");
+            _uf_catl(&mut o, &p.nm[p.bfull[b]]);
+            _uf_cat(&mut o, " import *");
+            $ret o;
+        }
+        _uf_catl(&mut o, &p.nm[p.bname[b]]);
+        $ret o;
+    }
+    _uf_catl(&mut o, &p.nm[p.bfull[b]]);
+    $if (pf_has_alias(p, b)) {
+        _uf_cat(&mut o, " as ");
+        _uf_catl(&mut o, &p.nm[p.bname[b]]);
+    }
+    $ret o;
+}
+
+$fn: pf_set_used(p: &mut Pf, b: uint64, scope: uint64, node: uint64) -> void {
+    p.bused[b] <- 1;
+    p.bus[b] <- scope;
+    p.bun[b] <- node;
+}
+
+# message helpers
+$fn: pf_msg_q_line(p: &Pf, name: uint64, line: uint64, pre: str, mid: str, post: str) -> $list[uint8] {
+    $var: $list[uint8] o <- _uf_lit(pre);
+    _uf_catl(&mut o, &pf_q(p, name));
+    _uf_cat(&mut o, mid);
+    _uf_catl(&mut o, &pf_int_text(line));
+    _uf_cat(&mut o, post);
+    $ret o;
+}
+
+$fn: pf_add_binding(a: &PyAst, p: &mut Pf, node: uint64, value: uint64) -> void {
+    $var: uint64 name <- p.bname[value];
+    $var: uint64 scope <- p.stack[0];
+    $var: uint64 i <- p.stack.len() as uint64;
+    $while (i > 0) {
+        i <- i - 1;
+        scope <- p.stack[i];
+        $if (sc_has(p, scope, name)) { $break; }
+    }
+    $var: uint64 existing <- sc_get(p, scope, name);
+    $var: uint64 top <- pf_top(p);
+    $if (existing != NIL && p.bk[existing] as uint64 != BK_BUILTIN && !pf_different_forks(a, p, node, p.bsrc[existing])) {
+        $var: uint64 parent_stmt <- pf_get_parent(a, p, p.bsrc[value]);
+        $var: uint64 pk <- pf_kind(a, parent_stmt);
+        $var: uint64 ek <- p.bk[existing] as uint64;
+        $if (bk_is_importation(ek) && (pk == PYK_FOR || pk == PYK_ASYNCFOR)) {
+            pf_report(p, node, "F402", &pf_msg_q_line(p, name, p.pl[p.bsrc[existing]], "import ", " from line ", " shadowed by loop variable"));
+        } $elif (scope == top) {
+            $if (p.bused[existing] == 0 && pf_redefines(p, value, existing) && (!pf_is(p, name, "_") || bk_is_importation(ek)) && !pf_is_overload(a, p, existing)) {
+                pf_report(p, node, "F811", &pf_msg_q_line(p, name, p.pl[p.bsrc[existing]], "redefinition of unused ", " from line ", ""));
+            }
+            $if (p.sk[scope] as uint64 == SK_CLASS || p.sk[scope] as uint64 == SK_FUNCTION) { pf_indirect_pop(p, scope, name); }
+        } $elif (bk_is_importation(ek) && pf_redefines(p, value, existing)) {
+            p.bredef[existing].push(node);
+        }
+    }
+    $if (sc_has(p, top, name)) {
+        $var: uint64 cur <- sc_get(p, top, name);
+        p.bused[value] <- p.bused[cur];
+        p.bus[value] <- p.bus[cur];
+        p.bun[value] <- p.bun[cur];
+    }
+    $if (!sc_has(p, top, name) || p.bk[value] as uint64 != BK_ANNOTATION) {
+        $if (p.bk[value] as uint64 == BK_NAMEDEXPR) {
+            $var: uint64 tgt <- top;
+            $var: uint64 j <- p.stack.len() as uint64;
+            $while (j > 0) {
+                j <- j - 1;
+                $var: uint64 sk <- p.sk[p.stack[j]] as uint64;
+                $if (sk != SK_COMPREHENSION && sk != SK_GENERATOR) { tgt <- p.stack[j]; $break; }
+            }
+            $var: uint64 cb <- sc_get(p, tgt, name);
+            $if (cb != NIL && p.bk[cb] as uint64 == BK_ANNOTATION) { sc_set(p, tgt, name, value); }
+            $else { sc_setdefault(p, tgt, name, value); }
+        } $else {
+            sc_set(p, top, name, value);
+        }
+    }
+}
+$fn: pf_indirect_pop(p: &mut Pf, s: uint64, name: uint64) -> void {
+    $var: $list[uint64] nn <- [];
+    $var: $list[uint64] pp <- [];
+    $var: uint64 j <- 0;
+    $while (j < p.sin[s].len() as uint64) {
+        $if (p.sin[s][j] != name) { nn.push(p.sin[s][j]); pp.push(p.sip[s][j]); }
+        j <- j + 1;
+    }
+    p.sin[s] <- nn;
+    p.sip[s] <- pp;
+}
+$fn: pf_indirect_set(p: &mut Pf, s: uint64, name: uint64, node: uint64) -> void {
+    $var: uint64 j <- 0;
+    $while (j < p.sin[s].len() as uint64) {
+        $if (p.sin[s][j] == name) { p.sip[s][j] <- node; $ret; }
+        j <- j + 1;
+    }
+    p.sin[s].push(name);
+    p.sip[s].push(node);
+}
+
+# ---------------------------------------------------------------- names
+$fn: pf_postponed(p: &Pf) -> bool { $ret p.ann == AN_STRING || p.ann == AN_BARE; }
+
+$fn: pf_load(a: &PyAst, p: &mut Pf, node: uint64, parent: uint64) -> void {
+    $var: uint64 name <- pf_node_name(a, p, node);
+    $if (name == NIL) { $ret; }
+    $var: uint64 can <- 0;                     # can_access_class_vars: 0 None, 1 False, 2 True
+    $var: bool star <- false;
+    $var: uint64 i <- p.stack.len() as uint64;
+    $var: uint64 top <- pf_top(p);
+    $while (i > 0) {
+        i <- i - 1;
+        $var: uint64 scope <- p.stack[i];
+        $var: uint64 sk <- p.sk[scope] as uint64;
+        $var: bool skip <- false;
+        $if (sk == SK_CLASS) {
+            $if (pf_is(p, name, "__class__")) { $ret; }
+            $elif (can == 1) { skip <- true; }
+        }
+        $if (!skip) {
+            $var: uint64 b <- sc_get(p, scope, name);
+            $var: bool cont <- false;
+            $if (b != NIL && p.bk[b] as uint64 == BK_ANNOTATION && !pf_postponed(p)) {
+                pf_set_used(p, b, top, node);
+                cont <- true;
+            } $elif (pf_is(p, name, "print") && b != NIL && p.bk[b] as uint64 == BK_BUILTIN) {
+                $if (parent != NIL && pf_kind(a, parent) == PYK_BINOP && pf_enum(a, parent, 1) == PYE_RSHIFT) {
+                    pf_report(p, node, "F633", &_uf_lit("use of >> is invalid with print function"));
+                }
+            }
+            $if (!cont) {
+                $if (b != NIL) {
+                    pf_set_used(p, b, top, node);
+                    $if (bk_is_importation(p.bk[b] as uint64) && pf_has_alias(p, b)) {
+                        $var: uint64 fb <- sc_get(p, scope, p.bfull[b]);
+                        $if (fb != NIL) { pf_set_used(p, fb, top, node); }
+                    }
+                    $ret;
+                }
+                star <- star || p.sstar[scope] == 1;
+                $if (can != 1) {
+                    $if (sk == SK_TYPE || sk == SK_COMPREHENSION || sk == SK_GENERATOR) { can <- 2; } $else { can <- 1; }
+                }
+            }
+        }
+    }
+    $if (star) {
+        $var: $list[$list[uint8]] from_list <- [];
+        $var: uint64 j <- p.stack.len() as uint64;
+        $while (j > 0) {
+            j <- j - 1;
+            $var: uint64 s <- p.stack[j];
+            $var: uint64 q <- 0;
+            $while (q < p.sb[s].len() as uint64) {
+                $var: uint64 bb <- p.sb[s][q];
+                $if (p.bk[bb] as uint64 == BK_STAR) {
+                    pf_set_used(p, bb, top, node);
+                    from_list.push(_uf_copy(&p.nm[p.bfull[bb]]));
+                }
+                q <- q + 1;
+            }
+        }
+        $var: $list[uint8] msg <- pf_q(p, name);
+        _uf_cat(&mut msg, " may be undefined, or defined from star imports: ");
+        pf_join_sorted(&mut msg, &from_list);
+        pf_report(p, node, "F405", &msg);
+        $ret;
+    }
+    $if (pf_is(p, name, "__path__") && p.is_init == 1) { $ret; }
+    $if (top != NIL && p.sk[top] as uint64 == SK_CLASS && (pf_is(p, name, "__module__") || pf_is(p, name, "__qualname__") || pf_is(p, name, "__firstlineno__"))) { $ret; }
+    $var: uint64 eh <- p.exc.len() as uint64 - 1;
+    $var: uint64 q <- 0;
+    $while (q < p.exc[eh].len() as uint64) {
+        $if (p.exc[eh][q] != NIL && pf_is(p, p.exc[eh][q], "NameError")) { $ret; }
+        q <- q + 1;
+    }
+    $var: $list[uint8] m <- _uf_lit("undefined name ");
+    _uf_catl(&mut m, &pf_q(p, name));
+    pf_report(p, node, "F821", &m);
+    p.marg[p.marg.len() as uint64 - 1] <- name;
+}
+
+# ---------------------------------------------------------------- stores and deletes
+$fn: pf_is_literal_unpacking(a: &PyAst, n: uint64) -> bool {
+    $if (pf_kind(a, n) != PYK_ASSIGN) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, n, 0)) {
+        $var: uint64 t <- pf_litem(a, n, 0, i);
+        $if (t == NIL || !pf_has_elts(pf_kind(a, t))) { $ret false; }
+        i <- i + 1;
+    }
+    $var: uint64 v <- pf_nf(a, n, 1);
+    $ret v != NIL && pf_has_elts(pf_kind(a, v));
+}
+
+# ExportBinding: the names of an `__all__` assignment
+$fn: _pf_export_add(a: &PyAst, p: &mut Pf, b: uint64, cont: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, cont, 0)) {
+        $var: uint64 e <- pf_litem(a, cont, 0, i);
+        $var: uint64 si <- pf_const_str(a, e);
+        $if (si != NIL) { p.bnames[b].push(pf_sname(a, p, si)); }
+        i <- i + 1;
+    }
+}
+$fn: pf_export_new(a: &PyAst, p: &mut Pf, name: uint64, source: uint64, scope: uint64) -> uint64 {
+    $var: uint64 b <- pf_bind_new(p, BK_EXPORT, name, source);
+    $var: uint64 prev <- sc_get(p, scope, name);
+    $if (prev != NIL && pf_kind(a, source) == PYK_AUGASSIGN) {
+        $var: uint64 j <- 0;
+        $while (j < p.bnames[prev].len() as uint64) { p.bnames[b].push(p.bnames[prev][j]); j <- j + 1; }
+    }
+    $var: uint64 vf <- 1;
+    $if (pf_kind(a, source) == PYK_AUGASSIGN || pf_kind(a, source) == PYK_ANNASSIGN) { vf <- 2; }
+    $var: uint64 v <- pf_nf(a, source, vf);
+    $if (v != NIL) {
+        $var: uint64 vk <- pf_kind(a, v);
+        $if (vk == PYK_LIST || vk == PYK_TUPLE) { _pf_export_add(a, p, b, v); }
+        $elif (vk == PYK_BINOP) {
+            $var: uint64 cur <- v;
+            $while (true) {
+                $var: uint64 r <- pf_nf(a, cur, 2);
+                $if (r == NIL || (pf_kind(a, r) != PYK_LIST && pf_kind(a, r) != PYK_TUPLE)) { $break; }
+                $var: uint64 l <- pf_nf(a, cur, 0);
+                _pf_export_add(a, p, b, r);
+                $if (pf_kind(a, l) == PYK_BINOP) { cur <- l; }
+                $elif (pf_kind(a, l) == PYK_LIST || pf_kind(a, l) == PYK_TUPLE) { _pf_export_add(a, p, b, l); $break; }
+                $else { $break; }
+            }
+        }
+    }
+    $ret b;
+}
+
+$fn: pf_store(a: &PyAst, p: &mut Pf, node: uint64) -> void {
+    $var: uint64 name <- pf_node_name(a, p, node);
+    $if (name == NIL) { $ret; }
+    $var: uint64 top <- pf_top(p);
+    $if (p.sk[top] as uint64 == SK_FUNCTION && !sc_has(p, top, name)) {
+        $var: uint64 i <- 0;
+        $while (i + 1 < p.stack.len() as uint64) {
+            $var: uint64 sc <- p.stack[i];
+            $var: uint64 sk <- p.sk[sc] as uint64;
+            $if (sk == SK_FUNCTION || sk == SK_MODULE) {
+                $var: uint64 b <- sc_get(p, sc, name);
+                $if (b != NIL && p.bused[b] == 1 && p.bus[b] == top) {
+                    $var: uint64 src <- p.bsrc[b];
+                    $var: $list[uint8] m <- _uf_lit("local variable ");
+                    _uf_catl(&mut m, &pf_q(p, name));
+                    $if (src == NIL) { _uf_cat(&mut m, " defined as a builtin referenced before assignment"); }
+                    $else {
+                        _uf_cat(&mut m, " defined in enclosing scope on line ");
+                        _uf_catl(&mut m, &pf_int_text(p.pl[src]));
+                        _uf_cat(&mut m, " referenced before assignment");
+                    }
+                    pf_report(p, p.bun[b], "F823", &m);
+                    $break;
+                }
+            }
+            i <- i + 1;
+        }
+    }
+    $var: uint64 parent_stmt <- pf_get_parent(a, p, node);
+    $var: uint64 psk <- pf_kind(a, parent_stmt);
+    $var: uint64 direct <- p.par[node];
+    $var: uint64 binding <- NIL;
+    $if (psk == PYK_ANNASSIGN && pf_nf(a, parent_stmt, 2) == NIL) { binding <- pf_bind_new(p, BK_ANNOTATION, name, node); }
+    $elif (psk == PYK_FOR || psk == PYK_ASYNCFOR || psk == PYK_COMPREHENSION || (parent_stmt != direct && !pf_is_literal_unpacking(a, parent_stmt))) {
+        binding <- pf_bind_new(p, BK_BINDING, name, node);
+    }
+    $elif (pf_is(p, name, "__all__") && p.sk[top] as uint64 == SK_MODULE && (pf_kind(a, direct) == PYK_ASSIGN || pf_kind(a, direct) == PYK_AUGASSIGN || pf_kind(a, direct) == PYK_ANNASSIGN)) {
+        binding <- pf_export_new(a, p, name, direct, top);
+    }
+    $elif (psk == PYK_NAMEDEXPR) { binding <- pf_bind_new(p, BK_NAMEDEXPR, name, node); }
+    $else { binding <- pf_bind_new(p, BK_ASSIGN, name, node); }
+    pf_add_binding(a, p, node, binding);
+}
+
+$fn: pf_delete(a: &PyAst, p: &mut Pf, node: uint64) -> void {
+    $var: uint64 cur <- p.par[node];
+    $var: bool has <- p.hp[node] == 1;
+    $while (has) {
+        $var: uint64 k <- pf_kind(a, cur);
+        $if (k == PYK_IF || k == PYK_WHILE || k == PYK_IFEXP) { $ret; }
+        $if (p.hp[cur] == 0) { has <- false; }
+        $else { cur <- p.par[cur]; }
+    }
+    $var: uint64 top <- pf_top(p);
+    $var: uint64 name <- pf_node_name(a, p, node);
+    $if (p.sk[top] as uint64 == SK_CLASS || p.sk[top] as uint64 == SK_FUNCTION) { pf_indirect_pop(p, top, name); }
+    $if (sc_pop(p, top, name) == NIL) {
+        $var: $list[uint8] m <- _uf_lit("undefined name ");
+        _uf_catl(&mut m, &pf_q(p, name));
+        pf_report(p, node, "F821", &m);
+        p.marg[p.marg.len() as uint64 - 1] <- name;
+    }
+}

@@ -1,0 +1,441 @@
+$lang: 6;
+# style_lint_tok.vtra : the tokens of Python 3.14's tokenize.generate_tokens over a text of code points: COMMENT and NL tokens, INDENT and DEDENT, the pieces of f-strings
+#   and t-strings (START, MIDDLE, END, the pieces in replacement fields and format specs), character columns, and the physical line rows each token carries as `line`.
+#   The source is expected to be valid Python (flake8 parses it first); anything the tokenizer cannot place becomes a one character OP token, as tokenize does.
+$import: ./cp;
+
+$const: uint64 FT_ENDMARKER <- 0;
+$const: uint64 FT_NAME <- 1;
+$const: uint64 FT_NUMBER <- 2;
+$const: uint64 FT_STRING <- 3;
+$const: uint64 FT_NEWLINE <- 4;
+$const: uint64 FT_INDENT <- 5;
+$const: uint64 FT_DEDENT <- 6;
+$const: uint64 FT_OP <- 7;
+$const: uint64 FT_COMMENT <- 8;
+$const: uint64 FT_NL <- 9;
+$const: uint64 FT_FSTART <- 10;
+$const: uint64 FT_FMIDDLE <- 11;
+$const: uint64 FT_FEND <- 12;
+$const: uint64 FT_TSTART <- 13;
+$const: uint64 FT_TMIDDLE <- 14;
+$const: uint64 FT_TEND <- 15;
+
+# tokens in parallel arrays: type, start (row, column), end (row, column), the text as [b, e) of the source, and the rows r0..r1 of the physical lines (r0 = 0: empty)
+$struct: FlTok {
+    $list[uint8] ty;
+    $list[uint64] sr; $list[uint64] sc; $list[uint64] er; $list[uint64] ec;
+    $list[uint64] b; $list[uint64] e;
+    $list[uint64] r0; $list[uint64] r1;
+}
+$fn: fl_tok_new() -> FlTok {
+    $ret FlTok { ty: [], sr: [], sc: [], er: [], ec: [], b: [], e: [], r0: [], r1: [] };
+}
+
+# line starts of a text
+$fn: fl_line_starts(t: &$list[uint32]) -> $list[uint64] {
+    $var: $list[uint64] ls <- [];
+    ls.push(0);
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $if (t[i] == 10) { ls.push(i + 1); }
+        i <- i + 1;
+    }
+    $ret ls;
+}
+# 1 based row of an offset
+$fn: fl_row_of(ls: &$list[uint64], off: uint64) -> uint64 {
+    $var: uint64 lo <- 0;
+    $var: uint64 hi <- ls.len() as uint64;
+    $while (hi - lo > 1) {
+        $var: uint64 mid <- (lo + hi) // 2;
+        $if (ls[mid] <= off) { lo <- mid; } $else { hi <- mid; }
+    }
+    $ret lo + 1;
+}
+
+# adds a token over [b, e): NL and NEWLINE end in their row, every other token ends where its last character is (a middle token that ends with a line feed ends at the next row)
+$fn: _tk(o: &mut FlTok, ls: &$list[uint64], ty: uint64, b: uint64, e: uint64) -> void {
+    $var: uint64 r1 <- fl_row_of(ls, b);
+    $var: uint64 c1 <- 0;
+    c1 <- b - ls[r1 - 1];
+    $var: uint64 er <- r1;
+    $var: uint64 ec <- c1 + (e - b);
+    $if (ty != FT_NL && ty != FT_NEWLINE) {
+        er <- fl_row_of(ls, e);
+        ec <- e - ls[er - 1];
+    }
+    o.ty.push(ty as uint8);
+    o.sr.push(r1); o.sc.push(c1); o.er.push(er); o.ec.push(ec);
+    o.b.push(b); o.e.push(e);
+    o.r0.push(r1); o.r1.push(er);
+}
+$fn: _tk_end(o: &mut FlTok, ls: &$list[uint64], ty: uint64, b: uint64, e: uint64) -> void { _tk(o, ls, ty, b, e); }
+# a zero width token placed at (row, col) with the end column col + wid; rows r0..r1 of the line text
+$fn: _tk_at(o: &mut FlTok, ty: uint64, row: uint64, col: uint64, wid: uint64, b: uint64, e: uint64, lr: uint64) -> void {
+    o.ty.push(ty as uint8);
+    o.sr.push(row); o.sc.push(col); o.er.push(row); o.ec.push(col + wid);
+    o.b.push(b); o.e.push(e);
+    o.r0.push(lr); o.r1.push(lr);
+}
+
+$fn: _t_idstart(c: uint32) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || c >= 128; }
+$fn: _t_idc(c: uint32) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c == 95 || c >= 128 || (c >= 48 && c <= 57); }
+$fn: _t_digit(c: uint32) -> bool { $ret c >= 48 && c <= 57; }
+$fn: _t_hex(c: uint32) -> bool { $ret (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70); }
+$fn: _t_at(t: &$list[uint32], i: uint64) -> uint32 {
+    $if (i >= t.len() as uint64) { $ret 0; }
+    $ret t[i];
+}
+# digits and underscores
+$fn: _t_digits(t: &$list[uint32], i: uint64, base: uint64) -> uint64 {
+    $var: uint64 p <- i;
+    $while (p < t.len() as uint64) {
+        $var: uint32 c <- t[p];
+        $var: bool ok <- c == 95;
+        $if (base == 16) { ok <- ok || _t_hex(c); }
+        $elif (base == 10) { ok <- ok || _t_digit(c); }
+        $elif (base == 8) { ok <- ok || (c >= 48 && c <= 55); }
+        $else { ok <- ok || c == 48 || c == 49; }
+        $if (!ok) { $ret p; }
+        p <- p + 1;
+    }
+    $ret p;
+}
+# end of a number starting at i
+$fn: _t_number(t: &$list[uint32], i: uint64) -> uint64 {
+    $var: uint32 c <- _t_at(t, i);
+    $var: uint32 d <- _t_at(t, i + 1) | 32;
+    $if (c == 48 && (d == 120 || d == 111 || d == 98)) {
+        $var: uint64 base <- 16;
+        $if (d == 111) { base <- 8; }
+        $if (d == 98) { base <- 2; }
+        $ret _t_digits(t, i + 2, base);
+    }
+    $var: uint64 p <- i;
+    $if (c != 46) { p <- _t_digits(t, p, 10); }
+    $if (_t_at(t, p) == 46) { p <- _t_digits(t, p + 1, 10); }
+    $var: uint32 ex <- _t_at(t, p) | 32;
+    $if (ex == 101) {
+        $var: uint64 q <- p + 1;
+        $if (_t_at(t, q) == 43 || _t_at(t, q) == 45) { q <- q + 1; }
+        $if (_t_digit(_t_at(t, q))) { p <- _t_digits(t, q, 10); }
+    }
+    $var: uint32 jj <- _t_at(t, p) | 32;
+    $if (jj == 106) { p <- p + 1; }
+    $ret p;
+}
+# the length of the operator at i (0 for none of the known ones: the caller takes one character)
+$fn: _t_op_len(t: &$list[uint32], i: uint64) -> uint64 {
+    $var: uint32 a <- _t_at(t, i);
+    $var: uint32 b <- _t_at(t, i + 1);
+    $var: uint32 c <- _t_at(t, i + 2);
+    $if ((a == 42 && b == 42 && c == 61) || (a == 47 && b == 47 && c == 61) || (a == 62 && b == 62 && c == 61) || (a == 60 && b == 60 && c == 61)) { $ret 3; }
+    $if (a == 46 && b == 46 && c == 46) { $ret 3; }
+    $if (b == 61 && (a == 61 || a == 33 || a == 60 || a == 62 || a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94 || a == 64 || a == 58)) { $ret 2; }
+    $if ((a == 42 && b == 42) || (a == 47 && b == 47) || (a == 62 && b == 62) || (a == 60 && b == 60) || (a == 45 && b == 62) || (a == 60 && b == 62)) { $ret 2; }
+    $ret 1;
+}
+# string prefix at i: the length of the prefix when a valid prefix is followed by a quote (kind 1 plain, 2 f, 3 t, raw bit 4), or 0 when it is not a string start
+$fn: _t_prefix(t: &$list[uint32], i: uint64, kind: &mut uint64) -> uint64 {
+    $var: uint64 p <- i;
+    $var: uint64 f <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 bb <- 0;
+    $var: uint64 tt <- 0;
+    $while (p < i + 3 && p < t.len() as uint64) {
+        $var: uint32 c <- t[p] | 32;
+        $if (c == 114) { r <- r + 1; }
+        $elif (c == 102) { f <- f + 1; }
+        $elif (c == 117) { u <- u + 1; }
+        $elif (c == 98) { bb <- bb + 1; }
+        $elif (c == 116) { tt <- tt + 1; }
+        $else { $break; }
+        p <- p + 1;
+    }
+    $var: uint32 q <- _t_at(t, p);
+    $if (q != 34 && q != 39) { $ret 0; }
+    $var: uint64 n <- p - i;
+    $if (n == 0) { *kind <- 1; $ret 0; }
+    $if (r > 1 || f > 1 || u > 1 || bb > 1 || tt > 1) { $ret 0; }
+    $if (u == 1 && n != 1) { $ret 0; }
+    $if (bb == 1 && (f == 1 || tt == 1)) { $ret 0; }
+    $if (f == 1 && tt == 1) { $ret 0; }
+    *kind <- 1;
+    $if (f == 1) { *kind <- 2; }
+    $if (tt == 1) { *kind <- 3; }
+    $if (r == 1) { *kind <- *kind + 4; }
+    $ret n;
+}
+# end of a plain string whose opening quote starts at q (quote char qc, triple or not); returns the offset after the closing quote (or the line end when unterminated)
+$fn: _t_string_end(t: &$list[uint32], q: uint64, triple: bool) -> uint64 {
+    $var: uint32 qc <- t[q];
+    $var: uint64 p <- q + 1;
+    $if (triple) { p <- q + 3; }
+    $var: uint64 n <- t.len() as uint64;
+    $while (p < n) {
+        $var: uint32 c <- t[p];
+        $if (c == 92) { p <- p + 2; }
+        $elif (c == qc) {
+            $if (!triple) { $ret p + 1; }
+            $if (_t_at(t, p + 1) == qc && _t_at(t, p + 2) == qc) { $ret p + 3; }
+            p <- p + 1;
+        }
+        $elif (c == 10 && !triple) { $ret p; }
+        $else { p <- p + 1; }
+    }
+    $ret n;
+}
+
+# one f-string / t-string level: mode 0 literal text, 1 replacement field expression, 2 format spec; fq the quote character, ftr triple, fraw raw, fkind 2 f / 3 t; fbr the
+# bracket depth of a field
+$struct: FlLv { $list[uint8] mode; $list[uint32] q; $list[uint8] triple; $list[uint8] raw; $list[uint8] kind; $list[uint64] br; }
+
+# emits the pending literal [lb, le) as a middle token when it is not empty (or when force)
+$fn: _t_middle(o: &mut FlTok, ls: &$list[uint64], kind: uint64, lb: uint64, le: uint64, force: bool) -> void {
+    $if (le > lb || force) {
+        $var: uint64 ty <- FT_FMIDDLE;
+        $if (kind == 3) { ty <- FT_TMIDDLE; }
+        $if (le == lb) { _tk_at(o, ty, fl_row_of(ls, lb), lb - ls[fl_row_of(ls, lb) - 1], 0, lb, lb, fl_row_of(ls, lb)); }
+        $else { _tk_end(o, ls, ty, lb, le); }
+    }
+}
+
+$fn: fl_tokenize(t: &$list[uint32], o: &mut FlTok) -> void {
+    $var: $list[uint64] ls <- fl_line_starts(t);
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: $list[uint64] ind <- [];
+    ind.push(0);
+    $var: uint64 paren <- 0;
+    $var: bool atbol <- true;
+    $var: bool linetok <- false;
+    $var: FlLv lv <- FlLv { mode: [], q: [], triple: [], raw: [], kind: [], br: [] };
+    $var: uint64 nrows <- ls.len() as uint64;
+    $while (i < n) {
+        $var: uint64 depth <- lv.mode.len() as uint64;
+        # ------------------------------------------------ literal part of an f-string or format spec
+        $if (depth > 0 && lv.mode[depth - 1] != 1) {
+            $var: uint64 top <- depth - 1;
+            $var: uint32 qc <- lv.q[top];
+            $var: bool tri <- lv.triple[top] == 1;
+            $var: bool raw <- lv.raw[top] == 1;
+            $var: uint64 kind <- lv.kind[top] as uint64;
+            $var: bool spec <- lv.mode[top] == 2;
+            $var: uint64 lb <- i;
+            $var: bool done <- false;
+            $if (spec) {
+                $if (_t_at(t, i) == 123 && _t_at(t, i + 1) == 123) { _t_middle(o, &ls, kind, lb, lb, true); }
+            }
+            $while (!done && i < n) {
+                $var: uint32 c <- t[i];
+                $if (c == 92) {
+                    $var: uint32 d <- _t_at(t, i + 1);
+                    $if (!raw && d == 78 && _t_at(t, i + 2) == 123) {
+                        i <- i + 3;
+                        $while (i < n && t[i] != 125) { i <- i + 1; }
+                        $if (i < n) { i <- i + 1; }
+                    } $elif (d == 123 || d == 125) { i <- i + 1; }
+                    $else { i <- i + 2; }
+                }
+                $elif (c == qc && !spec) {
+                    $if (!tri) { done <- true; }
+                    $elif (_t_at(t, i + 1) == qc && _t_at(t, i + 2) == qc) { done <- true; }
+                    $else { i <- i + 1; }
+                }
+                $elif (c == qc && spec && !tri) { done <- true; }
+                $elif (c == qc && spec && tri && _t_at(t, i + 1) == qc && _t_at(t, i + 2) == qc) { done <- true; }
+                $elif (c == 123) {
+                    $if (!spec && _t_at(t, i + 1) == 123) {
+                        _t_middle(o, &ls, kind, lb, i + 1, false);
+                        i <- i + 2;
+                        lb <- i;
+                    } $else { done <- true; }
+                }
+                $elif (c == 125) {
+                    $if (!spec && _t_at(t, i + 1) == 125) {
+                        _t_middle(o, &ls, kind, lb, i + 1, false);
+                        i <- i + 2;
+                        lb <- i;
+                    } $elif (spec) { done <- true; }
+                    $else { i <- i + 1; }
+                }
+                $elif (c == 10 && !tri && !spec) { done <- true; }
+                $else { i <- i + 1; }
+            }
+            $if (i > n) { i <- n; }
+            $if (lb > i) { lb <- i; }
+            $if (i >= n) {
+                _t_middle(o, &ls, kind, lb, i, false);
+                lv.mode.pop(); lv.q.pop(); lv.triple.pop(); lv.raw.pop(); lv.kind.pop(); lv.br.pop();
+            } $else {
+                $var: uint32 c <- t[i];
+                $if (c == qc && !spec) {
+                    _t_middle(o, &ls, kind, lb, i, false);
+                    $var: uint64 ql <- 1;
+                    $if (tri) { ql <- 3; }
+                    $var: uint64 ety <- FT_FEND;
+                    $if (kind == 3) { ety <- FT_TEND; }
+                    _tk(o, &ls, ety, i, i + ql);
+                    i <- i + ql;
+                    lv.mode.pop(); lv.q.pop(); lv.triple.pop(); lv.raw.pop(); lv.kind.pop(); lv.br.pop();
+                } $elif (c == qc && spec) {
+                    _t_middle(o, &ls, kind, lb, i, false);
+                    lv.mode.pop(); lv.q.pop(); lv.triple.pop(); lv.raw.pop(); lv.kind.pop(); lv.br.pop();
+                } $elif (c == 123) {
+                    _t_middle(o, &ls, kind, lb, i, false);
+                    _tk(o, &ls, FT_OP, i, i + 1);
+                    i <- i + 1;
+                    lv.mode.push(1); lv.q.push(qc); lv.triple.push(lv.triple[top]); lv.raw.push(lv.raw[top]); lv.kind.push(lv.kind[top]); lv.br.push(0);
+                } $elif (c == 125) {
+                    _t_middle(o, &ls, kind, lb, i, true);
+                    lv.mode.pop(); lv.q.pop(); lv.triple.pop(); lv.raw.pop(); lv.kind.pop(); lv.br.pop();
+                } $else {
+                    _t_middle(o, &ls, kind, lb, i, false);
+                    i <- i + 1;
+                }
+            }
+        }
+        # ------------------------------------------------ start of a line: indentation, blank and comment lines
+        $elif (atbol && paren == 0 && depth == 0) {
+            $var: uint64 p <- i;
+            $var: uint64 col <- 0;
+            $while (p < n && (t[p] == 32 || t[p] == 9 || t[p] == 12)) {
+                $if (t[p] == 9) { col <- (col // 8 + 1) * 8; }
+                $elif (t[p] == 12) { col <- 0; }
+                $else { col <- col + 1; }
+                p <- p + 1;
+            }
+            $var: uint32 c <- _t_at(t, p);
+            $var: uint64 row <- fl_row_of(&ls, i);
+            $if (p >= n) {
+                $if (p > i) { _tk_at(o, FT_NL, row, p - i, 1, p, p, row); }
+                i <- n;
+            } $elif (c == 35) {
+                $var: uint64 e <- p;
+                $while (e < n && t[e] != 10) { e <- e + 1; }
+                _tk(o, &ls, FT_COMMENT, p, e);
+                $if (e < n) { _tk(o, &ls, FT_NL, e, e + 1); i <- e + 1; }
+                $else { _tk_at(o, FT_NL, row, e - ls[row - 1], 1, e, e, row); i <- n; }
+            } $elif (c == 10) {
+                _tk(o, &ls, FT_NL, p, p + 1);
+                i <- p + 1;
+            } $else {
+                $if (col > ind[ind.len() as uint64 - 1]) {
+                    ind.push(col);
+                    _tk(o, &ls, FT_INDENT, i, p);
+                } $else {
+                    $while (col < ind[ind.len() as uint64 - 1]) {
+                        ind.pop();
+                        _tk_at(o, FT_DEDENT, row, p - i, 0, p, p, row);
+                    }
+                }
+                atbol <- false;
+                i <- p;
+            }
+        }
+        # ------------------------------------------------ ordinary tokens
+        $else {
+            $var: uint32 c <- t[i];
+            $var: uint64 row <- fl_row_of(&ls, i);
+            $if (c == 32 || c == 9 || c == 12) { i <- i + 1; }
+            $elif (c == 10) {
+                $if (paren > 0 || depth > 0) { _tk(o, &ls, FT_NL, i, i + 1); }
+                $else {
+                    _tk(o, &ls, FT_NEWLINE, i, i + 1);
+                    atbol <- true;
+                    linetok <- false;
+                }
+                i <- i + 1;
+            }
+            $elif (c == 92 && _t_at(t, i + 1) == 10) { i <- i + 2; }
+            $elif (c == 35) {
+                $var: uint64 e <- i;
+                $while (e < n && t[e] != 10) { e <- e + 1; }
+                _tk(o, &ls, FT_COMMENT, i, e);
+                i <- e;
+                $if (e >= n) { _tk_at(o, FT_NL, row, e - ls[row - 1], 1, e, e, row); }
+            }
+            $else {
+                linetok <- true;
+                $var: uint64 kind <- 0;
+                $var: uint64 pl <- 0;
+                $if (_t_idstart(c) || c == 34 || c == 39) {
+                    $if (c == 34 || c == 39) { kind <- 1; pl <- 0; }
+                    $else { pl <- _t_prefix(t, i, &mut kind); }
+                    $if (c != 34 && c != 39 && pl == 0) { kind <- 0; }
+                }
+                $if (kind > 0) {
+                    $var: uint64 q <- i + pl;
+                    $var: bool tri <- _t_at(t, q + 1) == t[q] && _t_at(t, q + 2) == t[q];
+                    $if (kind == 1 || kind == 5) {
+                        $var: uint64 e <- _t_string_end(t, q, tri);
+                        _tk_end(o, &ls, FT_STRING, i, e);
+                        i <- e;
+                    } $else {
+                        $var: uint64 ql <- 1;
+                        $if (tri) { ql <- 3; }
+                        $var: uint64 sty <- FT_FSTART;
+                        $if (kind == 3 || kind == 7) { sty <- FT_TSTART; }
+                        _tk(o, &ls, sty, i, q + ql);
+                        lv.mode.push(0); lv.q.push(t[q]); lv.triple.push(1); lv.raw.push(0); lv.kind.push((kind % 4) as uint8); lv.br.push(0);
+                        $var: uint64 top <- lv.mode.len() as uint64 - 1;
+                        $if (!tri) { lv.triple[top] <- 0; }
+                        $if (kind >= 4) { lv.raw[top] <- 1; }
+                        i <- q + ql;
+                    }
+                } $elif (_t_idstart(c)) {
+                    $var: uint64 e <- i + 1;
+                    $while (e < n && _t_idc(t[e])) { e <- e + 1; }
+                    _tk(o, &ls, FT_NAME, i, e);
+                    i <- e;
+                } $elif (_t_digit(c) || (c == 46 && _t_digit(_t_at(t, i + 1)))) {
+                    $var: uint64 e <- _t_number(t, i);
+                    $if (e <= i) { e <- i + 1; }
+                    _tk(o, &ls, FT_NUMBER, i, e);
+                    i <- e;
+                } $else {
+                    $var: uint64 ol <- _t_op_len(t, i);
+                    $var: uint64 d2 <- lv.mode.len() as uint64;
+                    $var: bool infield <- d2 > 0 && lv.mode[d2 - 1] == 1;
+                    $if (infield && c == 58 && lv.br[d2 - 1] == 0) {
+                        _tk(o, &ls, FT_OP, i, i + 1);
+                        i <- i + 1;
+                        lv.mode.push(2); lv.q.push(lv.q[d2 - 1]); lv.triple.push(lv.triple[d2 - 1]); lv.raw.push(lv.raw[d2 - 1]); lv.kind.push(lv.kind[d2 - 1]); lv.br.push(0);
+                    } $elif (infield && c == 33 && _t_at(t, i + 1) != 61) {
+                        _tk(o, &ls, FT_OP, i, i + 1);
+                        i <- i + 1;
+                    } $elif (infield && c == 125 && lv.br[d2 - 1] == 0) {
+                        _tk(o, &ls, FT_OP, i, i + 1);
+                        i <- i + 1;
+                        lv.mode.pop(); lv.q.pop(); lv.triple.pop(); lv.raw.pop(); lv.kind.pop(); lv.br.pop();
+                    } $else {
+                        $if (infield && (c == 40 || c == 91 || c == 123)) { lv.br[d2 - 1] <- lv.br[d2 - 1] + 1; }
+                        $if (infield && (c == 41 || c == 93 || c == 125) && lv.br[d2 - 1] > 0) { lv.br[d2 - 1] <- lv.br[d2 - 1] - 1; }
+                        $if (!infield) {
+                            $if (c == 40 || c == 91 || c == 123) { paren <- paren + 1; }
+                            $if ((c == 41 || c == 93 || c == 125) && paren > 0) { paren <- paren - 1; }
+                        }
+                        _tk(o, &ls, FT_OP, i, i + ol);
+                        i <- i + ol;
+                    }
+                }
+            }
+        }
+    }
+    # ------------------------------------------------ end of the text
+    $var: uint64 lastrow <- nrows;
+    $if (n > 0 && t[n - 1] == 10) { lastrow <- nrows - 1; }
+    $if (n == 0) { lastrow <- 0; }
+    $if (linetok && paren == 0) {
+        $var: uint64 lc <- n - ls[lastrow - 1];
+        _tk_at(o, FT_NEWLINE, lastrow, lc, 1, n, n, lastrow);
+    }
+    $var: uint64 endrow <- lastrow + 1;
+    $while (ind.len() as uint64 > 1) {
+        ind.pop();
+        _tk_at(o, FT_DEDENT, endrow, 0, 0, n, n, 0);
+    }
+    _tk_at(o, FT_ENDMARKER, endrow, 0, 0, n, n, 0);
+}

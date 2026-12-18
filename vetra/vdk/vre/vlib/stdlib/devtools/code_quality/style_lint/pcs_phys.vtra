@@ -1,0 +1,87 @@
+$lang: 6;
+# style_lint_pcs_phys.vtra : the physical line checks of pycodestyle 2.15 as flake8 runs them, in flake8's order: E501, W191, E101, W391 and W292, W291 and W293.
+#   Each returns an offset and a message into the lists given, or nothing.
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./fctx;
+
+# INDENT_REGEX `([ \t]*)`: the length of the indentation
+$fn: _ph_indent_len(l: &$list[uint32]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64 && (l[i] == 32 || l[i] == 9)) { i <- i + 1; }
+    $ret i;
+}
+
+# E501
+$fn: pcs_max_line_length(c: &FlCtx, line: &$list[uint32], offs: &mut $list[uint64], msgs: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 n <- cp_rstrip_n(line);
+    $var: $list[uint32] l <- cp_slice(line, 0, n);
+    $var: uint64 length <- n;
+    $if (length > c.max_line_length) {
+        $if (c.line_number == 1 && cp_starts(&l, "#!")) { $ret; }
+        $var: $list[$list[uint32]] chunks <- [];
+        cp_split_ws(&l, &mut chunks);
+        $var: uint64 nc <- chunks.len() as uint64;
+        $if ((nc == 1 && c.multiline) || (nc == 2 && cp_eq(&chunks[0], "#"))) {
+            $if (length - chunks[nc - 1].len() as uint64 + 7 < c.max_line_length) { $ret; }
+        }
+        $var: $list[uint8] m <- fl_lit("E501 line too long (");
+        _uf_num(&mut m, length);
+        _uf_cat(&mut m, " > ");
+        _uf_num(&mut m, c.max_line_length);
+        _uf_cat(&mut m, " characters)");
+        offs.push(c.max_line_length);
+        msgs.push(m);
+    }
+}
+# W191
+$fn: pcs_tabs_obsolete(line: &$list[uint32], offs: &mut $list[uint64], msgs: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 k <- _ph_indent_len(line);
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        $if (line[i] == 9) { offs.push(i); msgs.push(fl_lit("W191 indentation contains tabs")); $ret; }
+        i <- i + 1;
+    }
+}
+# E101
+$fn: pcs_tabs_or_spaces(c: &FlCtx, line: &$list[uint32], offs: &mut $list[uint64], msgs: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 k <- _ph_indent_len(line);
+    $var: uint64 i <- 0;
+    $while (i < k) {
+        $if (line[i] != c.indent_char) { offs.push(i); msgs.push(fl_lit("E101 indentation contains mixed spaces and tabs")); $ret; }
+        i <- i + 1;
+    }
+}
+# W391, W292
+$fn: pcs_trailing_blank_lines(c: &FlCtx, line: &$list[uint32], offs: &mut $list[uint64], msgs: &mut $list[$list[uint8]]) -> void {
+    $if (c.line_number == c.total_lines) {
+        $var: uint64 n <- cp_rstrip_set(line, "\r\n");
+        $if (line.len() as uint64 > 0 && n == 0) { offs.push(0); msgs.push(fl_lit("W391 blank line at end of file")); $ret; }
+        $if (n == line.len() as uint64) {
+            $var: uint64 last <- c.lines.len() as uint64;
+            $var: uint64 ll <- 0;
+            $if (last > 0) { ll <- c.lines[last - 1].len() as uint64; }
+            offs.push(ll);
+            msgs.push(fl_lit("W292 no newline at end of file"));
+        }
+    }
+}
+# W291, W293
+$fn: pcs_trailing_whitespace(line: &$list[uint32], offs: &mut $list[uint64], msgs: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 n <- line.len() as uint64;
+    $while (n > 0 && (line[n - 1] == 10 || line[n - 1] == 13 || line[n - 1] == 12)) { n <- n - 1; }
+    $var: uint64 s <- n;
+    $while (s > 0 && (line[s - 1] == 32 || line[s - 1] == 9 || line[s - 1] == 11)) { s <- s - 1; }
+    $if (s != n) {
+        $if (s > 0) { offs.push(s); msgs.push(fl_lit("W291 trailing whitespace")); }
+        $else { offs.push(0); msgs.push(fl_lit("W293 blank line contains whitespace")); }
+    }
+}
+# all five in flake8's order; returns the offsets and messages
+$fn: pcs_physical(c: &FlCtx, line: &$list[uint32], offs: &mut $list[uint64], msgs: &mut $list[$list[uint8]]) -> void {
+    pcs_max_line_length(c, line, offs, msgs);
+    pcs_tabs_obsolete(line, offs, msgs);
+    pcs_tabs_or_spaces(c, line, offs, msgs);
+    pcs_trailing_blank_lines(c, line, offs, msgs);
+    pcs_trailing_whitespace(line, offs, msgs);
+}

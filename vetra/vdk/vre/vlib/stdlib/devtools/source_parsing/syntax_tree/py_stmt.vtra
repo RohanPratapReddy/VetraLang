@@ -659,11 +659,42 @@ $fn: _ps_simple_stmts(a: &mut PyAst, body: uint64) -> void {
 }
 
 # ---------------------------------------------------------------- compound statements
+# "expected an indented block after 'if' statement on line N": the statement is found from the first token of the logical line that ends before the position
+$fn: _ps_no_block(a: &mut PyAst) -> void {
+    $var: uint64 k <- a.pos;
+    $if (k > 0) { k <- k - 1; }
+    $while (k > 0 && a.tt[k - 1] != PYT_NEWLINE as uint8 && a.tt[k - 1] != PYT_INDENT as uint8 && a.tt[k - 1] != PYT_DEDENT as uint8) { k <- k - 1; }
+    $var: uint64 t <- a.tt[k] as uint64;
+    $var: uint64 line <- py_line_of(a, a.tb[k]);
+    $var: $list[uint8] m <- [];
+    _pl_cat(&mut m, "expected an indented block after ");
+    $if (t == PYT_KW_ASYNC && k + 1 < a.tt.len() as uint64) { k <- k + 1; t <- a.tt[k] as uint64; }
+    $if (t == PYT_KW_IF) { _pl_cat(&mut m, "'if' statement"); }
+    $elif (t == PYT_KW_ELIF) { _pl_cat(&mut m, "'elif' statement"); }
+    $elif (t == PYT_KW_ELSE) { _pl_cat(&mut m, "'else' statement"); }
+    $elif (t == PYT_KW_FOR) { _pl_cat(&mut m, "'for' statement"); }
+    $elif (t == PYT_KW_WHILE) { _pl_cat(&mut m, "'while' statement"); }
+    $elif (t == PYT_KW_WITH) { _pl_cat(&mut m, "'with' statement"); }
+    $elif (t == PYT_KW_TRY) { _pl_cat(&mut m, "'try' statement"); }
+    $elif (t == PYT_KW_EXCEPT) {
+        $if (k + 1 < a.tt.len() as uint64 && a.tt[k + 1] == PYT_STAR as uint8) { _pl_cat(&mut m, "'except*' statement"); }
+        $else { _pl_cat(&mut m, "'except' statement"); }
+    }
+    $elif (t == PYT_KW_FINALLY) { _pl_cat(&mut m, "'finally' statement"); }
+    $elif (t == PYT_KW_DEF) { _pl_cat(&mut m, "function definition"); }
+    $elif (t == PYT_KW_CLASS) { _pl_cat(&mut m, "class definition"); }
+    $elif (t == PYT_NAME && a.te[k] - a.tb[k] == 5 && a.src[a.tb[k]] == 'm') { _pl_cat(&mut m, "'match' statement"); }
+    $elif (t == PYT_NAME) { _pl_cat(&mut m, "'case' statement"); }
+    $else { py_fail(a, _pp_beg(a), "expected an indented block"); $ret; }
+    _pl_cat(&mut m, " on line ");
+    _uf_catl_u8(&mut m, &_pl_dec(line));
+    py_fail_b(a, _pp_beg(a), &m);
+}
 $fn: _ps_block(a: &mut PyAst, body: uint64) -> void {
     $if (!_pp_expect(a, PYT_COLON, "expected ':'")) { $ret; }
     $if (_pp_t(a) == PYT_NEWLINE) {
         _pp_adv(a);
-        $if (_pp_t(a) != PYT_INDENT) { py_fail(a, _pp_beg(a), "expected an indented block"); $ret; }
+        $if (_pp_t(a) != PYT_INDENT) { _ps_no_block(a); $ret; }
         _pp_adv(a);
         $if (!_pp_enter(a)) { $ret; }
         $while (a.ok && _pp_t(a) != PYT_DEDENT && _pp_t(a) != PYT_END) { _ps_statement(a, body); }
@@ -970,7 +1001,9 @@ $fn: _ps_match(a: &mut PyAst) -> uint64 {
         py_set_list(a, subj, 0, elts);
         py_set_enum(a, subj, 1, PYE_LOAD);
     }
-    $if (!_pp_expect(a, PYT_COLON, "expected ':'") || !_pp_expect(a, PYT_NEWLINE, "invalid syntax") || !_pp_expect(a, PYT_INDENT, "expected an indented block")) { $ret 0; }
+    $if (!_pp_expect(a, PYT_COLON, "expected ':'") || !_pp_expect(a, PYT_NEWLINE, "invalid syntax") ) { $ret 0; }
+    $if (_pp_t(a) != PYT_INDENT) { _ps_no_block(a); $ret 0; }
+    _pp_adv(a);
     $var: uint64 n <- py_new(a, PYK_MATCH, sb, sb);
     py_set_node(a, n, 0, subj);
     $var: uint64 cases <- py_get_val(a, n, 1);
@@ -1019,7 +1052,7 @@ $fn: _ps_statement(a: &mut PyAst, body: uint64) -> void {
         $elif (t1 == PYT_KW_WITH) { _pp_adv(a); n <- _ps_with(a, sb, true); }
         $else { _pp_adv(a); _pp_bad(a); }
     }
-    $elif (t == PYT_INDENT) { py_fail(a, sb, "unexpected indent"); }
+    $elif (t == PYT_INDENT) { py_fail(a, sb - 1, "unexpected indent"); }
     $elif (t == PYT_NAME && _ps_is_match(a)) { n <- _ps_match(a); }
     $else {
         _ps_simple_stmts(a, body);
@@ -1066,9 +1099,34 @@ $fn: _ps_future_check(a: &mut PyAst, body: uint64) -> void {
 
 # ---------------------------------------------------------------- entry points
 # mode 0: a module; mode 1: a single expression (an Expression node); the result's root is the node
+# a source with a lexical error: CPython tokenizes while it parses, so a syntax error before the bad character is the one it reports. The tokens before the
+# error are parsed with an end marker at the point of detection; the lexical error stands when that parse reaches the marker.
+$fn: _ps_ends_with(m: &$list[uint8], t: str) -> bool {
+    $if (m.len() as uint64 < t.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < t.len) { $if (m[m.len() as uint64 - t.len + i] != t[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
 $fn: py_parse(src: &$list[uint8], mode: uint64) -> PyAst {
     $var: PyAst a <- py_tokenize(src);
-    $if (!a.ok) { $ret a; }
+    $var: bool lexfail <- !a.ok;
+    $var: $list[uint8] lmsg <- [];
+    $var: uint64 lat <- 0;
+    $var: uint64 cmpat <- 0;
+    $if (lexfail) {
+        $if (mode != 0 || a.tt.len() == 0) { $ret a; }
+        $var: uint64 i <- 0;
+        $while (i < a.error.len() as uint64) { lmsg.push(a.error[i]); i <- i + 1; }
+        lat <- a.err_at;
+        cmpat <- lat;
+        $if (_ps_ends_with(&lmsg, "was never closed")) { cmpat <- a.src.len() as uint64; }
+        a.ok <- true;
+        a.error <- [];
+        a.err_at <- 0;
+        $var: uint8 lt <- a.tt[a.tt.len() - 1];
+        $if (lt != PYT_NEWLINE as uint8 && lt != PYT_INDENT as uint8 && lt != PYT_DEDENT as uint8) { _pl_tok(&mut a, PYT_NEWLINE, cmpat, cmpat); }
+        _pl_tok(&mut a, PYT_END, cmpat, cmpat);
+    }
     a.pos <- 0;
     a.lim <- a.tt.len() as uint64 - 1;
     $if (mode == 1) {
@@ -1086,7 +1144,19 @@ $fn: py_parse(src: &$list[uint8], mode: uint64) -> PyAst {
     $var: uint64 m <- py_new(&mut a, PYK_MODULE, 0, 0);
     $var: uint64 body <- py_get_val(&a, m, 0);
     $while (a.ok && _pp_t(&a) != PYT_END) { _ps_statement(&mut a, body); }
-    $if (a.ok) { _ps_future_check(&mut a, body); }
+    $if (a.ok && !lexfail) { _ps_future_check(&mut a, body); }
     a.root <- m;
+    $var: bool lexwins <- false;
+    $if (lexfail) {
+        $if (a.ok || a.err_at >= cmpat) { lexwins <- true; }
+        $elif (_ps_ends_with(&a.error, "unexpected indent")) { lexwins <- false; }
+        $elif (_ps_ends_with(&lmsg, "was never closed")) { lexwins <- py_line_of(&a, a.err_at) > py_line_of(&a, lat); }
+        $else { lexwins <- true; }
+    }
+    $if (lexwins) {
+        a.ok <- false;
+        a.error <- lmsg;
+        a.err_at <- lat;
+    }
     $ret a;
 }

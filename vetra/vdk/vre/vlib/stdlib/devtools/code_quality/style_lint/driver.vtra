@@ -1,0 +1,580 @@
+$lang: 6;
+# style_lint_driver.vtra : flake8 7.5 (pycodestyle 2.15, pyflakes 4.1, mccabe 0.7): the files are checked (E999 when the source does not parse, then C901, F, E / W in flake8's order), the results
+# are sorted by line and column, filtered by noqa and by select / ignore / per-file-ignores, and written with the default, pylint, quiet formats or a format string.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_stmt;
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./tok;
+$import: ./fctx;
+$import: ./proc;
+$import: ./pf_state;
+$import: ./pf_run;
+$import: ./mccabe;
+$import: ./sl_util;
+$import: ./sl_opts;
+
+$struct: SlFile { $list[uint8] name; $list[FlRes] res; $list[$list[uint8]] phys; $list[bool] has_phys; }
+$struct: SlGuide { $list[uint8] pattern; bool has_pattern; SlDecider d; }
+
+# ---------------------------------------------------------------- one file
+$fn: sl_push_msg(all: &mut $list[FlRes], m: &$list[uint8], row: uint64, col: uint64) -> void {
+    $var: $list[uint8] code <- [];
+    $var: $list[uint8] text <- [];
+    $var: uint64 i <- 0;
+    $while (i < m.len() as uint64 && m[i] != 32) { code.push(m[i]); i <- i + 1; }
+    $if (i < m.len() as uint64) { i <- i + 1; }
+    $while (i < m.len() as uint64) { text.push(m[i]); i <- i + 1; }
+    all.push(FlRes { code: code, text: text, row: row, col: col, seq: all.len() as uint64 });
+}
+# stable merge sort of the indices by (row, col)
+$fn: sl_less(r: &$list[FlRes], a: uint64, b: uint64) -> bool {
+    $if (r[a].row != r[b].row) { $ret r[a].row < r[b].row; }
+    $ret r[a].col < r[b].col;
+}
+$fn: sl_sort_idx(r: &$list[FlRes]) -> $list[uint64] {
+    $var: $list[uint64] a <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.len() as uint64) { a.push(i); i <- i + 1; }
+    $var: uint64 w <- 1;
+    $var: uint64 n <- a.len() as uint64;
+    $while (w < n) {
+        $var: $list[uint64] b <- [];
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- lo + w;
+            $if (mid > n) { mid <- n; }
+            $var: uint64 hi <- lo + 2 * w;
+            $if (hi > n) { hi <- n; }
+            $var: uint64 x <- lo;
+            $var: uint64 y <- mid;
+            $while (x < mid || y < hi) {
+                $if (y >= hi || (x < mid && !sl_less(r, a[y], a[x]))) { b.push(a[x]); x <- x + 1; }
+                $else { b.push(a[y]); y <- y + 1; }
+            }
+            lo <- hi;
+        }
+        a <- b;
+        w <- w * 2;
+    }
+    $ret a;
+}
+$fn: sl_join_lines(lines: &$list[$list[uint32]], lo: uint64, hi: uint64) -> $list[uint32] {
+    $var: $list[uint32] o <- [];
+    $var: uint64 k <- lo;
+    $while (k <= hi && k >= 1 && k <= lines.len() as uint64) { cp_cat(&mut o, &lines[k - 1]); k <- k + 1; }
+    $ret o;
+}
+$fn: sl_name_is_init(name: &$list[uint8]) -> bool { $ret _uf_eq(&sl_basename(name), "__init__.py"); }
+$fn: sl_utf8_chars(src: &$list[uint8], b: uint64, e: uint64) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (b < e && b < src.len() as uint64) { $if ((src[b] & 192) != 128) { n <- n + 1; } b <- b + 1; }
+    $ret n;
+}
+$fn: sl_ends(m: &$list[uint8], t: str) -> bool { $ret _uf_ends(m, t); }
+# the exception class that CPython would give a syntax error message
+$fn: sl_error_class(m: &$list[uint8]) -> $list[uint8] {
+    $if (_uf_starts(m, "unexpected indent") || _uf_starts(m, "unindent does not match") || _uf_starts(m, "expected an indented block") || _uf_starts(m, "unexpected unindent")) { $ret _uf_lit("IndentationError"); }
+    $if (_uf_starts(m, "inconsistent use of tabs and spaces")) { $ret _uf_lit("TabError"); }
+    $ret _uf_lit("SyntaxError");
+}
+
+# checks one file; the results of the file are in f
+$fn: sl_check_file(o: &SlOpts, name: &$list[uint8], src: &$list[uint8], f: &mut SlFile) -> void {
+    f.name <- _uf_copy(name);
+    $var: $list[uint32] text <- [];
+    fl_read_text(src, &mut text);
+    $if (text.len() > 0 && text[0] == 65279) { text <- cp_tail(&text, 1); }
+    $elif (text.len() >= 3 && text[0] == 239 && text[1] == 187 && text[2] == 191) { text <- cp_tail(&text, 3); }
+    $var: FlCtx c <- fl_ctx_new();
+    $if (o.max_line_length >= 0) { c.max_line_length <- o.max_line_length as uint64; }
+    $if (o.max_doc_length > 0) { c.max_doc_length <- o.max_doc_length as uint64; }
+    $if (o.indent_size >= 0) { c.indent_size <- o.indent_size as uint64; }
+    c.hang_closing <- o.hang_closing;
+    fl_load(&mut c, &text);
+    # a "# flake8: noqa" line ignores the file
+    $if (!o.disable_noqa) {
+        $var: uint64 li <- 0;
+        $while (li < c.lines.len() as uint64) {
+            $if (cp_find_ch(&c.lines[li], 35, 0) < c.lines[li].len() as uint64) {
+                $if (sl_noqa_file_at(&fl_utf8_encode(&c.lines[li]), 0)) { $ret; }
+            }
+            li <- li + 1;
+        }
+    }
+    $var: $list[FlRes] all <- [];
+    $var: bool syntax_error <- false;
+    $var: $list[uint8] utf8 <- fl_utf8_encode(&text);
+    $var: PyAst a <- py_parse(&utf8, 0);
+    $if (!a.ok) {
+        syntax_error <- true;
+        $var: uint64 row <- py_line_of(&a, a.err_at);
+        $var: uint64 ls <- 0;
+        $if (row >= 1 && row <= a.lstart.len() as uint64) { ls <- a.lstart[row - 1]; }
+        $var: $list[uint8] m <- _uf_lit("E999 ");
+        _uf_catl(&mut m, &sl_error_class(&a.error));
+        _uf_cat(&mut m, ": ");
+        _uf_catl(&mut m, &a.error);
+        sl_push_msg(&mut all, &m, row, sl_utf8_chars(&utf8, ls, a.err_at) + 1);
+    } $else {
+        $var: Pf p <- pf_new();
+        $if (o.max_complexity >= 0) {
+            $var: $list[uint64] ml <- [];
+            $var: $list[uint64] mcs <- [];
+            $var: $list[$list[uint8]] mt <- [];
+            mc_check(&a, o.max_complexity, &mut ml, &mut mcs, &mut mt);
+            $var: uint64 z <- 0;
+            $while (z < ml.len() as uint64) {
+                p.mline.push(ml[z]); p.mcol.push(mcs[z]); p.mtext.push(_uf_copy(&mt[z])); p.marg.push(NIL);
+                z <- z + 1;
+            }
+        }
+        $var: uint64 bq <- 0;
+        $while (bq < o.builtins.len() as uint64) { $var: uint64 bid <- pf_intern(&mut p, &o.builtins[bq]); p.builtins.push(bid); bq <- bq + 1; }
+        pf_check_tree(&mut a, &mut p, sl_name_is_init(name));
+        $var: uint64 mi <- 0;
+        $while (mi < p.mline.len() as uint64) { sl_push_msg(&mut all, &p.mtext[mi], p.mline[mi], p.mcol[mi]); mi <- mi + 1; }
+        fl_process_tokens(&mut c);
+        $var: uint64 ci <- 0;
+        $while (ci < c.res.len() as uint64) {
+            all.push(FlRes { code: _uf_copy(&c.res[ci].code), text: _uf_copy(&c.res[ci].text), row: c.res[ci].row, col: c.res[ci].col, seq: all.len() as uint64 });
+            ci <- ci + 1;
+        }
+    }
+    # the line ranges that noqa looks at: the physical lines of a logical line
+    $var: uint64 nl <- c.lines.len() as uint64;
+    $var: $list[uint64] mmin <- [];
+    $var: $list[uint64] mmax <- [];
+    $var: $list[bool] mhas <- [];
+    $var: uint64 q <- 0;
+    $while (q < nl + 3) { mmin.push(0); mmax.push(0); mhas.push(false); q <- q + 1; }
+    $if (!syntax_error) {
+        $var: uint64 lo <- nl + 2;
+        $var: uint64 hi <- 0;
+        $var: uint64 t <- 0;
+        $while (t < c.tk.ty.len() as uint64) {
+            $var: uint64 ty <- c.tk.ty[t] as uint64;
+            $if (ty != FT_ENDMARKER && ty != FT_DEDENT) {
+                $if (c.tk.sr[t] < lo) { lo <- c.tk.sr[t]; }
+                $if (c.tk.er[t] > hi) { hi <- c.tk.er[t]; }
+                $if (ty == FT_NL || ty == FT_NEWLINE) {
+                    $var: uint64 ln <- lo;
+                    $while (ln <= hi) {
+                        $if (ln < nl + 3) { mmin[ln] <- lo; mmax[ln] <- hi; mhas[ln] <- true; }
+                        ln <- ln + 1;
+                    }
+                    lo <- nl + 2;
+                    hi <- 0;
+                }
+            }
+            t <- t + 1;
+        }
+    }
+    $var: $list[uint64] ord <- sl_sort_idx(&all);
+    $var: uint64 k <- 0;
+    $while (k < ord.len() as uint64) {
+        $var: uint64 i <- ord[k];
+        f.res.push(FlRes { code: _uf_copy(&all[i].code), text: _uf_copy(&all[i].text), row: all[i].row, col: all[i].col, seq: k });
+        $var: uint64 r <- all[i].row;
+        $if (r < nl + 3 && mhas[r]) {
+            f.phys.push(fl_utf8_encode(&sl_join_lines(&c.lines, mmin[r], mmax[r])));
+            f.has_phys.push(true);
+        } $elif (r >= 1 && r <= nl) {
+            f.phys.push(fl_utf8_encode(&c.lines[r - 1]));
+            f.has_phys.push(false);
+        } $else {
+            f.phys.push([]);
+            f.has_phys.push(false);
+        }
+        k <- k + 1;
+    }
+}
+
+# ---------------------------------------------------------------- the files to check
+$fn: sl_is_excluded(o: &SlOpts, cwd: &$list[uint8], arg: &$list[uint8], pats: &$list[$list[uint8]]) -> bool {
+    $var: $list[uint8] a <- _uf_copy(arg);
+    $if (_uf_eq(arg, "-")) {
+        $if (_uf_eq(&o.stdin_name, "stdin")) { $ret false; }
+        a <- _uf_copy(&o.stdin_name);
+    }
+    $ret sl_matches_filename(cwd, &a, pats);
+}
+$fn: sl_is_dir(cwd: &$list[uint8], names: &$list[$list[uint8]], arg: &$list[uint8]) -> bool {
+    $var: $list[uint8] ab <- sl_abspath(cwd, arg);
+    $var: $list[uint8] pre <- _uf_copy(&ab);
+    $if (pre.len() == 0 || pre[pre.len() as uint64 - 1] != '/') { pre.push('/'); }
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $var: $list[uint8] n <- _uf_copy(&names[i]);
+        $if (_uf_same(&n, &ab)) { $ret false; }
+        $if (n.len() > pre.len() as uint64 && _uf_same(&sl_slice(&n, 0, pre.len() as uint64), &pre)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# discover_files.expand_paths
+$fn: sl_expand_paths(o: &SlOpts, cwd: &$list[uint8], names: &$list[$list[uint8]], out: &mut $list[$list[uint8]]) -> void {
+    $var: $list[$list[uint8]] paths <- sl_list_copy(&o.files);
+    $if (paths.len() == 0) { paths.push(_uf_lit(".")); }
+    $var: $list[$list[uint8]] pats <- sl_list_copy(&o.exclude);
+    sl_list_add(&mut pats, &o.extend_exclude);
+    $var: uint64 pi <- 0;
+    $while (pi < paths.len() as uint64) {
+        $var: $list[uint8] arg <- _uf_copy(&paths[pi]);
+        pi <- pi + 1;
+        $if (sl_is_excluded(o, cwd, &arg, &pats)) { $continue; }
+        $if (!sl_is_dir(cwd, names, &arg)) { out.push(arg); $continue; }
+        $var: $list[uint8] ab <- sl_abspath(cwd, &arg);
+        $var: $list[uint8] pre <- _uf_copy(&ab);
+        $if (pre.len() == 0 || pre[pre.len() as uint64 - 1] != '/') { pre.push('/'); }
+        $var: uint64 i <- 0;
+        $while (i < names.len() as uint64) {
+            $var: $list[uint8] n <- _uf_copy(&names[i]);
+            i <- i + 1;
+            $if (!(n.len() > pre.len() as uint64 && _uf_same(&sl_slice(&n, 0, pre.len() as uint64), &pre))) { $continue; }
+            # the directories below the argument may be excluded, then the file
+            $var: $list[uint8] rel <- sl_slice(&n, pre.len() as uint64, n.len() as uint64);
+            $var: bool skip <- false;
+            $var: uint64 e <- 0;
+            $while (e < rel.len() as uint64 && !skip) {
+                $if (rel[e] == '/') {
+                    $if (sl_is_excluded(o, cwd, &sl_join(&arg, &sl_slice(&rel, 0, e)), &pats)) { skip <- true; }
+                }
+                e <- e + 1;
+            }
+            $if (skip) { $continue; }
+            $var: $list[uint8] joined <- sl_join(&arg, &rel);
+            $if (sl_is_excluded(o, cwd, &joined, &pats)) { $continue; }
+            $if (sl_fnmatch_any(&joined, &o.filename)) { out.push(joined); }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- the output
+$fn: sl_emit(o: &SlOpts, out: &mut $list[uint8], file: &mut $list[uint8], text: &$list[uint8]) -> void {
+    $if (o.output_file.len() > 0) { _uf_catl(file, text); file.push(10); }
+    $if (o.output_file.len() == 0 || o.tee) { _uf_catl(out, text); out.push(10); }
+}
+$fn: sl_color(o: &mut $list[uint8], on: bool, name: &$list[uint8]) -> void {
+    $if (!on) { $ret; }
+    $var: $list[str] ns <- ["bold", "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+    $var: $list[str] cs <- ["1", "30", "31", "32", "33", "34", "35", "36", "37"];
+    $if (_uf_eq(name, "reset")) { o.push(27); o.push('['); o.push('m'); $ret; }
+    $var: uint64 i <- 0;
+    $while (i < ns.len()) {
+        $if (_uf_eq(name, ns[i])) { o.push(27); o.push('['); _uf_cat(o, cs[i]); o.push('m'); $ret; }
+        i <- i + 1;
+    }
+}
+# the old style formatting of a format string with the mapping keys code, text, path, row, col and the colours
+$fn: sl_pyfmt(fmt: &$list[uint8], code: &$list[uint8], text: &$list[uint8], path: &$list[uint8], row: uint64, col: uint64, color: bool, o: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- fmt.len() as uint64;
+    $while (i < n) {
+        $if (fmt[i] != '%') { o.push(fmt[i]); i <- i + 1; $continue; }
+        $if (i + 1 < n && fmt[i + 1] == '%') { o.push('%'); i <- i + 2; $continue; }
+        $var: uint64 j <- i + 1;
+        $var: $list[uint8] key <- [];
+        $if (j < n && fmt[j] == '(') {
+            j <- j + 1;
+            $while (j < n && fmt[j] != ')') { key.push(fmt[j]); j <- j + 1; }
+            j <- j + 1;
+        }
+        $var: bool left <- false;
+        $var: bool zero <- false;
+        $while (j < n && (fmt[j] == '-' || fmt[j] == '0' || fmt[j] == '+' || fmt[j] == ' ' || fmt[j] == '#')) {
+            $if (fmt[j] == '-') { left <- true; }
+            $if (fmt[j] == '0') { zero <- true; }
+            j <- j + 1;
+        }
+        $var: uint64 width <- 0;
+        $while (j < n && sl_isdigit(fmt[j])) { width <- width * 10 + (fmt[j] as uint64 - 48); j <- j + 1; }
+        $var: uint64 prec <- 0;
+        $var: bool has_prec <- false;
+        $if (j < n && fmt[j] == '.') { has_prec <- true; j <- j + 1; $while (j < n && sl_isdigit(fmt[j])) { prec <- prec * 10 + (fmt[j] as uint64 - 48); j <- j + 1; } }
+        $var: uint8 ty <- 's';
+        $if (j < n) { ty <- fmt[j]; j <- j + 1; }
+        i <- j;
+        $var: $list[uint8] v <- [];
+        $var: bool is_num <- false;
+        $if (_uf_eq(&key, "code")) { v <- _uf_copy(code); }
+        $elif (_uf_eq(&key, "text")) { v <- _uf_copy(text); }
+        $elif (_uf_eq(&key, "path")) { v <- _uf_copy(path); }
+        $elif (_uf_eq(&key, "row")) { _uf_num(&mut v, row); is_num <- true; }
+        $elif (_uf_eq(&key, "col")) { _uf_num(&mut v, col); is_num <- true; }
+        $else { sl_color(&mut v, color, &key); }
+        $if (has_prec && !is_num && v.len() as uint64 > prec) { v <- sl_slice(&v, 0, prec); }
+        $var: uint64 shown <- v.len() as uint64;
+        $if (!is_num) { shown <- sl_utf8_chars(&v, 0, v.len() as uint64); }
+        $if (!is_num && v.len() as uint64 > 0 && v[0] == 27) { shown <- 0; }
+        $if (shown < width && left) { _uf_catl(o, &v); $var: uint64 pd <- shown; $while (pd < width) { o.push(' '); pd <- pd + 1; } }
+        $elif (shown < width) { $var: uint64 pd2 <- shown; $while (pd2 < width) { $if (is_num && zero) { o.push('0'); } $else { o.push(' '); } pd2 <- pd2 + 1; } _uf_catl(o, &v); }
+        $else { _uf_catl(o, &v); }
+    }
+}
+# the physical line of an error with a caret under the column
+$fn: sl_source_text(phys: &$list[uint8], col1: uint64) -> $list[uint8] {
+    $var: $list[uint32] cps <- [];
+    fl_utf8_decode(phys, &mut cps);
+    $var: $list[uint32] ind <- [];
+    $var: uint64 k <- 0;
+    $while (k + 1 < col1 && k < cps.len() as uint64) {
+        $if (cp_isspace(cps[k])) { ind.push(cps[k]); } $else { ind.push(32); }
+        k <- k + 1;
+    }
+    $var: $list[uint8] o <- _uf_copy(phys);
+    _uf_catl(&mut o, &fl_utf8_encode(&ind));
+    o.push('^');
+    $ret o;
+}
+$fn: sl_make_guides(o: &SlOpts, cwd: &$list[uint8], guides: &mut $list[SlGuide], emsg: &mut $list[uint8]) -> bool {
+    guides.push(SlGuide { pattern: [], has_pattern: false, d: sl_decider_new(o.has_select, &o.select, &o.extend_select, o.has_ignore, &o.ignore, &o.extend_ignore) });
+    $var: $list[$list[uint8]] pats <- [];
+    $var: $list[$list[$list[uint8]]] codes <- [];
+    $if (!sl_parse_per_file(&o.per_file, &mut pats, &mut codes)) {
+        _uf_cat(emsg, "Expected `per-file-ignores` to be a mapping from file exclude patterns to ignore codes.\n\nConfigured `per-file-ignores` setting:\n\n");
+        $var: $list[uint8] t <- sl_strip(&o.per_file);
+        $var: $list[uint8] ln <- [];
+        $var: uint64 i <- 0;
+        $while (i <= t.len() as uint64) {
+            $if (i == t.len() as uint64 || t[i] == 10) { _uf_cat(emsg, "    "); _uf_catl(emsg, &ln); $if (i < t.len() as uint64) { emsg.push(10); } ln <- []; }
+            $else { ln.push(t[i]); }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+    $var: uint64 g <- 0;
+    $while (g < pats.len() as uint64) {
+        $var: $list[$list[uint8]] ext <- sl_list_copy(&o.extend_ignore);
+        sl_list_add(&mut ext, &codes[g]);
+        guides.push(SlGuide { pattern: sl_normalize_path(&pats[g], cwd), has_pattern: true,
+            d: sl_decider_new(o.has_select, &o.select, &o.extend_select, o.has_ignore, &o.ignore, &ext) });
+        g <- g + 1;
+    }
+    $ret true;
+}
+$fn: sl_guide_for(cwd: &$list[uint8], guides: &$list[SlGuide], name: &$list[uint8]) -> uint64 {
+    $var: uint64 best <- 0;
+    $var: uint64 best_len <- 0;
+    $var: uint64 g <- 1;
+    $while (g < guides.len() as uint64) {
+        $var: $list[$list[uint8]] one <- [];
+        one.push(_uf_copy(&guides[g].pattern));
+        $if (sl_matches_filename(cwd, name, &one) && guides[g].pattern.len() as uint64 > best_len) { best <- g; best_len <- guides[g].pattern.len() as uint64; }
+        g <- g + 1;
+    }
+    $ret best;
+}
+
+$fn: sl_help_text() -> $list[uint8] {
+    $var: $list[uint8] t <- sl_usage();
+    _uf_cat(&mut t, "\npositional arguments:\n  filename\n\noptions:\n  -h, --help            show this help message and exit\n");
+    _uf_cat(&mut t, "  --version             show program's version number and exit\n");
+    _uf_cat(&mut t, "  -v, --verbose         Print more information about what is happening in flake8.\n");
+    _uf_cat(&mut t, "  --output-file OUTPUT_FILE\n                        Redirect report to a file.\n");
+    _uf_cat(&mut t, "  --append-config APPEND_CONFIG\n                        Provide extra config files to parse in addition to the files found by Flake8 by default.\n");
+    _uf_cat(&mut t, "  --config CONFIG       Path to the config file that will be the authoritative config source.\n");
+    _uf_cat(&mut t, "  --isolated            Ignore all configuration files.\n");
+    _uf_cat(&mut t, "  -q, --quiet           Report only file names, or nothing. This option is repeatable.\n");
+    _uf_cat(&mut t, "  --color {auto,always,never}\n                        Whether to use color in output.  Defaults to `auto`.\n");
+    _uf_cat(&mut t, "  --count               Print total number of errors to standard output after all other output.\n");
+    _uf_cat(&mut t, "  --exclude patterns    Comma-separated list of files or directories to exclude.\n");
+    _uf_cat(&mut t, "  --extend-exclude patterns\n                        Comma-separated list of files or directories to add to the list of excluded ones.\n");
+    _uf_cat(&mut t, "  --filename patterns   Only check for filenames matching the patterns in this comma-separated list. (Default: *.py)\n");
+    _uf_cat(&mut t, "  --stdin-display-name STDIN_DISPLAY_NAME\n                        The name used when reporting errors from code passed via stdin.\n");
+    _uf_cat(&mut t, "  --format format       Format errors according to the chosen formatter (default, pylint, quiet-filename, quiet-nothing) or a format string.\n");
+    _uf_cat(&mut t, "  --hang-closing        Hang closing bracket instead of matching indentation of opening bracket's line.\n");
+    _uf_cat(&mut t, "  --ignore errors       Comma-separated list of error codes to ignore (or skip). (Default: E121,E123,E126,E226,E24,E704,W503,W504)\n");
+    _uf_cat(&mut t, "  --extend-ignore errors\n                        Comma-separated list of error codes to add to the list of ignored ones.\n");
+    _uf_cat(&mut t, "  --per-file-ignores PER_FILE_IGNORES\n                        A pairing of filenames and violation codes that defines which violations to ignore in a particular file.\n");
+    _uf_cat(&mut t, "  --max-line-length n   Maximum allowed line length for the entirety of this run. (Default: 79)\n");
+    _uf_cat(&mut t, "  --max-doc-length n    Maximum allowed doc line length for the entirety of this run. (Default: None)\n");
+    _uf_cat(&mut t, "  --indent-size n       Number of spaces used for indentation (Default: 4)\n");
+    _uf_cat(&mut t, "  --select errors       Limit the reported error codes to codes prefix-matched by this list.\n");
+    _uf_cat(&mut t, "  --extend-select errors\n                        Add additional error codes to the default --select.\n");
+    _uf_cat(&mut t, "  --disable-noqa        Disable the effect of \"# noqa\".\n");
+    _uf_cat(&mut t, "  --show-source         Show the source generate each error or warning.\n  --no-show-source      Negate --show-source\n");
+    _uf_cat(&mut t, "  --statistics          Count errors.\n  --exit-zero           Exit with status code \"0\" even if there are errors.\n");
+    _uf_cat(&mut t, "  -j JOBS, --jobs JOBS  Number of subprocesses to use to run checks in parallel (accepted, the files are checked one after the other).\n");
+    _uf_cat(&mut t, "  --tee                 Write to stdout and output-file.\n");
+    _uf_cat(&mut t, "  --builtins BUILTINS   define more built-ins, comma separated\n");
+    _uf_cat(&mut t, "  --max-complexity MAX_COMPLEXITY\n                        McCabe complexity threshold\n");
+    $ret t;
+}
+
+# ---------------------------------------------------------------- the program
+# argv[0] is the program; names / sources are the files that exist (the working directory cwd for relative names); stdin is the text for the argument -;
+# out is standard output, err standard error, out_name / out_file the --output-file and its text. The result is the exit status.
+$fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], sources: &$list[$list[uint8]], cwd: &$list[uint8], stdin: &$list[uint8],
+        out: &mut $list[uint8], err: &mut $list[uint8], out_name: &mut $list[uint8], out_file: &mut $list[uint8]) -> int64 {
+    # the names of the files made absolute once
+    $var: $list[$list[uint8]] names <- [];
+    $var: uint64 ni <- 0;
+    $while (ni < names0.len() as uint64) { names.push(sl_abspath(cwd, &names0[ni])); ni <- ni + 1; }
+    $var: SlOpts o <- sl_opts_new();
+    $var: $list[$list[uint8]] pn <- [];
+    $var: $list[$list[uint8]] pv <- [];
+    $var: $list[uint8] emsg <- [];
+    $if (!sl_parse_args(argv, &mut o, &mut pn, &mut pv, cwd, &mut emsg)) {
+        _uf_catl(err, &sl_usage()); _uf_cat(err, "flake8: error: "); _uf_catl(err, &emsg); err.push(10);
+        $ret 2;
+    }
+    $if (o.help) { _uf_catl(out, &sl_help_text()); $ret 0; }
+    $if (o.version) { _uf_cat(out, "7.5.0 (mccabe: 0.7.0, pycodestyle: 2.15.0, pyflakes: 4.1.0) Vetra style_lint\n"); $ret 0; }
+    $if (!sl_load_config(&mut o, cwd, &names, sources, &mut emsg)) {
+        _uf_cat(out, "There was a critical error during execution of Flake8:\n"); _uf_catl(out, &emsg); out.push(10);
+        $ret 1;
+    }
+    $var: uint64 pa <- 0;
+    $while (pa < pn.len() as uint64) {
+        $if (!sl_cli_apply(&mut o, &pn[pa], &pv[pa], cwd, &mut emsg)) { $ret 2; }
+        pa <- pa + 1;
+    }
+    $var: $list[SlGuide] guides <- [];
+    $if (!sl_make_guides(&o, cwd, &mut guides, &mut emsg)) {
+        _uf_cat(out, "There was a critical error during execution of Flake8:\n"); _uf_catl(out, &emsg); out.push(10);
+        $ret 1;
+    }
+    $var: $list[$list[uint8]] files <- [];
+    sl_expand_paths(&o, cwd, &names, &mut files);
+    # the checks
+    $var: $list[SlFile] results <- [];
+    $var: uint64 fi <- 0;
+    $while (fi < files.len() as uint64) {
+        $var: SlFile f <- SlFile { name: [], res: [], phys: [], has_phys: [] };
+        $var: $list[uint8] disp <- _uf_copy(&files[fi]);
+        fi <- fi + 1;
+        $if (_uf_eq(&disp, "-")) {
+            disp <- _uf_copy(&o.stdin_name);
+            $if (disp.len() == 0) { disp <- _uf_lit("stdin"); }
+            sl_check_file(&o, &disp, stdin, &mut f);
+        } $else {
+            $var: uint64 at <- sl_find_file(cwd, &names, &disp);
+            $if (at < names.len() as uint64) { sl_check_file(&o, &disp, &sources[at], &mut f); }
+            $else {
+                f.name <- _uf_copy(&disp);
+                $var: $list[uint8] m <- _uf_lit("FileNotFoundError: [Errno 2] No such file or directory: '");
+                _uf_catl(&mut m, &disp); m.push('\'');
+                f.res.push(FlRes { code: _uf_lit("E902"), text: m, row: 0, col: 0, seq: 0 });
+                f.phys.push([]);
+                f.has_phys.push(false);
+            }
+        }
+        results.push(f);
+    }
+    # the report: the files by name, the results by line and column
+    $var: $list[uint64] fo <- [];
+    $var: uint64 x <- 0;
+    $while (x < results.len() as uint64) { fo.push(x); x <- x + 1; }
+    x <- 1;
+    $while (x < fo.len() as uint64) {
+        $var: uint64 j <- x;
+        $while (j > 0 && sl_lt(&results[fo[j]].name, &results[fo[j - 1]].name)) { $var: uint64 tmp <- fo[j]; fo[j] <- fo[j - 1]; fo[j - 1] <- tmp; j <- j - 1; }
+        x <- x + 1;
+    }
+    $var: $list[uint8] fmt <- _uf_copy(&o.format);
+    $if (_uf_eq(&_uf_lower(&o.format), "default")) {
+        fmt <- _uf_lit("%(bold)s%(path)s%(reset)s%(cyan)s:%(reset)s%(row)d%(cyan)s:%(reset)s%(col)d%(cyan)s:%(reset)s %(bold)s%(red)s%(code)s%(reset)s %(text)s");
+    }
+    $if (_uf_eq(&o.format, "pylint")) { fmt <- _uf_lit("%(path)s:%(row)d: [%(code)s] %(text)s"); }
+    $var: uint64 mode <- 0;
+    $if (_uf_eq(&o.format, "quiet-filename")) { mode <- 1; }
+    $if (_uf_eq(&o.format, "quiet-nothing")) { mode <- 2; }
+    $if (o.quiet == 1) { mode <- 1; } $elif (o.quiet >= 2) { mode <- 2; }
+    $var: uint64 reported <- 0;
+    # statistics: file, code, message, count
+    $var: $list[$list[uint8]] st_file <- [];
+    $var: $list[$list[uint8]] st_code <- [];
+    $var: $list[$list[uint8]] st_msg <- [];
+    $var: $list[uint64] st_cnt <- [];
+    $var: $list[$list[uint8]] printed <- [];
+    $var: uint64 oi <- 0;
+    $while (oi < fo.len() as uint64) {
+        $var: uint64 fx <- fo[oi];
+        oi <- oi + 1;
+        $var: uint64 gi <- sl_guide_for(cwd, &guides, &results[fx].name);
+        $var: uint64 r <- 0;
+        $while (r < results[fx].res.len() as uint64) {
+            $var: uint64 ri <- r;
+            r <- r + 1;
+            $var: $list[uint8] rcode <- _uf_copy(&results[fx].res[ri].code);
+            $var: $list[uint8] rtext <- _uf_copy(&results[fx].res[ri].text);
+            $var: uint64 rrow <- results[fx].res[ri].row;
+            $var: uint64 rcol <- results[fx].res[ri].col;
+            $if (!sl_decide(&guides[gi].d, &rcode)) { $continue; }
+            $if (!o.disable_noqa && sl_inline_ignored(&results[fx].phys[ri], &rcode)) { $continue; }
+            reported <- reported + 1;
+            # the statistics
+            $var: uint64 sk <- st_file.len() as uint64;
+            $var: uint64 sq <- 0;
+            $while (sq < st_file.len() as uint64) {
+                $if (_uf_same(&st_file[sq], &results[fx].name) && _uf_same(&st_code[sq], &rcode)) { sk <- sq; $break; }
+                sq <- sq + 1;
+            }
+            $if (sk == st_file.len() as uint64) { st_file.push(_uf_copy(&results[fx].name)); st_code.push(_uf_copy(&rcode)); st_msg.push(_uf_copy(&rtext)); st_cnt.push(0); }
+            st_cnt[sk] <- st_cnt[sk] + 1;
+            $if (mode == 2) { $continue; }
+            $if (mode == 1) {
+                $var: bool seen <- false;
+                $var: uint64 pq <- 0;
+                $while (pq < printed.len() as uint64) { $if (_uf_same(&printed[pq], &results[fx].name)) { seen <- true; } pq <- pq + 1; }
+                $if (!seen) { printed.push(_uf_copy(&results[fx].name)); sl_emit(&o, out, out_file, &results[fx].name); }
+                $continue;
+            }
+            $var: $list[uint8] line <- [];
+            sl_pyfmt(&fmt, &rcode, &rtext, &results[fx].name, rrow, rcol + 1, o.color_always, &mut line);
+            $if (line.len() > 0) { sl_emit(&o, out, out_file, &line); }
+            $if (o.show_source && results[fx].has_phys[ri]) {
+                sl_emit(&o, out, out_file, &sl_source_text(&results[fx].phys[ri], rcol + 1));
+            }
+        }
+    }
+    $if (o.output_file.len() > 0) { *out_name <- _uf_copy(&o.output_file); }
+    $if (o.statistics) {
+        # the codes in order, the message of the first file, the count of all
+        $var: $list[$list[uint8]] codes <- [];
+        $var: uint64 s1 <- 0;
+        $while (s1 < st_code.len() as uint64) {
+            $var: bool have <- false;
+            $var: uint64 s2 <- 0;
+            $while (s2 < codes.len() as uint64) { $if (_uf_same(&codes[s2], &st_code[s1])) { have <- true; } s2 <- s2 + 1; }
+            $if (!have) { codes.push(_uf_copy(&st_code[s1])); }
+            s1 <- s1 + 1;
+        }
+        $var: uint64 c1 <- 1;
+        $while (c1 < codes.len() as uint64) {
+            $var: uint64 c2 <- c1;
+            $while (c2 > 0 && sl_lt(&codes[c2], &codes[c2 - 1])) { $var: $list[uint8] ct <- _uf_copy(&codes[c2]); codes[c2] <- _uf_copy(&codes[c2 - 1]); codes[c2 - 1] <- ct; c2 <- c2 - 1; }
+            c1 <- c1 + 1;
+        }
+        $var: uint64 ci <- 0;
+        $while (ci < codes.len() as uint64) {
+            $var: uint64 first <- st_code.len() as uint64;
+            $var: uint64 total <- 0;
+            $var: uint64 s3 <- 0;
+            $while (s3 < st_code.len() as uint64) {
+                $if (_uf_same(&st_code[s3], &codes[ci])) {
+                    total <- total + st_cnt[s3];
+                    $if (first == st_code.len() as uint64 || sl_lt(&st_file[s3], &st_file[first])) { first <- s3; }
+                }
+                s3 <- s3 + 1;
+            }
+            $var: $list[uint8] ln <- [];
+            $var: $list[uint8] num <- [];
+            _uf_num(&mut num, total);
+            $while (num.len() < 5) { num.push(' '); }
+            _uf_catl(&mut ln, &num);
+            ln.push(' ');
+            _uf_catl(&mut ln, &codes[ci]);
+            ln.push(' ');
+            _uf_catl(&mut ln, &st_msg[first]);
+            sl_emit(&o, out, out_file, &ln);
+            ci <- ci + 1;
+        }
+    }
+    $if (o.count) { _uf_num(out, reported); out.push(10); }
+    $if (o.exit_zero) { $ret 0; }
+    $if (reported > 0) { $ret 1; }
+    $ret 0;
+}

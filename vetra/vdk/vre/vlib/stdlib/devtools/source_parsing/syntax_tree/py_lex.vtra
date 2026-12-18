@@ -300,11 +300,94 @@ $fn: _pl_fexpr_end(a: &mut PyAst, i: uint64, to: uint64, q: uint8, triple: bool)
     }
     $ret 0;
 }
+# an unterminated string is reported at the start of the token
+$fn: _pl_fix_start(a: &mut PyAst, start: uint64) -> void {
+    $if (a.error.len() as uint64 > 12 && a.error[0] == 'u' && a.error[1] == 'n' && a.error[2] == 't') { a.err_at <- start; }
+}
+# decimal text of a number
+$fn: _pl_dec(v: uint64) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: $list[uint8] o <- [];
+    $if (v == 0) { o.push(48); $ret o; }
+    $while (v > 0) { r.push((48 + v % 10) as uint8); v <- v // 10; }
+    $var: uint64 i <- r.len() as uint64;
+    $while (i > 0) { i <- i - 1; o.push(r[i]); }
+    $ret o;
+}
+$fn: _uf_catl_u8(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { o.push(t[i]); i <- i + 1; }
+}
+$fn: _pl_cat(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+# the code point at i (well formed UTF-8) and its length
+$fn: _pl_cp_at(a: &PyAst, i: uint64, n: &mut uint64) -> uint64 {
+    $var: uint64 c <- a.src[i] as uint64;
+    $if (c < 128) { *n <- 1; $ret c; }
+    $var: uint64 need <- 1;
+    $var: uint64 v <- c - 192;
+    $if (c >= 240) { need <- 3; v <- c - 240; }
+    $elif (c >= 224) { need <- 2; v <- c - 224; }
+    $var: uint64 k <- 1;
+    $while (k <= need && i + k < a.src.len() as uint64) {
+        v <- v * 64 + ((a.src[i + k] as uint64) - 128);
+        k <- k + 1;
+    }
+    *n <- need + 1;
+    $ret v;
+}
+$fn: _pl_hex4(o: &mut $list[uint8], v: uint64) -> void {
+    $var: $list[uint8] r <- [];
+    $while (v > 0) {
+        $var: uint64 d <- v % 16;
+        $if (d < 10) { r.push((48 + d) as uint8); } $else { r.push((55 + d) as uint8); }
+        v <- v // 16;
+    }
+    $while (r.len() < 4) { r.push(48); }
+    $var: uint64 i <- r.len() as uint64;
+    $while (i > 0) { i <- i - 1; o.push(r[i]); }
+}
+# "invalid character 'c' (U+XXXX)" or "invalid non-printable character U+XXXX" at i
+$fn: _pl_bad_char(a: &mut PyAst, i: uint64, nonprint: bool) -> void {
+    $var: uint64 n <- 0;
+    $var: uint64 v <- _pl_cp_at(a, i, &mut n);
+    $var: $list[uint8] m <- [];
+    $if (nonprint) { _pl_cat(&mut m, "invalid non-printable character U+"); }
+    $else {
+        _pl_cat(&mut m, "invalid character '");
+        $var: uint64 k <- 0;
+        $while (k < n) { m.push(a.src[i + k]); k <- k + 1; }
+        _pl_cat(&mut m, "' (U+");
+    }
+    _pl_hex4(&mut m, v);
+    $if (!nonprint) { m.push(41); }
+    py_fail_b(a, i, &m);
+}
+# the line a refused string was detected on: the line of the last character of the source
+$fn: _pl_last_line(a: &PyAst, to: uint64) -> uint64 {
+    $if (to > 0 && (a.src[to - 1] == 10 || a.src[to - 1] == 13)) { $ret py_line_of(a, to - 1); }
+    $ret py_line_of(a, to);
+}
+$fn: _pl_unterminated(a: &mut PyAst, at: uint64, line: uint64, triple: bool) -> void {
+    $var: $list[uint8] m <- [];
+    $if (triple) { _pl_cat(&mut m, "unterminated triple-quoted string literal (detected at line "); }
+    $else { _pl_cat(&mut m, "unterminated string literal (detected at line "); }
+    $var: $list[uint8] d <- _pl_dec(line);
+    $var: uint64 i <- 0;
+    $while (i < d.len() as uint64) { m.push(d[i]); i <- i + 1; }
+    m.push(41);
+    py_fail_b(a, at, &m);
+}
 # i is the offset after the opening quote(s); returns the offset after the closing quote(s); 0 on error
 $fn: _pl_str_end(a: &mut PyAst, i: uint64, to: uint64, q: uint8, triple: bool, raw: bool, fmode: bool) -> uint64 {
     $var: uint64 j <- i;
     $while (a.ok) {
-        $if (j >= to) { py_fail(a, i, "unterminated string literal"); $ret 0; }
+        $if (j >= to) {
+            $if (triple) { _pl_unterminated(a, i, _pl_last_line(a, to), true); } $else { _pl_unterminated(a, i, _pl_last_line(a, to), false); }
+            $ret 0;
+        }
         $var: uint8 c <- a.src[j];
         $if (c == '\\') {
             $var: uint8 n <- _pl_at(a, j + 1, to);
@@ -323,7 +406,7 @@ $fn: _pl_str_end(a: &mut PyAst, i: uint64, to: uint64, q: uint8, triple: bool, r
             j <- j + 1;
         }
         $elif (_pl_nl(c) && !triple) {
-            py_fail(a, i, "unterminated string literal");
+            _pl_unterminated(a, i, py_line_of(a, j), false);
             $ret 0;
         }
         $elif (fmode && c == '{') {
@@ -482,9 +565,9 @@ $fn: _pl_window(a: &mut PyAst, from: uint64, to: uint64, nested: bool) -> void {
             $var: uint64 top <- ind[ind.len() - 1];
             $var: uint64 atop <- alt[alt.len() - 1];
             $if (col == top) {
-                $if (ac != atop) { py_fail(a, j, "inconsistent use of tabs and spaces in indentation"); $break; }
+                $if (ac != atop) { py_fail(a, i, "inconsistent use of tabs and spaces in indentation"); $break; }
             } $elif (col > top) {
-                $if (ac <= atop) { py_fail(a, j, "inconsistent use of tabs and spaces in indentation"); $break; }
+                $if (ac <= atop) { py_fail(a, i, "inconsistent use of tabs and spaces in indentation"); $break; }
                 $if (ind.len() >= 100) { py_fail(a, j, "too many levels of indentation"); $break; }
                 ind.push(col);
                 alt.push(ac);
@@ -495,8 +578,13 @@ $fn: _pl_window(a: &mut PyAst, from: uint64, to: uint64, nested: bool) -> void {
                     alt.pop();
                     _pl_tok(a, PYT_DEDENT, j, j);
                 }
-                $if (col != ind[ind.len() - 1]) { py_fail(a, j, "unindent does not match any outer indentation level"); $break; }
-                $if (ac != alt[alt.len() - 1]) { py_fail(a, j, "inconsistent use of tabs and spaces in indentation"); $break; }
+                $if (col != ind[ind.len() - 1]) {
+                    $var: uint64 le <- j;
+                    $while (le < to && !_pl_nl(a.src[le])) { le <- le + 1; }
+                    py_fail(a, le, "unindent does not match any outer indentation level");
+                    $break;
+                }
+                $if (ac != alt[alt.len() - 1]) { py_fail(a, i, "inconsistent use of tabs and spaces in indentation"); $break; }
             }
             i <- j;
             bol <- false;
@@ -541,7 +629,7 @@ $fn: _pl_window(a: &mut PyAst, from: uint64, to: uint64, nested: bool) -> void {
             $var: uint64 body <- i + 1;
             $if (t3) { body <- i + 3; }
             $var: uint64 en2 <- _pl_str_end(a, body, to, c, t3, false, false);
-            $if (!a.ok) { $break; }
+            $if (!a.ok) { _pl_fix_start(a, i); $break; }
             _pl_tok(a, PYT_STRING, i, en2);
             linetok <- true;
             i <- en2;
@@ -549,7 +637,7 @@ $fn: _pl_window(a: &mut PyAst, from: uint64, to: uint64, nested: bool) -> void {
         }
         $if (_pl_idstart(c)) {
             $var: uint64 bad <- _pl_bad_cp(a, i, to);
-            $if (bad > 0) { py_fail(a, i, "invalid non-printable character"); $break; }
+            $if (bad > 0) { _pl_bad_char(a, i, true); $break; }
             $var: uint64 j2 <- i;
             $while (j2 < to && _pl_idc(a.src[j2])) {
                 $if (a.src[j2] >= 128 && _pl_bad_cp(a, j2, to) > 0) { $break; }
@@ -563,7 +651,7 @@ $fn: _pl_window(a: &mut PyAst, from: uint64, to: uint64, nested: bool) -> void {
                     $var: uint64 body2 <- j2 + 1;
                     $if (t3b) { body2 <- j2 + 3; }
                     $var: uint64 en3 <- _pl_str_end(a, body2, to, nq, t3b, (fl & 1) != 0, (fl & 12) != 0);
-                    $if (!a.ok) { $break; }
+                    $if (!a.ok) { _pl_fix_start(a, i); $break; }
                     _pl_tok(a, PYT_STRING, i, en3);
                     linetok <- true;
                     i <- en3;
@@ -576,26 +664,53 @@ $fn: _pl_window(a: &mut PyAst, from: uint64, to: uint64, nested: bool) -> void {
             $continue;
         }
         $if (c >= 128) {
-            py_fail(a, i, "invalid character");
+            _pl_bad_char(a, i, false);
             $break;
         }
         $var: uint64 n <- _pl_op(a, i, to);
-        $if (n == 0) { py_fail(a, i, "invalid character"); $break; }
+        $if (n == 0) { py_fail(a, i, "invalid syntax"); $break; }
         $if (c == '(' || c == '[' || c == '{') {
             $if (bs.len() >= 200) { py_fail(a, i, "too many nested parentheses"); $break; }
             bs.push(c);
             bp.push(i);
         }
         $elif (c == ')' || c == ']' || c == '}') {
-            $if (bs.len() == 0) { py_fail(a, i, "unmatched closing bracket"); $break; }
-            $if (_pl_matching(bs[bs.len() - 1]) != c) { py_fail(a, i, "closing bracket does not match opening bracket"); $break; }
+            $if (bs.len() == 0) {
+                $var: $list[uint8] m1 <- [];
+                _pl_cat(&mut m1, "unmatched '");
+                m1.push(c);
+                m1.push(39);
+                py_fail_b(a, i, &m1);
+                $break;
+            }
+            $if (_pl_matching(bs[bs.len() - 1]) != c) {
+                $var: $list[uint8] m2 <- [];
+                _pl_cat(&mut m2, "closing parenthesis '");
+                m2.push(c);
+                _pl_cat(&mut m2, "' does not match opening parenthesis '");
+                m2.push(bs[bs.len() - 1]);
+                m2.push(39);
+                $var: uint64 ol <- py_line_of(a, bp[bp.len() - 1]);
+                $if (ol != py_line_of(a, i)) {
+                    _pl_cat(&mut m2, " on line ");
+                    _uf_catl_u8(&mut m2, &_pl_dec(ol));
+                }
+                py_fail_b(a, i, &m2);
+                $break;
+            }
             bs.pop();
             bp.pop();
         }
         linetok <- true;
         i <- i + n;
     }
-    $if (a.ok && bs.len() > 0) { py_fail(a, bp[bp.len() - 1], "bracket was never closed"); }
+    $if (a.ok && bs.len() > 0) {
+        $var: $list[uint8] m3 <- [];
+        m3.push(39);
+        m3.push(bs[bs.len() - 1]);
+        _pl_cat(&mut m3, "' was never closed");
+        py_fail_b(a, bp[bp.len() - 1], &m3);
+    }
     $if (a.ok) {
         $if (!nested) {
             $if (linetok) { _pl_tok(a, PYT_NEWLINE, to, to); }

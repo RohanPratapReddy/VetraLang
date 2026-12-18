@@ -1,0 +1,216 @@
+$lang: 6;
+# style_lint_mccabe.vtra : the McCabe complexity check of flake8 (mccabe 0.7: PathGraphingAstVisitor over the syntax tree, C901).
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ./pf_state;
+
+$struct: Mc {
+    $list[uint8] classname;
+    bool has_graph;
+    uint64 tail;                     # node id of the tail, NIL for none
+    uint64 next;                     # next node id
+    uint64 edges;
+    $list[uint8] seen;               # node id -> in the dict of the graph
+    uint64 nodes;
+    uint64 g_line;
+    uint64 g_col;
+    $list[uint8] g_entity;
+    # the graphs: dict keyed by text, in insertion order
+    $list[$list[uint8]] key;
+    $list[uint64] line;
+    $list[uint64] col;
+    $list[$list[uint8]] entity;
+    $list[uint64] cx;
+}
+
+$fn: mc_node(m: &mut Mc) -> uint64 {
+    $var: uint64 id <- m.next;
+    m.next <- m.next + 1;
+    m.seen.push(0);
+    $ret id;
+}
+$fn: mc_see(m: &mut Mc, n: uint64) -> void {
+    $if (m.seen[n] == 0) { m.seen[n] <- 1; m.nodes <- m.nodes + 1; }
+}
+# PathGraph.connect: one more edge; both ends are in the dict of the graph afterwards
+$fn: mc_connect(m: &mut Mc, n1: uint64, n2: uint64) -> void {
+    mc_see(m, n1);
+    mc_see(m, n2);
+    m.edges <- m.edges + 1;
+}
+$fn: mc_append(m: &mut Mc) -> uint64 {
+    $if (m.tail == NIL) { $ret NIL; }
+    $var: uint64 pn <- mc_node(m);
+    mc_connect(m, m.tail, pn);
+    m.tail <- pn;
+    $ret pn;
+}
+$fn: mc_reset(m: &mut Mc) -> void {
+    m.has_graph <- false;
+    m.tail <- NIL;
+}
+$fn: mc_new_graph(m: &mut Mc, line: uint64, col: uint64, entity: &$list[uint8]) -> void {
+    m.has_graph <- true;
+    m.edges <- 0;
+    m.nodes <- 0;
+    m.next <- 0;
+    m.seen <- [];
+    m.g_line <- line;
+    m.g_col <- col;
+    m.g_entity <- _uf_copy(entity);
+}
+$fn: mc_store(m: &mut Mc, key: &$list[uint8]) -> void {
+    $var: uint64 c <- m.edges + 2;
+    $if (c >= m.nodes) { c <- c - m.nodes; } $else { c <- 0; }
+    $var: uint64 i <- 0;
+    $while (i < m.key.len() as uint64) {
+        $if (_uf_same(&m.key[i], key)) {
+            m.line[i] <- m.g_line;
+            m.col[i] <- m.g_col;
+            m.entity[i] <- _uf_copy(&m.g_entity);
+            m.cx[i] <- c;
+            $ret;
+        }
+        i <- i + 1;
+    }
+    m.key.push(_uf_copy(key));
+    m.line.push(m.g_line);
+    m.col.push(m.g_col);
+    m.entity.push(_uf_copy(&m.g_entity));
+    m.cx.push(c);
+}
+
+$fn: mc_dispatch_list(a: &PyAst, m: &mut Mc, n: uint64, f: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < pf_llen(a, n, f)) { mc_dispatch(a, m, pf_litem(a, n, f, i)); i <- i + 1; }
+}
+# _subgraph_parse: kind decides the fields (body, orelse)
+$fn: mc_subgraph_parse(a: &PyAst, m: &mut Mc, n: uint64, pn: uint64) -> void {
+    $var: $list[uint64] loose <- [];
+    $var: uint64 kind <- pf_kind(a, n);
+    m.tail <- pn;
+    $var: uint64 bf <- 1;
+    $var: uint64 of <- 2;
+    $if (kind == PYK_TRY) { bf <- 0; of <- 2; }
+    $if (kind == PYK_FOR || kind == PYK_ASYNCFOR) { bf <- 2; of <- 3; }
+    mc_dispatch_list(a, m, n, bf);
+    loose.push(m.tail);
+    $if (kind == PYK_TRY) {
+        $var: uint64 i <- 0;
+        $while (i < pf_llen(a, n, 1)) {
+            m.tail <- pn;
+            mc_dispatch_list(a, m, pf_litem(a, n, 1, i), 2);
+            loose.push(m.tail);
+            i <- i + 1;
+        }
+    }
+    $if (pf_llen(a, n, of) > 0) {
+        m.tail <- pn;
+        mc_dispatch_list(a, m, n, of);
+        loose.push(m.tail);
+    } $else { loose.push(pn); }
+    $if (pn != NIL) {
+        $var: uint64 bottom <- mc_node(m);
+        $var: uint64 j <- 0;
+        $while (j < loose.len() as uint64) { mc_connect(m, loose[j], bottom); j <- j + 1; }
+        m.tail <- bottom;
+    }
+}
+$fn: mc_subgraph(a: &PyAst, m: &mut Mc, n: uint64, name: &$list[uint8]) -> void {
+    $if (!m.has_graph) {
+        mc_new_graph(m, py_node_line0(a, n), py_node_col0(a, n), name);
+        $var: uint64 pn <- mc_node(m);
+        mc_subgraph_parse(a, m, n, pn);
+        $var: $list[uint8] key <- _uf_copy(&m.classname);
+        _uf_catl(&mut key, name);
+        mc_store(m, &key);
+        mc_reset(m);
+    } $else {
+        $var: uint64 pn <- mc_append(m);
+        mc_subgraph_parse(a, m, n, pn);
+    }
+}
+$fn: mc_label(a: &PyAst, n: uint64, pre: str) -> $list[uint8] {
+    $var: $list[uint8] o <- _uf_lit(pre);
+    o.push(32);
+    _uf_catl(&mut o, &pf_int_text(py_node_line0(a, n)));
+    $ret o;
+}
+$fn: mc_funcdef(a: &PyAst, m: &mut Mc, n: uint64) -> void {
+    $var: $list[uint8] entity <- _uf_copy(&m.classname);
+    _uf_catl(&mut entity, &a.strs[py_get_val(a, n, 0)]);
+    $if (m.has_graph) {
+        $var: uint64 pn <- mc_append(m);
+        m.tail <- pn;
+        mc_dispatch_list(a, m, n, 2);
+        $var: uint64 bottom <- mc_node(m);
+        mc_connect(m, m.tail, bottom);
+        mc_connect(m, pn, bottom);
+        m.tail <- bottom;
+    } $else {
+        mc_new_graph(m, py_node_line0(a, n), py_node_col0(a, n), &entity);
+        $var: uint64 pn <- mc_node(m);
+        m.tail <- pn;
+        mc_dispatch_list(a, m, n, 2);
+        mc_store(m, &entity);
+        mc_reset(m);
+    }
+}
+$fn: mc_is_stmt(k: uint64) -> bool {
+    $ret k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF || k == PYK_RETURN || k == PYK_DELETE || k == PYK_ASSIGN || k == PYK_TYPEALIAS
+        || k == PYK_AUGASSIGN || k == PYK_ANNASSIGN || k == PYK_FOR || k == PYK_ASYNCFOR || k == PYK_WHILE || k == PYK_IF || k == PYK_WITH || k == PYK_ASYNCWITH
+        || k == PYK_MATCH || k == PYK_RAISE || k == PYK_TRY || k == PYK_TRYSTAR || k == PYK_ASSERT || k == PYK_IMPORT || k == PYK_IMPORTFROM || k == PYK_GLOBAL
+        || k == PYK_NONLOCAL || k == PYK_EXPR || k == PYK_PASS || k == PYK_BREAK || k == PYK_CONTINUE;
+}
+$fn: mc_dispatch(a: &PyAst, m: &mut Mc, n: uint64) -> void {
+    $if (n == NIL) { $ret; }
+    $var: uint64 k <- pf_kind(a, n);
+    $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) { mc_funcdef(a, m, n); }
+    $elif (k == PYK_CLASSDEF) {
+        $var: $list[uint8] old <- _uf_copy(&m.classname);
+        _uf_catl(&mut m.classname, &a.strs[py_get_val(a, n, 0)]);
+        m.classname.push(46);
+        mc_dispatch_list(a, m, n, 3);
+        m.classname <- old;
+    }
+    $elif (k == PYK_FOR || k == PYK_ASYNCFOR || k == PYK_WHILE) { mc_subgraph(a, m, n, &mc_label(a, n, "Loop")); }
+    $elif (k == PYK_IF) { mc_subgraph(a, m, n, &mc_label(a, n, "If")); }
+    $elif (k == PYK_TRY) { mc_subgraph(a, m, n, &mc_label(a, n, "TryExcept")); }
+    $elif (k == PYK_WITH || k == PYK_ASYNCWITH) {
+        mc_append(m);
+        mc_dispatch_list(a, m, n, 1);
+    }
+    $elif (mc_is_stmt(k)) { mc_append(m); }
+    $else {
+        $var: uint64 nf <- py_kind_nfields(k);
+        $var: uint64 f <- 0;
+        $while (f < nf) {
+            $var: uint64 tag <- py_get_tag(a, n, f);
+            $if (tag == PYV_NODE) { mc_dispatch(a, m, py_get_val(a, n, f)); }
+            $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) { mc_dispatch_list(a, m, n, f); }
+            f <- f + 1;
+        }
+    }
+}
+
+# the C901 messages for the functions above max_complexity (line, col, text), in the order of the dict of mccabe
+$fn: mc_check(a: &PyAst, max_cx: int64, lines: &mut $list[uint64], cols: &mut $list[uint64], texts: &mut $list[$list[uint8]]) -> void {
+    $if (max_cx < 0) { $ret; }
+    $var: Mc m <- Mc { classname: [], has_graph: false, tail: NIL, next: 0, edges: 0, seen: [], nodes: 0, g_line: 0, g_col: 0, g_entity: [], key: [], line: [], col: [], entity: [], cx: [] };
+    mc_dispatch(a, &mut m, a.root);
+    $var: uint64 i <- 0;
+    $while (i < m.key.len() as uint64) {
+        $if (m.cx[i] as int64 > max_cx) {
+            $var: $list[uint8] t <- _uf_lit("C901 ");
+            _uf_catl(&mut t, &pf_repr_utf8(&m.entity[i]));
+            _uf_cat(&mut t, " is too complex (");
+            _uf_catl(&mut t, &pf_int_text(m.cx[i]));
+            t.push(41);
+            lines.push(m.line[i]);
+            cols.push(m.col[i]);
+            texts.push(t);
+        }
+        i <- i + 1;
+    }
+}

@@ -1,0 +1,165 @@
+$lang: 6;
+# style_lint_fctx.vtra : the state of one file for the pycodestyle checks (flake8's FileProcessor): lines, tokens, the current logical line and the results,
+#   and the helpers every check uses (the text of a token, the `line` of a token, Python's `in` on strings, keyword tables, results).
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./tok;
+
+# one result of a check: the code and text apart, 1 based row and 0 based column (flake8 adds one when it prints)
+$struct: FlRes { $list[uint8] code; $list[uint8] text; uint64 row; uint64 col; uint64 seq; }
+
+# results of the check running: kind 0 an offset into the logical line (col), kind 1 a position (row, col)
+$struct: FlOut { $list[uint8] kind; $list[uint64] row; $list[uint64] col; $list[$list[uint8]] text; bool seen_non_imports; bool seen_docstring; }
+
+$struct: FlCtx {
+    $list[$list[uint32]] lines;
+    $list[uint32] buf;
+    FlTok tk;
+    # options
+    uint64 max_line_length;
+    uint64 max_doc_length;          # 0: not checked (W505)
+    uint64 indent_size;
+    bool hang_closing;
+    # processor state
+    uint64 line_number;
+    uint32 indent_char;             # 0: none yet
+    uint64 read_upto;               # lines handed to the tokenizer so far
+    uint64 indent_level;
+    uint64 previous_indent_level;
+    $list[uint32] logical_line;
+    $list[uint32] previous_logical;
+    $list[uint32] previous_unindented_logical_line;
+    uint64 blank_lines;
+    uint64 blank_before;
+    bool multiline;
+    uint64 total_lines;
+    # the current logical line
+    $list[uint64] toks;             # token indices
+    $list[uint64] map_off;          # mapping: offset into the logical line, then the (row, col) it stands for
+    $list[uint64] map_row;
+    $list[uint64] map_col;
+    # results
+    FlOut out;
+    $list[FlRes] res;
+    uint64 seq;
+}
+$fn: fl_ctx_new() -> FlCtx {
+    $ret FlCtx { lines: [], buf: [], tk: fl_tok_new(), max_line_length: 79, max_doc_length: 0, indent_size: 4, hang_closing: false, line_number: 0, indent_char: 0, read_upto: 0,
+        indent_level: 0, previous_indent_level: 0, logical_line: [], previous_logical: [], previous_unindented_logical_line: [], blank_lines: 0, blank_before: 0, multiline: false,
+        total_lines: 0, toks: [], map_off: [], map_row: [], map_col: [],
+        res: [], seq: 0 };
+}
+
+# ---------------------------------------------------------------- results
+$fn: fl_lit(s: str) -> $list[uint8] { $ret _uf_lit(s); }
+$fn: fl_out_new() -> FlOut { $ret FlOut { kind: [], row: [], col: [], text: [], seen_non_imports: false, seen_docstring: false }; }
+$fn: fl_out_clear(o: &mut FlOut) -> void { o.kind <- []; o.row <- []; o.col <- []; o.text <- []; }
+$fn: fl_emit_off(o: &mut FlOut, off: uint64, m: &$list[uint8]) -> void {
+    o.kind.push(0); o.row.push(0); o.col.push(off); o.text.push(_uf_copy(m));
+}
+$fn: fl_emit_pos(o: &mut FlOut, row: uint64, col: uint64, m: &$list[uint8]) -> void {
+    o.kind.push(1); o.row.push(row); o.col.push(col); o.text.push(_uf_copy(m));
+}
+# adds a finished result: the message starts with the code
+$fn: fl_report(c: &mut FlCtx, row: uint64, col: uint64, m: &$list[uint8]) -> void {
+    $var: $list[uint8] code <- [];
+    $var: $list[uint8] text <- [];
+    $var: uint64 i <- 0;
+    $while (i < m.len() as uint64 && m[i] != 32) { code.push(m[i]); i <- i + 1; }
+    $if (i < m.len() as uint64) { i <- i + 1; }
+    $while (i < m.len() as uint64) { text.push(m[i]); i <- i + 1; }
+    c.res.push(FlRes { code: code, text: text, row: row, col: col, seq: c.seq });
+    c.seq <- c.seq + 1;
+}
+# a message of the form `prefix + number + suffix`
+$fn: fl_msg_n(a: str, n: uint64, b: str) -> $list[uint8] {
+    $var: $list[uint8] m <- _uf_lit(a);
+    _uf_num(&mut m, n);
+    _uf_cat(&mut m, b);
+    $ret m;
+}
+
+# ---------------------------------------------------------------- tokens
+$fn: tk_n(c: &FlCtx) -> uint64 { $ret c.toks.len() as uint64; }
+$fn: tk_ty(c: &FlCtx, k: uint64) -> uint64 { $ret c.tk.ty[c.toks[k]] as uint64; }
+$fn: tk_text(c: &FlCtx, k: uint64) -> $list[uint32] { $ret cp_slice(&c.buf, c.tk.b[c.toks[k]], c.tk.e[c.toks[k]]); }
+$fn: tk_sr(c: &FlCtx, k: uint64) -> uint64 { $ret c.tk.sr[c.toks[k]]; }
+$fn: tk_sc(c: &FlCtx, k: uint64) -> uint64 { $ret c.tk.sc[c.toks[k]]; }
+$fn: tk_er(c: &FlCtx, k: uint64) -> uint64 { $ret c.tk.er[c.toks[k]]; }
+$fn: tk_ec(c: &FlCtx, k: uint64) -> uint64 { $ret c.tk.ec[c.toks[k]]; }
+# the `line` attribute of token index t (an index into tk, not into toks): the physical lines r0..r1 joined
+$fn: tok_line(c: &FlCtx, t: uint64) -> $list[uint32] {
+    $var: $list[uint32] o <- [];
+    $var: uint64 r <- c.tk.r0[t];
+    $if (r == 0) { $ret o; }
+    $while (r <= c.tk.r1[t] && r <= c.lines.len() as uint64) { cp_cat(&mut o, &c.lines[r - 1]); r <- r + 1; }
+    $ret o;
+}
+$fn: tk_line(c: &FlCtx, k: uint64) -> $list[uint32] { $ret tok_line(c, c.toks[k]); }
+# text of any token index
+$fn: tok_text(c: &FlCtx, t: uint64) -> $list[uint32] { $ret cp_slice(&c.buf, c.tk.b[t], c.tk.e[t]); }
+$fn: tk_len(c: &FlCtx, k: uint64) -> uint64 { $ret c.tk.e[c.toks[k]] - c.tk.b[c.toks[k]]; }
+$fn: tk_ch(c: &FlCtx, k: uint64, i: uint64) -> uint32 { $ret c.buf[c.tk.b[c.toks[k]] + i]; }
+# token index t (into tk) holds exactly the text s
+$fn: tok_is(c: &FlCtx, t: uint64, s: str) -> bool {
+    $var: uint64 b <- c.tk.b[t];
+    $if (c.tk.e[t] - b != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (c.buf[b + i] != (s[i] as uint32)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: tk_is(c: &FlCtx, k: uint64, s: str) -> bool { $ret tok_is(c, c.toks[k], s); }
+# `text in "..."`: the token text is a substring of s (an empty text is in every string)
+$fn: tok_in(c: &FlCtx, t: uint64, s: str) -> bool {
+    $var: uint64 b <- c.tk.b[t];
+    $var: uint64 n <- c.tk.e[t] - b;
+    $if (n == 0) { $ret true; }
+    $if (n > s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i + n <= s.len) {
+        $var: uint64 k <- 0;
+        $var: bool ok <- true;
+        $while (ok && k < n) { $if ((s[i + k] as uint32) != c.buf[b + k]) { ok <- false; } k <- k + 1; }
+        $if (ok) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: tk_in(c: &FlCtx, k: uint64, s: str) -> bool { $ret tok_in(c, c.toks[k], s); }
+# the same text in two tokens
+$fn: tok_same(c: &FlCtx, a: uint64, b: uint64) -> bool {
+    $var: uint64 n <- c.tk.e[a] - c.tk.b[a];
+    $if (n != c.tk.e[b] - c.tk.b[b]) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (c.buf[c.tk.b[a] + i] != c.buf[c.tk.b[b] + i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# keyword tests on a token without taking its text
+$fn: tok_iskeyword(c: &FlCtx, t: uint64) -> bool {
+    $var: uint64 n <- c.tk.e[t] - c.tk.b[t];
+    $if (n < 2 || n > 8) { $ret false; }
+    $ret tok_is(c, t, "False") || tok_is(c, t, "None") || tok_is(c, t, "True") || tok_is(c, t, "and") || tok_is(c, t, "as") || tok_is(c, t, "assert") || tok_is(c, t, "async") || tok_is(c, t, "await") || tok_is(c, t, "break") || tok_is(c, t, "class") || tok_is(c, t, "continue") || tok_is(c, t, "def") || tok_is(c, t, "del") || tok_is(c, t, "elif") || tok_is(c, t, "else") || tok_is(c, t, "except") || tok_is(c, t, "finally") || tok_is(c, t, "for") || tok_is(c, t, "from") || tok_is(c, t, "global") || tok_is(c, t, "if") || tok_is(c, t, "import") || tok_is(c, t, "in") || tok_is(c, t, "is") || tok_is(c, t, "lambda") || tok_is(c, t, "nonlocal") || tok_is(c, t, "not") || tok_is(c, t, "or") || tok_is(c, t, "pass") || tok_is(c, t, "raise") || tok_is(c, t, "return") || tok_is(c, t, "try") || tok_is(c, t, "while") || tok_is(c, t, "with") || tok_is(c, t, "yield");
+}
+$fn: tok_singleton(c: &FlCtx, t: uint64) -> bool { $ret tok_is(c, t, "False") || tok_is(c, t, "None") || tok_is(c, t, "True"); }
+$fn: tok_issoftkeyword(c: &FlCtx, t: uint64) -> bool { $ret tok_is(c, t, "_") || tok_is(c, t, "case") || tok_is(c, t, "match") || tok_is(c, t, "type"); }
+$fn: tok_in_keywords(c: &FlCtx, t: uint64) -> bool { $ret tok_is(c, t, "print") || (tok_iskeyword(c, t) && !tok_singleton(c, t)); }
+$fn: tk_same_end_start(c: &FlCtx, a: uint64, b: uint64) -> bool { $ret tk_er(c, a) == tk_sr(c, b) && tk_ec(c, a) == tk_sc(c, b); }
+
+# ---------------------------------------------------------------- keywords
+$fn: fl_keywords() -> $list[str] {
+    $ret ["False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
+          "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while", "with", "yield"];
+}
+$fn: fl_iskeyword(t: &$list[uint32]) -> bool {
+    $if (t.len() as uint64 < 2 || t.len() as uint64 > 8) { $ret false; }
+    $ret cp_eq(t, "False") || cp_eq(t, "None") || cp_eq(t, "True") || cp_eq(t, "and") || cp_eq(t, "as") || cp_eq(t, "assert") || cp_eq(t, "async") || cp_eq(t, "await") || cp_eq(t, "break") || cp_eq(t, "class") || cp_eq(t, "continue") || cp_eq(t, "def") || cp_eq(t, "del") || cp_eq(t, "elif") || cp_eq(t, "else") || cp_eq(t, "except") || cp_eq(t, "finally") || cp_eq(t, "for") || cp_eq(t, "from") || cp_eq(t, "global") || cp_eq(t, "if") || cp_eq(t, "import") || cp_eq(t, "in") || cp_eq(t, "is") || cp_eq(t, "lambda") || cp_eq(t, "nonlocal") || cp_eq(t, "not") || cp_eq(t, "or") || cp_eq(t, "pass") || cp_eq(t, "raise") || cp_eq(t, "return") || cp_eq(t, "try") || cp_eq(t, "while") || cp_eq(t, "with") || cp_eq(t, "yield");
+}
+$fn: fl_issoftkeyword(t: &$list[uint32]) -> bool { $ret cp_eq(t, "_") || cp_eq(t, "case") || cp_eq(t, "match") || cp_eq(t, "type"); }
+$fn: fl_singleton(t: &$list[uint32]) -> bool { $ret cp_eq(t, "False") || cp_eq(t, "None") || cp_eq(t, "True"); }
+# pycodestyle's KEYWORDS: kwlist and print without the singletons
+$fn: fl_in_keywords(t: &$list[uint32]) -> bool {
+    $if (cp_eq(t, "print")) { $ret true; }
+    $ret fl_iskeyword(t) && !fl_singleton(t);
+}
+# the text of a code (str) as a code point list helper: literal list of a whole message part
+$fn: fl_cp8(t: &$list[uint32]) -> $list[uint8] { $ret fl_utf8_encode(t); }

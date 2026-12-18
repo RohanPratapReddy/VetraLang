@@ -17,16 +17,23 @@ Functions: `fast_lint_code_letters`, `fast_lint_code_valid`, `fast_lint_selector
 
 ## Part `style_lint` (converted from flake8)
 
-Part `style_lint` of the module `code_quality`; all parts share the facade `vpi.vtra`. `$import: $sd::code_quality;`  (`--root sd=<vetra>/std/devtools`).
+Part `style_lint` of the module `code_quality`; the folder `style_lint/` has its own facade `vpi.vtra` (parts `errors`, `rules`, `cp`, `tok`, `fctx`, `pcs_phys`, `pcs_a`, `pcs_b`, `pcs_c`, `proc`, `pf_state`, `pf_fmt`, `pf_scope`, `pf_check`, `pf_run`, `mccabe`, `sl_util`, `sl_opts`, `driver`). `$import: $sd::code_quality;`
 
-
-| Final spelling in the document | Spelling here | Removal condition |
+| Python | Vetra | Reason |
 | :--- | :--- | :--- |
-| `Result[T, E]`, violation lists | status `int64` (0 success, else `ERR_STYLE_LINT_*`) and out parameters | generics, lists |
-| `set[str]` of codes | comma separated `&[uint8]` list, prefix match | collections of strings |
-| plugin classes | stubs | classes, entry points |
+| `flake8.main.cli.main(argv)` | `style_lint_main(argv, names, sources, cwd, stdin, &mut out, &mut err, &mut out_name, &mut out_file) -> int64` | no file system access: the files of the project are passed in (`names` relative to `cwd` or absolute, `sources` their bytes), the output comes back in lists; `out_name` / `out_file` hold the `--output-file` target and its text |
+| `FileChecker.run_checks` | `sl_check_file(o, name, src, &mut f)` | one file: E999, or C901, F, E/W sorted by line and column |
+| `DecisionEngine` | `sl_decider_new(...)`, `sl_decide(d, code)` | select / ignore with the explicit and the longest prefix rules |
+| `Violation.is_inline_ignored` | `sl_inline_ignored(physical_line, code)` | `# noqa` regular expression by hand |
+| `utils.parse_files_to_codes_mapping` | `sl_parse_per_file(text, &mut patterns, &mut codes)` | per-file-ignores |
+| `configparser.RawConfigParser` | `sl_ini_read(&mut ini, text)` | sections, keys, continuation lines |
+| `pyflakes.checker.Checker` | `pf_check_tree(&mut ast, &mut pf, is_init)` | the messages are in `pf.mline`, `pf.mcol`, `pf.mtext` |
+| `mccabe.PathGraphingAstVisitor` | `mc_check(ast, max_complexity, &mut lines, &mut cols, &mut texts)` | C901 |
+| `pycodestyle` checks | `pcs_<name>(ctx, &mut out)` per logical line, `pcs_physical` per physical line, `fl_process_tokens(&mut ctx)` | token based |
 
-Functions: `style_lint_lower`, `style_lint_alnum`, `style_lint_starts_ci`, `style_lint_suppress_scan(line, &kind, &after)`, `style_lint_suppress_covers(line, code, &covered)`, `style_lint_best_prefix`, `style_lint_decide(code, select, ignore)`, `style_lint_default_ignored`, `style_lint_line_too_long(line, max, multiline)`, `style_lint_trailing_ws` (291, 293 or 0), `style_lint_cyclomatic_complexity(edges, nodes)`, `style_lint_exit_code`, stubs `style_lint_check_source`, `style_lint_check_paths`, `style_lint_plugin_load`, `style_lint_load_config`, `style_lint_format_report`, `style_lint_run_parallel`.
+Older helpers `style_lint_lower`, `style_lint_alnum`, `style_lint_starts_ci`, `style_lint_suppress_scan`, `style_lint_suppress_covers`, `style_lint_best_prefix`, `style_lint_decide`, `style_lint_default_ignored`, `style_lint_line_too_long`, `style_lint_trailing_ws`, `style_lint_cyclomatic_complexity`, `style_lint_exit_code` stay in `rules.vtra`. The stubs `style_lint_check_source`, `style_lint_check_paths`, `style_lint_plugin_load`, `style_lint_load_config`, `style_lint_format_report`, `style_lint_run_parallel` and `ERR_STYLE_LINT_NOT_IMPLEMENTED` are gone.
+
+Command line: `vquality style [-C <folder>] [flake8 options] FILE|FOLDER...`.
 
 ## Part `semantic_lint` (converted from pylint)
 

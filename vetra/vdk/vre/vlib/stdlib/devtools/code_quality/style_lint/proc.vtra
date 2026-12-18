@@ -1,0 +1,187 @@
+$lang: 6;
+# style_lint_proc.vtra : flake8's FileChecker for the token based checks (checker.py process_tokens, handle_newline, check_physical_eol, run_logical_checks,
+#   run_physical_checks) with the pycodestyle plugins of flake8 (plugins/pycodestyle.py) in flake8's order.
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./tok;
+$import: ./fctx;
+$import: ./pcs_phys;
+$import: ./pcs_a;
+$import: ./pcs_b;
+$import: ./pcs_c;
+
+# a file's text into the state: lines, code points and tokens
+$fn: fl_load(c: &mut FlCtx, text: &$list[uint32]) -> void {
+    c.buf <- cp_copy(text);
+    c.lines <- [];
+    fl_split_lines(&c.buf, &mut c.lines);
+    c.total_lines <- c.lines.len() as uint64;
+    c.tk <- fl_tok_new();
+    fl_tokenize(&c.buf, &mut c.tk);
+}
+
+# next_line(): the lines the tokenizer has read so far set indent_char
+$fn: _pr_read_to(c: &mut FlCtx, row: uint64) -> void {
+    $while (c.read_upto < row && c.read_upto < c.total_lines) {
+        $var: $list[uint32] ln <- cp_copy(&c.lines[c.read_upto]);
+        $if (c.indent_char == 0 && ln.len() as uint64 > 0 && (ln[0] == 32 || ln[0] == 9)) { c.indent_char <- ln[0]; }
+        c.read_upto <- c.read_upto + 1;
+    }
+    $if (row > c.line_number) { c.line_number <- row; }
+}
+
+$fn: fl_run_physical(c: &mut FlCtx, line: &$list[uint32]) -> void {
+    $var: $list[uint64] offs <- [];
+    $var: $list[$list[uint8]] msgs <- [];
+    pcs_physical(c, line, &mut offs, &mut msgs);
+    $var: uint64 i <- 0;
+    $while (i < offs.len() as uint64) {
+        fl_report(c, c.line_number, offs[i], &msgs[i]);
+        i <- i + 1;
+    }
+}
+
+# the logical line checks in flake8's order; the results become reports with their positions
+$fn: fl_run_logical(c: &mut FlCtx, o: &mut FlOut) -> void {
+    $var: $list[uint32] comments <- [];
+    $var: bool have <- fl_build_logical(c, &mut comments);
+    $if (!have) { $ret; }
+    # update_state
+    $var: $list[uint32] start_line <- cp_copy(&c.lines[c.map_row[0] - 1]);
+    $var: $list[uint32] pre <- cp_slice(&start_line, 0, c.map_col[0]);
+    c.indent_level <- fl_expandtabs_len(&pre);
+    $if (c.blank_before < c.blank_lines) { c.blank_before <- c.blank_lines; }
+    fl_out_clear(o);
+    $var: bool has_toks <- tk_n(c) > 0;
+    $if (has_toks) {
+        pcs_ambiguous_identifier(c, o);
+        pcs_bare_except(c, o);
+        pcs_blank_lines(c, o);
+        pcs_break_after_binary(c, o);
+        pcs_break_before_binary(c, o);
+        pcs_comparison_negative(c, o);
+        pcs_comparison_to_singleton(c, o);
+        pcs_comparison_type(c, o);
+        pcs_compound_statements(c, o);
+        pcs_continued_indentation(c, o);
+        pcs_explicit_line_join(c, o);
+        pcs_extraneous_whitespace(c, o);
+        pcs_imports_on_separate_lines(c, o);
+        pcs_indentation(c, o);
+        pcs_maximum_doc_length(c, o);
+        pcs_missing_whitespace(c, o);
+        pcs_missing_whitespace_after_keyword(c, o);
+        pcs_module_imports_on_top(c, o);
+        pcs_invalid_escape(c, o);
+        pcs_whitespace_around_comma(c, o);
+        pcs_whitespace_around_keywords(c, o);
+        pcs_whitespace_around_named_parameter_equals(c, o);
+        pcs_whitespace_around_operator(c, o);
+        pcs_whitespace_before_comment(c, o);
+        pcs_whitespace_before_parameters(c, o);
+    }
+    $var: uint64 i <- 0;
+    $while (i < o.kind.len() as uint64) {
+        $var: uint64 row <- 0;
+        $var: uint64 col <- 0;
+        $if (o.kind[i] == 1) { row <- o.row[i]; col <- o.col[i]; }
+        $else { fl_find_offset(c, o.col[i], &mut row, &mut col); }
+        fl_report(c, row, col, &o.text[i]);
+        i <- i + 1;
+    }
+    # next_logical_line
+    $if (c.logical_line.len() as uint64 > 0) {
+        c.previous_indent_level <- c.indent_level;
+        c.previous_logical <- cp_copy(&c.logical_line);
+        $if (c.indent_level == 0) { c.previous_unindented_logical_line <- cp_copy(&c.logical_line); }
+    }
+    c.blank_lines <- 0;
+    c.toks <- [];
+}
+
+# is_eol_token
+$fn: _pr_is_eol(c: &FlCtx, t: uint64) -> bool {
+    $var: uint64 ty <- c.tk.ty[t] as uint64;
+    $if (ty == FT_NL || ty == FT_NEWLINE) { $ret true; }
+    $if (c.tk.r0[t] == c.tk.r1[t] && c.tk.r0[t] >= 1 && c.tk.r0[t] <= c.lines.len() as uint64) {
+        $var: uint64 ln <- c.lines[c.tk.r0[t] - 1].len() as uint64;
+        $var: uint64 i <- c.tk.ec[t];
+        $while (i < ln && cp_isspace(c.lines[c.tk.r0[t] - 1][i])) { i <- i + 1; }
+        $ret i + 2 == ln && c.lines[c.tk.r0[t] - 1][i] == 92 && c.lines[c.tk.r0[t] - 1][i + 1] == 10;
+    }
+    $var: $list[uint32] line <- tok_line(c, t);
+    $var: $list[uint32] rest <- cp_tail(&line, c.tk.ec[t]);
+    rest <- cp_lstrip(&rest);
+    $ret rest.len() as uint64 == 2 && rest[0] == 92 && rest[1] == 10;
+}
+$fn: _pr_has_nl(c: &FlCtx, t: uint64) -> bool {
+    $var: uint64 i <- c.tk.b[t];
+    $while (i < c.tk.e[t]) { $if (c.buf[i] == 10) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# the pycodestyle part of FileChecker.process_tokens
+$fn: fl_process_tokens(c: &mut FlCtx) -> void {
+    $var: int64 parens <- 0;
+    $var: FlOut o <- fl_out_new();
+    $var: uint64 fstring_start <- 0;
+    $var: uint64 tstring_start <- 0;
+    $var: bool have_prev <- false;
+    $var: uint64 prev <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 nt <- c.tk.ty.len() as uint64;
+    $while (t < nt && c.tk.sr[t] <= c.total_lines) {
+        _pr_read_to(c, c.tk.er[t]);
+        c.toks.push(t);
+        $var: uint64 ty <- c.tk.ty[t] as uint64;
+        # check_physical_eol
+        $if (ty == FT_FSTART) { fstring_start <- c.tk.sr[t]; }
+        $elif (ty == FT_TSTART) { tstring_start <- c.tk.sr[t]; }
+        $elif (_pr_is_eol(c, t)) {
+            $if (c.tk.r0[t] == 0) {
+                $var: $list[uint32] pl <- [];
+                $if (have_prev) { pl <- tok_line(c, prev); }
+                fl_run_physical(c, &pl);
+            } $else {
+                $var: $list[uint32] pl <- tok_line(c, t);
+                fl_run_physical(c, &pl);
+            }
+        } $elif (ty == FT_FEND || ty == FT_TEND || (ty == FT_STRING && _pr_has_nl(c, t))) {
+            $var: uint64 start <- c.tk.sr[t];
+            $if (ty == FT_FEND) { start <- fstring_start; }
+            $elif (ty == FT_TEND) { start <- tstring_start; }
+            c.multiline <- true;
+            c.line_number <- start;
+            $while (c.line_number < c.tk.er[t]) {
+                $var: $list[uint32] pl <- cp_copy(&c.lines[c.line_number - 1]);
+                fl_run_physical(c, &pl);
+                c.line_number <- c.line_number + 1;
+            }
+            c.multiline <- false;
+        }
+        $if (ty == FT_OP) {
+            $if (tok_in(c, t, "([{")) { parens <- parens + 1; }
+            $elif (tok_in(c, t, "}])")) { parens <- parens - 1; }
+        } $elif (parens == 0) {
+            $if (ty == FT_NL || ty == FT_NEWLINE) {
+                $if (ty == FT_NEWLINE) {
+                    fl_run_logical(c, &mut o);
+                    c.blank_before <- 0;
+                } $elif (c.toks.len() as uint64 == 1) {
+                    c.blank_lines <- c.blank_lines + 1;
+                    c.toks <- [];
+                } $else { fl_run_logical(c, &mut o); }
+            }
+        }
+        prev <- t;
+        have_prev <- true;
+        t <- t + 1;
+    }
+    $if (c.toks.len() as uint64 > 0) {
+        $if (c.lines.len() as uint64 > 0) {
+            $var: $list[uint32] pl <- cp_copy(&c.lines[c.lines.len() as uint64 - 1]);
+            fl_run_physical(c, &pl);
+        }
+        fl_run_logical(c, &mut o);
+    }
+}

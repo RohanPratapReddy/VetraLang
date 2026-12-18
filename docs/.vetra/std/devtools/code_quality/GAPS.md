@@ -26,26 +26,25 @@ Built: the rule engine pieces that are plain bytes and integers: code shape, sel
 
 ## Part `style_lint` (converted from flake8)
 
-Built: the algorithmic core that does not need a tree: noqa comments, select/ignore decision, default ignore list, three physical line checks, mccabe formula, exit code. Plugin execution, config and reporting are stubs returning `ERR_STYLE_LINT_NOT_IMPLEMENTED`.
+Built: a port of flake8 7.5 with pycodestyle 2.15 (E1xx..E7xx, W1..W6, all logical and physical line checks), pyflakes 4.1 (F401..F901: scopes, bindings, deferred functions, string annotations, str.format and % format checks, doctest-free), mccabe 0.7 (C901) and the flake8 driver (E999, noqa, select/ignore, per-file-ignores, formats, configuration files, file discovery). `style_lint_main` is the command line (`vquality style`). Output was compared with flake8 itself: 400 stdlib files for E/W, F and C901 each, 737 pyflakes test snippets, 189 mixed files, 160 of 165 mutated files for E999, and 58 command line scenarios (`tests/vdk/vlib_run/style_lint_test.vtra`).
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `# noqa`, `# noqa: E501,W291` (case insensitive, prefix codes) | built | `style_lint_suppress_scan`, `style_lint_suppress_covers` |
-| `# flake8: noqa` file level | stub | needs whole file scan; not tabled |
-| --select, --ignore, --extend-select, --extend-ignore, --per-file-ignores | subset | `style_lint_decide` covers select/ignore longest prefix; per-file globbing is a stub |
-| default extend-ignore E121 E123 E126 E226 E24 E704 W503 W504 | built | `style_lint_default_ignored` |
-| --max-line-length, E501 | built | `style_lint_line_too_long` with the URL exemption |
-| W291, W293 | built | `style_lint_trailing_ws` |
-| other pycodestyle codes (E1xx indentation, E2xx whitespace, E3xx blank lines, E4xx imports, E7xx statements, W6xx) | out-of-scope | logical lines need the tokenizer output |
-| pyflakes codes F401 F811 F841 and the rest | out-of-scope | needs the AST and scopes |
-| mccabe C901, --max-complexity | subset | `style_lint_cyclomatic_complexity` formula only; graph building out-of-scope |
-| --exit-zero, --count, exit status | built | `style_lint_exit_code` |
-| --format, --show-source, --statistics, --output-file, --color, --tee, --benchmark | stub | `style_lint_format_report` |
-| --jobs, multiprocessing | stub | `style_lint_run_parallel` |
-| --config, --append-config, --isolated, setup.cfg, tox.ini, .flake8 | stub | `style_lint_load_config` |
-| plugin entry points (flake8.extension, flake8.report), --enable-extensions, --require-plugins | stub | `style_lint_plugin_load` |
-| E902 tokenize error, E999 syntax error | stub | codes `ERR_STYLE_LINT_TOKENIZE_FAILED`, `ERR_STYLE_LINT_SYNTAX_ERROR` only |
-| --version, --help, --bug-report | out-of-scope | needs strings and terminal |
+| pycodestyle E1xx..E9xx, W1xx..W6xx (`--max-line-length`, `--max-doc-length`, `--indent-size`, `--hang-closing`) | built | `style_lint/pcs_*.vtra`, `proc.vtra`, `tok.vtra` (a clone of the Python 3.14 tokenizer) |
+| pyflakes F401..F901 | built | `style_lint/pf_*.vtra`; `--builtins` works; lazy imports (Python 3.15) are not ported |
+| mccabe C901, `--max-complexity` | built | `style_lint/mccabe.vtra` |
+| `# noqa`, `# noqa: E501,W291`, `# flake8: noqa`, `--disable-noqa`, the line mapping of multi line statements | built | `driver.vtra`, `sl_util.vtra` |
+| --select, --ignore, --extend-select, --extend-ignore, --per-file-ignores, default extend-ignore | built | `sl_util.vtra` (DecisionEngine with the longest prefix rule) |
+| --format (default, pylint, quiet-filename, quiet-nothing, format strings), --show-source, --statistics, --count, --exit-zero, --output-file, --tee, --color, -q | built | `driver.vtra` |
+| --config, --append-config, --isolated, setup.cfg, tox.ini, .flake8 (discovery upwards from the working folder), `_` or `-` in names | built | `sl_opts.vtra`; the home folder is not a stop of the upward search (no file system access) |
+| files, folders, `--exclude`, `--extend-exclude`, `--filename`, `-` for standard input, `--stdin-display-name` | built | `driver.vtra` |
+| E999 syntax errors | subset | message and position match CPython in 160 of 165 mutated files; "Perhaps you forgot a comma?" and a few indentation error positions differ |
+| E902 | subset | a missing file only; token errors are E999 here |
+| --jobs | accepted | the files are checked one after the other |
+| plugin entry points (flake8.extension, flake8.report), local plugins, --enable-extensions, --require-plugins | out-of-scope | no package metadata; the options are accepted and ignored |
+| --doctests, --benchmark, --bug-report, -v logging | out-of-scope | not registered (the usage error of argparse); -v is counted and has no effect |
+| source encodings other than UTF-8 and Latin-1 (a coding comment) | out-of-scope | other files are read as Latin-1 as flake8 does after a decoding failure |
+| `\w` and `str.isidentifier` for non ASCII text, float key repr in F601 | subset | approximations in `cp.vtra`, `pf_check.vtra` |
 
 ## Part `semantic_lint` (converted from pylint)
 

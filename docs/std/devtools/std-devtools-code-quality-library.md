@@ -225,20 +225,20 @@ The full design represents a violation as `$struct: Flake8Violation { uint64 cod
 
 ### 12. REAL CODE
 
-Source: `vetra/std/devtools/code_quality/` (`vpi.vtra`, `errors.vtra`, `rules.vtra`, `stubs.vtra`, `INTERFACES.md`, `GAPS.md`); tests `vetra/tests/stdlib/devtools/code_quality/`.
+Folder `vetra/vdk/vre/vlib/stdlib/devtools/code_quality/style_lint/` (facade `vpi.vtra`; parts `errors`, `rules`, `cp`, `tok`, `fctx`, `pcs_phys`, `pcs_a`, `pcs_b`, `pcs_c`, `proc`, `pf_state`, `pf_fmt`, `pf_scope`, `pf_check`, `pf_run`, `mccabe`, `sl_util`, `sl_opts`, `driver`; band 11628..11634). A port of flake8 7.5 with pycodestyle 2.15, pyflakes 4.1 and mccabe 0.7 over the syntax tree and the token stream of `source_parsing/syntax_tree` and `style_lint/tok.vtra`; `style_lint_main(argv, names, sources, cwd, stdin, &mut out, &mut err, &mut out_name, &mut out_file)` is the whole command line (`vquality style`). Tested against flake8 itself: `tests/vdk/vlib_run/style_lint_test.vtra` (58 command line scenarios, generator `gen_style_lint_test.py`), and in comparison runs on 400 CPython library files (E/W, F, C901), 737 pyflakes test snippets and 165 mutated sources (E999).
 
 | Group | Status | Reason |
 | :--- | :--- | :--- |
-| noqa, select/ignore decision, default ignore, E501, W291, W293, mccabe formula, exit code | built | pure byte and integer logic |
-| plugins, config, formatters, parallel run, `check_*` | stub | strings as values, files, OS |
-| logical line checks, pyflakes, per-file-ignores globbing | out-of-scope | needs tokens, AST |
+| pycodestyle E/W, pyflakes F, mccabe C901, E999, noqa, select/ignore, per-file-ignores, formats, configuration files, file discovery, standard input | built | `style_lint/` |
+| plugin entry points, `--doctests`, `--benchmark`, `--bug-report`, multiprocessing | out-of-scope | no package metadata, no processes; `--jobs` is accepted |
+| E999 message of "Perhaps you forgot a comma?", a few indentation error positions, other source encodings than UTF-8 / Latin-1 | subset | see `GAPS.md` |
 
 ### 13. EXPORT DECLARATIONS
 
 ```vetra
 $export: { style_lint_lower, style_lint_alnum, style_lint_starts_ci, style_lint_suppress_scan, style_lint_suppress_covers, style_lint_best_prefix, style_lint_decide,
     style_lint_default_ignored, style_lint_line_too_long, style_lint_trailing_ws, style_lint_cyclomatic_complexity, style_lint_exit_code,
-    style_lint_check_source, style_lint_check_paths, style_lint_plugin_load, style_lint_load_config, style_lint_format_report, style_lint_run_parallel,
+    style_lint_main,
     STYLE_LINT_DEFAULT_MAX_LINE_LENGTH, STYLE_LINT_DEFAULT_MAX_COMPLEXITY, STYLE_LINT_SUPPRESS_NONE, STYLE_LINT_SUPPRESS_BLANKET, STYLE_LINT_SUPPRESS_CODED };
 ```
 

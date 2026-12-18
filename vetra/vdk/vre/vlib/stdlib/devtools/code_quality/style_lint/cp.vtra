@@ -1,0 +1,360 @@
+$lang: 6;
+# style_lint_cp.vtra : text of Python source as code points ($list[uint32]), the way str is seen by pycodestyle and pyflakes: decoding (UTF-8, BOM, latin-1 fallback,
+#   coding cookie), universal newlines, lines, and the character tests and slices of Python's str that the checks use.
+$import: ../unused_find/scan;
+
+# ---------------------------------------------------------------- decoding
+# the code point list of well formed UTF-8; ok is false when the bytes are not UTF-8
+$fn: fl_utf8_decode(s: &$list[uint8], out: &mut $list[uint32]) -> bool {
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 c <- s[i] as uint64;
+        $if (c < 128) { out.push(c as uint32); i <- i + 1; }
+        $else {
+            $var: uint64 need <- 0;
+            $var: uint64 lo <- 128;
+            $var: uint64 hi <- 191;
+            $var: uint64 v <- 0;
+            $if (c >= 194 && c <= 223) { need <- 1; v <- c - 192; }
+            $elif (c == 224) { need <- 2; lo <- 160; v <- 0; }
+            $elif (c >= 225 && c <= 236) { need <- 2; v <- c - 224; }
+            $elif (c == 237) { need <- 2; hi <- 159; v <- 13; }
+            $elif (c >= 238 && c <= 239) { need <- 2; v <- c - 224; }
+            $elif (c == 240) { need <- 3; lo <- 144; v <- 0; }
+            $elif (c >= 241 && c <= 243) { need <- 3; v <- c - 240; }
+            $elif (c == 244) { need <- 3; hi <- 143; v <- 4; }
+            $else { $ret false; }
+            $if (i + need >= n) { $ret false; }
+            $var: uint64 k <- 1;
+            $while (k <= need) {
+                $var: uint64 d <- s[i + k] as uint64;
+                $var: uint64 l2 <- 128;
+                $var: uint64 h2 <- 191;
+                $if (k == 1) { l2 <- lo; h2 <- hi; }
+                $if (d < l2 || d > h2) { $ret false; }
+                v <- v * 64 + (d - 128);
+                k <- k + 1;
+            }
+            out.push(v as uint32);
+            i <- i + need + 1;
+        }
+    }
+    $ret true;
+}
+$fn: fl_latin1_decode(s: &$list[uint8], out: &mut $list[uint32]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len() as uint64) { out.push(s[i] as uint32); i <- i + 1; }
+}
+# UTF-8 bytes of a code point list
+$fn: fl_utf8_encode(t: &$list[uint32]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint64 c <- t[i] as uint64;
+        $if (c < 128) { o.push(c as uint8); }
+        $elif (c < 2048) { o.push((192 + c // 64) as uint8); o.push((128 + c % 64) as uint8); }
+        $elif (c < 65536) { o.push((224 + c // 4096) as uint8); o.push((128 + (c // 64) % 64) as uint8); o.push((128 + c % 64) as uint8); }
+        $else { o.push((240 + c // 262144) as uint8); o.push((128 + (c // 4096) % 64) as uint8); o.push((128 + (c // 64) % 64) as uint8); o.push((128 + c % 64) as uint8); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# the coding cookie of tokenize.detect_encoding in the first two lines: 1 utf-8, 2 latin-1 (also ascii and unknown names fall to the latin-1 rule), 0 none
+$fn: fl_cookie(s: &$list[uint8]) -> uint64 {
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 line <- 0;
+    $var: uint64 i <- 0;
+    $while (line < 2 && i < n) {
+        $var: uint64 j <- i;
+        $while (j < n && s[j] != 10) { j <- j + 1; }
+        $var: uint64 k <- i;
+        $while (k < j && (s[k] == 32 || s[k] == 9 || s[k] == 12)) { k <- k + 1; }
+        $if (k < j && s[k] == 35) {
+            $var: uint64 p <- k;
+            $while (p + 7 <= j) {
+                $if (s[p] == 'c' && s[p + 1] == 'o' && s[p + 2] == 'd' && s[p + 3] == 'i' && s[p + 4] == 'n' && s[p + 5] == 'g' && (s[p + 6] == ':' || s[p + 6] == '=')) {
+                    $var: uint64 q <- p + 7;
+                    $while (q < j && (s[q] == 32 || s[q] == 9)) { q <- q + 1; }
+                    $var: $list[uint8] nm <- [];
+                    $while (q < j && ((s[q] >= 'a' && s[q] <= 'z') || (s[q] >= 'A' && s[q] <= 'Z') || (s[q] >= '0' && s[q] <= '9') || s[q] == '-' || s[q] == '_' || s[q] == '.')) {
+                        $var: uint8 ch <- s[q];
+                        $if (ch >= 'A' && ch <= 'Z') { ch <- ch + 32; }
+                        $if (ch == '_') { ch <- '-'; }
+                        nm.push(ch);
+                        q <- q + 1;
+                    }
+                    $if (_uf_eq(&nm, "utf-8") || _uf_eq(&nm, "utf8") || _uf_starts(&nm, "utf-8-")) { $ret 1; }
+                    $if (nm.len() as uint64 > 0) { $ret 2; }
+                }
+                p <- p + 1;
+            }
+        } $elif (k < j) { $ret 0; }
+        $if (j < n) { j <- j + 1; }
+        i <- j;
+        line <- line + 1;
+    }
+    $ret 0;
+}
+# the text of a file as flake8 reads it (tokenize.open, falling back to latin-1): the code points after universal newlines
+$fn: fl_read_text(s: &$list[uint8], out: &mut $list[uint32]) -> void {
+    $var: $list[uint32] raw <- [];
+    $var: $list[uint8] body <- [];
+    $var: uint64 st <- 0;
+    $if (s.len() as uint64 >= 3 && s[0] == 239 && s[1] == 187 && s[2] == 191) { st <- 3; }
+    $var: uint64 i <- st;
+    $while (i < s.len() as uint64) { body.push(s[i]); i <- i + 1; }
+    $var: uint64 ck <- fl_cookie(&body);
+    $var: bool ok <- false;
+    $if (ck == 2 && st == 0) { fl_latin1_decode(&body, &mut raw); ok <- true; }
+    $if (!ok) { ok <- fl_utf8_decode(&body, &mut raw); }
+    $if (!ok) { raw <- []; fl_latin1_decode(s, &mut raw); }
+    i <- 0;
+    $while (i < raw.len() as uint64) {
+        $var: uint32 c <- raw[i];
+        $if (c == 13) {
+            out.push(10);
+            $if (i + 1 < raw.len() as uint64 && raw[i + 1] == 10) { i <- i + 1; }
+        } $else { out.push(c); }
+        i <- i + 1;
+    }
+}
+# readlines: every line ends with a line feed except possibly the last
+$fn: fl_split_lines(t: &$list[uint32], lines: &mut $list[$list[uint32]]) -> void {
+    $var: $list[uint32] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        cur.push(t[i]);
+        $if (t[i] == 10) { lines.push(cur); cur <- []; }
+        i <- i + 1;
+    }
+    $if (cur.len() as uint64 > 0) { lines.push(cur); }
+}
+
+# ---------------------------------------------------------------- literals and slices
+$fn: cp_lit(s: str) -> $list[uint32] { $var: $list[uint32] t <- []; $var: uint64 i <- 0; $while (i < s.len) { t.push(s[i] as uint32); i <- i + 1; } $ret t; }
+$fn: cp_copy(a: &$list[uint32]) -> $list[uint32] { $var: $list[uint32] o <- []; $var: uint64 i <- 0; $while (i < a.len() as uint64) { o.push(a[i]); i <- i + 1; } $ret o; }
+# t[b:e] with Python's clamping
+$fn: cp_slice(t: &$list[uint32], b: uint64, e: uint64) -> $list[uint32] {
+    $var: $list[uint32] o <- [];
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- b;
+    $var: uint64 en <- e;
+    $if (en > n) { en <- n; }
+    $while (i < en) { o.push(t[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: cp_tail(t: &$list[uint32], b: uint64) -> $list[uint32] { $ret cp_slice(t, b, t.len() as uint64); }
+$fn: cp_cat(o: &mut $list[uint32], t: &$list[uint32]) -> void { $var: uint64 i <- 0; $while (i < t.len() as uint64) { o.push(t[i]); i <- i + 1; } }
+$fn: cp_cats(o: &mut $list[uint32], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i] as uint32); i <- i + 1; } }
+$fn: cp_eq(a: &$list[uint32], s: str) -> bool {
+    $if (a.len() as uint64 != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (a[i] != (s[i] as uint32)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: cp_same(a: &$list[uint32], b: &$list[uint32]) -> bool {
+    $if (a.len() as uint64 != b.len() as uint64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# t[at:] starts with s
+$fn: cp_at(t: &$list[uint32], at: uint64, s: str) -> bool {
+    $if (at + s.len > t.len() as uint64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (t[at + i] != (s[i] as uint32)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: cp_starts(t: &$list[uint32], s: str) -> bool { $ret cp_at(t, 0, s); }
+$fn: cp_ends(t: &$list[uint32], s: str) -> bool {
+    $if (s.len > t.len() as uint64) { $ret false; }
+    $ret cp_at(t, t.len() as uint64 - s.len, s);
+}
+# t.find(s, from): index or PY_NIL
+$fn: cp_find(t: &$list[uint32], s: str, from: uint64) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i + s.len <= t.len() as uint64) {
+        $if (cp_at(t, i, s)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret 18446744073709551615;
+}
+$fn: cp_find_ch(t: &$list[uint32], c: uint32, from: uint64) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i < t.len() as uint64) { $if (t[i] == c) { $ret i; } i <- i + 1; }
+    $ret 18446744073709551615;
+}
+# `s in text` where text is a Python string literal: the substring test (an empty s is in every string)
+$fn: cp_in(t: &$list[uint32], s: str) -> bool {
+    $if (t.len() as uint64 == 0) { $ret true; }
+    $if (t.len() as uint64 > s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i + t.len() as uint64 <= s.len) {
+        $var: uint64 k <- 0;
+        $var: bool ok <- true;
+        $while (k < t.len() as uint64) { $if ((s[i + k] as uint32) != t[k]) { ok <- false; } k <- k + 1; }
+        $if (ok) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: cp_one_of(c: uint32, s: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if ((s[i] as uint32) == c) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- character tests of str
+# str.isspace for one code point
+$fn: cp_isspace(c: uint32) -> bool {
+    $if (c == 32 || (c >= 9 && c <= 13) || (c >= 28 && c <= 31)) { $ret true; }
+    $if (c < 128) { $ret false; }
+    $ret c == 133 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288;
+}
+$fn: cp_isdigit_ascii(c: uint32) -> bool { $ret c >= 48 && c <= 57; }
+$fn: cp_isalpha_ascii(c: uint32) -> bool { $ret (c >= 65 && c <= 90) || (c >= 97 && c <= 122); }
+# \w of a str pattern (letters, digits, underscore; code points above ASCII count as word characters when they are not spaces or common punctuation)
+$fn: cp_isword(c: uint32) -> bool {
+    $if (c < 128) { $ret (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
+    $if (cp_isspace(c)) { $ret false; }
+    $if (c < 192) { $ret c == 170 || c == 181 || c == 186; }
+    $if (c == 215 || c == 247) { $ret false; }
+    $if (c >= 8192 && c <= 11263) { $ret c == 8305 || c == 8319 || (c >= 8336 && c <= 8348) || (c >= 8450 && c <= 8504 && c != 8468 && c != 8472 && c != 8478 && c != 8479); }
+    $if (c >= 12288 && c <= 12292) { $ret false; }
+    $if (c >= 65072 && c <= 65103) { $ret false; }
+    $if (c >= 65281 && c <= 65295) { $ret false; }
+    $ret true;
+}
+$fn: cp_lower_ascii(c: uint32) -> uint32 { $if (c >= 65 && c <= 90) { $ret c + 32; } $ret c; }
+# str.isidentifier approximated for ASCII and code points above ASCII
+$fn: cp_isidentifier(t: &$list[uint32]) -> bool {
+    $if (t.len() as uint64 == 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint32 c <- t[i];
+        $var: bool ok <- cp_isalpha_ascii(c) || c == 95 || (c >= 128 && cp_isword(c));
+        $if (i > 0 && cp_isdigit_ascii(c)) { ok <- true; }
+        $if (!ok) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- strip family (default: whitespace of str.isspace)
+$fn: cp_lstrip_n(t: &$list[uint32]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64 && cp_isspace(t[i])) { i <- i + 1; }
+    $ret i;
+}
+$fn: cp_rstrip_n(t: &$list[uint32]) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $while (n > 0 && cp_isspace(t[n - 1])) { n <- n - 1; }
+    $ret n;
+}
+$fn: cp_strip(t: &$list[uint32]) -> $list[uint32] { $ret cp_slice(t, cp_lstrip_n(t), cp_rstrip_n(t)); }
+$fn: cp_lstrip(t: &$list[uint32]) -> $list[uint32] { $ret cp_tail(t, cp_lstrip_n(t)); }
+$fn: cp_rstrip(t: &$list[uint32]) -> $list[uint32] { $ret cp_slice(t, 0, cp_rstrip_n(t)); }
+# rstrip of the characters in the given set
+$fn: cp_rstrip_set(t: &$list[uint32], set: str) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $while (n > 0 && cp_one_of(t[n - 1], set)) { n <- n - 1; }
+    $ret n;
+}
+# is the whole text whitespace (str.isspace: false for the empty string)
+$fn: cp_all_space(t: &$list[uint32], from: uint64) -> bool {
+    $if (from >= t.len() as uint64) { $ret false; }
+    $var: uint64 i <- from;
+    $while (i < t.len() as uint64) { $if (!cp_isspace(t[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the number of words str.split() makes and the first and last word
+$fn: cp_split_ws(t: &$list[uint32], words: &mut $list[$list[uint32]]) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $while (i < n) {
+        $while (i < n && cp_isspace(t[i])) { i <- i + 1; }
+        $if (i < n) {
+            $var: uint64 s <- i;
+            $while (i < n && !cp_isspace(t[i])) { i <- i + 1; }
+            words.push(cp_slice(t, s, i));
+        }
+    }
+}
+# expand_indent of pycodestyle / flake8: len(line.expandtabs(8)) for the whole text, or the indentation of a line
+$fn: fl_expand_indent(line: &$list[uint32]) -> uint64 {
+    $var: uint64 n <- line.len() as uint64;
+    $while (n > 0 && (line[n - 1] == 10 || line[n - 1] == 13)) { n <- n - 1; }
+    $var: bool tab <- false;
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (line[i] == 9) { tab <- true; } i <- i + 1; }
+    $if (!tab) {
+        $var: uint64 k <- 0;
+        $while (k < n && cp_isspace(line[k])) { k <- k + 1; }
+        $ret k;
+    }
+    $var: uint64 r <- 0;
+    i <- 0;
+    $while (i < n) {
+        $if (line[i] == 9) { r <- r // 8 * 8 + 8; }
+        $elif (line[i] == 32) { r <- r + 1; }
+        $else { $ret r; }
+        i <- i + 1;
+    }
+    $ret r;
+}
+# flake8's expand_indent: len(line.expandtabs(8)) of the given text (no stripping)
+$fn: fl_expandtabs_len(line: &$list[uint32]) -> uint64 {
+    $var: uint64 col <- 0;
+    $var: uint64 i <- 0;
+    $while (i < line.len() as uint64) {
+        $var: uint32 c <- line[i];
+        $if (c == 9) { col <- col + 8 - (col % 8); }
+        $elif (c == 10 || c == 13) { col <- 0; }
+        $else { col <- col + 1; }
+        i <- i + 1;
+    }
+    $ret col;
+}
+
+# ---------------------------------------------------------------- messages
+# appends the UTF-8 form of a code point list to a byte text
+$fn: fl_put(o: &mut $list[uint8], t: &$list[uint32]) -> void {
+    $var: $list[uint8] b <- fl_utf8_encode(t);
+    _uf_catl(o, &b);
+}
+$fn: fl_put_cp(o: &mut $list[uint8], c: uint32) -> void {
+    $var: $list[uint32] t <- [];
+    t.push(c);
+    fl_put(o, &t);
+}
+# the repr of a Python str as the check messages print it with %r / !r (quotes and escapes of repr)
+$fn: fl_repr(t: &$list[uint32]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: bool sq <- false;
+    $var: bool dq <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == 39) { sq <- true; } $if (t[i] == 34) { dq <- true; } i <- i + 1; }
+    $var: uint32 q <- 39;
+    $if (sq && !dq) { q <- 34; }
+    o.push(q as uint8);
+    i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint32 c <- t[i];
+        $if (c == q || c == 92) { o.push(92); o.push(c as uint8); }
+        $elif (c == 10) { _uf_cat(&mut o, "\\n"); }
+        $elif (c == 13) { _uf_cat(&mut o, "\\r"); }
+        $elif (c == 9) { _uf_cat(&mut o, "\\t"); }
+        $elif (c < 32 || c == 127) {
+            _uf_cat(&mut o, "\\x");
+            $var: uint64 h <- c as uint64;
+            o.push(_cp_hex(h // 16));
+            o.push(_cp_hex(h % 16));
+        }
+        $else { fl_put_cp(&mut o, c); }
+        i <- i + 1;
+    }
+    o.push(q as uint8);
+    $ret o;
+}
+$fn: _cp_hex(v: uint64) -> uint8 { $if (v < 10) { $ret (48 + v) as uint8; } $ret (87 + v) as uint8; }

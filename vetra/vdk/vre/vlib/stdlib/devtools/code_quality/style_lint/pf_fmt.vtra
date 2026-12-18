@@ -1,0 +1,176 @@
+$lang: 6;
+# style_lint_pf_fmt.vtra : the format string parsers of pyflakes: str.format (string.Formatter().parse, the MarkupIterator of CPython) and the printf style
+#   `%` format (parse_percent_format). Strings are UTF-8 bytes; every character that matters is ASCII.
+$import: ../unused_find/scan;
+
+# the fields of a str.format string: name and spec of each replacement field (a literal only part is skipped)
+$struct: PfFmt {
+    $list[$list[uint8]] name;
+    $list[$list[uint8]] spec;
+    $list[uint8] has_spec;
+    $list[uint8] err;
+}
+
+$fn: _pf_f_fail(o: &mut PfFmt, m: str) -> bool {
+    o.err <- _uf_lit(m);
+    $ret false;
+}
+
+# false with o.err set when CPython raises ValueError
+$fn: pf_fmt_parse(s: &$list[uint8], o: &mut PfFmt) -> bool {
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 pos <- 0;
+    $while (pos < n) {
+        $var: uint64 c <- 0;
+        $var: bool markup <- false;
+        $while (pos < n && !markup) {
+            c <- s[pos] as uint64;
+            pos <- pos + 1;
+            $if (c == 123 || c == 125) { markup <- true; }
+        }
+        $var: bool at_end <- pos >= n;
+        $if (markup && c == 125 && (at_end || (s[pos] as uint64) != 125)) { $ret _pf_f_fail(o, "Single '}' encountered in format string"); }
+        $if (markup && at_end && c == 123) { $ret _pf_f_fail(o, "Single '{' encountered in format string"); }
+        $if (markup && !at_end) {
+            $if ((s[pos] as uint64) == c) { pos <- pos + 1; markup <- false; }
+        }
+        $if (markup) {
+            # parse_field
+            $var: uint64 fs <- pos;
+            $var: uint64 fc <- 0;
+            $var: bool stop <- false;
+            $while (pos < n && !stop) {
+                fc <- s[pos] as uint64;
+                pos <- pos + 1;
+                $if (fc == 123) { $ret _pf_f_fail(o, "unexpected '{' in field name"); }
+                $elif (fc == 91) {
+                    $while (pos < n && (s[pos] as uint64) != 93) { pos <- pos + 1; }
+                }
+                $elif (fc == 125 || fc == 58 || fc == 33) { stop <- true; }
+            }
+            $var: uint64 fe <- pos - 1;
+            $var: $list[uint8] fname <- [];
+            $var: uint64 q <- fs;
+            $while (q < fe) { fname.push(s[q]); q <- q + 1; }
+            $if (fc == 33 || fc == 58) {
+                $var: bool done <- false;
+                $if (fc == 33) {
+                    $if (pos >= n) { $ret _pf_f_fail(o, "end of string while looking for conversion specifier"); }
+                    pos <- pos + 1;
+                    $if (pos < n) {
+                        $var: uint64 c2 <- s[pos] as uint64;
+                        pos <- pos + 1;
+                        $if (c2 == 125) { done <- true; }
+                        $elif (c2 != 58) { $ret _pf_f_fail(o, "expected ':' after conversion specifier"); }
+                    }
+                }
+                $var: $list[uint8] spec <- [];
+                $if (!done) {
+                    $var: uint64 count <- 1;
+                    $var: bool closed <- false;
+                    $while (pos < n && !closed) {
+                        $var: uint64 c3 <- s[pos] as uint64;
+                        pos <- pos + 1;
+                        $if (c3 == 123) { count <- count + 1; spec.push(s[pos - 1]); }
+                        $elif (c3 == 125) {
+                            count <- count - 1;
+                            $if (count == 0) { closed <- true; } $else { spec.push(s[pos - 1]); }
+                        }
+                        $else { spec.push(s[pos - 1]); }
+                    }
+                    $if (!closed) { $ret _pf_f_fail(o, "unmatched '{' in format spec"); }
+                }
+                o.name.push(fname);
+                o.spec.push(spec);
+                o.has_spec.push(1);
+            } $elif (fc != 125) {
+                $ret _pf_f_fail(o, "expected '}' before end of string");
+            } $else {
+                $var: $list[uint8] spec2 <- [];
+                o.name.push(fname);
+                o.spec.push(spec2);
+                o.has_spec.push(1);
+            }
+        }
+    }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- % format
+# each placeholder: its mapping key (has_key says whether there is one), whether the width and the precision hold a `*`, and the conversion character (UTF-8)
+$struct: PfPct {
+    $list[uint8] has_key;
+    $list[$list[uint8]] key;
+    $list[uint8] star_w;
+    $list[uint8] star_p;
+    $list[$list[uint8]] conv;
+    $list[uint8] has_conv;           # a conversion character follows the flags (always true when parsing succeeds)
+}
+
+$fn: _pf_isdigit(c: uint64) -> bool { $ret c >= 48 && c <= 57; }
+$fn: _pf_u8len(c: uint64) -> uint64 {
+    $if (c >= 240) { $ret 4; }
+    $if (c >= 224) { $ret 3; }
+    $if (c >= 192) { $ret 2; }
+    $ret 1;
+}
+
+# false when parse_percent_format raises ValueError
+$fn: pf_pct_parse(s: &$list[uint8], o: &mut PfPct) -> bool {
+    $var: uint64 n <- s.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: bool in_fmt <- false;
+    $while (i < n) {
+        $if (!in_fmt) {
+            $while (i < n && (s[i] as uint64) != 37) { i <- i + 1; }
+            $if (i >= n) { $ret true; }
+            i <- i + 1;
+            in_fmt <- true;
+        } $else {
+            # (key)
+            $var: bool hk <- false;
+            $var: $list[uint8] key <- [];
+            $if (i < n && (s[i] as uint64) == 40) {
+                $var: uint64 j <- i + 1;
+                $while (j < n && (s[j] as uint64) != 40 && (s[j] as uint64) != 41) { j <- j + 1; }
+                $if (j < n && (s[j] as uint64) == 41) {
+                    hk <- true;
+                    $var: uint64 q <- i + 1;
+                    $while (q < j) { key.push(s[q]); q <- q + 1; }
+                    i <- j + 1;
+                }
+            }
+            # conversion flags [#0+ -]*
+            $while (i < n && ((s[i] as uint64) == 35 || (s[i] as uint64) == 48 || (s[i] as uint64) == 43 || (s[i] as uint64) == 32 || (s[i] as uint64) == 45)) { i <- i + 1; }
+            # width
+            $var: uint8 sw <- 0;
+            $if (i < n && (s[i] as uint64) == 42) { sw <- 1; i <- i + 1; }
+            $else { $while (i < n && _pf_isdigit(s[i] as uint64)) { i <- i + 1; } }
+            # precision
+            $var: uint8 sp <- 0;
+            $if (i < n && (s[i] as uint64) == 46) {
+                i <- i + 1;
+                $if (i < n && (s[i] as uint64) == 42) { sp <- 1; i <- i + 1; }
+                $else { $while (i < n && _pf_isdigit(s[i] as uint64)) { i <- i + 1; } }
+            }
+            # length [hlL]?
+            $if (i < n && ((s[i] as uint64) == 104 || (s[i] as uint64) == 108 || (s[i] as uint64) == 76)) { i <- i + 1; }
+            $if (i >= n) { $ret false; }
+            $var: uint64 cl <- _pf_u8len(s[i] as uint64);
+            $var: $list[uint8] cv <- [];
+            $var: uint64 z <- 0;
+            $while (z < cl && i + z < n) { cv.push(s[i + z]); z <- z + 1; }
+            i <- i + cl;
+            o.has_key.push(0);
+            $if (hk) { o.has_key[o.has_key.len() as uint64 - 1] <- 1; }
+            o.key.push(key);
+            o.star_w.push(sw);
+            o.star_p.push(sp);
+            o.conv.push(cv);
+            o.has_conv.push(1);
+            in_fmt <- false;
+        }
+    }
+    $if (in_fmt) { $ret false; }
+    $ret true;
+}

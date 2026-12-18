@@ -1,0 +1,303 @@
+$lang: 6;
+# style_lint_pcs_c.vtra : the third group of pycodestyle logical checks: E12x/E13x continuation lines (continued_indentation) and E225..E231 (missing_whitespace).
+$import: ../unused_find/scan;
+$import: ./cp;
+$import: ./tok;
+$import: ./fctx;
+$import: ./pcs_a;
+
+# ---------------------------------------------------------------- continued_indentation
+# indent_chances: a dict of column to True (kind 1), the str type (kind 2) or the text of an operator token (kind 3, the token index in tix)
+$struct: PcIc { $list[uint64] k; $list[uint8] kind; $list[uint64] tix; }
+$fn: _pc_ic_find(m: &PcIc, key: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < m.k.len() as uint64) { $if (m.k[i] == key) { $ret i; } i <- i + 1; }
+    $ret 18446744073709551615;
+}
+$fn: _pc_ic_set(m: &mut PcIc, key: uint64, kind: uint64, tix: uint64) -> void {
+    $var: uint64 i <- _pc_ic_find(m, key);
+    $if (i == 18446744073709551615) { m.k.push(key); m.kind.push(kind as uint8); m.tix.push(tix); }
+    $else { m.kind[i] <- kind as uint8; m.tix[i] <- tix; }
+}
+$fn: _pc_ic_drop_from(m: &mut PcIc, lim: uint64) -> void {
+    $var: PcIc o <- PcIc { k: [], kind: [], tix: [] };
+    $var: uint64 i <- 0;
+    $while (i < m.k.len() as uint64) {
+        $if (m.k[i] < lim) { o.k.push(m.k[i]); o.kind.push(m.kind[i]); o.tix.push(m.tix[i]); }
+        i <- i + 1;
+    }
+    *m <- o;
+}
+
+$fn: _pc_err(o: &mut FlOut, row: uint64, col: uint64, code: str, what: str) -> void {
+    $var: $list[uint8] m <- fl_lit(code);
+    _uf_cat(&mut m, " continuation line ");
+    _uf_cat(&mut m, what);
+    fl_emit_pos(o, row, col, &m);
+}
+
+$fn: pcs_continued_indentation(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 first_row <- tk_sr(c, 0);
+    $var: uint64 nrows <- 1 + tk_sr(c, tk_n(c) - 1) - first_row;
+    $if (nrows == 1) { $ret; }
+    $var: bool indent_next <- cp_ends(&c.logical_line, ":");
+    $var: uint64 row <- 0;
+    $var: uint64 depth <- 0;
+    $var: int64 isz <- c.indent_size as int64;
+    $var: bool tab_indent <- c.indent_char == 9;
+    $var: $list[uint64] parens <- [];
+    $var: $list[int64] rel_indent <- [];
+    $var: uint64 z <- 0;
+    $while (z < nrows) { parens.push(0); rel_indent.push(0); z <- z + 1; }
+    $var: $list[$list[uint64]] open_rows <- [];
+    $var: $list[uint64] first_open <- [];
+    first_open.push(0);
+    open_rows.push(first_open);
+    $var: $list[uint8] hang_has <- [];
+    $var: $list[int64] hang_val <- [];
+    hang_has.push(0);
+    hang_val.push(0);
+    $var: PcIc ic <- PcIc { k: [], kind: [], tix: [] };
+    $var: uint64 last_indent_col <- tk_sc(c, 0);
+    $var: uint64 vkind <- 0;
+    $var: uint64 vtix <- 0;
+    $var: bool last_multiline <- false;
+    $var: $list[int64] indent <- [];
+    indent.push(tk_sc(c, 0) as int64);
+    $var: int64 hang <- 0;
+    $var: bool hanging_indent <- false;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- tk_n(c);
+    $while (k < n) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $var: uint64 t <- c.toks[k];
+        $var: uint64 sr <- tk_sr(c, k);
+        $var: uint64 sc <- tk_sc(c, k);
+        $var: uint64 er <- tk_er(c, k);
+        $var: uint64 ec <- tk_ec(c, k);
+        $var: bool newline <- row < sr - first_row;
+        $if (newline) {
+            row <- sr - first_row;
+            newline <- !last_multiline && ty != FT_NL && ty != FT_NEWLINE;
+        }
+        $if (newline) {
+            last_indent_col <- sc;
+            $var: $list[uint32] line <- tk_line(c, k);
+            rel_indent[row] <- fl_expand_indent(&line) as int64 - c.indent_level as int64;
+            $var: bool close_bracket <- ty == FT_OP && tok_in(c, t, "]})");
+            $var: uint64 oi <- open_rows[depth].len() as uint64;
+            $while (oi > 0) {
+                oi <- oi - 1;
+                $var: uint64 orow <- open_rows[depth][oi];
+                hang <- rel_indent[row] - rel_indent[orow];
+                hanging_indent <- hang == isz || (tab_indent && hang == 2 * isz);
+                $if (hanging_indent) { $break; }
+            }
+            $if (hang_has[depth] == 1 && hang_val[depth] != 0) { hanging_indent <- hang == hang_val[depth]; }
+            # visual_indent
+            vkind <- 0;
+            $if (!close_bracket && hang > 0) {
+                $var: uint64 fi <- _pc_ic_find(&ic, sc);
+                $if (fi != 18446744073709551615) { vkind <- ic.kind[fi] as uint64; vtix <- ic.tix[fi]; }
+            }
+            $if (close_bracket && indent[depth] != 0) {
+                $if (sc as int64 != indent[depth]) { fl_emit_pos(o, sr, sc, &fl_lit("E124 closing bracket does not match visual indentation")); }
+            } $elif (close_bracket && hang == 0) {
+                $if (c.hang_closing) { fl_emit_pos(o, sr, sc, &fl_lit("E133 closing bracket is missing indentation")); }
+            } $elif (indent[depth] != 0 && (sc as int64) < indent[depth]) {
+                $if (vkind != 1) { fl_emit_pos(o, sr, sc, &fl_lit("E128 continuation line under-indented for visual indent")); }
+            } $elif (hanging_indent || (indent_next && rel_indent[row] == 2 * isz)) {
+                $if (close_bracket && !c.hang_closing) { fl_emit_pos(o, sr, sc, &fl_lit("E123 closing bracket does not match indentation of opening bracket's line")); }
+                hang_has[depth] <- 1;
+                hang_val[depth] <- hang;
+            } $elif (vkind == 1) {
+                indent[depth] <- sc as int64;
+            } $elif (vkind == 2 || (vkind == 3 && tok_same(c, vtix, t))) {
+                z <- 0;
+            } $else {
+                $if (hang <= 0) { _pc_err(o, sr, sc, "E122", "missing indentation or outdented"); }
+                $elif (indent[depth] != 0) { _pc_err(o, sr, sc, "E127", "over-indented for visual indent"); }
+                $elif (!close_bracket && hang_has[depth] == 1 && hang_val[depth] != 0) { _pc_err(o, sr, sc, "E131", "unaligned for hanging indent"); }
+                $else {
+                    hang_has[depth] <- 1;
+                    hang_val[depth] <- hang;
+                    $if (hang > isz) { _pc_err(o, sr, sc, "E126", "over-indented for hanging indent"); }
+                    $else { _pc_err(o, sr, sc, "E121", "under-indented for hanging indent"); }
+                }
+            }
+        }
+        # visual indenting
+        $if (parens[row] != 0 && ty != FT_NL && ty != FT_COMMENT && indent[depth] == 0) {
+            indent[depth] <- sc as int64;
+            _pc_ic_set(&mut ic, sc, 1, 0);
+        } $elif (ty == FT_STRING || ty == FT_COMMENT || ty == FT_FSTART || ty == FT_TSTART) {
+            _pc_ic_set(&mut ic, sc, 2, 0);
+        } $elif (row == 0 && depth == 0 && (tok_is(c, t, "assert") || tok_is(c, t, "raise") || tok_is(c, t, "with"))) {
+            _pc_ic_set(&mut ic, ec + 1, 1, 0);
+        } $elif (ic.k.len() as uint64 == 0 && row == 0 && depth == 0 && tok_is(c, t, "if")) {
+            _pc_ic_set(&mut ic, ec + 1, 1, 0);
+        } $elif (tok_is(c, t, ":")) {
+            $var: $list[uint32] line <- tk_line(c, k);
+            $if (cp_all_space(&line, ec)) { open_rows[depth].push(row); }
+        }
+        # bracket depth
+        $if (ty == FT_OP) {
+            $if (tok_in(c, t, "([{")) {
+                depth <- depth + 1;
+                indent.push(0);
+                hang_has.push(0);
+                hang_val.push(0);
+                $if (open_rows.len() as uint64 == depth) { $var: $list[uint64] fresh <- []; open_rows.push(fresh); }
+                open_rows[depth].push(row);
+                parens[row] <- parens[row] + 1;
+            } $elif (tok_in(c, t, ")]}") && depth > 0) {
+                $var: int64 pi <- indent[indent.len() as uint64 - 1];
+                indent.pop();
+                $if (pi == 0) { pi <- last_indent_col as int64; }
+                hang_has.pop();
+                hang_val.pop();
+                $var: uint64 d <- 0;
+                $while (d < depth) { $if (indent[d] > pi) { indent[d] <- 0; } d <- d + 1; }
+                _pc_ic_drop_from(&mut ic, pi as uint64);
+                $while (open_rows.len() as uint64 > depth + 1) { open_rows.pop(); }
+                depth <- depth - 1;
+                $if (depth > 0) { _pc_ic_set(&mut ic, indent[depth] as uint64, 1, 0); }
+                $var: uint64 idx <- row + 1;
+                $while (idx > 0) {
+                    idx <- idx - 1;
+                    $if (parens[idx] != 0) { parens[idx] <- parens[idx] - 1; $break; }
+                }
+            }
+            $if (_pc_ic_find(&ic, sc) == 18446744073709551615) { _pc_ic_set(&mut ic, sc, 3, t); }
+        }
+        last_multiline <- sr != er;
+        $if (last_multiline) { rel_indent[er - first_row] <- rel_indent[row]; }
+        k <- k + 1;
+    }
+    $var: $list[uint32] last_line <- tk_line(c, n - 1);
+    $if (indent_next && fl_expand_indent(&last_line) == c.indent_level + c.indent_size) {
+        $var: uint64 pcol <- (indent[0] + isz) as uint64;
+        $var: $list[uint8] m <- fl_lit("E125 continuation line");
+        $if (vkind != 0) { m <- fl_lit("E129 visually indented line"); }
+        _uf_cat(&mut m, " with same indent as next logical line");
+        fl_emit_pos(o, tk_sr(c, n - 1), pcol, &m);
+    }
+}
+
+# ---------------------------------------------------------------- missing_whitespace (E225 .. E231)
+$fn: _pc_ws_needed(t: &$list[uint32]) -> bool {
+    $ret cp_eq(t, "**=") || cp_eq(t, "*=") || cp_eq(t, "/=") || cp_eq(t, "//=") || cp_eq(t, "+=") || cp_eq(t, "-=") || cp_eq(t, "!=") || cp_eq(t, "<") || cp_eq(t, ">") || cp_eq(t, "%=") || cp_eq(t, "^=") || cp_eq(t, "&=") || cp_eq(t, "|=") || cp_eq(t, "==") || cp_eq(t, "<=") || cp_eq(t, ">=") || cp_eq(t, "<<=") || cp_eq(t, ">>=") || cp_eq(t, "=") || cp_eq(t, "and") || cp_eq(t, "in") || cp_eq(t, "is") || cp_eq(t, "or") || cp_eq(t, "->") || cp_eq(t, ":=");
+}
+$fn: _pc_unary(t: &$list[uint32]) -> bool { $ret cp_eq(t, ">>") || cp_eq(t, "**") || cp_eq(t, "*") || cp_eq(t, "+") || cp_eq(t, "-"); }
+$fn: _pc_arith(t: &$list[uint32]) -> bool { $ret cp_eq(t, "**") || cp_eq(t, "*") || cp_eq(t, "/") || cp_eq(t, "//") || cp_eq(t, "+") || cp_eq(t, "-") || cp_eq(t, "@"); }
+$fn: _pc_optional(t: &$list[uint32]) -> bool {
+    $ret _pc_arith(t) || cp_eq(t, "^") || cp_eq(t, "&") || cp_eq(t, "|") || cp_eq(t, "<<") || cp_eq(t, ">>") || cp_eq(t, "%");
+}
+$fn: _pc_top(st: &$list[uint32], back: uint64) -> uint32 {
+    $if (st.len() as uint64 < back) { $ret 0; }
+    $ret st[st.len() as uint64 - back];
+}
+$fn: _pc_ws_needed_t(c: &FlCtx, t: uint64) -> bool {
+    $ret tok_is(c, t, "**=") || tok_is(c, t, "*=") || tok_is(c, t, "/=") || tok_is(c, t, "//=") || tok_is(c, t, "+=") || tok_is(c, t, "-=") || tok_is(c, t, "!=") || tok_is(c, t, "<") || tok_is(c, t, ">") || tok_is(c, t, "%=") || tok_is(c, t, "^=") || tok_is(c, t, "&=") || tok_is(c, t, "|=") || tok_is(c, t, "==") || tok_is(c, t, "<=") || tok_is(c, t, ">=") || tok_is(c, t, "<<=") || tok_is(c, t, ">>=") || tok_is(c, t, "=") || tok_is(c, t, "and") || tok_is(c, t, "in") || tok_is(c, t, "is") || tok_is(c, t, "or") || tok_is(c, t, "->") || tok_is(c, t, ":=");
+}
+$fn: _pc_unary_t(c: &FlCtx, t: uint64) -> bool { $ret tok_is(c, t, ">>") || tok_is(c, t, "**") || tok_is(c, t, "*") || tok_is(c, t, "+") || tok_is(c, t, "-"); }
+$fn: _pc_arith_t(c: &FlCtx, t: uint64) -> bool { $ret tok_is(c, t, "**") || tok_is(c, t, "*") || tok_is(c, t, "/") || tok_is(c, t, "//") || tok_is(c, t, "+") || tok_is(c, t, "-") || tok_is(c, t, "@"); }
+$fn: _pc_optional_t(c: &FlCtx, t: uint64) -> bool {
+    $ret _pc_arith_t(c, t) || tok_is(c, t, "^") || tok_is(c, t, "&") || tok_is(c, t, "|") || tok_is(c, t, "<<") || tok_is(c, t, ">>") || tok_is(c, t, "%");
+}
+$fn: pcs_missing_whitespace(c: &FlCtx, o: &mut FlOut) -> void {
+    $var: uint64 ns <- 0;                    # need_space: 0 False, 1 True, 2 a tuple (ns_row, ns_col, ns_flag)
+    $var: uint64 ns_row <- 0;
+    $var: uint64 ns_col <- 0;
+    $var: bool ns_flag <- false;
+    $var: uint64 prev_ty <- FT_OP;
+    $var: uint64 pt <- 0;
+    $var: bool have_prev <- false;
+    $var: uint64 per <- 0;
+    $var: uint64 pec <- 0;
+    $var: $list[uint32] st <- [];
+    $var: uint64 k <- 0;
+    $while (k < tk_n(c)) {
+        $var: uint64 ty <- tk_ty(c, k);
+        $var: uint64 t <- c.toks[k];
+        $var: uint64 sr <- tk_sr(c, k);
+        $var: uint64 sc <- tk_sc(c, k);
+        $var: uint64 er <- tk_er(c, k);
+        $var: uint64 ec <- tk_ec(c, k);
+        $if (ty == FT_OP && (tok_is(c, t, "[") || tok_is(c, t, "(") || tok_is(c, t, "{"))) { st.push(tk_ch(c, k, 0)); }
+        $elif (ty == FT_FSTART) { st.push(102); }
+        $elif (ty == FT_TSTART) { st.push(116); }
+        $elif (ty == FT_NAME && tok_is(c, t, "lambda")) { st.push(108); }
+        $elif (st.len() as uint64 > 0) {
+            $if (ty == FT_OP && (tok_is(c, t, "]") || tok_is(c, t, ")") || tok_is(c, t, "}"))) { st.pop(); }
+            $elif (ty == FT_FEND || ty == FT_TEND) { st.pop(); }
+            $elif (_pc_top(&st, 1) == 108 && ty == FT_OP && tok_is(c, t, ":")) { st.pop(); }
+        }
+        $if (!(ty == FT_NL || ty == FT_NEWLINE || ty == FT_INDENT || ty == FT_DEDENT || ty == FT_COMMENT)) {
+            $if (ty == FT_OP && (tok_is(c, t, ",") || tok_is(c, t, ";") || tok_is(c, t, ":"))) {
+                $var: uint32 nc <- 0;
+                $var: bool has_next <- false;
+                $var: uint64 lr <- c.tk.r0[t];
+                $if (lr > 0 && lr <= c.lines.len() as uint64 && ec < c.lines[lr - 1].len() as uint64) { has_next <- true; nc <- c.lines[lr - 1][ec]; }
+                $if (has_next) {
+                    $if (nc != 32 && nc != 9 && nc != 160 && nc != 13 && nc != 10) {
+                        $if (tok_is(c, t, ":") && _pc_top(&st, 1) == 91) { ns <- ns; }
+                        $elif (tok_is(c, t, ":") && _pc_top(&st, 2) == 102 && _pc_top(&st, 1) == 123) { ns <- ns; }
+                        $elif (tok_is(c, t, ":") && _pc_top(&st, 2) == 116 && _pc_top(&st, 1) == 123) { ns <- ns; }
+                        $elif (tok_is(c, t, ",") && (nc == 41 || nc == 93)) { ns <- ns; }
+                        $else {
+                            $var: $list[uint8] m <- fl_lit("E231 missing whitespace after '");
+                            m.push(tk_ch(c, k, 0) as uint8); m.push(39);
+                            fl_emit_pos(o, sr, sc, &m);
+                        }
+                    }
+                }
+            }
+            $if (ns != 0) {
+                $var: bool at_prev <- have_prev && sr == per && sc == pec;
+                $if (!at_prev) {
+                    $if (ns == 2 && !ns_flag) { fl_emit_pos(o, ns_row, ns_col, &fl_lit("E225 missing whitespace around operator")); }
+                    ns <- 0;
+                } $elif ((tok_is(c, pt, "/") && (tok_is(c, t, ",") || tok_is(c, t, ")") || tok_is(c, t, ":"))) || (tok_is(c, pt, ")") && tok_is(c, t, ":"))) {
+                    ns <- ns;
+                } $else {
+                    $if (ns == 1 || ns_flag) { fl_emit_pos(o, per, pec, &fl_lit("E225 missing whitespace around operator")); }
+                    $elif (!tok_is(c, pt, "**")) {
+                        $var: $list[uint8] code <- fl_lit("E226");
+                        $var: str optype <- "arithmetic";
+                        $if (tok_is(c, pt, "%")) { code <- fl_lit("E228"); optype <- "modulo"; }
+                        $elif (!_pc_arith_t(c, pt)) { code <- fl_lit("E227"); optype <- "bitwise or shift"; }
+                        _uf_cat(&mut code, " missing whitespace around ");
+                        _uf_cat(&mut code, optype);
+                        _uf_cat(&mut code, " operator");
+                        fl_emit_pos(o, ns_row, ns_col, &code);
+                    }
+                    ns <- 0;
+                }
+            } $elif ((ty == FT_OP || ty == FT_NAME) && have_prev) {
+                $var: bool is_none <- false;
+                $if (tok_is(c, t, "=") && (_pc_top(&st, 1) == 108 || _pc_top(&st, 1) == 40 || (_pc_top(&st, 2) == 102 && _pc_top(&st, 1) == 123) || (_pc_top(&st, 2) == 116 && _pc_top(&st, 1) == 123))) {
+                    ns <- ns;
+                } $elif (_pc_ws_needed_t(c, t)) { ns <- 1; }
+                $elif (_pc_unary_t(c, t)) {
+                    $if ((prev_ty == FT_OP && tok_in(c, pt, "}])")) || (prev_ty != FT_OP && !tok_in_keywords(c, pt) && !tok_issoftkeyword(c, pt))) { is_none <- true; }
+                } $elif (_pc_optional_t(c, t)) { is_none <- true; }
+                $if (is_none) {
+                    ns <- 2;
+                    ns_row <- per;
+                    ns_col <- pec;
+                    ns_flag <- !(sr == per && sc == pec);
+                } $elif (ns == 1 && sr == per && sc == pec) {
+                    fl_emit_pos(o, per, pec, &fl_lit("E225 missing whitespace around operator"));
+                    ns <- 0;
+                }
+            }
+            prev_ty <- ty;
+            pt <- t;
+            per <- er;
+            pec <- ec;
+            have_prev <- true;
+        }
+        k <- k + 1;
+    }
+}

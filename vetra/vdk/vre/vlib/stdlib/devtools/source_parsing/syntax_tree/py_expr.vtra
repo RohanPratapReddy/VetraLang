@@ -944,7 +944,7 @@ $fn: _pe_primary(a: &mut PyAst) -> uint64 {
             $var: uint64 kws <- py_new_list(a);
             _pe_call_args(a, args, kws, lp);
             _pp_leave(a);
-            $if (!a.ok || !_pp_expect(a, PYT_RPAR, "'(' was never closed")) { $ret 0; }
+            $if (!a.ok || !_pp_expect(a, PYT_RPAR, "invalid syntax")) { $ret 0; }
             $var: uint64 c <- _pe_mk(a, PYK_CALL, sb);
             py_set_node(a, c, 0, n);
             py_set_list(a, c, 1, args);
@@ -955,7 +955,7 @@ $fn: _pe_primary(a: &mut PyAst) -> uint64 {
             $if (!_pp_enter(a)) { $ret 0; }
             $var: uint64 sl <- _pe_slices(a);
             _pp_leave(a);
-            $if (!a.ok || !_pp_expect(a, PYT_RSQB, "'[' was never closed")) { $ret 0; }
+            $if (!a.ok || !_pp_expect(a, PYT_RSQB, "invalid syntax")) { $ret 0; }
             $var: uint64 s <- _pe_mk(a, PYK_SUBSCRIPT, sb);
             py_set_node(a, s, 0, n);
             py_set_node(a, s, 1, sl);
@@ -1011,7 +1011,7 @@ $fn: _pe_group(a: &mut PyAst) -> uint64 {
         py_set_enum(a, res, 1, PYE_LOAD);
     } $elif (_pp_t(a) == PYT_KW_YIELD) {
         res <- _pe_yield(a);
-        $if (a.ok) { _pp_expect(a, PYT_RPAR, "'(' was never closed"); }
+        $if (a.ok) { _pp_expect(a, PYT_RPAR, "invalid syntax"); }
     } $else {
         $var: uint64 first <- _pe_star_named(a);
         $if (a.ok) {
@@ -1019,7 +1019,7 @@ $fn: _pe_group(a: &mut PyAst) -> uint64 {
                 $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "iterable unpacking cannot be used in comprehension"); }
                 $var: uint64 gens <- py_new_list(a);
                 _pe_comp_clauses(a, gens);
-                $if (a.ok && _pp_expect(a, PYT_RPAR, "'(' was never closed")) {
+                $if (a.ok && _pp_expect(a, PYT_RPAR, "invalid syntax")) {
                     res <- _pe_mk(a, PYK_GENERATOREXP, sb);
                     py_set_node(a, res, 0, first);
                     py_set_list(a, res, 1, gens);
@@ -1034,13 +1034,13 @@ $fn: _pe_group(a: &mut PyAst) -> uint64 {
                     $if (!a.ok) { $break; }
                     py_list_add(a, elts, it);
                 }
-                $if (a.ok && _pp_expect(a, PYT_RPAR, "'(' was never closed")) {
+                $if (a.ok && _pp_expect(a, PYT_RPAR, "invalid syntax")) {
                     res <- _pe_mk(a, PYK_TUPLE, sb);
                     py_set_list(a, res, 0, elts);
                     py_set_enum(a, res, 1, PYE_LOAD);
                 }
             } $else {
-                $if (_pp_expect(a, PYT_RPAR, "'(' was never closed")) {
+                $if (_pp_expect(a, PYT_RPAR, "invalid syntax")) {
                     $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "cannot use starred expression here"); }
                     res <- first;
                 }
@@ -1068,7 +1068,7 @@ $fn: _pe_list_display(a: &mut PyAst) -> uint64 {
                 $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "iterable unpacking cannot be used in comprehension"); }
                 $var: uint64 gens <- py_new_list(a);
                 _pe_comp_clauses(a, gens);
-                $if (a.ok && _pp_expect(a, PYT_RSQB, "'[' was never closed")) {
+                $if (a.ok && _pp_expect(a, PYT_RSQB, "invalid syntax")) {
                     res <- _pe_mk(a, PYK_LISTCOMP, sb);
                     py_set_node(a, res, 0, first);
                     py_set_list(a, res, 1, gens);
@@ -1082,7 +1082,7 @@ $fn: _pe_list_display(a: &mut PyAst) -> uint64 {
                     $if (!a.ok) { $break; }
                     py_list_add(a, elts, it);
                 }
-                $if (a.ok && _pp_expect(a, PYT_RSQB, "'[' was never closed")) {
+                $if (a.ok && _pp_expect(a, PYT_RSQB, "invalid syntax")) {
                     res <- _pe_mk(a, PYK_LIST, sb);
                     py_set_list(a, res, 0, elts);
                     py_set_enum(a, res, 1, PYE_LOAD);
@@ -1133,7 +1133,7 @@ $fn: _pe_brace_display(a: &mut PyAst) -> uint64 {
             py_list_add(a, keys, PY_NIL);
             py_list_add(a, vals, v);
             _pe_dict_rest(a, keys, vals);
-            $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+            $if (a.ok && _pp_expect(a, PYT_RBRACE, "invalid syntax")) {
                 res <- _pe_mk(a, PYK_DICT, sb);
                 py_set_list(a, res, 0, keys);
                 py_set_list(a, res, 1, vals);
@@ -1150,7 +1150,7 @@ $fn: _pe_brace_display(a: &mut PyAst) -> uint64 {
                     $if (_pe_at_comp(a)) {
                         $var: uint64 gens <- py_new_list(a);
                         _pe_comp_clauses(a, gens);
-                        $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                        $if (a.ok && _pp_expect(a, PYT_RBRACE, "invalid syntax")) {
                             res <- _pe_mk(a, PYK_DICTCOMP, sb);
                             py_set_node(a, res, 0, first);
                             py_set_node(a, res, 1, v2);
@@ -1160,7 +1160,7 @@ $fn: _pe_brace_display(a: &mut PyAst) -> uint64 {
                         py_list_add(a, keys, first);
                         py_list_add(a, vals, v2);
                         _pe_dict_rest(a, keys, vals);
-                        $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                        $if (a.ok && _pp_expect(a, PYT_RBRACE, "invalid syntax")) {
                             res <- _pe_mk(a, PYK_DICT, sb);
                             py_set_list(a, res, 0, keys);
                             py_set_list(a, res, 1, vals);
@@ -1171,7 +1171,7 @@ $fn: _pe_brace_display(a: &mut PyAst) -> uint64 {
                 $if (py_kind(a, first) == PYK_STARRED) { py_fail(a, a.nb[first], "iterable unpacking cannot be used in comprehension"); }
                 $var: uint64 gens2 <- py_new_list(a);
                 _pe_comp_clauses(a, gens2);
-                $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                $if (a.ok && _pp_expect(a, PYT_RBRACE, "invalid syntax")) {
                     res <- _pe_mk(a, PYK_SETCOMP, sb);
                     py_set_node(a, res, 0, first);
                     py_set_list(a, res, 1, gens2);
@@ -1186,7 +1186,7 @@ $fn: _pe_brace_display(a: &mut PyAst) -> uint64 {
                     $if (!a.ok) { $break; }
                     py_list_add(a, elts, it);
                 }
-                $if (a.ok && _pp_expect(a, PYT_RBRACE, "'{' was never closed")) {
+                $if (a.ok && _pp_expect(a, PYT_RBRACE, "invalid syntax")) {
                     res <- _pe_mk(a, PYK_SET, sb);
                     py_set_list(a, res, 0, elts);
                 }

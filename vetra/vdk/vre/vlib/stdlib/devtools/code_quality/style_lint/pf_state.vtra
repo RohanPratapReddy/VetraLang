@@ -1,0 +1,411 @@
+$lang: 6;
+# style_lint_pf_state.vtra : the state of the pyflakes checker: interned names, bindings, scopes, deferred work and messages (flat arrays, ids instead of objects).
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ./cp;
+
+# binding classes
+$const: uint64 BK_BINDING <- 0;
+$const: uint64 BK_DEFINITION <- 1;
+$const: uint64 BK_BUILTIN <- 2;
+$const: uint64 BK_IMPORT <- 3;
+$const: uint64 BK_SUBMODULE <- 4;
+$const: uint64 BK_IMPORTFROM <- 5;
+$const: uint64 BK_STAR <- 6;
+$const: uint64 BK_FUTURE <- 7;
+$const: uint64 BK_ARGUMENT <- 8;
+$const: uint64 BK_ASSIGN <- 9;
+$const: uint64 BK_NAMEDEXPR <- 10;
+$const: uint64 BK_ANNOTATION <- 11;
+$const: uint64 BK_FUNCDEF <- 12;
+$const: uint64 BK_CLASSDEF <- 13;
+$const: uint64 BK_EXPORT <- 14;
+# scope classes
+$const: uint64 SK_MODULE <- 0;
+$const: uint64 SK_CLASS <- 1;
+$const: uint64 SK_FUNCTION <- 2;
+$const: uint64 SK_GENERATOR <- 3;
+$const: uint64 SK_COMPREHENSION <- 4;
+$const: uint64 SK_TYPE <- 5;
+# annotation state
+$const: uint64 AN_NONE <- 0;
+$const: uint64 AN_STRING <- 1;
+$const: uint64 AN_BARE <- 2;
+# deferred jobs
+$const: uint64 JOB_FUNC <- 0;
+$const: uint64 JOB_ANN <- 1;
+$const: uint64 JOB_STRANN <- 2;
+$const: uint64 NIL <- 18446744073709551615;
+
+$struct: Pf {
+    # interned names
+    $list[$list[uint8]] nm;
+    $list[uint64] nt;                # hash table, name id + 1, 0 empty
+    $list[uint64] smap;              # index of PyAst.strs -> name id
+    # nodes
+    $list[uint64] par;
+    $list[uint8] hp;
+    $list[uint64] dep;
+    $list[uint64] pl;                # line and column that pyflakes reports (lineno, col_offset)
+    $list[uint64] pc;
+    # bindings
+    $list[uint8] bk;
+    $list[uint64] bname;
+    $list[uint64] bsrc;
+    $list[uint8] bused;
+    $list[uint64] bus;               # scope of the use
+    $list[uint64] bun;               # node of the use
+    $list[uint64] bfull;             # fullName (the module of a star import)
+    $list[uint64] bmod;
+    $list[uint64] breal;
+    $list[$list[uint64]] bredef;
+    $list[$list[uint64]] bnames;
+    # scopes
+    $list[uint8] sk;
+    $list[uint8] sstar;
+    $list[uint8] sloc;
+    $list[uint8] sfut;
+    $list[uint8] sann;
+    $list[$list[uint64]] sn;
+    $list[$list[uint64]] sb;
+    $list[$list[uint64]] sin;        # indirect assignments: names and nodes
+    $list[$list[uint64]] sip;
+    $list[uint64] stack;
+    $list[uint64] dead;
+    # deferred work
+    $list[uint8] jk;
+    $list[uint64] jn;
+    $list[uint64] jp;
+    $list[uint64] jl;
+    $list[uint64] jc;
+    $list[$list[uint64]] js;
+    uint64 jhead;
+    # checker state
+    uint64 ann;
+    bool in_fstring;
+    bool running_deferred;
+    uint64 depth;
+    $list[$list[uint64]] exc;
+    uint64 root;
+    uint64 unique;                   # counter of keys that never compare equal
+    uint64 is_init;                  # the file is __init__.py
+    $list[uint64] builtins;
+    # messages
+    $list[uint64] mline;
+    $list[uint64] mcol;
+    $list[$list[uint8]] mtext;
+    $list[uint64] marg;
+    $list[$list[uint8]] sources;     # texts that outlive a parse (string annotations)
+}
+
+$fn: pf_builtin_names() -> $list[str] {
+    $ret ["ArithmeticError","AssertionError","AttributeError","BaseException","BaseExceptionGroup","BlockingIOError","BrokenPipeError","BufferError","BytesWarning","ChildProcessError","ConnectionAbortedError","ConnectionError","ConnectionRefusedError","ConnectionResetError","DeprecationWarning","EOFError","Ellipsis","EncodingWarning","EnvironmentError","Exception","ExceptionGroup","False","FileExistsError","FileNotFoundError","FloatingPointError","FutureWarning","GeneratorExit","IOError","ImportError","ImportWarning","IndentationError","IndexError","InterruptedError","IsADirectoryError","KeyError","KeyboardInterrupt","LookupError","MemoryError","ModuleNotFoundError","NameError","None","NotADirectoryError","NotImplemented","NotImplementedError","OSError","OverflowError","PendingDeprecationWarning","PermissionError","ProcessLookupError","PythonFinalizationError","RecursionError","ReferenceError","ResourceWarning","RuntimeError","RuntimeWarning","StopAsyncIteration","StopIteration","SyntaxError","SyntaxWarning","SystemError","SystemExit","TabError","TimeoutError","True","TypeError","UnboundLocalError","UnicodeDecodeError","UnicodeEncodeError","UnicodeError","UnicodeTranslateError","UnicodeWarning","UserWarning","ValueError","Warning","WindowsError","ZeroDivisionError","_IncompleteInputError","__annotations__","__build_class__","__builtins__","__debug__","__doc__","__file__","__import__","__loader__","__name__","__package__","__spec__","abs","aiter","all","anext","any","ascii","bin","bool","breakpoint","bytearray","bytes","callable","chr","classmethod","compile","complex","copyright","credits","delattr","dict","dir","divmod","enumerate","eval","exec","exit","filter","float","format","frozenset","getattr","globals","hasattr","hash","help","hex","id","input","int","isinstance","issubclass","iter","len","license","list","locals","map","max","memoryview","min","next","object","oct","open","ord","pow","print","property","quit","range","repr","reversed","round","set","setattr","slice","sorted","staticmethod","str","sum","super","tuple","type","vars","zip"];
+}
+
+# ---------------------------------------------------------------- interned names
+$fn: _pf_hash(b: &$list[uint8]) -> uint64 {
+    $var: uint64 h <- 7;
+    $var: uint64 i <- 0;
+    $while (i < b.len() as uint64) {
+        h <- (h * 131 + (b[i] as uint64) + 1) % 2147483647;
+        i <- i + 1;
+    }
+    $ret h;
+}
+$fn: _pf_grow(p: &mut Pf) -> void {
+    $var: uint64 n <- p.nt.len() as uint64 * 2;
+    $if (n < 1024) { n <- 1024; }
+    $var: $list[uint64] t <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { t.push(0); i <- i + 1; }
+    $var: uint64 id <- 0;
+    $while (id < p.nm.len() as uint64) {
+        $var: uint64 s <- _pf_hash(&p.nm[id]) % n;
+        $while (t[s] != 0) { s <- (s + 1) % n; }
+        t[s] <- id + 1;
+        id <- id + 1;
+    }
+    p.nt <- t;
+}
+$fn: pf_intern(p: &mut Pf, b: &$list[uint8]) -> uint64 {
+    $if ((p.nm.len() as uint64 + 1) * 2 > p.nt.len() as uint64) { _pf_grow(p); }
+    $var: uint64 n <- p.nt.len() as uint64;
+    $var: uint64 s <- _pf_hash(b) % n;
+    $while (p.nt[s] != 0) {
+        $if (_uf_same(&p.nm[p.nt[s] - 1], b)) { $ret p.nt[s] - 1; }
+        s <- (s + 1) % n;
+    }
+    $var: uint64 id <- p.nm.len() as uint64;
+    p.nm.push(_uf_copy(b));
+    p.nt[s] <- id + 1;
+    $ret id;
+}
+$fn: pf_intern_str(p: &mut Pf, s: str) -> uint64 {
+    $var: $list[uint8] b <- _uf_lit(s);
+    $ret pf_intern(p, &b);
+}
+# the name id of string number i of the tree
+$fn: pf_sname(a: &PyAst, p: &mut Pf, i: uint64) -> uint64 {
+    $while (p.smap.len() as uint64 <= i) { p.smap.push(NIL); }
+    $if (p.smap[i] == NIL) { p.smap[i] <- pf_intern(p, &a.strs[i]); }
+    $ret p.smap[i];
+}
+$fn: pf_is(p: &Pf, id: uint64, s: str) -> bool {
+    $if (id == NIL) { $ret false; }
+    $ret _uf_eq(&p.nm[id], s);
+}
+
+# ---------------------------------------------------------------- messages
+$fn: pf_report(p: &mut Pf, node: uint64, code: str, text: &$list[uint8]) -> void {
+    $var: $list[uint8] m <- _uf_lit(code);
+    m.push(32);
+    _uf_catl(&mut m, text);
+    p.mline.push(p.pl[node]);
+    p.mcol.push(p.pc[node]);
+    p.mtext.push(m);
+    p.marg.push(NIL);
+}
+$fn: pf_report_at(p: &mut Pf, line: uint64, col: uint64, code: str, text: &$list[uint8]) -> void {
+    $var: $list[uint8] m <- _uf_lit(code);
+    m.push(32);
+    _uf_catl(&mut m, text);
+    p.mline.push(line);
+    p.mcol.push(col);
+    p.mtext.push(m);
+    p.marg.push(NIL);
+}
+# 'name' (the repr of an identifier)
+$fn: pf_q(p: &Pf, id: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push(39);
+    _uf_catl(&mut o, &p.nm[id]);
+    o.push(39);
+    $ret o;
+}
+# the repr of a str given as UTF-8
+$fn: pf_repr_utf8(b: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint32] t <- [];
+    $if (!fl_utf8_decode(b, &mut t)) { $ret _uf_lit("''"); }
+    $ret fl_repr(&t);
+}
+$fn: pf_int_text(v: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (v == 0) { o.push(48); $ret o; }
+    $var: $list[uint8] r <- [];
+    $while (v > 0) { r.push(((v % 10) + 48) as uint8); v <- v // 10; }
+    $var: uint64 i <- r.len() as uint64;
+    $while (i > 0) { i <- i - 1; o.push(r[i]); }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- node helpers
+$fn: pf_kind(a: &PyAst, n: uint64) -> uint64 { $ret a.nk[n] as uint64; }
+# field f of node n as a node id, or NIL
+$fn: pf_nf(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) == PYV_NODE) { $ret py_get_val(a, n, f); }
+    $ret NIL;
+}
+$fn: pf_list(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) == PYV_LIST) { $ret py_get_val(a, n, f); }
+    $ret NIL;
+}
+# length of the list in field f (0 for an absent one)
+$fn: pf_llen(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $var: uint64 l <- pf_list(a, n, f);
+    $if (l == NIL) { $ret 0; }
+    $ret a.lists[l].len() as uint64;
+}
+$fn: pf_litem(a: &PyAst, n: uint64, f: uint64, i: uint64) -> uint64 {
+    $var: uint64 l <- pf_list(a, n, f);
+    $if (l == NIL || i >= a.lists[l].len() as uint64) { $ret NIL; }
+    $ret a.lists[l][i];
+}
+$fn: pf_enum(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) == PYV_ENUM) { $ret py_get_val(a, n, f); }
+    $ret NIL;
+}
+# the id of the identifier in a str field, NIL when absent
+$fn: pf_fname(a: &PyAst, p: &mut Pf, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) == PYV_STR) { $ret pf_sname(a, p, py_get_val(a, n, f)); }
+    $ret NIL;
+}
+# getNodeName
+$fn: pf_node_name(a: &PyAst, p: &mut Pf, n: uint64) -> uint64 {
+    $if (n == NIL) { $ret NIL; }
+    $var: uint64 k <- pf_kind(a, n);
+    $if (k == PYK_NAME || k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF || k == PYK_ALIAS || k == PYK_TYPEVAR || k == PYK_PARAMSPEC
+        || k == PYK_TYPEVARTUPLE || k == PYK_MATCHSTAR) { $ret pf_fname(a, p, n, 0); }
+    $if (k == PYK_EXCEPTHANDLER || k == PYK_MATCHAS) { $ret pf_fname(a, p, n, 1); }
+    $if (k == PYK_MATCHMAPPING) { $ret pf_fname(a, p, n, 2); }
+    $ret NIL;
+}
+# a Constant node holding a str: its string index
+$fn: pf_const_str(a: &PyAst, n: uint64) -> uint64 {
+    $if (n != NIL && pf_kind(a, n) == PYK_CONSTANT && py_get_tag(a, n, 0) == PYV_STR) { $ret py_get_val(a, n, 0); }
+    $ret NIL;
+}
+$fn: pf_has_elts(k: uint64) -> bool { $ret k == PYK_TUPLE || k == PYK_LIST || k == PYK_SET; }
+$fn: pf_has_ctx(k: uint64) -> bool { $ret k == PYK_TUPLE || k == PYK_LIST || k == PYK_NAME || k == PYK_ATTRIBUTE || k == PYK_SUBSCRIPT || k == PYK_STARRED; }
+# getParent: the nearest ancestor without elts and ctx
+$fn: pf_get_parent(a: &PyAst, p: &Pf, n: uint64) -> uint64 {
+    $var: uint64 c <- n;
+    $while (true) {
+        c <- p.par[c];
+        $var: uint64 k <- pf_kind(a, c);
+        $if (!pf_has_elts(k) && !pf_has_ctx(k)) { $ret c; }
+    }
+    $ret c;
+}
+
+# ---------------------------------------------------------------- scopes and bindings
+$fn: pf_scope_new(p: &mut Pf, kind: uint64) -> uint64 {
+    $var: uint64 id <- p.sk.len() as uint64;
+    p.sk.push(kind as uint8);
+    p.sstar.push(0);
+    p.sloc.push(0);
+    p.sfut.push(1);
+    p.sann.push(0);
+    $var: $list[uint64] e1 <- [];
+    $var: $list[uint64] e2 <- [];
+    $var: $list[uint64] e3 <- [];
+    $var: $list[uint64] e4 <- [];
+    p.sn.push(e1);
+    p.sb.push(e2);
+    p.sin.push(e3);
+    p.sip.push(e4);
+    $ret id;
+}
+$fn: pf_top(p: &Pf) -> uint64 { $ret p.stack[p.stack.len() as uint64 - 1]; }
+$fn: pf_push_scope(p: &mut Pf, kind: uint64) -> void {
+    $var: uint64 s <- pf_scope_new(p, kind);
+    p.stack.push(s);
+}
+$fn: pf_pop_scope(p: &mut Pf) -> void {
+    $var: uint64 s <- p.stack[p.stack.len() as uint64 - 1];
+    p.stack.pop();
+    p.dead.push(s);
+}
+$fn: sc_find(p: &Pf, s: uint64, name: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- p.sn[s].len() as uint64;
+    $while (i < n) {
+        $if (p.sn[s][i] == name) { $ret i; }
+        i <- i + 1;
+    }
+    $ret NIL;
+}
+$fn: sc_has(p: &Pf, s: uint64, name: uint64) -> bool { $ret sc_find(p, s, name) != NIL; }
+$fn: sc_get(p: &Pf, s: uint64, name: uint64) -> uint64 {
+    $var: uint64 i <- sc_find(p, s, name);
+    $if (i == NIL) { $ret NIL; }
+    $ret p.sb[s][i];
+}
+$fn: sc_set(p: &mut Pf, s: uint64, name: uint64, b: uint64) -> void {
+    $var: uint64 i <- sc_find(p, s, name);
+    $if (i == NIL) { p.sn[s].push(name); p.sb[s].push(b); }
+    $else { p.sb[s][i] <- b; }
+}
+$fn: sc_setdefault(p: &mut Pf, s: uint64, name: uint64, b: uint64) -> void {
+    $if (sc_find(p, s, name) == NIL) { p.sn[s].push(name); p.sb[s].push(b); }
+}
+# scope.pop(name): the binding, NIL when absent; the order of the others is kept
+$fn: sc_pop(p: &mut Pf, s: uint64, name: uint64) -> uint64 {
+    $var: uint64 i <- sc_find(p, s, name);
+    $if (i == NIL) { $ret NIL; }
+    $var: uint64 b <- p.sb[s][i];
+    $var: $list[uint64] nn <- [];
+    $var: $list[uint64] bb <- [];
+    $var: uint64 j <- 0;
+    $while (j < p.sn[s].len() as uint64) {
+        $if (j != i) { nn.push(p.sn[s][j]); bb.push(p.sb[s][j]); }
+        j <- j + 1;
+    }
+    p.sn[s] <- nn;
+    p.sb[s] <- bb;
+    $ret b;
+}
+$fn: pf_bind_new(p: &mut Pf, kind: uint64, name: uint64, src: uint64) -> uint64 {
+    $var: uint64 id <- p.bk.len() as uint64;
+    p.bk.push(kind as uint8);
+    p.bname.push(name);
+    p.bsrc.push(src);
+    p.bused.push(0);
+    p.bus.push(NIL);
+    p.bun.push(NIL);
+    p.bfull.push(name);
+    p.bmod.push(NIL);
+    p.breal.push(NIL);
+    $var: $list[uint64] e1 <- [];
+    $var: $list[uint64] e2 <- [];
+    p.bredef.push(e1);
+    p.bnames.push(e2);
+    $ret id;
+}
+$fn: bk_is_definition(k: uint64) -> bool { $ret k == BK_DEFINITION || k == BK_BUILTIN || (k >= BK_IMPORT && k <= BK_FUTURE) || k == BK_FUNCDEF || k == BK_CLASSDEF; }
+$fn: bk_is_importation(k: uint64) -> bool { $ret k >= BK_IMPORT && k <= BK_FUTURE; }
+$fn: bk_is_importfrom(k: uint64) -> bool { $ret k == BK_IMPORTFROM || k == BK_FUTURE; }
+$fn: bk_is_assignment(k: uint64) -> bool { $ret k == BK_ASSIGN || k == BK_NAMEDEXPR; }
+
+# Binding.redefines(other)
+$fn: pf_redefines(p: &Pf, v: uint64, o: uint64) -> bool {
+    $var: uint64 vk <- p.bk[v] as uint64;
+    $var: uint64 ok <- p.bk[o] as uint64;
+    $if (vk == BK_ANNOTATION) { $ret false; }
+    $if (vk == BK_SUBMODULE) {
+        $if (bk_is_importation(ok)) { $ret p.bfull[v] == p.bfull[o]; }
+        $ret bk_is_definition(ok) && p.bname[v] == p.bname[o];
+    }
+    $if (bk_is_importation(vk)) {
+        $if (ok == BK_SUBMODULE) { $ret p.bfull[v] == p.bfull[o]; }
+        $ret bk_is_definition(ok) && p.bname[v] == p.bname[o];
+    }
+    $if (vk == BK_DEFINITION || vk == BK_BUILTIN || vk == BK_FUNCDEF || vk == BK_CLASSDEF) {
+        $ret (bk_is_definition(ok) && p.bname[v] == p.bname[o]) || (bk_is_assignment(ok) && p.bname[v] == p.bname[o]);
+    }
+    $ret bk_is_definition(ok) && p.bname[v] == p.bname[o];
+}
+
+# ---------------------------------------------------------------- sorted joins
+$fn: pf_bytes_lt(x: &$list[uint8], y: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < x.len() as uint64 && i < y.len() as uint64) {
+        $if (x[i] != y[i]) { $ret x[i] < y[i]; }
+        i <- i + 1;
+    }
+    $ret x.len() < y.len();
+}
+# ', '.join(sorted(items)) appended to o
+$fn: pf_join_sorted(o: &mut $list[uint8], items: &$list[$list[uint8]]) -> void {
+    $var: $list[$list[uint8]] v <- [];
+    $var: uint64 i <- 0;
+    $while (i < items.len() as uint64) {
+        $var: $list[uint8] t <- _uf_copy(&items[i]);
+        v.push(t);
+        i <- i + 1;
+    }
+    # insertion sort (stable)
+    i <- 1;
+    $while (i < v.len() as uint64) {
+        $var: uint64 j <- i;
+        $while (j > 0 && pf_bytes_lt(&v[j], &v[j - 1])) {
+            $var: $list[uint8] tmp <- _uf_copy(&v[j]);
+            v[j] <- _uf_copy(&v[j - 1]);
+            v[j - 1] <- tmp;
+            j <- j - 1;
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < v.len() as uint64) {
+        $if (i > 0) { o.push(44); o.push(32); }
+        _uf_catl(o, &v[i]);
+        i <- i + 1;
+    }
+}
+
+$fn: pf_new() -> Pf {
+    $ret Pf { nm: [], nt: [], smap: [], par: [], hp: [], dep: [], pl: [], pc: [], bk: [], bname: [], bsrc: [], bused: [], bus: [], bun: [], bfull: [], bmod: [], breal: [],
+        bredef: [], bnames: [], sk: [], sstar: [], sloc: [], sfut: [], sann: [], sn: [], sb: [], sin: [], sip: [], stack: [], dead: [], jk: [], jn: [], jp: [], jl: [], jc: [], js: [],
+        jhead: 0, ann: 0, in_fstring: false, running_deferred: false, depth: 0, exc: [], root: 0, unique: 0, is_init: 0, builtins: [], mline: [], mcol: [], mtext: [], marg: [], sources: [] };
+}
