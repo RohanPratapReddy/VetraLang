@@ -1,0 +1,613 @@
+$lang: 6;
+# security_lint_tests_a.vtra : bandit plugins B101..B509 (general, crypto, ssl, yaml, ssh, snmp), each a function filling the issue and returning true when the test fires.
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../unused_find/scan;
+$import: ./core;
+$import: ./ctx;
+
+# CWE numbers
+$const: uint64 CWE_NOTSET <- 0;
+$const: uint64 CWE_IMPROPER_INPUT_VALIDATION <- 20;
+$const: uint64 CWE_PATH_TRAVERSAL <- 22;
+$const: uint64 CWE_OS_COMMAND_INJECTION <- 78;
+$const: uint64 CWE_XSS <- 79;
+$const: uint64 CWE_BASIC_XSS <- 80;
+$const: uint64 CWE_SQL_INJECTION <- 89;
+$const: uint64 CWE_CODE_INJECTION <- 94;
+$const: uint64 CWE_IMPROPER_WILDCARD <- 155;
+$const: uint64 CWE_HARD_CODED_PASSWORD <- 259;
+$const: uint64 CWE_IMPROPER_ACCESS_CONTROL <- 284;
+$const: uint64 CWE_IMPROPER_CERT_VALIDATION <- 295;
+$const: uint64 CWE_CLEARTEXT_TRANSMISSION <- 319;
+$const: uint64 CWE_INADEQUATE_ENCRYPTION_STRENGTH <- 326;
+$const: uint64 CWE_BROKEN_CRYPTO <- 327;
+$const: uint64 CWE_INSUFFICIENT_RANDOM <- 330;
+$const: uint64 CWE_INSECURE_TEMP_FILE <- 377;
+$const: uint64 CWE_UNCONTROLLED_RESOURCE <- 400;
+$const: uint64 CWE_DOWNLOAD_NO_INTEGRITY <- 494;
+$const: uint64 CWE_DESERIALIZATION <- 502;
+$const: uint64 CWE_MULTIPLE_BINDS <- 605;
+$const: uint64 CWE_IMPROPER_CHECK_EXCEPT <- 703;
+$const: uint64 CWE_INCORRECT_PERMISSION <- 732;
+$const: uint64 CWE_INAPPROPRIATE_ENCODING <- 838;
+
+# ---------------------------------------------------------------- RE_CANDIDATES of the hard-coded password tests
+$fn: bd_lc(c: uint8) -> uint8 { $if (c >= 'A' && c <= 'Z') { $ret c + 32; } $ret c; }
+# ends of the matches of the word alternatives starting at i
+$fn: bd_pw_ends(t: &$list[uint8], i: uint64) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 n <- t.len() as uint64;
+    # pas+wo?r?d
+    $if (i + 2 < n && bd_lc(t[i]) == 'p' && bd_lc(t[i + 1]) == 'a' && bd_lc(t[i + 2]) == 's') {
+        $var: uint64 j <- i + 2;
+        $while (j < n && bd_lc(t[j]) == 's') { j <- j + 1; }
+        $if (j < n && bd_lc(t[j]) == 'w') {
+            j <- j + 1;
+            $if (j < n && bd_lc(t[j]) == 'o') { j <- j + 1; }
+            $if (j < n && bd_lc(t[j]) == 'r') { j <- j + 1; }
+            $if (j < n && bd_lc(t[j]) == 'd') { o.push(j + 1); }
+        }
+    }
+    # pass(phrase)?
+    $if (i + 3 < n && bd_lc(t[i]) == 'p' && bd_lc(t[i + 1]) == 'a' && bd_lc(t[i + 2]) == 's' && bd_lc(t[i + 3]) == 's') {
+        o.push(i + 4);
+        $var: $list[uint8] ph <- _uf_lit("phrase");
+        $var: bool ok <- i + 10 <= n;
+        $var: uint64 q <- 0;
+        $while (ok && q < 6) { $if (bd_lc(t[i + 4 + q]) != ph[q]) { ok <- false; } q <- q + 1; }
+        $if (ok) { o.push(i + 10); }
+    }
+    $if (i + 2 < n && bd_lc(t[i]) == 'p' && bd_lc(t[i + 1]) == 'w' && bd_lc(t[i + 2]) == 'd') { o.push(i + 3); }
+    $if (i + 4 < n && bd_lc(t[i]) == 't' && bd_lc(t[i + 1]) == 'o' && bd_lc(t[i + 2]) == 'k' && bd_lc(t[i + 3]) == 'e' && bd_lc(t[i + 4]) == 'n') { o.push(i + 5); }
+    $if (i + 5 < n && bd_lc(t[i]) == 's' && bd_lc(t[i + 1]) == 'e' && bd_lc(t[i + 2]) == 'c' && bd_lc(t[i + 3]) == 'r' && bd_lc(t[i + 4]) == 'e' && bd_lc(t[i + 5]) == 't') {
+        o.push(i + 6);
+        $if (i + 6 < n && bd_lc(t[i + 6]) == 'e') { o.push(i + 7); }
+    }
+    $ret o;
+}
+$fn: bd_re_candidate(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[uint64] es <- bd_pw_ends(t, i);
+        $var: uint64 k <- 0;
+        $while (k < es.len() as uint64) {
+            $var: uint64 e <- es[k];
+            $var: bool pre <- i > 0 && t[i - 1] == '_';
+            $var: bool post <- e < n && t[e] == '_';
+            $if ((i == 0 && e == n) || (pre && post) || (i == 0 && post) || (pre && e == n)) { $ret true; }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- B101 .. B113
+$fn: bt_b101(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.o.assert_skips.len() as uint64) {
+        $if (_uf_fnm_at(&s.o.assert_skips[i], 0, &s.fname, 0)) { $ret false; }
+        i <- i + 1;
+    }
+    bd_set_s(r, BD_LOW, BD_HIGH, CWE_IMPROPER_CHECK_EXCEPT, "Use of assert detected. The enclosed code will be removed when compiling to optimised byte code.");
+    $ret true;
+}
+$fn: bt_b102(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!_uf_eq(&s.cqual, "exec")) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_HIGH, CWE_OS_COMMAND_INJECTION, "Use of exec detected.");
+    $ret true;
+}
+$fn: bt_b103(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!_uf_contains(&s.cname, "chmod")) { $ret false; }
+    $if (bd_nargs(s) != 2) { $ret false; }
+    $var: uint64 m <- bd_arg_at(s, 1);
+    $if (m == PY_NIL || s.vk[m] != BV_INT || s.vt[m].len() > 0) { $ret false; }
+    $var: int64 mode <- s.vn[m];
+    $var: int64 low <- mode % 64;
+    $var: bool dangerous <- (low % 4) >= 2 || ((low // 8) % 4) != 0 || (low % 2) == 1;
+    $if (!dangerous) { $ret false; }
+    $var: uint64 sev <- BD_MEDIUM;
+    $if ((mode % 8) >= 4 || ((mode % 4) >= 2)) { $if ((mode % 4) >= 2) { sev <- BD_HIGH; } }
+    $var: uint64 f <- bd_arg_at(s, 0);
+    $var: $list[uint8] fn <- _uf_lit("NOT PARSED");
+    $if (f != PY_NIL) { fn <- bd_pystr(s, f); }
+    $var: $list[uint8] t <- _uf_lit("Chmod setting a permissive mask ");
+    _uf_catl(&mut t, &bd_oct(mode));
+    _uf_cat(&mut t, " on file (");
+    _uf_catl(&mut t, &fn);
+    _uf_cat(&mut t, ").");
+    bd_set(r, sev, BD_HIGH, CWE_INCORRECT_PERMISSION, &t);
+    $ret true;
+}
+$fn: bt_b104(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!_uf_eq(&s.cstr, "0.0.0.0")) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_MEDIUM, CWE_MULTIPLE_BINDS, "Possible binding to all interfaces.");
+    $ret true;
+}
+# str() of a Constant node
+$fn: bd_const_str(s: &BdScan, n: uint64) -> $list[uint8] {
+    $var: uint64 tag <- py_get_tag(&s.a, n, 0);
+    $var: uint64 v <- py_get_val(&s.a, n, 0);
+    $if (tag == PYV_STR) { $ret _uf_copy(&s.a.strs[v]); }
+    $if (tag == PYV_BOOL) { $if (v == 1) { $ret _uf_lit("True"); } $ret _uf_lit("False"); }
+    $if (tag == PYV_NULL) { $ret _uf_lit("None"); }
+    $if (tag == PYV_INT) { $var: $list[uint8] o <- []; _uf_num(&mut o, v); $ret o; }
+    $if (tag == PYV_BIGINT) { $ret _uf_copy(&s.a.strs[v]); }
+    $if (tag == PYV_BYTES) { $ret bd_repr_bytes(&s.a.strs[v]); }
+    $if (tag == PYV_FLOAT) { $ret bd_float_repr(&s.a.strs[v]); }
+    $if (tag == PYV_COMPLEX) { $ret _uf_copy(&s.a.strs[v]); }
+    $ret _uf_lit("Ellipsis");
+}
+$fn: bd_pw_report(s: &BdScan, r: &mut BdIssue, value: &$list[uint8]) -> bool {
+    $var: $list[uint8] t <- _uf_lit("Possible hardcoded password: '");
+    _uf_catl(&mut t, value);
+    t.push(39);
+    bd_set(r, BD_LOW, BD_MEDIUM, CWE_HARD_CODED_PASSWORD, &t);
+    $ret true;
+}
+$fn: bt_b105(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: uint64 node <- s.cnode;
+    $var: uint64 p <- s.parent[node];
+    $if (p == PY_NIL) { $ret false; }
+    $var: uint64 pk <- py_kind(&s.a, p);
+    $var: $list[uint8] val <- _uf_copy(&s.cstr);
+    $if (pk == PYK_ASSIGN) {
+        $var: $list[uint64] tg <- bd_list(s, p, 0);
+        $var: uint64 i <- 0;
+        $while (i < tg.len() as uint64) {
+            $var: uint64 tn <- tg[i];
+            $if (bd_is(s, tn, PYK_NAME) && bd_re_candidate(&bd_text(s, tn, 0))) { $ret bd_pw_report(s, r, &val); }
+            $if (bd_is(s, tn, PYK_ATTRIBUTE) && bd_re_candidate(&bd_text(s, tn, 1))) { $ret bd_pw_report(s, r, &val); }
+            i <- i + 1;
+        }
+        $ret false;
+    }
+    $if (pk == PYK_DICT) {
+        $var: $list[uint64] ks <- bd_list(s, p, 0);
+        $var: uint64 pos <- 0;
+        $var: bool found <- false;
+        $while (pos < ks.len() as uint64) { $if (ks[pos] == node) { found <- true; $break; } pos <- pos + 1; }
+        $if (found && bd_re_candidate(&val)) {
+            $var: $list[uint64] vs <- bd_list(s, p, 1);
+            $var: uint64 vn <- vs[pos];
+            $if (bd_is_const(s, vn)) { $ret bd_pw_report(s, r, &bd_const_str(s, vn)); }
+            $ret false;
+        }
+    }
+    $if (pk == PYK_SUBSCRIPT) {
+        $if (bd_re_candidate(&val)) {
+            $var: uint64 asg <- s.parent[p];
+            $if (bd_is(s, asg, PYK_ASSIGN)) {
+                $var: uint64 av <- bd_node(s, asg, 1);
+                $if (bd_is_str(s, av)) { $ret bd_pw_report(s, r, &bd_str_value(s, av)); }
+            }
+        }
+        $ret false;
+    }
+    $if (pk == PYK_COMPARE) {
+        $var: uint64 left <- bd_node(s, p, 0);
+        $var: $list[uint64] cmps <- bd_list(s, p, 2);
+        $var: $list[uint8] nm <- [];
+        $var: bool ok <- false;
+        $if (bd_is(s, left, PYK_NAME)) { nm <- bd_text(s, left, 0); ok <- true; }
+        $elif (bd_is(s, left, PYK_ATTRIBUTE)) { nm <- bd_text(s, left, 1); ok <- true; }
+        $if (ok && bd_re_candidate(&nm)) {
+            $if (cmps.len() > 0 && bd_is_str(s, cmps[0])) { $ret bd_pw_report(s, r, &bd_str_value(s, cmps[0])); }
+        }
+    }
+    $ret false;
+}
+$fn: bt_b106(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: $list[uint64] ks <- bd_call_kws(s);
+    $var: uint64 i <- 0;
+    $while (i < ks.len() as uint64) {
+        $var: uint64 v <- bd_kw_value(s, ks[i]);
+        $if (bd_is_str(s, v) && bd_kw_has_arg(s, ks[i]) && bd_re_candidate(&bd_kw_arg(s, ks[i]))) {
+            bd_pw_report(s, r, &bd_str_value(s, v));
+            bd_at_line(r, bd_lineno(s, v));
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: bt_b107(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: uint64 args <- bd_node(s, s.cnode, 1);
+    $var: $list[uint64] al <- bd_list(s, args, 1);
+    $var: $list[uint64] dl <- bd_list(s, args, 6);
+    $var: uint64 pad <- 0;
+    $if (al.len() > dl.len()) { pad <- al.len() as uint64 - dl.len() as uint64; }
+    $var: uint64 i <- 0;
+    $while (i < al.len() as uint64 && i < pad + dl.len() as uint64) {
+        $if (i >= pad) {
+            $var: uint64 val <- dl[i - pad];
+            $var: bool isnone <- bd_is_const(s, val) && bd_const_tag(s, val) == PYV_NULL;
+            $if (!isnone && bd_is_str(s, val) && bd_re_candidate(&bd_text(s, al[i], 0))) { $ret bd_pw_report(s, r, &bd_str_value(s, val)); }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: bt_b108(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: uint64 i <- 0;
+    $var: bool hit <- false;
+    $while (i < s.o.tmp_dirs.len() as uint64) {
+        $var: $list[uint8] d <- _uf_copy(&s.o.tmp_dirs[i]);
+        $var: uint64 k <- 0;
+        $var: bool ok <- d.len() <= s.cstr.len();
+        $while (ok && k < d.len() as uint64) { $if (s.cstr[k] != d[k]) { ok <- false; } k <- k + 1; }
+        $if (ok) { hit <- true; }
+        i <- i + 1;
+    }
+    $if (!hit) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_MEDIUM, CWE_INSECURE_TEMP_FILE, "Probable insecure usage of temp file/directory.");
+    $ret true;
+}
+# try / except bodies of B110 and B112 (field body is index 2 of ExceptHandler)
+$fn: bd_except_only(s: &BdScan, typed: bool, kind: uint64) -> bool {
+    $var: $list[uint64] body <- bd_list(s, s.cnode, 2);
+    $if (body.len() != 1) { $ret false; }
+    $var: uint64 ty <- bd_node(s, s.cnode, 0);
+    $if (!typed && ty != PY_NIL) {
+        $var: bool is_exc <- bd_is(s, ty, PYK_NAME) && _uf_eq(&bd_text(s, ty, 0), "Exception");
+        $if (!is_exc) { $ret false; }
+    }
+    $ret bd_is(s, body[0], kind);
+}
+$fn: bt_b110(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_except_only(s, s.o.tec_pass, PYK_PASS)) { $ret false; }
+    bd_set_s(r, BD_LOW, BD_HIGH, CWE_IMPROPER_CHECK_EXCEPT, "Try, Except, Pass detected.");
+    $ret true;
+}
+$fn: bt_b112(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_except_only(s, s.o.tec_cont, PYK_CONTINUE)) { $ret false; }
+    bd_set_s(r, BD_LOW, BD_HIGH, CWE_IMPROPER_CHECK_EXCEPT, "Try, Except, Continue detected.");
+    $ret true;
+}
+$fn: bd_http_verb(t: &$list[uint8]) -> bool {
+    $ret _uf_eq(t, "get") || _uf_eq(t, "options") || _uf_eq(t, "head") || _uf_eq(t, "post") || _uf_eq(t, "put") || _uf_eq(t, "patch") || _uf_eq(t, "delete");
+}
+$fn: bd_httpx_attr(t: &$list[uint8]) -> bool {
+    $ret bd_http_verb(t) || _uf_eq(t, "request") || _uf_eq(t, "stream") || _uf_eq(t, "Client") || _uf_eq(t, "AsyncClient");
+}
+$fn: bd_qual_first(s: &BdScan) -> $list[uint8] { $ret bd_split_dots(&s.cqual)[0]; }
+$fn: bt_b113(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: $list[uint8] q <- bd_qual_first(s);
+    $var: bool req <- _uf_eq(&q, "requests") && bd_http_verb(&s.cname);
+    $if (req) {
+        $if (bd_kwv(s, "timeout") == PY_NIL) {
+            $var: $list[uint8] t <- _uf_lit("Call to ");
+            _uf_catl(&mut t, &q);
+            _uf_cat(&mut t, " without timeout");
+            bd_set(r, BD_MEDIUM, BD_LOW, CWE_UNCONTROLLED_RESOURCE, &t);
+            $ret true;
+        }
+    }
+    $if (req || (_uf_eq(&q, "httpx") && bd_httpx_attr(&s.cname))) {
+        $if (bd_veq_str(s, bd_kwv(s, "timeout"), "None")) {
+            $var: $list[uint8] t2 <- _uf_lit("Call to ");
+            _uf_catl(&mut t2, &q);
+            _uf_cat(&mut t2, " with timeout set to None");
+            bd_set(r, BD_MEDIUM, BD_LOW, CWE_UNCONTROLLED_RESOURCE, &t2);
+            $ret true;
+        }
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- B201 B202 B324
+$fn: bt_b201(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_imp_like(s, "flask")) { $ret false; }
+    $if (!_uf_ends(&s.cqual, ".run")) { $ret false; }
+    $if (!bd_veq_str(s, bd_kwv(s, "debug"), "True")) { $ret false; }
+    bd_set_s(r, BD_HIGH, BD_MEDIUM, CWE_CODE_INJECTION, "A Flask app appears to be run with debug=True, which exposes the Werkzeug debugger and allows the execution of arbitrary code.");
+    $var: uint64 l <- bd_kw_line(s, "debug");
+    $if (l != 0) { bd_at_line(r, l); }
+    $ret true;
+}
+$fn: bt_b202(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_imp_exact(s, "tarfile") || !_uf_contains(&s.cname, "extractall")) { $ret false; }
+    $var: $list[uint64] ks <- bd_call_kws(s);
+    $if (bd_has_kw(s, "filter")) {
+        $var: uint64 i <- 0;
+        $while (i < ks.len() as uint64) {
+            $if (bd_kw_has_arg(s, ks[i]) && _uf_eq(&bd_kw_arg(s, ks[i]), "filter")) {
+                $var: uint64 v <- bd_kw_value(s, ks[i]);
+                $if (bd_is_str(s, v) && _uf_eq(&bd_str_value(s, v), "data")) { $ret false; }
+                $break;
+            }
+            i <- i + 1;
+        }
+    }
+    $if (bd_has_kw(s, "members")) {
+        $var: uint64 m <- PY_NIL;
+        $var: uint64 j <- 0;
+        $while (j < ks.len() as uint64) {
+            $if (bd_kw_has_arg(s, ks[j]) && _uf_eq(&bd_kw_arg(s, ks[j]), "members")) { m <- bd_kw_value(s, ks[j]); $break; }
+            j <- j + 1;
+        }
+        $var: $list[uint8] mem <- [];
+        $if (bd_is(s, m, PYK_CALL)) {
+            $var: uint64 fn <- bd_node(s, m, 0);
+            $if (!bd_is(s, fn, PYK_NAME)) { $ret false; }
+            mem <- _uf_lit("{'Function': '");
+            _uf_catl(&mut mem, &bd_text(s, fn, 0));
+            _uf_cat(&mut mem, "'}");
+            $var: $list[uint8] t <- _uf_lit("Usage of tarfile.extractall(members=function(tarfile)). Make sure your function properly discards dangerous members ");
+            _uf_catl(&mut t, &mem);
+            _uf_cat(&mut t, ").");
+            bd_set(r, BD_LOW, BD_LOW, CWE_PATH_TRAVERSAL, &t);
+            $ret true;
+        }
+        $if (bd_is(s, m, PYK_NAME)) {
+            mem <- _uf_lit("{'Other': '");
+            _uf_catl(&mut mem, &bd_text(s, m, 0));
+            _uf_cat(&mut mem, "'}");
+        } $else {
+            mem <- _uf_lit("{'Other': <ast.");
+            _uf_cat(&mut mem, py_kind_name(py_kind(&s.a, m)));
+            _uf_cat(&mut mem, " object>}");
+        }
+        $var: $list[uint8] t2 <- _uf_lit("Found tarfile.extractall(members=?) but couldn't identify the type of members. Check if the members were properly validated ");
+        _uf_catl(&mut t2, &mem);
+        _uf_cat(&mut t2, ").");
+        bd_set(r, BD_MEDIUM, BD_MEDIUM, CWE_PATH_TRAVERSAL, &t2);
+        $ret true;
+    }
+    bd_set_s(r, BD_HIGH, BD_HIGH, CWE_PATH_TRAVERSAL, "tarfile.extractall used without any validation. Please check and discard dangerous members.");
+    $ret true;
+}
+$fn: bd_weak_hash(t: &$list[uint8]) -> bool { $ret _uf_eq(t, "md4") || _uf_eq(t, "md5") || _uf_eq(t, "sha") || _uf_eq(t, "sha1"); }
+$fn: bd_weak_crypt(t: &$list[uint8]) -> bool { $ret _uf_eq(t, "METHOD_CRYPT") || _uf_eq(t, "METHOD_MD5") || _uf_eq(t, "METHOD_BLOWFISH"); }
+# keywords.get(name, 'True') == 'True'
+$fn: bd_usedfor_true(s: &mut BdScan) -> bool {
+    $if (!bd_has_kw(s, "usedforsecurity")) { $ret true; }
+    $ret bd_veq_str(s, bd_kwv(s, "usedforsecurity"), "True");
+}
+$fn: bd_hash_issue(s: &BdScan, r: &mut BdIssue, name: &$list[uint8]) -> void {
+    $var: $list[uint8] t <- _uf_lit("Use of weak ");
+    _uf_catl(&mut t, &bd_upper(name));
+    _uf_cat(&mut t, " hash for security. Consider usedforsecurity=False");
+    bd_set(r, BD_HIGH, BD_HIGH, CWE_BROKEN_CRYPTO, &t);
+    bd_at_line(r, bd_lineno(s, s.cnode));
+}
+$fn: bt_b324(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: $list[$list[uint8]] ql <- bd_split_dots(&s.cqual);
+    $var: $list[uint8] func <- _uf_copy(&ql[ql.len() as uint64 - 1]);
+    $if (bd_has(&ql, &_uf_lit("hashlib"))) {
+        $if (bd_weak_hash(&func)) {
+            $if (bd_usedfor_true(s)) { bd_hash_issue(s, r, &func); $ret true; }
+            $ret false;
+        }
+        $if (_uf_eq(&func, "new")) {
+            $var: uint64 name <- PY_NIL;
+            $if (bd_nargs(s) > 0) { name <- bd_arg_at(s, 0); }
+            $else { $if (bd_has_kw(s, "name")) { name <- bd_kwv(s, "name"); } }
+            $if (bd_is_strv(s, name) && bd_weak_hash(&bd_lower_copy(&s.vt[name]))) {
+                $if (bd_usedfor_true(s)) { bd_hash_issue(s, r, &s.vt[name]); $ret true; }
+            }
+        }
+        $ret false;
+    }
+    $if (bd_has(&ql, &_uf_lit("crypt")) && (_uf_eq(&func, "crypt") || _uf_eq(&func, "mksalt"))) {
+        $var: uint64 nm <- PY_NIL;
+        $if (_uf_eq(&func, "crypt")) {
+            $if (bd_nargs(s) > 1) { nm <- bd_arg_at(s, 1); } $else { nm <- bd_kwv(s, "salt"); }
+        } $else {
+            $if (bd_nargs(s) > 0) { nm <- bd_arg_at(s, 0); } $else { nm <- bd_kwv(s, "method"); }
+        }
+        $if (bd_is_strv(s, nm) && bd_weak_crypt(&s.vt[nm])) {
+            $var: $list[uint8] t <- _uf_lit("Use of insecure crypt.");
+            _uf_catl(&mut t, &bd_upper(&s.vt[nm]));
+            _uf_cat(&mut t, " hash function.");
+            bd_set(r, BD_MEDIUM, BD_HIGH, CWE_BROKEN_CRYPTO, &t);
+            bd_at_line(r, bd_lineno(s, s.cnode));
+            $ret true;
+        }
+    }
+    $ret false;
+}
+$fn: bd_lower_copy(t: &$list[uint8]) -> $list[uint8] { $ret _uf_lower(t); }
+
+# ---------------------------------------------------------------- B501 .. B509
+$fn: bt_b501(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: $list[uint8] q <- bd_qual_first(s);
+    $if ((_uf_eq(&q, "requests") && bd_http_verb(&s.cname)) || (_uf_eq(&q, "httpx") && bd_httpx_attr(&s.cname))) {
+        $if (bd_veq_str(s, bd_kwv(s, "verify"), "False")) {
+            $var: $list[uint8] t <- _uf_lit("Call to ");
+            _uf_catl(&mut t, &q);
+            _uf_cat(&mut t, " with verify=False disabling SSL certificate checks, security issue.");
+            bd_set(r, BD_HIGH, BD_HIGH, CWE_IMPROPER_CERT_VALIDATION, &t);
+            $var: uint64 l <- bd_kw_line(s, "verify");
+            $if (l != 0) { bd_at_line(r, l); }
+            $ret true;
+        }
+    }
+    $ret false;
+}
+$fn: bt_b502(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (_uf_eq(&s.cqual, "ssl.wrap_socket")) {
+        $if (bd_veq_any(s, bd_kwv(s, "ssl_version"), &s.o.bad_ssl)) {
+            bd_set_s(r, BD_HIGH, BD_HIGH, CWE_BROKEN_CRYPTO, "ssl.wrap_socket call with insecure SSL/TLS protocol version identified, security issue.");
+            $var: uint64 l <- bd_kw_line(s, "ssl_version");
+            $if (l != 0) { bd_at_line(r, l); }
+            $ret true;
+        }
+        $ret false;
+    }
+    $if (_uf_eq(&s.cqual, "pyOpenSSL.SSL.Context")) {
+        $if (bd_veq_any(s, bd_kwv(s, "method"), &s.o.bad_ssl)) {
+            bd_set_s(r, BD_HIGH, BD_HIGH, CWE_BROKEN_CRYPTO, "SSL.Context call with insecure SSL/TLS protocol version identified, security issue.");
+            $var: uint64 l2 <- bd_kw_line(s, "method");
+            $if (l2 != 0) { bd_at_line(r, l2); }
+            $ret true;
+        }
+        $ret false;
+    }
+    $if (bd_veq_any(s, bd_kwv(s, "method"), &s.o.bad_ssl) || bd_veq_any(s, bd_kwv(s, "ssl_version"), &s.o.bad_ssl)) {
+        bd_set_s(r, BD_MEDIUM, BD_MEDIUM, CWE_BROKEN_CRYPTO, "Function call with insecure SSL/TLS protocol identified, possible security issue.");
+        $var: uint64 l3 <- bd_kw_line(s, "method");
+        $if (l3 == 0) { l3 <- bd_kw_line(s, "ssl_version"); }
+        $if (l3 != 0) { bd_at_line(r, l3); }
+        $ret true;
+    }
+    $ret false;
+}
+$fn: bt_b503(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: uint64 args <- bd_node(s, s.cnode, 1);
+    $var: $list[uint64] dl <- bd_list(s, args, 6);
+    $var: uint64 i <- 0;
+    $while (i < dl.len() as uint64) {
+        $var: $list[uint8] q <- bd_qual_attr(s, dl[i]);
+        $var: $list[uint8] last <- bd_last_part(&q);
+        $if (bd_has(&s.o.bad_ssl, &last)) {
+            bd_set_s(r, BD_MEDIUM, BD_MEDIUM, CWE_BROKEN_CRYPTO, "Function definition identified with insecure SSL/TLS protocol version by default, possible security issue.");
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: bt_b504(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!_uf_eq(&s.cqual, "ssl.wrap_socket")) { $ret false; }
+    $if (bd_kwv(s, "ssl_version") != PY_NIL) { $ret false; }
+    bd_set_s(r, BD_LOW, BD_MEDIUM, CWE_BROKEN_CRYPTO, "ssl.wrap_socket call with no SSL/TLS protocol version specified, the default SSLv23 could be insecure, possible security issue.");
+    $var: uint64 l <- bd_kw_line(s, "ssl_version");
+    $if (l != 0) { bd_at_line(r, l); }
+    $ret true;
+}
+# key_size < size for an int or float literal value (false for anything else)
+$fn: bd_num_lt(s: &BdScan, v: uint64, size: uint64) -> bool {
+    $if (v == PY_NIL) { $ret false; }
+    $if (s.vk[v] == BV_INT) {
+        $if (s.vt[v].len() > 0) { $ret false; }
+        $ret s.vn[v] < size as int64;
+    }
+    $if (s.vk[v] == BV_FLOAT) {
+        $var: $list[uint8] t <- s.vt[v];
+        $var: uint64 ip <- 0;
+        $var: uint64 i <- 0;
+        $var: bool big <- false;
+        $while (i < t.len() as uint64 && t[i] != '.' && t[i] != 'e' && t[i] != 'E') {
+            $if (t[i] >= '0' && t[i] <= '9') { $if (ip > 1000000000) { big <- true; } $else { ip <- ip * 10 + (t[i] - '0') as uint64; } }
+            i <- i + 1;
+        }
+        $if (i < t.len() as uint64 && (t[i] == 'e' || t[i] == 'E')) { $ret false; }
+        $if (big) { $ret false; }
+        $ret ip < size;
+    }
+    $ret false;
+}
+$fn: bd_classify_key(s: &BdScan, r: &mut BdIssue, key_type: str, v: uint64, high: uint64, med: uint64) -> bool {
+    $if (v == PY_NIL || s.vk[v] == BV_STR) { $ret false; }
+    $var: uint64 size <- 0;
+    $var: uint64 level <- 0;
+    $if (bd_num_lt(s, v, high)) { size <- high; level <- BD_HIGH; }
+    $elif (bd_num_lt(s, v, med)) { size <- med; level <- BD_MEDIUM; }
+    $else { $ret false; }
+    $var: $list[uint8] t <- _uf_lit(key_type);
+    _uf_cat(&mut t, " key sizes below ");
+    _uf_num(&mut t, size);
+    _uf_cat(&mut t, " bits are considered breakable. ");
+    bd_set(r, level, BD_HIGH, CWE_INADEQUATE_ENCRYPTION_STRENGTH, &t);
+    $ret true;
+}
+$fn: bd_key_size_arg(s: &mut BdScan, kw: str, pos: uint64) -> uint64 {
+    $var: uint64 v <- bd_kwv(s, kw);
+    $if (bd_truthy(s, v)) { $ret v; }
+    v <- bd_arg_at(s, pos);
+    $if (bd_truthy(s, v)) { $ret v; }
+    $ret bd_new(s, BV_INT, &[], 2048);
+}
+$fn: bd_curve_size(t: &$list[uint8]) -> uint64 {
+    $var: $list[str] names <- ["SECT571K1", "SECT571R1", "SECP521R1", "BrainpoolP512R1", "SECT409K1", "SECT409R1", "BrainpoolP384R1", "SECP384R1", "SECT283K1", "SECT283R1", "BrainpoolP256R1", "SECP256K1", "SECP256R1", "SECT233K1", "SECT233R1", "SECP224R1", "SECP192R1", "SECT163K1", "SECT163R2"];
+    $var: $list[uint64] sizes <- [571, 570, 521, 512, 409, 409, 384, 384, 283, 283, 256, 256, 256, 233, 233, 224, 192, 163, 163];
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) { $if (_uf_eq(t, names[i])) { $ret sizes[i]; } i <- i + 1; }
+    $ret 224;
+}
+$fn: bt_b505(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: $list[uint8] q <- s.cqual;
+    $if (_uf_eq(&q, "cryptography.hazmat.primitives.asymmetric.dsa.generate_private_key")) {
+        $var: uint64 v <- bd_key_size_arg(s, "key_size", 0);
+        $ret bd_classify_key(s, r, "DSA", v, s.o.dsa_high, s.o.dsa_med);
+    }
+    $if (_uf_eq(&q, "cryptography.hazmat.primitives.asymmetric.rsa.generate_private_key")) {
+        $var: uint64 v2 <- bd_key_size_arg(s, "key_size", 1);
+        $ret bd_classify_key(s, r, "RSA", v2, s.o.rsa_high, s.o.rsa_med);
+    }
+    $if (_uf_eq(&q, "cryptography.hazmat.primitives.asymmetric.ec.generate_private_key")) {
+        $var: uint64 curve <- bd_kwv(s, "curve");
+        $if (!bd_truthy(s, curve)) {
+            $if (bd_nargs(s) > 0) { curve <- bd_call_arg(s, 0); } $else { curve <- PY_NIL; }
+        }
+        $var: uint64 size <- 224;
+        $if (bd_is_strv(s, curve)) { size <- bd_curve_size(&s.vt[curve]); }
+        $var: uint64 ks <- bd_new(s, BV_INT, &[], size as int64);
+        $ret bd_classify_key(s, r, "EC", ks, s.o.ec_high, s.o.ec_med);
+    }
+    $if (_uf_eq(&q, "Crypto.PublicKey.DSA.generate") || _uf_eq(&q, "Cryptodome.PublicKey.DSA.generate")) {
+        $var: uint64 v3 <- bd_key_size_arg(s, "bits", 0);
+        $ret bd_classify_key(s, r, "DSA", v3, s.o.dsa_high, s.o.dsa_med);
+    }
+    $if (_uf_eq(&q, "Crypto.PublicKey.RSA.generate") || _uf_eq(&q, "Cryptodome.PublicKey.RSA.generate")) {
+        $var: uint64 v4 <- bd_key_size_arg(s, "bits", 0);
+        $ret bd_classify_key(s, r, "RSA", v4, s.o.rsa_high, s.o.rsa_med);
+    }
+    $ret false;
+}
+$fn: bt_b506(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_imp_exact(s, "yaml")) { $ret false; }
+    $var: $list[$list[uint8]] ql <- bd_split_dots(&s.cqual);
+    $var: $list[uint8] func <- ql[ql.len() as uint64 - 1];
+    $if (!bd_has(&ql, &_uf_lit("yaml")) || !_uf_eq(&func, "load")) { $ret false; }
+    $var: uint64 lo <- bd_kwv(s, "Loader");
+    $if (bd_veq_str(s, lo, "SafeLoader") || bd_veq_str(s, lo, "CSafeLoader")) { $ret false; }
+    $var: uint64 a1 <- bd_arg_at(s, 1);
+    $if (bd_veq_str(s, a1, "SafeLoader") || bd_veq_str(s, a1, "CSafeLoader")) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_HIGH, CWE_IMPROPER_INPUT_VALIDATION, "Use of unsafe yaml load. Allows instantiation of arbitrary objects. Consider yaml.safe_load().");
+    bd_at_line(r, bd_lineno(s, s.cnode));
+    $ret true;
+}
+$fn: bt_b507(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_imp_like(s, "paramiko") || !_uf_eq(&s.cname, "set_missing_host_key_policy")) { $ret false; }
+    $var: $list[uint64] al <- bd_call_args(s);
+    $if (al.len() == 0) { $ret false; }
+    $var: uint64 p <- al[0];
+    $var: $list[uint8] val <- [];
+    $if (bd_is(s, p, PYK_ATTRIBUTE)) { val <- bd_text(s, p, 1); }
+    $elif (bd_is(s, p, PYK_NAME)) { val <- bd_text(s, p, 0); }
+    $elif (bd_is(s, p, PYK_CALL)) {
+        $var: uint64 fn <- bd_node(s, p, 0);
+        $if (bd_is(s, fn, PYK_ATTRIBUTE)) { val <- bd_text(s, fn, 1); }
+        $elif (bd_is(s, fn, PYK_NAME)) { val <- bd_text(s, fn, 0); }
+    }
+    $if (!_uf_eq(&val, "AutoAddPolicy") && !_uf_eq(&val, "WarningPolicy")) { $ret false; }
+    bd_set_s(r, BD_HIGH, BD_MEDIUM, CWE_IMPROPER_CERT_VALIDATION, "Paramiko call with policy set to automatically trust the unknown host key.");
+    $var: uint64 l <- bd_kw_line(s, "set_missing_host_key_policy");
+    $if (l != 0) { bd_at_line(r, l); }
+    $ret true;
+}
+$fn: bt_b508(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!_uf_eq(&s.cqual, "pysnmp.hlapi.CommunityData")) { $ret false; }
+    $var: uint64 v <- bd_kwv(s, "mpModel");
+    $if (!(bd_veq_int(s, v, 0) || bd_veq_int(s, v, 1))) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_HIGH, CWE_CLEARTEXT_TRANSMISSION, "The use of SNMPv1 and SNMPv2 is insecure. You should use SNMPv3 if able.");
+    $var: uint64 l <- bd_kw_line(s, "CommunityData");
+    $if (l != 0) { bd_at_line(r, l); }
+    $ret true;
+}
+$fn: bt_b509(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!_uf_eq(&s.cqual, "pysnmp.hlapi.UsmUserData") || bd_nargs(s) >= 3) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_HIGH, CWE_CLEARTEXT_TRANSMISSION, "You should not use SNMPv3 without encryption. noAuthNoPriv & authNoPriv is insecure");
+    $var: uint64 l <- bd_kw_line(s, "UsmUserData");
+    $if (l != 0) { bd_at_line(r, l); }
+    $ret true;
+}
+$fn: bt_b601(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_imp_like(s, "paramiko") || !_uf_eq(&s.cname, "exec_command")) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_MEDIUM, CWE_OS_COMMAND_INJECTION, "Possible shell injection via Paramiko call, check inputs are properly sanitized.");
+    $ret true;
+}

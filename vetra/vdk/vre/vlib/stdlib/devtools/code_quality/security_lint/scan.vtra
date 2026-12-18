@@ -1,0 +1,547 @@
+$lang: 6;
+# security_lint_scan.vtra : bandit's BanditNodeVisitor, BanditTester and the per-file part of BanditManager: the walk, the `# nosec` comments, the order of the tests,
+#   the blacklist test (B001) and the result bookkeeping. The reports and the command line are in report.vtra and api.vtra.
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/api;
+$import: ../unused_find/scan;
+$import: ./core;
+$import: ./ctx;
+$import: ./blacklist;
+$import: ./tests_a;
+$import: ./tests_b;
+$import: ./tests_c;
+
+# one scanned file's numbers: the metrics bandit keeps per file
+$struct: BdFile {
+    $list[uint8] name; uint64 loc; uint64 nosec; uint64 skipped_tests; $list[uint64] sev; $list[uint64] conf; bool ok; $list[uint8] reason;
+}
+
+# ---------------------------------------------------------------- test table
+$fn: bd_test_names() -> $list[str] {
+    $ret ["assert_used", "exec_used", "set_bad_file_permissions", "hardcoded_bind_all_interfaces", "hardcoded_password_string", "hardcoded_password_funcarg", "hardcoded_password_default",
+          "hardcoded_tmp_directory", "try_except_pass", "try_except_continue", "request_without_timeout", "flask_debug_true", "tarfile_unsafe_members", "hashlib",
+          "request_with_no_cert_validation", "ssl_with_bad_version", "ssl_with_bad_defaults", "ssl_with_no_version", "weak_cryptographic_key", "yaml_load",
+          "ssh_no_host_key_verification", "snmp_insecure_version_check", "snmp_crypto_check", "paramiko_calls", "subprocess_popen_with_shell_equals_true",
+          "subprocess_without_shell_equals_true", "any_other_function_with_shell_equals_true", "start_process_with_a_shell", "start_process_with_no_shell",
+          "start_process_with_partial_path", "hardcoded_sql_expressions", "linux_commands_wildcard_injection", "django_extra_used", "django_rawsql_used",
+          "logging_config_insecure_listen", "trojansource", "pytorch_load", "huggingface_unsafe_download", "jinja2_autoescape_false", "use_of_mako_templates",
+          "django_mark_safe", "markupsafe_markup_xss"];
+}
+$fn: bd_test_ids() -> $list[str] {
+    $ret ["B101", "B102", "B103", "B104", "B105", "B106", "B107", "B108", "B110", "B112", "B113", "B201", "B202", "B324", "B501", "B502", "B503", "B504", "B505", "B506",
+          "B507", "B508", "B509", "B601", "B602", "B603", "B604", "B605", "B606", "B607", "B608", "B609", "B610", "B611", "B612", "B613", "B614", "B615", "B701", "B702", "B703", "B704"];
+}
+# the plugin entry-point names (as `# nosec` accepts them) that differ from the function names above
+$fn: bd_entry_names() -> $list[str] {
+    $ret ["assert_used", "exec_used", "set_bad_file_permissions", "hardcoded_bind_all_interfaces", "hardcoded_password_string", "hardcoded_password_funcarg", "hardcoded_password_default",
+          "hardcoded_tmp_directory", "try_except_pass", "try_except_continue", "request_without_timeout", "flask_debug_true", "tarfile_unsafe_members", "hashlib_insecure_functions",
+          "request_with_no_cert_validation", "ssl_with_bad_version", "ssl_with_bad_defaults", "ssl_with_no_version", "weak_cryptographic_key", "yaml_load",
+          "ssh_no_host_key_verification", "snmp_insecure_version", "snmp_weak_cryptography", "paramiko_calls", "subprocess_popen_with_shell_equals_true",
+          "subprocess_without_shell_equals_true", "any_other_function_with_shell_equals_true", "start_process_with_a_shell", "start_process_with_no_shell",
+          "start_process_with_partial_path", "hardcoded_sql_expressions", "linux_commands_wildcard_injection", "django_extra_used", "django_rawsql_used",
+          "logging_config_insecure_listen", "trojansource", "pytorch_load", "huggingface_unsafe_download", "jinja2_autoescape_false", "use_of_mako_templates",
+          "django_mark_safe", "markupsafe_markup_xss"];
+}
+$fn: bd_test_index(id: &$list[uint8]) -> uint64 {
+    $var: $list[str] ids <- bd_test_ids();
+    $var: uint64 i <- 0;
+    $while (i < ids.len() as uint64) { $if (_uf_eq(id, ids[i])) { $ret i; } i <- i + 1; }
+    $ret 9999;
+}
+# the order bandit runs the tests of a node class in (entry-point order)
+$fn: bd_check_order(ct: uint64) -> $list[str] {
+    $if (ct == 0) {
+        $ret ["B604", "B610", "B703", "B611", "B102", "B201", "B106", "B324", "B615", "B701", "B609", "B612", "B704", "B601", "B614", "B501", "B113", "B103", "B508", "B509",
+              "B507", "B502", "B504", "B605", "B606", "B607", "B602", "B603", "B202", "B702", "B505", "B506"];
+    }
+    $if (ct == 1) { $ret ["B104", "B105", "B608", "B108"]; }
+    $if (ct == 2) { $ret ["B107", "B503"]; }
+    $if (ct == 3) { $ret ["B101"]; }
+    $if (ct == 4) { $ret ["B112", "B110"]; }
+    $if (ct == 5) { $ret ["B613"]; }
+    $ret [];
+}
+$fn: bd_dispatch(s: &mut BdScan, id: &$list[uint8], r: &mut BdIssue) -> bool {
+    $var: uint64 i <- bd_test_index(id);
+    $if (i == 0) { $ret bt_b101(s, r); } $if (i == 1) { $ret bt_b102(s, r); } $if (i == 2) { $ret bt_b103(s, r); } $if (i == 3) { $ret bt_b104(s, r); }
+    $if (i == 4) { $ret bt_b105(s, r); } $if (i == 5) { $ret bt_b106(s, r); } $if (i == 6) { $ret bt_b107(s, r); } $if (i == 7) { $ret bt_b108(s, r); }
+    $if (i == 8) { $ret bt_b110(s, r); } $if (i == 9) { $ret bt_b112(s, r); } $if (i == 10) { $ret bt_b113(s, r); } $if (i == 11) { $ret bt_b201(s, r); }
+    $if (i == 12) { $ret bt_b202(s, r); } $if (i == 13) { $ret bt_b324(s, r); } $if (i == 14) { $ret bt_b501(s, r); } $if (i == 15) { $ret bt_b502(s, r); }
+    $if (i == 16) { $ret bt_b503(s, r); } $if (i == 17) { $ret bt_b504(s, r); } $if (i == 18) { $ret bt_b505(s, r); } $if (i == 19) { $ret bt_b506(s, r); }
+    $if (i == 20) { $ret bt_b507(s, r); } $if (i == 21) { $ret bt_b508(s, r); } $if (i == 22) { $ret bt_b509(s, r); } $if (i == 23) { $ret bt_b601(s, r); }
+    $if (i == 24) { $ret bt_b602(s, r); } $if (i == 25) { $ret bt_b603(s, r); } $if (i == 26) { $ret bt_b604(s, r); } $if (i == 27) { $ret bt_b605(s, r); }
+    $if (i == 28) { $ret bt_b606(s, r); } $if (i == 29) { $ret bt_b607(s, r); } $if (i == 30) { $ret bt_b608(s, r); } $if (i == 31) { $ret bt_b609(s, r); }
+    $if (i == 32) { $ret bt_b610(s, r); } $if (i == 33) { $ret bt_b611(s, r); } $if (i == 34) { $ret bt_b612(s, r); } $if (i == 35) { $ret bt_b613(s, r); }
+    $if (i == 36) { $ret bt_b614(s, r); } $if (i == 37) { $ret bt_b615(s, r); } $if (i == 38) { $ret bt_b701(s, r); } $if (i == 39) { $ret bt_b702(s, r); }
+    $if (i == 40) { $ret bt_b703(s, r); } $if (i == 41) { $ret bt_b704(s, r); }
+    $ret false;
+}
+$fn: bd_enabled(s: &BdScan, id: &$list[uint8]) -> bool { $ret bd_has(&s.o.on, id); }
+
+# ---------------------------------------------------------------- nosec
+$fn: bd_isws(c: uint8) -> bool { $ret c == ' ' || (c >= 9 && c <= 13) || (c >= 28 && c <= 31); }
+$fn: bd_alnum_(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+# is the id a test id (plugin or blacklist) / the name of a test; returns the id text or empty
+$fn: bd_known_id(s: &BdScan, t: &$list[uint8]) -> bool {
+    $if (_uf_eq(t, "B001")) { $ret true; }
+    $if (bd_test_index(t) != 9999) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < s.bl.len() as uint64) {
+        $if (_uf_same(&s.bl[i].id, t)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: bd_name_to_id(s: &BdScan, t: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: $list[str] en <- bd_entry_names();
+    $var: $list[str] ids <- bd_test_ids();
+    $var: uint64 i <- 0;
+    $while (i < en.len() as uint64) { $if (_uf_eq(t, en[i])) { *out <- _uf_lit(ids[i]); $ret true; } i <- i + 1; }
+    i <- 0;
+    $while (i < s.bl.len() as uint64) {
+        $if (_uf_same(&s.bl[i].name, t)) { *out <- _uf_copy(&s.bl[i].id); $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# a blacklist record split at |
+$fn: bd_fields(t: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $if (t[i] == '|' && o.len() < 6) { o.push(cur); cur <- []; } $else { cur.push(t[i]); }
+        i <- i + 1;
+    }
+    o.push(cur);
+    $ret o;
+}
+# manager._parse_nosec_comment: false when the comment has no nosec; ids gets the set of test ids (empty = all)
+$fn: bd_parse_nosec(s: &BdScan, c: &$list[uint8], ids: &mut $list[$list[uint8]]) -> bool {
+    $var: uint64 n <- c.len() as uint64;
+    $var: uint64 p <- 0;
+    $while (p < n) {
+        $if (c[p] == '#') {
+            $var: uint64 q <- p + 1;
+            $while (q < n && bd_isws(c[q])) { q <- q + 1; }
+            $if (q + 5 <= n && c[q] == 'n' && c[q + 1] == 'o' && c[q + 2] == 's' && c[q + 3] == 'e' && c[q + 4] == 'c') {
+                q <- q + 5;
+                $if (q < n && c[q] == ':') { q <- q + 1; }
+                $while (q < n && bd_isws(c[q])) { q <- q + 1; }
+                $var: uint64 e <- q;
+                $while (e < n && c[e] != '#') { e <- e + 1; }
+                $var: $list[uint8] tests <- [];
+                $var: uint64 z <- q;
+                $while (z < e) { tests.push(c[z]); z <- z + 1; }
+                bd_nosec_tests(s, &tests, ids);
+                $ret true;
+            }
+        }
+        p <- p + 1;
+    }
+    $ret false;
+}
+# NOSEC_COMMENT_TESTS.finditer: (?:(B\d+|[a-z\d_]+),?)+ , case-insensitive; the group is the last token of a run
+$fn: bd_nosec_tests(s: &BdScan, t: &$list[uint8], ids: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: $list[uint8] last <- [];
+        $var: bool any <- false;
+        $var: uint64 j <- i;
+        $while (j < n) {
+            $var: uint64 k <- j;
+            $var: $list[uint8] tok <- [];
+            $if ((t[k] == 'B' || t[k] == 'b') && k + 1 < n && t[k + 1] >= '0' && t[k + 1] <= '9') {
+                tok.push(t[k]);
+                k <- k + 1;
+                $while (k < n && t[k] >= '0' && t[k] <= '9') { tok.push(t[k]); k <- k + 1; }
+            } $elif (bd_alnum_(t[k]) && !(t[k] >= 'A' && t[k] <= 'Z' && false)) {
+                $while (k < n && bd_alnum_(t[k])) { tok.push(t[k]); k <- k + 1; }
+            } $else { $break; }
+            last <- tok;
+            any <- true;
+            $if (k < n && t[k] == ',') { k <- k + 1; }
+            j <- k;
+        }
+        $if (!any) { i <- i + 1; $continue; }
+        i <- j;
+        $var: $list[uint8] idv <- [];
+        $if (bd_known_id(s, &last)) { ids.push(_uf_copy(&last)); }
+        $elif (bd_name_to_id(s, &last, &mut idv)) { ids.push(idv); }
+    }
+}
+# the `# nosec` comments of the file: from the gaps between the tokens, as tokenize would give them
+$fn: bd_collect_nosec(s: &mut BdScan) -> void {
+    $var: uint64 nt <- s.a.tb.len() as uint64;
+    $var: uint64 gi <- 0;
+    $while (gi <= nt) {
+        $var: uint64 from <- 0;
+        $var: uint64 to <- s.data.len() as uint64;
+        $if (gi > 0) { from <- s.a.te[gi - 1]; }
+        $if (gi < nt) { to <- s.a.tb[gi]; }
+        $var: uint64 p <- from;
+        $while (p < to && p < s.data.len() as uint64) {
+            $if (s.data[p] == '#') {
+                $var: uint64 e <- p;
+                $while (e < s.data.len() as uint64 && s.data[e] != 10 && s.data[e] != 13) { e <- e + 1; }
+                $var: $list[uint8] com <- [];
+                $var: uint64 z <- p;
+                $while (z < e) { com.push(s.data[z]); z <- z + 1; }
+                $var: $list[$list[uint8]] ids <- [];
+                $if (bd_parse_nosec(s, &com, &mut ids)) {
+                    s.nl.push(py_line_of(&s.a, p));
+                    s.ns.push(ids);
+                }
+                p <- e;
+            } $else { p <- p + 1; }
+        }
+        gi <- gi + 1;
+    }
+}
+$fn: bd_nosec_at(s: &BdScan, line: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < s.nl.len() as uint64) { $if (s.nl[i] == line) { $ret i; } i <- i + 1; }
+    $ret PY_NIL;
+}
+
+# ---------------------------------------------------------------- result bookkeeping (BanditTester.run_tests epilogue)
+$fn: bd_rank_value(r: uint64) -> uint64 {
+    $if (r == BD_UNDEFINED) { $ret 1; } $if (r == BD_LOW) { $ret 3; } $if (r == BD_MEDIUM) { $ret 5; } $ret 10;
+}
+$fn: bd_context_range(s: &BdScan) -> $list[uint64] {
+    $if (s.cfile) { $ret [0, 1]; }
+    $ret bd_linerange(s, s.cln);
+}
+$fn: bd_finish(s: &mut BdScan, r: &mut BdIssue, ti: uint64, name: &$list[uint8]) -> void {
+    $var: $list[uint64] cr <- bd_context_range(s);
+    $var: bool have <- false;
+    $var: $list[$list[uint8]] skip <- [];
+    $if (r.has_line) {
+        $var: uint64 b <- bd_nosec_at(s, r.line);
+        $if (b != PY_NIL) { have <- true; skip <- s.ns[b]; }
+    }
+    $var: uint64 q <- 0;
+    $while (q < cr.len() as uint64) {
+        $var: uint64 c <- bd_nosec_at(s, cr[q]);
+        $if (c != PY_NIL) {
+            have <- true;
+            $var: uint64 w <- 0;
+            $while (w < s.ns[c].len() as uint64) { $if (!bd_has(&skip, &s.ns[c][w])) { skip.push(_uf_copy(&s.ns[c][w])); } w <- w + 1; }
+            $break;
+        }
+        q <- q + 1;
+    }
+    $if (r.test_id.len() == 0) { r.test_id <- _uf_lit(bd_test_ids()[ti]); }
+    $if (have) {
+        $if (skip.len() == 0) { s.nosec_n <- s.nosec_n + 1; $ret; }
+        $if (bd_has(&skip, &r.test_id)) { s.skipped_n <- s.skipped_n + 1; $ret; }
+    }
+    r.fname <- _uf_copy(&s.fname);
+    $if (!r.has_line) { r.line <- s.cline; r.has_line <- true; }
+    $if (r.range.len() == 0) { r.range <- cr; r.rid <- s.vid; }
+    $if (!r.has_col) { r.col <- s.ccol; r.has_col <- true; }
+    r.end_col <- s.cend;
+    r.test <- _uf_copy(name);
+    s.results.push(*r);
+    s.sev_sum[r.sev] <- s.sev_sum[r.sev] + bd_rank_value(r.sev);
+    s.conf_sum[r.conf] <- s.conf_sum[r.conf] + bd_rank_value(r.conf);
+}
+$fn: bd_run_list(s: &mut BdScan, ct: uint64) -> void {
+    $var: $list[str] order <- bd_check_order(ct);
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: $list[uint8] id <- _uf_lit(order[i]);
+        $if (bd_enabled(s, &id)) {
+            $var: BdIssue r <- bd_blank();
+            s.err <- false;
+            $var: bool fired <- bd_dispatch(s, &id, &mut r);
+            $if (fired && !s.err) { bd_finish(s, &mut r, bd_test_index(&id), &_uf_lit(bd_test_names()[bd_test_index(&id)])); }
+        }
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- B001: the blacklist
+$fn: bd_bl_parse(recs: &$list[$list[uint8]]) -> $list[BdBlRec] {
+    $var: $list[BdBlRec] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < recs.len() as uint64) {
+        $var: $list[$list[uint8]] f <- bd_fields(&recs[i]);
+        $var: uint64 sev <- BD_MEDIUM;
+        $if (_uf_eq(&f[4], "LOW")) { sev <- BD_LOW; } $elif (_uf_eq(&f[4], "HIGH")) { sev <- BD_HIGH; }
+        o.push(BdBlRec{ kind: f[0][0], id: _uf_copy(&f[1]), name: _uf_copy(&f[2]), cwe: _uf_num_parse(&f[3]), sev: sev, quals: bd_split_tilde(&f[5]), msg: _uf_copy(&f[6]) });
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: bd_bl_issue(s: &mut BdScan, f: &BdBlRec, name: &$list[uint8]) -> BdIssue {
+    $var: BdIssue r <- bd_blank();
+    $var: uint64 sev <- f.sev;
+    $var: uint64 cwe <- f.cwe;
+    $var: $list[uint8] msg <- [];
+    $var: $list[uint8] m <- f.msg;
+    $var: uint64 i <- 0;
+    $while (i < m.len() as uint64) {
+        $if (i + 6 <= m.len() as uint64 && m[i] == '{' && m[i + 1] == 'n' && m[i + 2] == 'a' && m[i + 3] == 'm' && m[i + 4] == 'e' && m[i + 5] == '}') { _uf_catl(&mut msg, name); i <- i + 6; }
+        $else { msg.push(m[i]); i <- i + 1; }
+    }
+    bd_set(&mut r, sev, BD_HIGH, cwe, &msg);
+    r.ident <- _uf_copy(name);
+    r.test_id <- _uf_copy(&f.id);
+    $ret r;
+}
+$fn: _uf_num_parse(t: &$list[uint8]) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { v <- v * 10 + (t[i] - '0') as uint64; i <- i + 1; }
+    $ret v;
+}
+$fn: bd_split_tilde(t: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == '~') { o.push(cur); cur <- []; } $else { cur.push(t[i]); } i <- i + 1; }
+    o.push(cur);
+    $ret o;
+}
+$fn: bd_starts_with(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (b.len() > a.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len() as uint64) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# blacklisting.blacklist for the Call / Import / ImportFrom node under test
+$fn: bd_blacklist(s: &mut BdScan, kind_import: bool) -> void {
+    $var: uint64 node <- s.cnode;
+    $var: bool on <- false;
+    $var: uint64 i <- 0;
+    $while (i < s.bl.len() as uint64) {
+        $if (bd_enabled(s, &s.bl[i].id)) { on <- true; }
+        i <- i + 1;
+    }
+    $if (!on) { $ret; }
+    $if (!kind_import) {
+        $var: uint64 fn <- bd_node(s, node, 0);
+        $var: $list[uint8] name <- [];
+        $var: bool named <- true;
+        $var: $list[uint64] al <- bd_call_args(s);
+        $if (bd_is(s, fn, PYK_NAME) && _uf_eq(&bd_text(s, fn, 0), "__import__")) {
+            $if (al.len() > 0) {
+                $if (bd_is_str(s, al[0])) { name <- bd_str_value(s, al[0]); } $else { name <- _uf_lit("UNKNOWN"); }
+            }
+        } $else {
+            name <- _uf_copy(&s.cqual);
+            $if (_uf_eq(&name, "importlib.import_module") || _uf_eq(&name, "importlib.__import__")) {
+                $var: uint64 v <- PY_NIL;
+                $if (al.len() > 0) { v <- bd_arg_value(s, al[0]); }
+                $else {
+                    $if (!bd_has_kw(s, "name")) { $ret; }
+                    v <- bd_kwv(s, "name");
+                }
+                $if (bd_is_strv(s, v)) { name <- _uf_copy(&s.vt[v]); } $else { named <- false; }
+            }
+        }
+        $if (!named) { $ret; }
+        i <- 0;
+        $while (i < s.bl.len() as uint64) {
+            $if (s.bl[i].kind == 'C' && bd_enabled(s, &s.bl[i].id)) {
+                $var: uint64 k <- 0;
+                $while (k < s.bl[i].quals.len() as uint64) {
+                    $if (_uf_same(&name, &s.bl[i].quals[k])) {
+                        $var: BdIssue r <- bd_bl_issue(s, &s.bl[i], &name);
+                        bd_finish(s, &mut r, 9999, &_uf_lit("blacklist"));
+                        $ret;
+                    }
+                    k <- k + 1;
+                }
+            }
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $var: $list[uint8] prefix <- [];
+    $var: bool is_from <- py_kind(&s.a, node) == PYK_IMPORTFROM;
+    $if (is_from && bd_has_text(s, node, 0)) { prefix <- bd_text(s, node, 0); prefix.push('.'); }
+    $var: $list[uint64] names <- bd_list(s, node, 0);
+    $if (is_from) { names <- bd_list(s, node, 1); }
+    i <- 0;
+    $while (i < s.bl.len() as uint64) {
+        $if (s.bl[i].kind == 'I' && bd_enabled(s, &s.bl[i].id)) {
+            $var: uint64 a <- 0;
+            $while (a < names.len() as uint64) {
+                $var: $list[uint8] full <- _uf_copy(&prefix);
+                $var: $list[uint8] an <- bd_text(s, names[a], 0);
+                _uf_catl(&mut full, &an);
+                $var: uint64 k <- 0;
+                $while (k < s.bl[i].quals.len() as uint64) {
+                    $if (bd_starts_with(&full, &s.bl[i].quals[k])) {
+                        $var: BdIssue r <- bd_bl_issue(s, &s.bl[i], &an);
+                        bd_finish(s, &mut r, 9999, &_uf_lit("blacklist"));
+                        $ret;
+                    }
+                    k <- k + 1;
+                }
+                a <- a + 1;
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- the walk
+$fn: bd_set_context(s: &mut BdScan, n: uint64) -> void {
+    s.vid <- s.vid + 1;
+    s.cnode <- n;
+    s.cln <- n;
+    s.cfile <- false;
+    $var: uint64 k <- py_kind(&s.a, n);
+    $if (bd_has_lineno(k)) {
+        s.cline <- bd_lineno(s, n); s.ccol <- bd_col(s, n); s.cend <- bd_end_col(s, n);
+    } $else { s.cline <- 0; s.ccol <- 0; s.cend <- 0; }
+}
+$fn: bd_visit(s: &mut BdScan, n: uint64) -> void {
+    $var: uint64 k <- py_kind(&s.a, n);
+    bd_set_context(s, n);
+    $if (k == PYK_CALL) {
+        s.cqual <- bd_call_name(s, n);
+        s.cname <- bd_last_part(&s.cqual);
+        bd_run_list(s, 0);
+        bd_blacklist(s, false);
+    }
+    $elif (k == PYK_FUNCTIONDEF) { bd_run_list(s, 2); }
+    $elif (k == PYK_ASSERT) { bd_run_list(s, 3); }
+    $elif (k == PYK_EXCEPTHANDLER) { bd_run_list(s, 4); }
+    $elif (k == PYK_IMPORT) {
+        $var: $list[uint64] names <- bd_list(s, n, 0);
+        $var: uint64 i <- 0;
+        $while (i < names.len() as uint64) {
+            $var: $list[uint8] nm <- bd_text(s, names[i], 0);
+            $if (bd_has_text(s, names[i], 1)) { bd_alias_set(s, &bd_text(s, names[i], 1), &nm); }
+            s.imports.push(_uf_copy(&nm));
+            i <- i + 1;
+        }
+        bd_blacklist(s, true);
+    }
+    $elif (k == PYK_IMPORTFROM) {
+        $var: $list[uint64] names2 <- bd_list(s, n, 1);
+        $var: uint64 j <- 0;
+        $if (!bd_has_text(s, n, 0)) {
+            $while (j < names2.len() as uint64) {
+                $var: $list[uint8] nm2 <- bd_text(s, names2[j], 0);
+                $if (bd_has_text(s, names2[j], 1)) { bd_alias_set(s, &bd_text(s, names2[j], 1), &nm2); }
+                s.imports.push(_uf_copy(&nm2));
+                j <- j + 1;
+            }
+        } $else {
+            $var: $list[uint8] mod <- bd_text(s, n, 0);
+            $while (j < names2.len() as uint64) {
+                $var: $list[uint8] full <- _uf_copy(&mod);
+                full.push('.');
+                _uf_catl(&mut full, &bd_text(s, names2[j], 0));
+                $if (bd_has_text(s, names2[j], 1)) { bd_alias_set(s, &bd_text(s, names2[j], 1), &full); }
+                $else { bd_alias_set(s, &bd_text(s, names2[j], 0), &full); }
+                s.imports.push(_uf_copy(&full));
+                j <- j + 1;
+            }
+        }
+        bd_blacklist(s, true);
+    }
+    $elif (k == PYK_CONSTANT) {
+        $if (bd_is_str(s, n)) {
+            s.cstr <- bd_str_value(s, n);
+            $var: uint64 p <- s.parent[n];
+            $if (!bd_is(s, p, PYK_EXPR)) {
+                s.cln <- p;
+                bd_run_list(s, 1);
+            }
+        }
+    }
+}
+$fn: bd_walk(s: &mut BdScan, n: uint64) -> void {
+    $var: uint64 k <- py_kind(&s.a, n);
+    $var: uint64 nf <- py_kind_nfields(k);
+    $var: uint64 f <- 0;
+    $while (f < nf) {
+        $var: uint64 tag <- py_get_tag(&s.a, n, f);
+        $if (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+            $var: $list[uint64] l <- s.a.lists[py_get_val(&s.a, n, f)];
+            $var: uint64 i <- 0;
+            $while (i < l.len() as uint64) {
+                $if (l[i] != PY_NIL) {
+                    $if (i + 1 < l.len() as uint64) { s.sib[l[i]] <- l[i + 1]; } $else { s.sib[l[i]] <- PY_NIL; }
+                    s.parent[l[i]] <- n;
+                    bd_visit(s, l[i]);
+                    bd_walk(s, l[i]);
+                }
+                i <- i + 1;
+            }
+        } $elif (tag == PYV_NODE) {
+            $var: uint64 c <- py_get_val(&s.a, n, f);
+            s.sib[c] <- PY_NIL;
+            s.parent[c] <- n;
+            bd_visit(s, c);
+            bd_walk(s, c);
+        }
+        f <- f + 1;
+    }
+}
+
+# bytes.splitlines + the loc count of metrics.count_locs
+$fn: bd_count_loc(d: &$list[uint8]) -> uint64 {
+    $var: uint64 loc <- 0;
+    $var: uint64 n <- d.len() as uint64;
+    $var: uint64 p <- 0;
+    $while (p < n) {
+        $var: uint64 e <- p;
+        $while (e < n && d[e] != 10 && d[e] != 13) { e <- e + 1; }
+        $var: uint64 b <- p;
+        $while (b < e && (d[b] == ' ' || (d[b] >= 9 && d[b] <= 13))) { b <- b + 1; }
+        $if (b < e && d[b] != '#') { loc <- loc + 1; }
+        $if (e < n && d[e] == 13 && e + 1 < n && d[e + 1] == 10) { e <- e + 1; }
+        p <- e + 1;
+    }
+    $ret loc;
+}
+$fn: bd_new_file(name: &$list[uint8]) -> BdFile {
+    $ret BdFile{ name: _uf_copy(name), loc: 0, nosec: 0, skipped_tests: 0, sev: [0, 0, 0, 0], conf: [0, 0, 0, 0], ok: true, reason: [] };
+}
+# scan one file's source: appends the issues to `out`, fills the file record. Returns false when the file could not be parsed.
+$fn: bd_strip_bom(src: &$list[uint8]) -> $list[uint8] {
+    $if (src.len() >= 3 && src[0] == 0xef && src[1] == 0xbb && src[2] == 0xbf) {
+        $var: $list[uint8] o <- [];
+        $var: uint64 i <- 3;
+        $while (i < src.len() as uint64) { o.push(src[i]); i <- i + 1; }
+        $ret o;
+    }
+    $ret _uf_copy(src);
+}
+$fn: security_lint_scan_source(o: &BdOpts, name: &$list[uint8], src0: &$list[uint8], out: &mut $list[BdIssue], fm: &mut BdFile) -> bool {
+    $var: $list[uint8] src <- bd_strip_bom(src0);
+    *fm <- bd_new_file(name);
+    fm.loc <- bd_count_loc(&src);
+    $var: PyAst a <- py_parse(&src, 0);
+    $if (!a.ok) { fm.ok <- false; fm.reason <- _uf_lit("syntax error while parsing AST from file"); $ret false; }
+    $var: uint64 nn <- a.nk.len() as uint64;
+    $var: $list[uint64] par <- [];
+    $var: $list[uint64] sb <- [];
+    $var: uint64 z <- 0;
+    $while (z < nn) { par.push(PY_NIL); sb.push(PY_NIL); z <- z + 1; }
+    $var: BdScan s <- BdScan{ a: a, parent: par, sib: sb, fname: _uf_copy(name), data: _uf_copy(&src), o: *o, nl: [], ns: [], ak: [], av: [], imports: [], results: [],
+        nosec_n: 0, skipped_n: 0, sev_sum: [0, 0, 0, 0], conf_sum: [0, 0, 0, 0], vid: 1, cnode: PY_NIL, cline: 0, ccol: 0, cend: 0, c_has_pos: false, crange: [], cqual: [], cname: [],
+        cmodule: [], c_has_module: false, cstr: [], c_has_str: false, c_is_bytes: false, vk: [], vt: [], vn: [], vkids: [], bl: bd_bl_parse(&security_lint_blacklist_records()), err: false,
+        cln: PY_NIL, cfile: false, cmsg: [] };
+    $if (!o.ignore_nosec) { bd_collect_nosec(&mut s); }
+    bd_walk(&mut s, s.a.root);
+    # the File tests
+    s.cnode <- s.a.root; s.cln <- s.a.root; s.cfile <- true; s.cline <- 0; s.ccol <- 0; s.cend <- 0;
+    bd_run_list(&mut s, 5);
+    fm.nosec <- s.nosec_n;
+    fm.skipped_tests <- s.skipped_n;
+    fm.sev <- s.sev_sum;
+    fm.conf <- s.conf_sum;
+    $var: uint64 i <- 0;
+    $while (i < s.results.len() as uint64) { out.push(s.results[i]); i <- i + 1; }
+    $ret true;
+}

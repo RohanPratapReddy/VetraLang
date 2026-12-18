@@ -53,7 +53,7 @@ Part `security_lint` of the module `code_quality`; all parts share the facade `v
 | boolean results | `uint64` 1 or 0 | none |
 | `Result[T, E]` | status `int64` (0 success, else `ERR_SECURITY_LINT_*`) | generics |
 
-Functions: `security_lint_parse_id`, `security_lint_level_from_flags`, `security_lint_issue_reported`, `security_lint_id_in_list`, `security_lint_skip_matches`, `security_lint_exit_code`; stubs `security_lint_scan`, `security_lint_format`, `security_lint_baseline`, `security_lint_main`. Existing modules reused: none.
+Functions: `security_lint_parse_id`, `security_lint_level_from_flags`, `security_lint_issue_reported`, `security_lint_id_in_list`, `security_lint_skip_matches`, `security_lint_exit_code`; built: `security_lint_main`, `security_lint_scan_source`, `security_lint_blacklist_records`, `security_lint_baseline_parse`, `security_lint_baseline_compare`, `security_lint_issue_equal`, `security_lint_config_yaml`, `security_lint_config_ini`. Existing modules reused: none.
 
 ## Part `code_format` (converted from black)
 

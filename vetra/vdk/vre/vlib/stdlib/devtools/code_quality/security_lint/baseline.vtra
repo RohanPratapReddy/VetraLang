@@ -1,0 +1,243 @@
+$lang: 6;
+# ============================================================================
+# security_lint baseline.vtra : the baseline report (-b) of bandit: a JSON report read back as issues; a new finding is one with no equal issue in the baseline
+# (equal: text, severity, CWE, confidence, file name, test name and test id). JSON errors are reported with a short reason, not Python's exact wording.
+# ============================================================================
+$import: ../unused_find/scan;
+$import: ./core;
+
+$struct: BdJs { $list[uint8] s; uint64 p; bool bad; $list[uint8] msg; }
+
+$fn: bj_ws(j: &mut BdJs) -> void {
+    $while (j.p < j.s.len() as uint64 && (j.s[j.p] == 32 || j.s[j.p] == 9 || j.s[j.p] == 10 || j.s[j.p] == 13)) { j.p <- j.p + 1; }
+}
+$fn: bj_fail(j: &mut BdJs, m: str) -> void { $if (!j.bad) { j.bad <- true; j.msg <- _uf_lit(m); } }
+$fn: bj_hexv(c: uint8) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as int64 + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A') as int64 + 10; }
+    $ret -1;
+}
+$fn: bj_u4(j: &mut BdJs) -> int64 {
+    $if (j.p + 4 > j.s.len() as uint64) { bj_fail(j, "Invalid \\uXXXX escape"); $ret -1; }
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $var: int64 h <- bj_hexv(j.s[j.p + i]);
+        $if (h < 0) { bj_fail(j, "Invalid \\uXXXX escape"); $ret -1; }
+        v <- v * 16 + h;
+        i <- i + 1;
+    }
+    j.p <- j.p + 4;
+    $ret v;
+}
+$fn: bj_utf8(o: &mut $list[uint8], c: uint64) -> void {
+    $if (c < 0x80) { o.push(c as uint8); }
+    $elif (c < 0x800) { o.push((0xc0 + c // 64) as uint8); o.push((0x80 + c % 64) as uint8); }
+    $elif (c < 0x10000) { o.push((0xe0 + c // 4096) as uint8); o.push((0x80 + (c // 64) % 64) as uint8); o.push((0x80 + c % 64) as uint8); }
+    $else { o.push((0xf0 + c // 262144) as uint8); o.push((0x80 + (c // 4096) % 64) as uint8); o.push((0x80 + (c // 64) % 64) as uint8); o.push((0x80 + c % 64) as uint8); }
+}
+# a JSON string at j.p (the opening quote)
+$fn: bj_str(j: &mut BdJs) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (j.p >= j.s.len() as uint64 || j.s[j.p] != 34) { bj_fail(j, "Expecting string"); $ret o; }
+    j.p <- j.p + 1;
+    $while (j.p < j.s.len() as uint64 && !j.bad) {
+        $var: uint8 c <- j.s[j.p];
+        $if (c == 34) { j.p <- j.p + 1; $ret o; }
+        $if (c != 92) { o.push(c); j.p <- j.p + 1; $continue; }
+        j.p <- j.p + 1;
+        $if (j.p >= j.s.len() as uint64) { $break; }
+        $var: uint8 e <- j.s[j.p];
+        j.p <- j.p + 1;
+        $if (e == 'n') { o.push(10); } $elif (e == 't') { o.push(9); } $elif (e == 'r') { o.push(13); } $elif (e == 'b') { o.push(8); } $elif (e == 'f') { o.push(12); }
+        $elif (e == '"' || e == 92 || e == '/') { o.push(e); }
+        $elif (e == 'u') {
+            $var: int64 u <- bj_u4(j);
+            $if (u >= 0xd800 && u < 0xdc00 && j.p + 1 < j.s.len() as uint64 && j.s[j.p] == 92 && j.s[j.p + 1] == 'u') {
+                j.p <- j.p + 2;
+                $var: int64 lo <- bj_u4(j);
+                $if (lo >= 0xdc00 && lo < 0xe000) { u <- 0x10000 + (u - 0xd800) * 1024 + (lo - 0xdc00); }
+            }
+            $if (u >= 0) { bj_utf8(&mut o, u as uint64); }
+        }
+        $else { bj_fail(j, "Invalid \\escape"); }
+    }
+    bj_fail(j, "Unterminated string");
+    $ret o;
+}
+$fn: bj_skip(j: &mut BdJs) -> void {
+    bj_ws(j);
+    $if (j.p >= j.s.len() as uint64) { bj_fail(j, "Expecting value"); $ret; }
+    $var: uint8 c <- j.s[j.p];
+    $if (c == 34) { bj_str(j); $ret; }
+    $if (c == '{' || c == '[') {
+        $var: uint8 close <- ']';
+        $if (c == '{') { close <- '}'; }
+        j.p <- j.p + 1;
+        bj_ws(j);
+        $if (j.p < j.s.len() as uint64 && j.s[j.p] == close) { j.p <- j.p + 1; $ret; }
+        $while (!j.bad) {
+            bj_ws(j);
+            $if (c == '{') { bj_str(j); bj_ws(j); $if (j.p < j.s.len() as uint64 && j.s[j.p] == ':') { j.p <- j.p + 1; } $else { bj_fail(j, "Expecting ':' delimiter"); $ret; } }
+            bj_skip(j);
+            bj_ws(j);
+            $if (j.p < j.s.len() as uint64 && j.s[j.p] == ',') { j.p <- j.p + 1; $continue; }
+            $if (j.p < j.s.len() as uint64 && j.s[j.p] == close) { j.p <- j.p + 1; $ret; }
+            bj_fail(j, "Expecting ',' delimiter");
+        }
+        $ret;
+    }
+    # number, true, false, null
+    $var: uint64 st <- j.p;
+    $while (j.p < j.s.len() as uint64 && j.s[j.p] != ',' && j.s[j.p] != '}' && j.s[j.p] != ']' && j.s[j.p] != 32 && j.s[j.p] != 10 && j.s[j.p] != 13 && j.s[j.p] != 9) { j.p <- j.p + 1; }
+    $if (j.p == st) { bj_fail(j, "Expecting value"); }
+}
+# an integer value at j.p
+$fn: bj_int(j: &mut BdJs) -> uint64 {
+    bj_ws(j);
+    $var: uint64 v <- 0;
+    $var: uint64 st <- j.p;
+    $while (j.p < j.s.len() as uint64 && j.s[j.p] >= '0' && j.s[j.p] <= '9') { v <- v * 10 + (j.s[j.p] - '0') as uint64; j.p <- j.p + 1; }
+    $if (j.p == st) { bj_skip(j); }
+    $ret v;
+}
+$fn: bj_rank(t: &$list[uint8]) -> uint64 {
+    $if (_uf_eq(t, "UNDEFINED")) { $ret 0; }
+    $if (_uf_eq(t, "LOW")) { $ret 1; }
+    $if (_uf_eq(t, "MEDIUM")) { $ret 2; }
+    $if (_uf_eq(t, "HIGH")) { $ret 3; }
+    $ret 99;
+}
+# one result object into an issue; the missing key (Python's KeyError) is returned, empty when all are there
+$fn: bj_issue(j: &mut BdJs, is: &mut BdIssue) -> $list[uint8] {
+    $var: $list[$list[uint8]] seen <- [];
+    bj_ws(j);
+    $if (j.p >= j.s.len() as uint64 || j.s[j.p] != '{') { bj_fail(j, "Expecting value"); $ret []; }
+    j.p <- j.p + 1;
+    bj_ws(j);
+    $if (j.p < j.s.len() as uint64 && j.s[j.p] == '}') { j.p <- j.p + 1; }
+    $else {
+        $while (!j.bad) {
+            bj_ws(j);
+            $var: $list[uint8] k <- bj_str(j);
+            bj_ws(j);
+            $if (j.p < j.s.len() as uint64 && j.s[j.p] == ':') { j.p <- j.p + 1; } $else { bj_fail(j, "Expecting ':' delimiter"); $break; }
+            bj_ws(j);
+            $if (_uf_eq(&k, "filename")) { is.fname <- bj_str(j); }
+            $elif (_uf_eq(&k, "issue_severity")) { is.sev <- bj_rank(&bj_str(j)); }
+            $elif (_uf_eq(&k, "issue_confidence")) { is.conf <- bj_rank(&bj_str(j)); }
+            $elif (_uf_eq(&k, "issue_text")) { is.text <- bj_str(j); }
+            $elif (_uf_eq(&k, "test_name")) { is.test <- bj_str(j); }
+            $elif (_uf_eq(&k, "test_id")) { is.test_id <- bj_str(j); }
+            $elif (_uf_eq(&k, "issue_cwe")) {
+                bj_ws(j);
+                $if (j.p < j.s.len() as uint64 && j.s[j.p] == '{') {
+                    j.p <- j.p + 1;
+                    bj_ws(j);
+                    $if (j.p < j.s.len() as uint64 && j.s[j.p] == '}') { j.p <- j.p + 1; }
+                    $else {
+                        $while (!j.bad) {
+                            bj_ws(j);
+                            $var: $list[uint8] k2 <- bj_str(j);
+                            bj_ws(j);
+                            $if (j.p < j.s.len() as uint64 && j.s[j.p] == ':') { j.p <- j.p + 1; } $else { bj_fail(j, "Expecting ':' delimiter"); $break; }
+                            $if (_uf_eq(&k2, "id")) { is.cwe <- bj_int(j); } $else { bj_skip(j); }
+                            bj_ws(j);
+                            $if (j.p < j.s.len() as uint64 && j.s[j.p] == ',') { j.p <- j.p + 1; $continue; }
+                            $if (j.p < j.s.len() as uint64 && j.s[j.p] == '}') { j.p <- j.p + 1; }
+                            $else { bj_fail(j, "Expecting ',' delimiter"); }
+                            $break;
+                        }
+                    }
+                } $else { bj_skip(j); }
+            }
+            $else { bj_skip(j); }
+            seen.push(_uf_copy(&k));
+            bj_ws(j);
+            $if (j.p < j.s.len() as uint64 && j.s[j.p] == ',') { j.p <- j.p + 1; $continue; }
+            $if (j.p < j.s.len() as uint64 && j.s[j.p] == '}') { j.p <- j.p + 1; }
+            $else { bj_fail(j, "Expecting ',' delimiter"); }
+            $break;
+        }
+    }
+    $if (j.bad) { $ret []; }
+    $var: $list[str] need <- ["issue_severity", "code", "filename", "issue_cwe", "issue_confidence", "issue_text", "test_name", "test_id", "line_number", "line_range"];
+    $var: uint64 i <- 0;
+    $while (i < need.len() as uint64) {
+        $var: bool found <- false;
+        $var: uint64 q <- 0;
+        $while (q < seen.len() as uint64) { $if (_uf_eq(&seen[q], need[i])) { found <- true; } q <- q + 1; }
+        $if (!found) { $var: $list[uint8] m <- _uf_lit("'"); _uf_cat(&mut m, need[i]); m.push(39); $ret m; }
+        i <- i + 1;
+    }
+    $ret [];
+}
+# the issues of the "results" of the report; false with the reason in `msg` when it cannot be read
+$fn: security_lint_baseline_parse(src: &$list[uint8], items: &mut $list[BdIssue], msg: &mut $list[uint8]) -> bool {
+    $var: BdJs j <- BdJs{ s: _uf_copy(src), p: 0, bad: false, msg: [] };
+    bj_ws(&mut j);
+    $if (j.p >= j.s.len() as uint64 || j.s[j.p] != '{') { *msg <- _uf_lit("Expecting value: line 1 column 1 (char 0)"); $ret false; }
+    j.p <- j.p + 1;
+    $var: bool got <- false;
+    bj_ws(&mut j);
+    $if (j.p < j.s.len() as uint64 && j.s[j.p] == '}') { *msg <- _uf_lit("'results'"); $ret false; }
+    $while (!j.bad) {
+        bj_ws(&mut j);
+        $var: $list[uint8] k <- bj_str(&mut j);
+        bj_ws(&mut j);
+        $if (j.p < j.s.len() as uint64 && j.s[j.p] == ':') { j.p <- j.p + 1; } $else { bj_fail(&mut j, "Expecting ':' delimiter"); $break; }
+        bj_ws(&mut j);
+        $if (_uf_eq(&k, "results")) {
+            got <- true;
+            $if (j.p >= j.s.len() as uint64 || j.s[j.p] != '[') { bj_skip(&mut j); }
+            $else {
+                j.p <- j.p + 1;
+                bj_ws(&mut j);
+                $if (j.p < j.s.len() as uint64 && j.s[j.p] == ']') { j.p <- j.p + 1; }
+                $else {
+                    $while (!j.bad) {
+                        $var: BdIssue is <- bd_blank();
+                        $var: $list[uint8] miss <- bj_issue(&mut j, &mut is);
+                        $if (miss.len() > 0) { *msg <- miss; $ret false; }
+                        items.push(is);
+                        bj_ws(&mut j);
+                        $if (j.p < j.s.len() as uint64 && j.s[j.p] == ',') { j.p <- j.p + 1; $continue; }
+                        $if (j.p < j.s.len() as uint64 && j.s[j.p] == ']') { j.p <- j.p + 1; }
+                        $else { bj_fail(&mut j, "Expecting ',' delimiter"); }
+                        $break;
+                    }
+                }
+            }
+        } $else { bj_skip(&mut j); }
+        bj_ws(&mut j);
+        $if (j.p < j.s.len() as uint64 && j.s[j.p] == ',') { j.p <- j.p + 1; $continue; }
+        $break;
+    }
+    $if (j.bad) { *msg <- _uf_copy(&j.msg); $ret false; }
+    $if (!got) { *msg <- _uf_lit("'results'"); $ret false; }
+    $ret true;
+}
+$fn: security_lint_issue_equal(a: &BdIssue, b: &BdIssue) -> bool {
+    $ret a.sev == b.sev && a.conf == b.conf && a.cwe == b.cwe && _uf_same(&a.text, &b.text) && _uf_same(&a.fname, &b.fname) && _uf_same(&a.test, &b.test) && _uf_same(&a.test_id, &b.test_id);
+}
+# the findings not in the baseline (indexes into `issues`, among those at or above the levels) and for each the equal findings
+$fn: security_lint_baseline_compare(issues: &$list[BdIssue], base: &$list[BdIssue], sev_min: uint64, conf_min: uint64, unm: &mut $list[uint64], cands: &mut $list[$list[uint64]]) -> void {
+    $var: $list[uint64] res <- [];
+    $var: uint64 i <- 0;
+    $while (i < issues.len() as uint64) { $if (issues[i].sev >= sev_min && issues[i].conf >= conf_min) { res.push(i); } i <- i + 1; }
+    i <- 0;
+    $while (i < res.len() as uint64) {
+        $var: bool in_base <- false;
+        $var: uint64 b <- 0;
+        $while (b < base.len() as uint64 && !in_base) { $if (security_lint_issue_equal(&issues[res[i]], &base[b])) { in_base <- true; } b <- b + 1; }
+        $if (!in_base) {
+            unm.push(res[i]);
+            $var: $list[uint64] c <- [];
+            $var: uint64 q <- 0;
+            $while (q < res.len() as uint64) { $if (security_lint_issue_equal(&issues[res[i]], &issues[res[q]])) { c.push(res[q]); } q <- q + 1; }
+            cands.push(c);
+        }
+        i <- i + 1;
+    }
+}

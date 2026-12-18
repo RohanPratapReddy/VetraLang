@@ -1,0 +1,408 @@
+$lang: 6;
+# security_lint_core.vtra : the engine of bandit 1.9.4 over sources the caller has read: the node walk (BanditNodeVisitor), the test context (Context), `# nosec` comments,
+#   the result filter and the metrics. The tests themselves are in tests.vtra, the reports in report.vtra, the command line in api.vtra.
+#   Python values that bandit reads from the tree (Context._get_literal_value) are kept in an arena: BdScan.vk/vt/vn/vkids, index PY_NIL is Python None.
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/api;
+$import: ../unused_find/scan;
+$import: ./errors;
+$import: ./blacklist;
+
+# severity and confidence ranks: index in bandit's RANKING
+$const: uint64 BD_UNDEFINED <- 0;
+$const: uint64 BD_LOW <- 1;
+$const: uint64 BD_MEDIUM <- 2;
+$const: uint64 BD_HIGH <- 3;
+# value kinds
+$const: uint8 BV_STR <- 1;
+$const: uint8 BV_BYTES <- 2;
+$const: uint8 BV_INT <- 3;
+$const: uint8 BV_FLOAT <- 4;
+$const: uint8 BV_COMPLEX <- 5;
+$const: uint8 BV_LIST <- 6;
+$const: uint8 BV_TUPLE <- 7;
+$const: uint8 BV_SET <- 8;
+$const: uint8 BV_DICT <- 9;
+$const: uint8 BV_OTHER <- 10;
+# the tests, in the order bandit runs them (the plugin entry points sorted by name); BD_NTEST is the blacklist (B001)
+$const: uint64 BD_NTEST <- 42;
+
+$struct: BdIssue {
+    uint64 sev; uint64 conf; uint64 cwe; $list[uint8] text; $list[uint8] test_id; $list[uint8] test; $list[uint8] ident;
+    bool has_line; uint64 line; bool has_col; uint64 col; uint64 end_col; $list[uint64] range; $list[uint8] fname; uint64 rid;
+}
+$struct: BdBlRec { uint8 kind; $list[uint8] id; $list[uint8] name; uint64 cwe; uint64 sev; $list[$list[uint8]] quals; $list[uint8] msg; }
+$struct: BdOpts {
+    $list[$list[uint8]] on;
+    $list[$list[uint8]] tmp_dirs; $list[$list[uint8]] sh_sub; $list[$list[uint8]] sh_shell; $list[$list[uint8]] sh_none; $list[$list[uint8]] bad_ssl;
+    uint64 dsa_high; uint64 dsa_med; uint64 rsa_high; uint64 rsa_med; uint64 ec_high; uint64 ec_med;
+    bool tec_pass; bool tec_cont; $list[$list[uint8]] mk_names; $list[$list[uint8]] mk_calls; $list[$list[uint8]] assert_skips;
+    bool ignore_nosec;
+}
+$struct: BdScan {
+    PyAst a; $list[uint64] parent; $list[uint64] sib; $list[uint8] fname; $list[uint8] data; BdOpts o;
+    $list[uint64] nl; $list[$list[$list[uint8]]] ns;
+    $list[$list[uint8]] ak; $list[$list[uint8]] av; $list[$list[uint8]] imports;
+    $list[BdIssue] results; uint64 nosec_n; uint64 skipped_n; $list[uint64] sev_sum; $list[uint64] conf_sum;
+    uint64 vid; uint64 cnode; uint64 cline; uint64 ccol; uint64 cend; bool c_has_pos; $list[uint64] crange; $list[uint8] cqual; $list[uint8] cname;
+    $list[uint8] cmodule; bool c_has_module; $list[uint8] cstr; bool c_has_str; bool c_is_bytes;
+    $list[uint8] vk; $list[$list[uint8]] vt; $list[int64] vn; $list[$list[uint64]] vkids;
+    $list[BdBlRec] bl; bool err; uint64 cln; bool cfile; $list[uint8] cmsg;
+}
+
+# ---------------------------------------------------------------- small helpers
+$fn: bd_upper(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $var: uint8 c <- t[i]; $if (c >= 'a' && c <= 'z') { c <- c - 32; } o.push(c); i <- i + 1; }
+    $ret o;
+}
+$fn: bd_has(l: &$list[$list[uint8]], t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { $if (_uf_same(&l[i], t)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# t.split('.')
+$fn: bd_split_dots(t: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= t.len() as uint64) {
+        $if (i == t.len() as uint64 || t[i] == '.') { o.push(cur); cur <- []; } $else { cur.push(t[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: bd_last_part(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[$list[uint8]] p <- bd_split_dots(t);
+    $ret p[p.len() as uint64 - 1];
+}
+# the Python text of a decimal number
+$fn: bd_dec(o: &mut $list[uint8], v: int64) -> void {
+    $if (v < 0) { o.push('-'); $var: uint64 m <- (0 - v) as uint64; _uf_num(o, m); $ret; }
+    _uf_num(o, v as uint64);
+}
+# is the text a zero number literal (digits before an exponent or j are all 0)
+$fn: bd_text_zero(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == 'e' || c == 'E' || c == 'j' || c == 'J') { $break; }
+        $if (c >= '1' && c <= '9') { $ret false; }
+        $if (c == 'x' || c == 'X' || c == 'o' || c == 'O' || c == 'b' || c == 'B') { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# does a float literal equal the small integer n (0 or 1)
+$fn: bd_float_is(t: &$list[uint8], n: int64) -> bool {
+    $var: $list[uint8] digs <- [];
+    $var: int64 frac <- 0;
+    $var: bool seen_dot <- false;
+    $var: int64 ex <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == '.') { seen_dot <- true; }
+        $elif (c == '_') { }
+        $elif (c == 'e' || c == 'E') {
+            i <- i + 1;
+            $var: bool neg <- false;
+            $if (i < t.len() as uint64 && (t[i] == '-' || t[i] == '+')) { neg <- t[i] == '-'; i <- i + 1; }
+            $while (i < t.len() as uint64 && t[i] >= '0' && t[i] <= '9') { ex <- ex * 10 + (t[i] - '0') as int64; i <- i + 1; }
+            $if (neg) { ex <- 0 - ex; }
+            $break;
+        }
+        $else { digs.push(c); $if (seen_dot) { frac <- frac + 1; } }
+        i <- i + 1;
+    }
+    $var: uint64 b <- 0;
+    $while (b < digs.len() as uint64 && digs[b] == '0') { b <- b + 1; }
+    $if (b == digs.len() as uint64) { $ret n == 0; }
+    $if (n == 0) { $ret false; }
+    # digits after the leading zeros must be 1 followed by z zeros, and the scale 10^(ex - frac + z) must be 1
+    $if (digs[b] != '1') { $ret false; }
+    $var: int64 z <- 0;
+    $var: uint64 q <- b + 1;
+    $while (q < digs.len() as uint64) { $if (digs[q] != '0') { $ret false; } z <- z + 1; q <- q + 1; }
+    $ret ex - frac + z == 0;
+}
+
+# ---------------------------------------------------------------- tree access
+$fn: bd_kind(s: &BdScan, n: uint64) -> uint64 { $ret py_kind(&s.a, n); }
+$fn: bd_node(s: &BdScan, n: uint64, f: uint64) -> uint64 {
+    $if (n == PY_NIL || py_get_tag(&s.a, n, f) != PYV_NODE) { $ret PY_NIL; }
+    $ret py_get_val(&s.a, n, f);
+}
+$fn: bd_list(s: &BdScan, n: uint64, f: uint64) -> $list[uint64] {
+    $if (n == PY_NIL || py_get_tag(&s.a, n, f) != PYV_LIST) { $ret []; }
+    $ret s.a.lists[py_get_val(&s.a, n, f)];
+}
+$fn: bd_text(s: &BdScan, n: uint64, f: uint64) -> $list[uint8] {
+    $if (n == PY_NIL || py_get_tag(&s.a, n, f) != PYV_STR) { $ret []; }
+    $ret _uf_copy(&s.a.strs[py_get_val(&s.a, n, f)]);
+}
+$fn: bd_has_text(s: &BdScan, n: uint64, f: uint64) -> bool { $ret n != PY_NIL && py_get_tag(&s.a, n, f) == PYV_STR; }
+$fn: bd_is(s: &BdScan, n: uint64, k: uint64) -> bool { $ret n != PY_NIL && py_kind(&s.a, n) == k; }
+# a Constant holding a str / bytes / None / bool / number
+$fn: bd_is_const(s: &BdScan, n: uint64) -> bool { $ret bd_is(s, n, PYK_CONSTANT); }
+$fn: bd_is_str(s: &BdScan, n: uint64) -> bool { $ret bd_is(s, n, PYK_CONSTANT) && py_get_tag(&s.a, n, 0) == PYV_STR; }
+$fn: bd_is_bytes(s: &BdScan, n: uint64) -> bool { $ret bd_is(s, n, PYK_CONSTANT) && py_get_tag(&s.a, n, 0) == PYV_BYTES; }
+$fn: bd_const_tag(s: &BdScan, n: uint64) -> uint64 { $ret py_get_tag(&s.a, n, 0); }
+$fn: bd_str_value(s: &BdScan, n: uint64) -> $list[uint8] { $ret bd_text(s, n, 0); }
+$fn: bd_lineno(s: &BdScan, n: uint64) -> uint64 { $ret py_line_of(&s.a, s.a.nb[n]); }
+$fn: bd_end_lineno(s: &BdScan, n: uint64) -> uint64 {
+    $var: uint64 e <- s.a.ne[n];
+    $if (e > s.a.nb[n]) { e <- e - 1; }
+    $ret py_line_of(&s.a, e);
+}
+$fn: bd_col(s: &BdScan, n: uint64) -> uint64 { $ret py_col_of(&s.a, s.a.nb[n]); }
+$fn: bd_end_col(s: &BdScan, n: uint64) -> uint64 { $ret py_col_of(&s.a, s.a.ne[n]); }
+# does the node kind carry lineno (ast: stmt, expr, arg, keyword, alias, excepthandler, pattern, type_param)
+$fn: bd_has_lineno(k: uint64) -> bool {
+    $ret !(k == PYK_MODULE || k == PYK_EXPRESSION || k == PYK_ARGUMENTS || k == PYK_COMPREHENSION || k == PYK_WITHITEM || k == PYK_MATCH_CASE);
+}
+# the children of a node in field order (ast.iter_child_nodes); strip leaves out the fields body, orelse, handlers and finalbody as utils.linerange does
+$fn: bd_children(s: &BdScan, n: uint64, strip: bool) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 k <- py_kind(&s.a, n);
+    $var: uint64 nf <- s.a.nf[n];
+    $var: uint64 cnt <- py_kind_nfields(k);
+    $var: uint64 f <- 0;
+    $while (f < cnt) {
+        $var: uint64 tag <- s.a.ft[nf + f] as uint64;
+        $var: bool skip <- false;
+        $if (strip) {
+            $var: str fname <- py_field_name(k, f);
+            skip <- fname == "body" || fname == "orelse" || fname == "handlers" || fname == "finalbody";
+        }
+        $if (!skip) {
+            $if (tag == PYV_NODE) { o.push(s.a.fv[nf + f]); }
+            $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+                $var: $list[uint64] l <- s.a.lists[s.a.fv[nf + f]];
+                $var: uint64 i <- 0;
+                $while (i < l.len() as uint64) { $if (l[i] != PY_NIL) { o.push(l[i]); } i <- i + 1; }
+            }
+        }
+        f <- f + 1;
+    }
+    $ret o;
+}
+# utils.calc_linerange: min and max lineno over the node and its descendants (no end_lineno)
+$fn: bd_calc_range(s: &BdScan, n: uint64, lo: &mut uint64, hi: &mut uint64, skip_body: bool) -> void {
+    $var: uint64 k <- py_kind(&s.a, n);
+    $var: uint64 a <- 9999999999;
+    $var: uint64 b <- 0;
+    $var: bool any <- false;
+    $if (bd_has_lineno(k)) { a <- bd_lineno(s, n); b <- a; any <- true; }
+    $var: $list[uint64] ch <- bd_children(s, n, false);
+    $var: uint64 i <- 0;
+    $while (i < ch.len() as uint64) {
+        $var: uint64 cl <- 0;
+        $var: uint64 ch2 <- 0;
+        bd_calc_range(s, ch[i], &mut cl, &mut ch2, false);
+        $if (cl < a) { a <- cl; }
+        $if (ch2 > b || !any) { $if (ch2 > b) { b <- ch2; } }
+        any <- true;
+        i <- i + 1;
+    }
+    *lo <- a;
+    *hi <- b;
+}
+# utils.linerange
+$fn: bd_linerange(s: &BdScan, n: uint64) -> $list[uint64] {
+    $var: uint64 k <- py_kind(&s.a, n);
+    $var: $list[uint64] o <- [];
+    $if (bd_has_lineno(k)) {
+        $var: uint64 a <- bd_lineno(s, n);
+        $var: uint64 b <- bd_end_lineno(s, n);
+        $while (a <= b) { o.push(a); a <- a + 1; }
+        $ret o;
+    }
+    $var: uint64 lo <- 9999999999;
+    $var: uint64 hi <- 0;
+    $var: bool any <- false;
+    $var: $list[uint64] ch <- bd_children(s, n, true);
+    $var: uint64 i <- 0;
+    $while (i < ch.len() as uint64) {
+        $var: uint64 cl <- 0;
+        $var: uint64 chh <- 0;
+        bd_calc_range(s, ch[i], &mut cl, &mut chh, false);
+        $if (cl < lo) { lo <- cl; }
+        $if (chh > hi) { hi <- chh; }
+        any <- true;
+        i <- i + 1;
+    }
+    $if (!any || hi == 0) { lo <- 0; hi <- 1; }
+    $var: uint64 sb <- s.sib[n];
+    $if (sb != PY_NIL && bd_has_lineno(py_kind(&s.a, sb))) {
+        $var: uint64 sl <- bd_lineno(s, sb);
+        $if (sl > lo && sl - lo > 1) {
+            $var: uint64 x <- lo;
+            $while (x < sl) { o.push(x); x <- x + 1; }
+            $ret o;
+        }
+    }
+    $var: uint64 y <- lo;
+    $while (y <= hi) { o.push(y); y <- y + 1; }
+    $ret o;
+}
+
+# ---------------------------------------------------------------- aliases and names
+$fn: bd_alias_get(s: &BdScan, k: &$list[uint8], found: &mut bool) -> $list[uint8] {
+    $var: uint64 i <- s.ak.len() as uint64;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (_uf_same(&s.ak[i], k)) { *found <- true; $ret _uf_copy(&s.av[i]); }
+    }
+    *found <- false;
+    $ret [];
+}
+$fn: bd_alias_set(s: &mut BdScan, k: &$list[uint8], v: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.ak.len() as uint64) { $if (_uf_same(&s.ak[i], k)) { s.av[i] <- _uf_copy(v); $ret; } i <- i + 1; }
+    s.ak.push(_uf_copy(k));
+    s.av.push(_uf_copy(v));
+}
+# utils._get_attr_qual_name
+$fn: bd_attr_qual(s: &BdScan, n: uint64) -> $list[uint8] {
+    $if (bd_is(s, n, PYK_NAME)) {
+        $var: $list[uint8] id <- bd_text(s, n, 0);
+        $var: bool f <- false;
+        $var: $list[uint8] r <- bd_alias_get(s, &id, &mut f);
+        $if (f) { $ret r; }
+        $ret id;
+    }
+    $if (bd_is(s, n, PYK_ATTRIBUTE)) {
+        $var: $list[uint8] name <- bd_attr_qual(s, bd_node(s, n, 0));
+        name.push('.');
+        _uf_catl(&mut name, &bd_text(s, n, 1));
+        $var: bool f2 <- false;
+        $var: $list[uint8] r2 <- bd_alias_get(s, &name, &mut f2);
+        $if (f2) { $ret r2; }
+        $ret name;
+    }
+    $ret [];
+}
+# utils.get_call_name
+$fn: bd_call_name(s: &BdScan, call: uint64) -> $list[uint8] {
+    $var: uint64 fn <- bd_node(s, call, 0);
+    $if (bd_is(s, fn, PYK_NAME)) {
+        $var: $list[uint8] id <- bd_text(s, fn, 0);
+        $var: bool f <- false;
+        $var: $list[uint8] r <- bd_alias_get(s, &id, &mut f);
+        $if (f) { $ret r; }
+        $ret id;
+    }
+    $if (bd_is(s, fn, PYK_ATTRIBUTE)) { $ret bd_attr_qual(s, fn); }
+    $ret [];
+}
+# utils.get_qual_attr
+$fn: bd_qual_attr(s: &BdScan, n: uint64) -> $list[uint8] {
+    $if (!bd_is(s, n, PYK_ATTRIBUTE)) { $ret []; }
+    $var: uint64 v <- bd_node(s, n, 0);
+    $var: $list[uint8] prefix <- [];
+    $if (bd_is(s, v, PYK_NAME)) {
+        $var: $list[uint8] id <- bd_text(s, v, 0);
+        $var: bool f <- false;
+        $var: $list[uint8] r <- bd_alias_get(s, &id, &mut f);
+        $if (f) { prefix <- r; } $else { prefix <- id; }
+    }
+    prefix.push('.');
+    _uf_catl(&mut prefix, &bd_text(s, n, 1));
+    $ret prefix;
+}
+
+# ---------------------------------------------------------------- literal values (Context._get_literal_value)
+$fn: bd_new(s: &mut BdScan, k: uint8, t: &$list[uint8], n: int64) -> uint64 {
+    s.vk.push(k); s.vt.push(_uf_copy(t)); s.vn.push(n); s.vkids.push([]);
+    $ret s.vk.len() as uint64 - 1;
+}
+$fn: bd_new_str(s: &mut BdScan, t: str) -> uint64 { $ret bd_new(s, BV_STR, &_uf_lit(t), 0); }
+$fn: bd_literal(s: &mut BdScan, n: uint64) -> uint64 {
+    $if (n == PY_NIL) { $ret PY_NIL; }
+    $var: uint64 k <- py_kind(&s.a, n);
+    $if (k == PYK_CONSTANT) {
+        $var: uint64 tag <- py_get_tag(&s.a, n, 0);
+        $if (tag == PYV_BOOL) { $if (py_get_val(&s.a, n, 0) == 1) { $ret bd_new_str(s, "True"); } $ret bd_new_str(s, "False"); }
+        $if (tag == PYV_NULL) { $ret bd_new_str(s, "None"); }
+        $if (tag == PYV_STR) { $ret bd_new(s, BV_STR, &s.a.strs[py_get_val(&s.a, n, 0)], 0); }
+        $if (tag == PYV_BYTES) { $ret bd_new(s, BV_BYTES, &s.a.strs[py_get_val(&s.a, n, 0)], 0); }
+        $if (tag == PYV_INT) { $ret bd_new(s, BV_INT, &[], py_get_val(&s.a, n, 0) as int64); }
+        $if (tag == PYV_BIGINT) { $ret bd_new(s, BV_INT, &s.a.strs[py_get_val(&s.a, n, 0)], 0); }
+        $if (tag == PYV_FLOAT) { $ret bd_new(s, BV_FLOAT, &s.a.strs[py_get_val(&s.a, n, 0)], 0); }
+        $if (tag == PYV_COMPLEX) { $ret bd_new(s, BV_COMPLEX, &s.a.strs[py_get_val(&s.a, n, 0)], 0); }
+        $ret bd_new(s, BV_OTHER, &_uf_lit("Ellipsis"), 0);
+    }
+    $if (k == PYK_LIST || k == PYK_TUPLE || k == PYK_SET) {
+        $var: $list[uint64] el <- bd_list(s, n, 0);
+        $var: uint8 kk <- BV_LIST;
+        $if (k == PYK_TUPLE) { kk <- BV_TUPLE; } $elif (k == PYK_SET) { kk <- BV_SET; }
+        $var: $list[uint64] kids <- [];
+        $var: uint64 i <- 0;
+        $while (i < el.len() as uint64) { kids.push(bd_literal(s, el[i])); i <- i + 1; }
+        $var: uint64 v <- bd_new(s, kk, &[], 0);
+        s.vkids[v] <- kids;
+        $ret v;
+    }
+    $if (k == PYK_DICT) { $ret bd_new(s, BV_DICT, &[], 0); }
+    $if (k == PYK_NAME) { $ret bd_new(s, BV_STR, &bd_text(s, n, 0), 0); }
+    $ret PY_NIL;
+}
+# the value of a call argument or keyword: the attribute name when the node has one, else the literal
+$fn: bd_arg_value(s: &mut BdScan, n: uint64) -> uint64 {
+    $if (bd_is(s, n, PYK_ATTRIBUTE)) { $ret bd_new(s, BV_STR, &bd_text(s, n, 1), 0); }
+    $ret bd_literal(s, n);
+}
+# Python truth of a literal value
+$fn: bd_truthy(s: &BdScan, v: uint64) -> bool {
+    $if (v == PY_NIL) { $ret false; }
+    $var: uint8 k <- s.vk[v];
+    $if (k == BV_STR || k == BV_BYTES) { $ret s.vt[v].len() > 0; }
+    $if (k == BV_INT) { $if (s.vt[v].len() > 0) { $ret !bd_text_zero(&s.vt[v]); } $ret s.vn[v] != 0; }
+    $if (k == BV_FLOAT || k == BV_COMPLEX) { $ret !bd_text_zero(&s.vt[v]); }
+    $if (k == BV_LIST || k == BV_TUPLE || k == BV_SET) { $ret s.vkids[v].len() > 0; }
+    $ret true;
+}
+# v == "text"
+$fn: bd_veq_str(s: &BdScan, v: uint64, t: str) -> bool { $ret v != PY_NIL && s.vk[v] == BV_STR && _uf_eq(&s.vt[v], t); }
+$fn: bd_veq_text(s: &BdScan, v: uint64, t: &$list[uint8]) -> bool { $ret v != PY_NIL && s.vk[v] == BV_STR && _uf_same(&s.vt[v], t); }
+# v == n for a small integer (int or float value)
+$fn: bd_veq_int(s: &BdScan, v: uint64, n: int64) -> bool {
+    $if (v == PY_NIL) { $ret false; }
+    $if (s.vk[v] == BV_INT) { $ret s.vt[v].len() == 0 && s.vn[v] == n; }
+    $if (s.vk[v] == BV_FLOAT) { $ret bd_float_is(&s.vt[v], n); }
+    $ret false;
+}
+$fn: bd_is_int(s: &BdScan, v: uint64) -> bool { $ret v != PY_NIL && s.vk[v] == BV_INT; }
+$fn: bd_is_strv(s: &BdScan, v: uint64) -> bool { $ret v != PY_NIL && s.vk[v] == BV_STR; }
+
+# ---------------------------------------------------------------- issues
+$fn: bd_blank() -> BdIssue {
+    $ret BdIssue{ sev: 0, conf: 0, cwe: 0, text: [], test_id: [], test: [], ident: [], has_line: false, line: 0, has_col: false, col: 0, end_col: 0, range: [], fname: [], rid: 0 };
+}
+$fn: bd_set(r: &mut BdIssue, sev: uint64, conf: uint64, cwe: uint64, text: &$list[uint8]) -> void {
+    r.sev <- sev; r.conf <- conf; r.cwe <- cwe; r.text <- _uf_copy(text);
+}
+$fn: bd_set_s(r: &mut BdIssue, sev: uint64, conf: uint64, cwe: uint64, text: str) -> void {
+    r.sev <- sev; r.conf <- conf; r.cwe <- cwe; r.text <- _uf_lit(text);
+}
+$fn: bd_at_line(r: &mut BdIssue, line: uint64) -> void { r.has_line <- true; r.line <- line; }
+# the node's text: start line of a node
+$fn: bd_strs(names: &$list[str]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) { o.push(_uf_lit(names[i])); i <- i + 1; }
+    $ret o;
+}
+$fn: bd_new_scan_opts() -> BdOpts {
+    $var: $list[str] tmp <- ["/tmp", "/var/tmp", "/dev/shm"];
+    $var: $list[str] bad <- ["PROTOCOL_SSLv2", "SSLv2_METHOD", "SSLv23_METHOD", "PROTOCOL_SSLv3", "PROTOCOL_TLSv1", "SSLv3_METHOD", "TLSv1_METHOD", "PROTOCOL_TLSv1_1", "TLSv1_1_METHOD"];
+    $var: $list[str] sub <- ["subprocess.Popen", "subprocess.call", "subprocess.check_call", "subprocess.check_output", "subprocess.run"];
+    $var: $list[str] sh <- ["os.system", "os.popen", "os.popen2", "os.popen3", "os.popen4", "popen2.popen2", "popen2.popen3", "popen2.popen4", "popen2.Popen3", "popen2.Popen4", "commands.getoutput", "commands.getstatusoutput", "subprocess.getoutput", "subprocess.getstatusoutput"];
+    $var: $list[str] nosh <- ["os.execl", "os.execle", "os.execlp", "os.execlpe", "os.execv", "os.execve", "os.execvp", "os.execvpe", "os.spawnl", "os.spawnle", "os.spawnlp", "os.spawnlpe", "os.spawnv", "os.spawnve", "os.spawnvp", "os.spawnvpe", "os.startfile"];
+    $ret BdOpts{ on: [], tmp_dirs: bd_strs(&tmp), sh_sub: bd_strs(&sub), sh_shell: bd_strs(&sh), sh_none: bd_strs(&nosh), bad_ssl: bd_strs(&bad),
+        dsa_high: 1024, dsa_med: 2048, rsa_high: 1024, rsa_med: 2048, ec_high: 160, ec_med: 224,
+        tec_pass: false, tec_cont: false, mk_names: [], mk_calls: [], assert_skips: [], ignore_nosec: false };
+}

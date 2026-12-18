@@ -1,0 +1,1333 @@
+$lang: 6;
+# security_lint_report.vtra : the report formats of bandit 1.9.4: txt, screen, json, csv, custom, xml, yaml. The caller gives the clock text (`now`, "2026-12-17 10:00:00.000000+00:00" for txt and screen, "2026-12-17T10:00:00Z" for json and yaml).
+$import: ../unused_find/scan;
+$import: ./core;
+$import: ./ctx;
+$import: ./blacklist;
+$import: ./tests_a;
+$import: ./scan;
+
+# what a report needs from a run
+$struct: BdRun {
+    $list[BdIssue] issues; $list[BdFile] files; $list[$list[uint8]] src_names; $list[$list[uint8]] sources;
+    $list[$list[uint8]] skipped_names; $list[$list[uint8]] skipped_reasons; $list[$list[uint8]] excluded; $list[$list[uint8]] files_list;
+    uint64 sev_min; uint64 conf_min; uint64 lines; bool quiet; bool verbose; bool by_vuln; $list[uint8] now; $list[uint8] cwd; $list[uint8] template; bool has_template;
+    bool has_base; $list[uint64] unm; $list[$list[uint64]] cands;
+}
+
+$fn: bd_ansi(c: str) -> $list[uint8] { $var: $list[uint8] o <- []; o.push(27); o.push(91); _uf_cat(&mut o, c); o.push(109); $ret o; }
+$fn: bd_u(t: str) -> $list[uint8] { $ret _uf_lit(t); }
+$fn: bd_log(err: &mut $list[uint8], mod: str, level: str, msg: &$list[uint8]) -> void {
+    err.push('['); _uf_cat(err, mod); _uf_cat(err, "]\t"); _uf_cat(err, level); err.push(9); _uf_catl(err, msg); err.push(10);
+}
+$fn: bd_ranks() -> $list[str] { $ret ["UNDEFINED", "LOW", "MEDIUM", "HIGH"]; }
+$fn: bd_rank_text(r: uint64) -> $list[uint8] { $ret _uf_lit(bd_ranks()[r]); }
+$fn: bd_capital(r: uint64) -> $list[uint8] {
+    $var: $list[uint8] t <- _uf_lower(&bd_rank_text(r));
+    t[0] <- t[0] - 32;
+    $ret t;
+}
+$fn: bd_nl(o: &mut $list[uint8]) -> void { o.push(10); }
+# ---------------------------------------------------------------- urls and cwe
+$fn: bd_cwe_link(id: uint64) -> $list[uint8] {
+    $if (id == 0) { $ret []; }
+    $var: $list[uint8] t <- _uf_lit("https://cwe.mitre.org/data/definitions/");
+    _uf_num(&mut t, id);
+    _uf_cat(&mut t, ".html");
+    $ret t;
+}
+$fn: bd_cwe_str(id: uint64) -> $list[uint8] {
+    $if (id == 0) { $ret []; }
+    $var: $list[uint8] t <- _uf_lit("CWE-");
+    _uf_num(&mut t, id);
+    _uf_cat(&mut t, " (");
+    _uf_catl(&mut t, &bd_cwe_link(id));
+    t.push(')');
+    $ret t;
+}
+$fn: bd_url(test_id: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] base <- _uf_lit("https://bandit.readthedocs.io/en/1.9.4/");
+    $var: uint64 ti <- bd_test_index(test_id);
+    $if (ti != 9999) {
+        _uf_cat(&mut base, "plugins/");
+        _uf_catl(&mut base, &_uf_lower(test_id));
+        base.push('_');
+        _uf_cat(&mut base, bd_test_names()[ti]);
+        _uf_cat(&mut base, ".html");
+        $ret base;
+    }
+    $var: $list[$list[uint8]] recs <- security_lint_blacklist_records();
+    $var: uint64 i <- 0;
+    $while (i < recs.len() as uint64) {
+        $var: $list[$list[uint8]] f <- bd_fields(&recs[i]);
+        $if (_uf_same(&f[1], test_id)) {
+            $var: $list[uint8] id <- _uf_lower(&f[1]);
+            $var: $list[uint8] nm <- [];
+            $var: uint64 k <- 0;
+            $while (k < f[2].len() as uint64) { $if (f[2][k] == '_') { nm.push('-'); } $else { nm.push(f[2][k]); } k <- k + 1; }
+            nm <- _uf_lower(&nm);
+            _uf_cat(&mut base, "blacklists/blacklist_");
+            $if (f[1][1] == '3') {
+                _uf_cat(&mut base, "calls.html#");
+                $if (_uf_eq(&f[1], "B304") || _uf_eq(&f[1], "B305")) { id <- _uf_lit("b304-b305"); nm <- _uf_lit("ciphers-and-modes"); }
+                $if (_uf_eq(&f[1], "B313") || _uf_eq(&f[1], "B314") || _uf_eq(&f[1], "B315") || _uf_eq(&f[1], "B316") || _uf_eq(&f[1], "B317") || _uf_eq(&f[1], "B318") || _uf_eq(&f[1], "B319") || _uf_eq(&f[1], "B320")) { id <- _uf_lit("b313-b320"); }
+            } $else { _uf_cat(&mut base, "imports.html#"); }
+            _uf_catl(&mut base, &id);
+            base.push('-');
+            _uf_catl(&mut base, &nm);
+            $ret base;
+        }
+        i <- i + 1;
+    }
+    $ret base;
+}
+# ---------------------------------------------------------------- code excerpts (Issue.get_code)
+$fn: bd_src_of(r: &BdRun, name: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < r.src_names.len() as uint64) { $if (_uf_same(&r.src_names[i], name)) { $ret i; } i <- i + 1; }
+    $ret PY_NIL;
+}
+# the lines of a source as linecache reads them: universal newlines, each line keeps its \n
+$fn: bd_text_lines(d: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 st <- 0;
+    $if (d.len() >= 3 && d[0] == 0xef && d[1] == 0xbb && d[2] == 0xbf) { st <- 3; }
+    i <- st;
+    $while (i < d.len() as uint64) {
+        $var: uint8 c <- d[i];
+        $if (c == 13) { cur.push(10); o.push(cur); cur <- []; $if (i + 1 < d.len() as uint64 && d[i + 1] == 10) { i <- i + 1; } }
+        $elif (c == 10) { cur.push(10); o.push(cur); cur <- []; }
+        $else { cur.push(c); }
+        i <- i + 1;
+    }
+    $if (cur.len() > 0) { o.push(cur); }
+    $ret o;
+}
+$fn: bd_get_code(r: &BdRun, is: &BdIssue, max_lines: int64, tabbed: bool) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 si <- bd_src_of(r, &is.fname);
+    $if (si == PY_NIL) { $ret out; }
+    $var: $list[$list[uint8]] ls <- bd_text_lines(&r.sources[si]);
+    $var: int64 ml <- max_lines;
+    $if (ml < 1) { ml <- 1; }
+    $var: int64 lmin <- is.line as int64 - ml // 2;
+    $if (lmin < 1) { lmin <- 1; }
+    $var: int64 lmax <- lmin + is.range.len() as int64 + ml - 1;
+    $var: int64 ln <- lmin;
+    $while (ln < lmax) {
+        $if (ln as uint64 > ls.len() as uint64) { $break; }
+        _uf_num(&mut out, ln as uint64);
+        $if (tabbed) { out.push(9); } $else { out.push(' '); }
+        _uf_catl(&mut out, &ls[ln as uint64 - 1]);
+        ln <- ln + 1;
+    }
+    $ret out;
+}
+# ---------------------------------------------------------------- selection and sorting
+$fn: bd_selected(r: &BdRun) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $if (r.has_base) { $ret _uf_copy_u64(&r.unm); }
+    $var: uint64 i <- 0;
+    $while (i < r.issues.len() as uint64) {
+        $if (r.issues[i].sev >= r.sev_min && r.issues[i].conf >= r.conf_min) { o.push(i); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+# stable sort of the selected issues by file name, or by test name with by_vuln
+$fn: bd_sorted(r: &BdRun, sel: &$list[uint64]) -> $list[uint64] {
+    $var: $list[uint64] o <- _uf_copy_u64(sel);
+    $var: uint64 i <- 1;
+    $while (i < o.len() as uint64) {
+        $var: uint64 v <- o[i];
+        $var: uint64 j <- i;
+        $while (j > 0) {
+            $var: int64 c <- 0;
+            $if (r.by_vuln) { c <- _uf_cmp(&r.issues[o[j - 1]].test, &r.issues[v].test); } $else { c <- _uf_cmp(&r.issues[o[j - 1]].fname, &r.issues[v].fname); }
+            $if (c <= 0) { $break; }
+            o[j] <- o[j - 1];
+            j <- j - 1;
+        }
+        o[j] <- v;
+        i <- i + 1;
+    }
+    $ret o;
+}
+# per file counts of the severity and confidence labels: 8 numbers
+$fn: bd_file_counts(f: &BdFile, sev: bool, rank: uint64) -> uint64 {
+    $if (sev) { $ret f.sev[rank] // bd_rank_value(rank); }
+    $ret f.conf[rank] // bd_rank_value(rank);
+}
+# ---------------------------------------------------------------- txt and screen
+$fn: bd_issue_str(r: &BdRun, is: &BdIssue, color: bool, show_code: bool) -> $list[uint8] { $ret bd_issue_str2(r, is, color, 0, true, show_code); }
+$fn: bd_pad(o: &mut $list[uint8], n: uint64) -> void { $var: uint64 i <- 0; $while (i < n) { o.push(' '); i <- i + 1; } }
+$fn: bd_issue_str2(r: &BdRun, is: &BdIssue, color: bool, ind: uint64, show_lineno: bool, show_code: bool) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: $list[str] col <- ["", "94", "93", "91"];
+    bd_pad(&mut o, ind);
+    $if (color && is.sev > 0) { _uf_catl(&mut o, &bd_ansi(col[is.sev])); }
+    _uf_cat(&mut o, ">> Issue: [");
+    _uf_catl(&mut o, &is.test_id); o.push(':'); _uf_catl(&mut o, &is.test); _uf_cat(&mut o, "] ");
+    _uf_catl(&mut o, &is.text); bd_nl(&mut o);
+    bd_pad(&mut o, ind); _uf_cat(&mut o, "   Severity: "); _uf_catl(&mut o, &bd_capital(is.sev)); _uf_cat(&mut o, "   Confidence: "); _uf_catl(&mut o, &bd_capital(is.conf)); bd_nl(&mut o);
+    bd_pad(&mut o, ind); _uf_cat(&mut o, "   CWE: "); _uf_catl(&mut o, &bd_cwe_str(is.cwe)); bd_nl(&mut o);
+    bd_pad(&mut o, ind); _uf_cat(&mut o, "   More Info: "); _uf_catl(&mut o, &bd_url(&is.test_id)); bd_nl(&mut o);
+    bd_pad(&mut o, ind); _uf_cat(&mut o, "   Location: "); _uf_catl(&mut o, &is.fname); o.push(':');
+    $if (show_lineno) { _uf_num(&mut o, is.line); } o.push(':'); $if (show_lineno) { _uf_num(&mut o, is.col); }
+    $if (color) { _uf_catl(&mut o, &bd_ansi("0")); }
+    $if (show_code) {
+        $var: $list[uint8] code <- bd_get_code(r, is, r.lines as int64, true);
+        bd_nl(&mut o);
+        bd_pad(&mut o, ind);
+        $var: uint64 i <- 0;
+        $while (i < code.len() as uint64) {
+            o.push(code[i]);
+            $if (code[i] == 10) { bd_pad(&mut o, ind); }
+            i <- i + 1;
+        }
+    }
+    $ret o;
+}
+# the findings of the text report: with a baseline an issue with several candidates shows no location and lists them
+$fn: bd_text_findings(r: &BdRun, sel: &$list[uint64], color: bool, out: &mut $list[uint8]) -> void {
+    $var: uint64 k <- 0;
+    $while (k < sel.len() as uint64) {
+        $var: uint64 ix <- sel[k];
+        $if (!r.has_base || r.cands[k].len() == 1) { _uf_catl(out, &bd_issue_str2(r, &r.issues[ix], color, 0, true, true)); bd_nl(out); }
+        $else {
+            _uf_catl(out, &bd_issue_str2(r, &r.issues[ix], color, 0, false, false)); bd_nl(out);
+            bd_nl(out); _uf_cat(out, "-- Candidate Issues --"); bd_nl(out);
+            $var: uint64 c <- 0;
+            $while (c < r.cands[k].len() as uint64) {
+                _uf_catl(out, &bd_issue_str2(r, &r.issues[r.cands[k][c]], color, 10, true, true)); bd_nl(out);
+                bd_nl(out); bd_nl(out);
+                c <- c + 1;
+            }
+        }
+        $var: uint64 d <- 0;
+        $while (d < 50) { out.push('-'); d <- d + 1; }
+        bd_nl(out);
+        k <- k + 1;
+    }
+}
+$fn: bd_report_text(r: &BdRun, color: bool, out: &mut $list[uint8]) -> void {
+    $var: $list[uint64] sel <- bd_selected(r);
+    $if (r.quiet && sel.len() == 0) { $ret; }
+    $var: $list[uint8] hd <- bd_ansi("95");
+    $var: $list[uint8] hz <- bd_ansi("0");
+    $if (color) { _uf_catl(out, &hd); }
+    _uf_cat(out, "Run started:"); _uf_catl(out, &r.now);
+    $if (color) { _uf_catl(out, &hz); }
+    bd_nl(out);
+    $if (r.verbose) {
+        $if (color) { _uf_catl(out, &hd); }
+        _uf_cat(out, "Files in scope ("); _uf_num(out, r.files_list.len() as uint64); _uf_cat(out, "):");
+        $if (color) { _uf_catl(out, &hz); }
+        bd_nl(out);
+        $var: uint64 i <- 0;
+        $while (i < r.files_list.len() as uint64) {
+            $var: uint64 fi <- 0;
+            $var: uint64 sv <- 0;
+            $var: uint64 cf <- 0;
+            $while (fi < r.files.len() as uint64) {
+                $if (_uf_same(&r.files[fi].name, &r.files_list[i])) {
+                    $var: uint64 q <- 0;
+                    $while (q < 4) { sv <- sv + r.files[fi].sev[q]; cf <- cf + r.files[fi].conf[q]; q <- q + 1; }
+                }
+                fi <- fi + 1;
+            }
+            o_tab(out); _uf_catl(out, &r.files_list[i]); _uf_cat(out, " (score: {SEVERITY: "); _uf_num(out, sv); _uf_cat(out, ", CONFIDENCE: "); _uf_num(out, cf); _uf_cat(out, "})"); bd_nl(out);
+            i <- i + 1;
+        }
+        $if (color) { _uf_catl(out, &hd); }
+        _uf_cat(out, "Files excluded ("); _uf_num(out, r.excluded.len() as uint64); _uf_cat(out, "):");
+        $if (color) { _uf_catl(out, &hz); }
+        bd_nl(out);
+        i <- 0;
+        $while (i < r.excluded.len() as uint64) { o_tab(out); _uf_catl(out, &r.excluded[i]); bd_nl(out); i <- i + 1; }
+    }
+    $if (color) { _uf_catl(out, &hd); }
+    bd_nl(out);
+    _uf_cat(out, "Test results:");
+    $if (color) { _uf_catl(out, &hz); }
+    bd_nl(out);
+    $if (sel.len() == 0) { o_tab(out); _uf_cat(out, "No issues identified."); bd_nl(out); }
+    $else {
+        bd_text_findings(r, &sel, color, out);
+    }
+    $if (color) { _uf_catl(out, &hd); }
+    bd_nl(out);
+    _uf_cat(out, "Code scanned:");
+    $if (color) { _uf_catl(out, &hz); }
+    bd_nl(out);
+    $var: uint64 loc <- 0;
+    $var: uint64 nos <- 0;
+    $var: uint64 skt <- 0;
+    $var: uint64 fi2 <- 0;
+    $while (fi2 < r.files.len() as uint64) { loc <- loc + r.files[fi2].loc; nos <- nos + r.files[fi2].nosec; skt <- skt + r.files[fi2].skipped_tests; fi2 <- fi2 + 1; }
+    o_tab(out); _uf_cat(out, "Total lines of code: "); _uf_num(out, loc); bd_nl(out);
+    o_tab(out); _uf_cat(out, "Total lines skipped (#nosec): "); _uf_num(out, nos); bd_nl(out);
+    $if (!color) { o_tab(out); _uf_cat(out, "Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): "); _uf_num(out, skt); bd_nl(out); }
+    $if (color) { _uf_catl(out, &hd); }
+    bd_nl(out);
+    _uf_cat(out, "Run metrics:");
+    $if (color) { _uf_catl(out, &hz); }
+    bd_nl(out);
+    $var: uint64 cr <- 0;
+    $while (cr < 2) {
+        o_tab(out);
+        $if (cr == 0) { _uf_cat(out, "Total issues (by severity):"); } $else { _uf_cat(out, "Total issues (by confidence):"); }
+        bd_nl(out);
+        $var: uint64 rk <- 0;
+        $while (rk < 4) {
+            o_tab(out); o_tab(out); _uf_catl(out, &bd_capital(rk)); _uf_cat(out, ": ");
+            $var: uint64 tot <- 0;
+            $var: uint64 fj <- 0;
+            $while (fj < r.files.len() as uint64) { $if (r.files[fj].ok) { tot <- tot + bd_file_counts(&r.files[fj], cr == 0, rk); } fj <- fj + 1; }
+            _uf_num(out, tot); bd_nl(out);
+            rk <- rk + 1;
+        }
+        cr <- cr + 1;
+    }
+    $if (color) { _uf_catl(out, &hd); }
+    _uf_cat(out, "Files skipped ("); _uf_num(out, r.skipped_names.len() as uint64); _uf_cat(out, "):");
+    $if (color) { _uf_catl(out, &hz); }
+    bd_nl(out);
+    $var: uint64 sk <- 0;
+    $while (sk < r.skipped_names.len() as uint64) { o_tab(out); _uf_catl(out, &r.skipped_names[sk]); _uf_cat(out, " ("); _uf_catl(out, &r.skipped_reasons[sk]); out.push(')'); bd_nl(out); sk <- sk + 1; }
+}
+$fn: o_tab(o: &mut $list[uint8]) -> void { o.push(9); }
+
+# ---------------------------------------------------------------- json
+$fn: bd_json_str(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    o.push(34);
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == 34) { o.push(92); o.push(34); }
+        $elif (c == 92) { o.push(92); o.push(92); }
+        $elif (c == 10) { o.push(92); o.push('n'); }
+        $elif (c == 13) { o.push(92); o.push('r'); }
+        $elif (c == 9) { o.push(92); o.push('t'); }
+        $elif (c == 8) { o.push(92); o.push('b'); }
+        $elif (c == 12) { o.push(92); o.push('f'); }
+        $elif (c < 32 || c == 127) { _uf_cat(o, "\\u"); bd_hexd(o, c as uint64, 4); }
+        $elif (c < 128) { o.push(c); }
+        $else {
+            $var: uint64 cp <- 0;
+            $var: uint64 n <- 1;
+            $if (c >= 0xf0) { cp <- (c - 0xf0) as uint64; n <- 4; } $elif (c >= 0xe0) { cp <- (c - 0xe0) as uint64; n <- 3; } $else { cp <- (c - 0xc0) as uint64; n <- 2; }
+            $var: uint64 k <- 1;
+            $while (k < n && i + k < t.len() as uint64) { cp <- cp * 64 + (t[i + k] - 0x80) as uint64; k <- k + 1; }
+            i <- i + n - 1;
+            $if (cp >= 0x10000) {
+                $var: uint64 v <- cp - 0x10000;
+                _uf_cat(o, "\\u"); bd_hexd(o, 0xd800 + v // 1024, 4);
+                _uf_cat(o, "\\u"); bd_hexd(o, 0xdc00 + v % 1024, 4);
+            } $else { _uf_cat(o, "\\u"); bd_hexd(o, cp, 4); }
+        }
+        i <- i + 1;
+    }
+    o.push(34);
+}
+$fn: bd_ind(o: &mut $list[uint8], n: uint64) -> void { $var: uint64 i <- 0; $while (i < n * 2) { o.push(' '); i <- i + 1; } }
+$fn: bd_json_key(o: &mut $list[uint8], depth: uint64, k: str) -> void {
+    bd_ind(o, depth);
+    bd_json_str(o, &_uf_lit(k));
+    _uf_cat(o, ": ");
+}
+$fn: bd_json_counts(r: &BdRun, f: &BdFile, depth: uint64, o: &mut $list[uint8], tot: bool) -> void {
+    $var: $list[str] cn <- ["UNDEFINED", "LOW", "MEDIUM", "HIGH"];
+    # keys in sorted order: CONFIDENCE.HIGH, LOW, MEDIUM, UNDEFINED, SEVERITY.HIGH ..., loc, nosec, skipped_tests
+    $var: $list[uint64] order <- [3, 1, 2, 0];
+    $var: uint64 pass <- 0;
+    $while (pass < 2) {
+        $var: uint64 q <- 0;
+        $while (q < 4) {
+            $var: uint64 rk <- order[q];
+            $var: uint64 v <- 0;
+            $if (tot) {
+                $var: uint64 fj <- 0;
+                $while (fj < r.files.len() as uint64) { $if (r.files[fj].ok) { v <- v + bd_file_counts(&r.files[fj], pass == 1, rk); } fj <- fj + 1; }
+            } $else { v <- bd_file_counts(f, pass == 1, rk); }
+            $var: $list[uint8] key <- _uf_lit("CONFIDENCE.");
+            $if (pass == 1) { key <- _uf_lit("SEVERITY."); }
+            _uf_cat(&mut key, cn[rk]);
+            bd_ind(o, depth); bd_json_str(o, &key); _uf_cat(o, ": "); _uf_num(o, v); _uf_cat(o, ",\n");
+            q <- q + 1;
+        }
+        pass <- pass + 1;
+    }
+    $var: uint64 loc <- 0; $var: uint64 nos <- 0; $var: uint64 skt <- 0;
+    $if (tot) {
+        $var: uint64 fi <- 0;
+        $while (fi < r.files.len() as uint64) { loc <- loc + r.files[fi].loc; nos <- nos + r.files[fi].nosec; skt <- skt + r.files[fi].skipped_tests; fi <- fi + 1; }
+    } $else { loc <- f.loc; nos <- f.nosec; skt <- f.skipped_tests; }
+    bd_json_key(o, depth, "loc"); _uf_num(o, loc); _uf_cat(o, ",\n");
+    bd_json_key(o, depth, "nosec"); _uf_num(o, nos); _uf_cat(o, ",\n");
+    bd_json_key(o, depth, "skipped_tests"); _uf_num(o, skt); bd_nl(o);
+}
+$fn: bd_json_counts_k(r: &BdRun, f: &BdFile, depth: uint64, o: &mut $list[uint8], tot: bool) -> void {
+    $if (tot || f.ok) { bd_json_counts(r, f, depth, o, tot); $ret; }
+    bd_json_key(o, depth, "loc"); _uf_num(o, f.loc); _uf_cat(o, ",\n");
+    bd_json_key(o, depth, "nosec"); _uf_num(o, f.nosec); _uf_cat(o, ",\n");
+    bd_json_key(o, depth, "skipped_tests"); _uf_num(o, f.skipped_tests); bd_nl(o);
+}
+# the members of one issue object at depth d (the keys of Issue.as_dict, plus more_info and, with a baseline, candidates); the braces belong to the caller
+$fn: bd_json_obj(r: &BdRun, ix: uint64, d: uint64, more: bool, out: &mut $list[uint8]) -> void {
+    $var: uint64 ci <- PY_NIL;
+    $if (r.has_base && more) {
+        $var: uint64 u <- 0;
+        $while (u < r.unm.len() as uint64) { $if (r.unm[u] == ix) { ci <- u; } u <- u + 1; }
+    }
+    $if (ci != PY_NIL && r.cands[ci].len() > 1) {
+        bd_json_key(out, d, "candidates"); _uf_cat(out, "[\n");
+        $var: uint64 q <- 0;
+        $while (q < r.cands[ci].len() as uint64) {
+            bd_ind(out, d + 1); _uf_cat(out, "{\n");
+            bd_json_obj(r, r.cands[ci][q], d + 2, false, out);
+            bd_ind(out, d + 1);
+            $if (q + 1 < r.cands[ci].len() as uint64) { _uf_cat(out, "},\n"); } $else { _uf_cat(out, "}\n"); }
+            q <- q + 1;
+        }
+        bd_ind(out, d); _uf_cat(out, "],\n");
+    }
+    bd_json_key(out, d, "code"); bd_json_str(out, &bd_get_code(r, &r.issues[ix], r.lines as int64, false)); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "col_offset"); _uf_num(out, r.issues[ix].col); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "end_col_offset"); _uf_num(out, r.issues[ix].end_col); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "filename"); bd_json_str(out, &r.issues[ix].fname); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "issue_confidence"); bd_json_str(out, &bd_rank_text(r.issues[ix].conf)); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "issue_cwe");
+    $if (r.issues[ix].cwe == 0) { _uf_cat(out, "{},\n"); }
+    $else {
+        _uf_cat(out, "{\n");
+        bd_json_key(out, d + 1, "id"); _uf_num(out, r.issues[ix].cwe); _uf_cat(out, ",\n");
+        bd_json_key(out, d + 1, "link"); bd_json_str(out, &bd_cwe_link(r.issues[ix].cwe)); bd_nl(out);
+        bd_ind(out, d); _uf_cat(out, "},\n");
+    }
+    bd_json_key(out, d, "issue_severity"); bd_json_str(out, &bd_rank_text(r.issues[ix].sev)); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "issue_text"); bd_json_str(out, &r.issues[ix].text); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "line_number"); _uf_num(out, r.issues[ix].line); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "line_range");
+    $if (r.issues[ix].range.len() == 0) { _uf_cat(out, "[],\n"); }
+    $else {
+        _uf_cat(out, "[\n");
+        $var: uint64 z <- 0;
+        $while (z < r.issues[ix].range.len() as uint64) {
+            bd_ind(out, d + 1); _uf_num(out, r.issues[ix].range[z]);
+            $if (z + 1 < r.issues[ix].range.len() as uint64) { out.push(','); }
+            bd_nl(out);
+            z <- z + 1;
+        }
+        bd_ind(out, d); _uf_cat(out, "],\n");
+    }
+    $if (more) { bd_json_key(out, d, "more_info"); bd_json_str(out, &bd_url(&r.issues[ix].test_id)); _uf_cat(out, ",\n"); }
+    bd_json_key(out, d, "test_id"); bd_json_str(out, &r.issues[ix].test_id); _uf_cat(out, ",\n");
+    bd_json_key(out, d, "test_name"); bd_json_str(out, &r.issues[ix].test); bd_nl(out);
+}
+$fn: bd_report_json(r: &BdRun, out: &mut $list[uint8]) -> void {
+    $var: $list[uint64] sel <- bd_sorted(r, &bd_selected(r));
+    _uf_cat(out, "{\n");
+    bd_json_key(out, 1, "errors");
+    $if (r.skipped_names.len() == 0) { _uf_cat(out, "[],\n"); }
+    $else {
+        _uf_cat(out, "[\n");
+        $var: uint64 i <- 0;
+        $while (i < r.skipped_names.len() as uint64) {
+            _uf_cat(out, "    {\n");
+            bd_json_key(out, 3, "filename"); bd_json_str(out, &r.skipped_names[i]); _uf_cat(out, ",\n");
+            bd_json_key(out, 3, "reason"); bd_json_str(out, &r.skipped_reasons[i]); bd_nl(out);
+            $if (i + 1 < r.skipped_names.len() as uint64) { _uf_cat(out, "    },\n"); } $else { _uf_cat(out, "    }\n"); }
+            i <- i + 1;
+        }
+        _uf_cat(out, "  ],\n");
+    }
+    bd_json_key(out, 1, "generated_at"); bd_json_str(out, &r.now); _uf_cat(out, ",\n");
+    bd_json_key(out, 1, "metrics"); _uf_cat(out, "{\n");
+    # file names and _totals in byte order
+    $var: $list[$list[uint8]] keys <- [];
+    $var: uint64 fi <- 0;
+    $while (fi < r.files.len() as uint64) { keys.push(_uf_copy(&r.files[fi].name)); fi <- fi + 1; }
+    keys.push(_uf_lit("_totals"));
+    $var: $list[uint64] ord <- [];
+    fi <- 0;
+    $while (fi < keys.len() as uint64) { ord.push(fi); fi <- fi + 1; }
+    $var: uint64 a <- 1;
+    $while (a < ord.len() as uint64) {
+        $var: uint64 v <- ord[a];
+        $var: uint64 b <- a;
+        $while (b > 0 && _uf_cmp(&keys[ord[b - 1]], &keys[v]) > 0) { ord[b] <- ord[b - 1]; b <- b - 1; }
+        ord[b] <- v;
+        a <- a + 1;
+    }
+    $var: uint64 oi <- 0;
+    $while (oi < ord.len() as uint64) {
+        $var: uint64 ki <- ord[oi];
+        bd_ind(out, 2); bd_json_str(out, &keys[ki]); _uf_cat(out, ": {\n");
+        $if (ki < r.files.len() as uint64) { bd_json_counts_k(r, &r.files[ki], 3, out, false); }
+        $else { bd_json_counts_k(r, &r.files[0], 3, out, true); }
+        $if (oi + 1 < ord.len() as uint64) { _uf_cat(out, "    },\n"); } $else { _uf_cat(out, "    }\n"); }
+        oi <- oi + 1;
+    }
+    _uf_cat(out, "  },\n");
+    bd_json_key(out, 1, "results");
+    $if (sel.len() == 0) { _uf_cat(out, "[]\n"); }
+    $else {
+        _uf_cat(out, "[\n");
+        $var: uint64 k <- 0;
+        $while (k < sel.len() as uint64) {
+            $var: uint64 ix <- sel[k];
+            bd_ind(out, 2); _uf_cat(out, "{\n");
+            bd_json_obj(r, ix, 3, true, out);
+            $if (k + 1 < sel.len() as uint64) { _uf_cat(out, "    },\n"); } $else { _uf_cat(out, "    }\n"); }
+            k <- k + 1;
+        }
+        _uf_cat(out, "  ]\n");
+    }
+    out.push('}');
+}
+
+# ---------------------------------------------------------------- csv
+$fn: bd_csv_field(o: &mut $list[uint8], t: &$list[uint8]) -> void {
+    $var: bool q <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == ',' || t[i] == 34 || t[i] == 10 || t[i] == 13) { q <- true; } i <- i + 1; }
+    $if (!q) { _uf_catl(o, t); $ret; }
+    o.push(34);
+    i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == 34) { o.push(34); } o.push(t[i]); i <- i + 1; }
+    o.push(34);
+}
+$fn: bd_report_csv(r: &BdRun, out: &mut $list[uint8]) -> void {
+    _uf_cat(out, "filename,test_name,test_id,issue_severity,issue_confidence,issue_cwe,issue_text,line_number,col_offset,end_col_offset,line_range,more_info\r\n");
+    $var: $list[uint64] sel <- bd_selected(r);
+    $var: uint64 k <- 0;
+    $while (k < sel.len() as uint64) {
+        $var: uint64 ix <- sel[k];
+        bd_csv_field(out, &r.issues[ix].fname); out.push(',');
+        bd_csv_field(out, &r.issues[ix].test); out.push(',');
+        bd_csv_field(out, &r.issues[ix].test_id); out.push(',');
+        bd_csv_field(out, &bd_rank_text(r.issues[ix].sev)); out.push(',');
+        bd_csv_field(out, &bd_rank_text(r.issues[ix].conf)); out.push(',');
+        bd_csv_field(out, &bd_cwe_link(r.issues[ix].cwe)); out.push(',');
+        bd_csv_field(out, &r.issues[ix].text); out.push(',');
+        _uf_num(out, r.issues[ix].line); out.push(',');
+        _uf_num(out, r.issues[ix].col); out.push(',');
+        _uf_num(out, r.issues[ix].end_col); out.push(',');
+        bd_csv_field(out, &bd_range_text(&r.issues[ix].range)); out.push(',');
+        bd_csv_field(out, &bd_url(&r.issues[ix].test_id));
+        _uf_cat(out, "\r\n");
+        k <- k + 1;
+    }
+}
+$fn: bd_range_text(l: &$list[uint64]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push('[');
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { $if (i > 0) { o.push(','); o.push(' '); } _uf_num(&mut o, l[i]); i <- i + 1; }
+    o.push(']');
+    $ret o;
+}
+
+# ---------------------------------------------------------------- xml
+$fn: bd_xml_esc(o: &mut $list[uint8], t: &$list[uint8], attr: bool) -> void {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == '&') { _uf_cat(o, "&amp;"); } $elif (c == '<') { _uf_cat(o, "&lt;"); } $elif (c == '>') { _uf_cat(o, "&gt;"); }
+        $elif (attr && c == 34) { _uf_cat(o, "&quot;"); } $elif (attr && c == 10) { _uf_cat(o, "&#10;"); } $elif (attr && c == 13) { _uf_cat(o, "&#13;"); } $elif (attr && c == 9) { _uf_cat(o, "&#09;"); }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+}
+$fn: bd_report_xml(r: &BdRun, out: &mut $list[uint8]) -> void {
+    $var: $list[uint64] sel <- bd_selected(r);
+    _uf_cat(out, "<?xml version='1.0' encoding='utf-8'?>\n<testsuite name=\"bandit\" tests=\"");
+    _uf_num(out, sel.len() as uint64);
+    $if (sel.len() == 0) { _uf_cat(out, "\" />"); $ret; }
+    _uf_cat(out, "\">");
+    $var: uint64 k <- 0;
+    $while (k < sel.len() as uint64) {
+        $var: uint64 ix <- sel[k];
+        _uf_cat(out, "<testcase classname=\""); bd_xml_esc(out, &r.issues[ix].fname, true);
+        _uf_cat(out, "\" name=\""); bd_xml_esc(out, &r.issues[ix].test, true);
+        _uf_cat(out, "\"><error more_info=\""); bd_xml_esc(out, &bd_url(&r.issues[ix].test_id), true);
+        _uf_cat(out, "\" type=\""); bd_xml_esc(out, &bd_rank_text(r.issues[ix].sev), true);
+        _uf_cat(out, "\" message=\""); bd_xml_esc(out, &r.issues[ix].text, true);
+        _uf_cat(out, "\">");
+        $var: $list[uint8] body <- _uf_lit("Test ID: ");
+        _uf_catl(&mut body, &r.issues[ix].test_id);
+        _uf_cat(&mut body, " Severity: "); _uf_catl(&mut body, &bd_rank_text(r.issues[ix].sev));
+        _uf_cat(&mut body, " Confidence: "); _uf_catl(&mut body, &bd_rank_text(r.issues[ix].conf));
+        _uf_cat(&mut body, "\nCWE: "); _uf_catl(&mut body, &bd_cwe_str(r.issues[ix].cwe));
+        body.push(10); _uf_catl(&mut body, &r.issues[ix].text);
+        _uf_cat(&mut body, "\nLocation "); _uf_catl(&mut body, &r.issues[ix].fname); body.push(':'); _uf_num(&mut body, r.issues[ix].line);
+        bd_xml_esc(out, &body, false);
+        _uf_cat(out, "</error></testcase>");
+        k <- k + 1;
+    }
+    _uf_cat(out, "</testsuite>");
+}
+
+# ---------------------------------------------------------------- custom (--msg-template), string.Formatter
+# apply a format spec to text / an integer; false when the spec is not valid for the type
+$fn: bd_fmt_spec(o: &mut $list[uint8], text: &$list[uint8], is_int: bool, ival: int64, spec: &$list[uint8]) -> bool {
+    $var: uint64 n <- spec.len() as uint64;
+    $var: uint64 p <- 0;
+    $var: uint8 fill <- ' ';
+    $var: uint8 align <- 0;
+    $var: uint8 sign <- '-';
+    $var: bool zero <- false;
+    $var: bool comma <- false;
+    $var: uint64 width <- 0;
+    $var: bool has_prec <- false;
+    $var: uint64 prec <- 0;
+    $var: uint8 ty <- 0;
+    $if (n >= 2 && (spec[1] == '<' || spec[1] == '>' || spec[1] == '^' || spec[1] == '=')) { fill <- spec[0]; align <- spec[1]; p <- 2; }
+    $elif (n >= 1 && (spec[0] == '<' || spec[0] == '>' || spec[0] == '^' || spec[0] == '=')) { align <- spec[0]; p <- 1; }
+    $if (p < n && (spec[p] == '+' || spec[p] == '-' || spec[p] == ' ')) { sign <- spec[p]; p <- p + 1; }
+    $if (p < n && spec[p] == '0') { zero <- true; p <- p + 1; }
+    $while (p < n && spec[p] >= '0' && spec[p] <= '9') { width <- width * 10 + (spec[p] - '0') as uint64; p <- p + 1; }
+    $if (p < n && spec[p] == ',') { comma <- true; p <- p + 1; }
+    $if (p < n && spec[p] == '.') {
+        p <- p + 1; has_prec <- true;
+        $while (p < n && spec[p] >= '0' && spec[p] <= '9') { prec <- prec * 10 + (spec[p] - '0') as uint64; p <- p + 1; }
+    }
+    $if (p < n) { ty <- spec[p]; p <- p + 1; }
+    $if (p < n) { $ret false; }
+    $var: $list[uint8] body <- [];
+    $var: $list[uint8] sgn <- [];
+    $if (is_int) {
+        $if (has_prec) { $ret false; }
+        $if (ty != 0 && ty != 'd' && ty != 'x' && ty != 'X' && ty != 'o' && ty != 'b' && ty != 'n') { $ret false; }
+        $var: uint64 m <- 0;
+        $if (ival < 0) { sgn.push('-'); m <- (0 - ival) as uint64; } $else { m <- ival as uint64; $if (sign == '+') { sgn.push('+'); } $elif (sign == ' ') { sgn.push(' '); } }
+        $var: uint64 base <- 10;
+        $if (ty == 'x' || ty == 'X') { base <- 16; } $elif (ty == 'o') { base <- 8; } $elif (ty == 'b') { base <- 2; }
+        $var: $list[uint8] dg <- [];
+        $if (m == 0) { dg.push('0'); }
+        $while (m > 0) {
+            $var: uint64 d <- m % base;
+            $if (d < 10) { dg.push(('0' as uint64 + d) as uint8); } $elif (ty == 'X') { dg.push(('A' as uint64 + d - 10) as uint8); } $else { dg.push(('a' as uint64 + d - 10) as uint8); }
+            m <- m // base;
+        }
+        $var: uint64 i <- dg.len() as uint64;
+        $var: uint64 cnt <- 0;
+        $while (i > 0) { i <- i - 1; $if (comma && cnt > 0 && (dg.len() as uint64 - 1 - i) % 3 == 0 && base == 10) { body.push(','); } body.push(dg[i]); cnt <- cnt + 1; }
+        $if (align == 0) { align <- '>'; }
+        $if (zero && align == '>' ) { fill <- '0'; align <- '='; }
+        $elif (zero) { fill <- '0'; }
+    } $else {
+        $if (ty != 0 && ty != 's') { $ret false; }
+        $if (sign != '-' || comma) { $ret false; }
+        $var: uint64 i2 <- 0;
+        $var: uint64 chars <- 0;
+        $while (i2 < text.len() as uint64) {
+            $if (has_prec && (text[i2] < 0x80 || text[i2] >= 0xc0)) { $if (chars >= prec) { $break; } chars <- chars + 1; }
+            body.push(text[i2]); i2 <- i2 + 1;
+        }
+        $if (align == 0) { align <- '<'; }
+        $if (zero && align == '<' && fill == ' ') { fill <- '0'; }
+    }
+    $var: uint64 len <- 0;
+    $var: uint64 q <- 0;
+    $while (q < body.len() as uint64) { $if (body[q] < 0x80 || body[q] >= 0xc0) { len <- len + 1; } q <- q + 1; }
+    len <- len + sgn.len() as uint64;
+    $var: uint64 pad <- 0;
+    $if (width > len) { pad <- width - len; }
+    $var: uint64 left <- 0;
+    $var: uint64 right <- 0;
+    $if (align == '<') { right <- pad; } $elif (align == '>') { left <- pad; } $elif (align == '^') { left <- pad // 2; right <- pad - left; }
+    $if (align == '=') { _uf_catl(o, &sgn); $var: uint64 z <- 0; $while (z < pad) { o.push(fill); z <- z + 1; } _uf_catl(o, &body); $ret true; }
+    $var: uint64 l <- 0;
+    $while (l < left) { o.push(fill); l <- l + 1; }
+    _uf_catl(o, &sgn);
+    _uf_catl(o, &body);
+    $var: uint64 rr <- 0;
+    $while (rr < right) { o.push(fill); rr <- rr + 1; }
+    $ret true;
+}
+$fn: bd_tag_names() -> $list[str] { $ret ["abspath", "relpath", "line", "col", "end_col", "test_id", "severity", "msg", "confidence", "range", "cwe"]; }
+# normalized absolute path of a file for {abspath}, and the path relative to cwd for {relpath}
+$fn: bd_norm_path(p: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] parts <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i <= p.len() as uint64) {
+        $if (i == p.len() as uint64 || p[i] == '/') {
+            $if (cur.len() == 0 || _uf_eq(&cur, ".")) { }
+            $elif (_uf_eq(&cur, "..")) { $if (parts.len() > 0 && !_uf_eq(&parts[parts.len() as uint64 - 1], "..")) { parts.pop(); } $else { parts.push(_uf_copy(&cur)); } }
+            $else { parts.push(_uf_copy(&cur)); }
+            cur <- [];
+        } $else { cur.push(p[i]); }
+        i <- i + 1;
+    }
+    $ret parts;
+}
+$fn: bd_join_path(parts: &$list[$list[uint8]], abs: bool) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (abs) { o.push('/'); }
+    $var: uint64 i <- 0;
+    $while (i < parts.len() as uint64) { $if (i > 0) { o.push('/'); } _uf_catl(&mut o, &parts[i]); i <- i + 1; }
+    $if (o.len() == 0) { o.push('.'); }
+    $ret o;
+}
+$fn: bd_tag_value(r: &BdRun, is: &BdIssue, tag: &$list[uint8], text: &mut $list[uint8], is_int: &mut bool, ival: &mut int64) -> void {
+    *is_int <- false;
+    $if (_uf_eq(tag, "abspath")) {
+        $var: $list[uint8] full <- _uf_copy(&is.fname);
+        $if (full.len() == 0 || full[0] != '/') { full <- _uf_copy(&r.cwd); full.push('/'); _uf_catl(&mut full, &is.fname); }
+        *text <- bd_join_path(&bd_norm_path(&full), true);
+    }
+    $elif (_uf_eq(tag, "relpath")) {
+        $var: $list[$list[uint8]] fp <- bd_norm_path(&is.fname);
+        $var: $list[$list[uint8]] cp <- bd_norm_path(&r.cwd);
+        $var: bool abs <- is.fname.len() > 0 && is.fname[0] == '/';
+        $if (!abs) { *text <- bd_join_path(&fp, false); $ret; }
+        $var: uint64 c <- 0;
+        $while (c < fp.len() as uint64 && c < cp.len() as uint64 && _uf_same(&fp[c], &cp[c])) { c <- c + 1; }
+        $var: $list[$list[uint8]] rel <- [];
+        $var: uint64 u <- c;
+        $while (u < cp.len() as uint64) { rel.push(_uf_lit("..")); u <- u + 1; }
+        u <- c;
+        $while (u < fp.len() as uint64) { rel.push(_uf_copy(&fp[u])); u <- u + 1; }
+        *text <- bd_join_path(&rel, false);
+    }
+    $elif (_uf_eq(tag, "line")) { *is_int <- true; *ival <- is.line as int64; }
+    $elif (_uf_eq(tag, "col")) { *is_int <- true; *ival <- is.col as int64; }
+    $elif (_uf_eq(tag, "end_col")) { *is_int <- true; *ival <- is.end_col as int64; }
+    $elif (_uf_eq(tag, "test_id")) { *text <- _uf_copy(&is.test_id); }
+    $elif (_uf_eq(tag, "severity")) { *text <- bd_rank_text(is.sev); }
+    $elif (_uf_eq(tag, "msg")) { *text <- _uf_copy(&is.text); }
+    $elif (_uf_eq(tag, "confidence")) { *text <- bd_rank_text(is.conf); }
+    $elif (_uf_eq(tag, "range")) { *text <- bd_range_text(&is.range); }
+    $elif (_uf_eq(tag, "cwe")) { *text <- bd_cwe_str(is.cwe); }
+}
+# the template split into pieces: literal text and fields (name, conversion, spec); returns an error text or empty
+$struct: BdTpl { $list[uint8] kind; $list[$list[uint8]] a; $list[$list[uint8]] conv; $list[$list[uint8]] spec; }
+$fn: bd_tpl_parse(t: &$list[uint8], tp: &mut BdTpl) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $var: $list[uint8] lit <- [];
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == '{') {
+            $if (i + 1 < t.len() as uint64 && t[i + 1] == '{') { lit.push('{'); i <- i + 2; $continue; }
+            $if (i + 1 >= t.len() as uint64) { $ret _uf_lit("Single '{' encountered in format string"); }
+            $if (lit.len() > 0) { tp.kind.push('L'); tp.a.push(lit); tp.conv.push([]); tp.spec.push([]); lit <- []; }
+            $var: uint64 j <- i + 1;
+            $var: uint64 depth <- 1;
+            $var: $list[uint8] fld <- [];
+            $while (j < t.len() as uint64) {
+                $if (t[j] == '{') { depth <- depth + 1; }
+                $if (t[j] == '}') { depth <- depth - 1; $if (depth == 0) { $break; } }
+                fld.push(t[j]);
+                j <- j + 1;
+            }
+            $if (j >= t.len() as uint64) { $ret _uf_lit("expected '}' before end of string"); }
+            $var: $list[uint8] name <- [];
+            $var: $list[uint8] cv <- [];
+            $var: $list[uint8] sp <- [];
+            $var: uint64 q <- 0;
+            $while (q < fld.len() as uint64 && fld[q] != '!' && fld[q] != ':') { name.push(fld[q]); q <- q + 1; }
+            $if (q < fld.len() as uint64 && fld[q] == '!') {
+                q <- q + 1;
+                $while (q < fld.len() as uint64 && fld[q] != ':') { cv.push(fld[q]); q <- q + 1; }
+                $if (cv.len() != 1) { $ret _uf_lit("expected ':' after conversion specifier"); }
+            }
+            $if (q < fld.len() as uint64 && fld[q] == ':') { q <- q + 1; $while (q < fld.len() as uint64) { sp.push(fld[q]); q <- q + 1; } }
+            tp.kind.push('F'); tp.a.push(name); tp.conv.push(cv); tp.spec.push(sp);
+            i <- j + 1;
+            $continue;
+        }
+        $if (c == '}') {
+            $if (i + 1 < t.len() as uint64 && t[i + 1] == '}') { lit.push('}'); i <- i + 2; $continue; }
+            $ret _uf_lit("Single '}' encountered in format string");
+        }
+        lit.push(c);
+        i <- i + 1;
+    }
+    $if (lit.len() > 0) { tp.kind.push('L'); tp.a.push(lit); tp.conv.push([]); tp.spec.push([]); }
+    $ret [];
+}
+$fn: bd_known_tag(t: &$list[uint8]) -> bool {
+    $var: $list[str] tg <- bd_tag_names();
+    $var: uint64 i <- 0;
+    $while (i < tg.len() as uint64) { $if (_uf_eq(t, tg[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# char set overlap, and the tag that bandit suggests: the last of sorted (overlap, tag)
+$fn: bd_similar_tag(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[str] tg <- bd_tag_names();
+    $var: $list[uint8] best <- [];
+    $var: int64 bn <- -1;
+    $var: uint64 i <- 0;
+    $while (i < tg.len() as uint64) {
+        $var: int64 ov <- 0;
+        $var: uint64 c <- 0;
+        $while (c < 256) {
+            $var: bool in_t <- false;
+            $var: bool in_g <- false;
+            $var: uint64 k <- 0;
+            $while (k < t.len() as uint64) { $if (t[k] == c as uint8) { in_t <- true; } k <- k + 1; }
+            k <- 0;
+            $while (k < tg[i].len) { $if (tg[i][k] == c as uint8) { in_g <- true; } k <- k + 1; }
+            $if (in_t && in_g) { ov <- ov + 1; }
+            c <- c + 1;
+        }
+        $var: $list[uint8] name <- _uf_lit(tg[i]);
+        $if (ov > bn || (ov == bn && _uf_cmp(&name, &best) > 0)) { bn <- ov; best <- name; }
+        i <- i + 1;
+    }
+    $ret best;
+}
+$fn: bd_report_custom(r: &BdRun, out: &mut $list[uint8], err: &mut $list[uint8]) -> bool {
+    $var: $list[uint8] tmpl <- _uf_lit("{abspath}:{line}: {test_id}[bandit]: {severity}: {msg}");
+    $if (r.has_template) { tmpl <- _uf_copy(&r.template); }
+    $var: BdTpl tp <- BdTpl{ kind: [], a: [], conv: [], spec: [] };
+    $var: $list[uint8] e <- bd_tpl_parse(&tmpl, &mut tp);
+    $if (e.len() > 0) { $var: $list[uint8] m <- _uf_lit("Template is not in valid format: "); _uf_catl(&mut m, &e); bd_log(err, "custom", "ERROR", &m); $ret false; }
+    $var: bool anyf <- false;
+    $var: uint64 i <- 0;
+    $while (i < tp.kind.len() as uint64) { $if (tp.kind[i] == 'F') { anyf <- true; } i <- i + 1; }
+    $if (!anyf) { bd_log(err, "custom", "ERROR", &bd_u("No tags were found in the template. Are you missing '{}'?")); $ret false; }
+    i <- 0;
+    $while (i < tp.kind.len() as uint64) {
+        $if (tp.kind[i] == 'F' && !bd_known_tag(&tp.a[i])) {
+            $var: $list[uint8] m2 <- _uf_lit("Tag '");
+            _uf_catl(&mut m2, &tp.a[i]);
+            _uf_cat(&mut m2, "' was not recognized and will be skipped, did you mean to use '");
+            _uf_catl(&mut m2, &bd_similar_tag(&tp.a[i]));
+            _uf_cat(&mut m2, "'?");
+            bd_log(err, "custom", "WARNING", &m2);
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint64] sel <- bd_selected(r);
+    $var: uint64 k <- 0;
+    $while (k < sel.len() as uint64) {
+        $var: uint64 ix <- sel[k];
+        i <- 0;
+        $while (i < tp.kind.len() as uint64) {
+            $if (tp.kind[i] == 'L') { _uf_catl(out, &tp.a[i]); }
+            $elif (!bd_known_tag(&tp.a[i])) { _uf_catl(out, &tp.a[i]); }
+            $else {
+                $var: $list[uint8] tv <- [];
+                $var: bool isi <- false;
+                $var: int64 iv <- 0;
+                bd_tag_value(r, &r.issues[ix], &tp.a[i], &mut tv, &mut isi, &mut iv);
+                $if (isi && tp.conv[i].len() > 0) {
+                    $var: $list[uint8] d <- []; _uf_num(&mut d, iv as uint64); tv <- d; isi <- false;
+                }
+                $if (tp.conv[i].len() > 0 && tp.conv[i][0] == 'r' && !isi) { tv <- bd_repr_str(&tv); }
+                $if (!bd_fmt_spec(out, &tv, isi, iv, &tp.spec[i])) {
+                    bd_log(err, "custom", "ERROR", &bd_u("Invalid format specifier"));
+                    $ret false;
+                }
+            }
+            i <- i + 1;
+        }
+        out.push(10);
+        k <- k + 1;
+    }
+    $ret true;
+}
+$fn: bd_repr_str(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    o.push(39);
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == 39 || t[i] == 92) { o.push(92); } o.push(t[i]); i <- i + 1; }
+    o.push(39);
+    $ret o;
+}
+
+# ---------------------------------------------------------------- yaml (yaml.safe_dump(..., default_flow_style=False), PyYAML 6)
+# scalars: plain when the text cannot be read back as another type, otherwise single quoted, otherwise double quoted;
+# long values are folded at the first space after column 80. Text with real line breaks is always double quoted here
+# (PyYAML would single quote it with the breaks kept).
+$struct: BdYw { uint64 col; bool ws; }
+$fn: by_cps(t: &$list[uint8]) -> $list[uint64] {
+    $var: $list[uint64] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint64 b <- t[i] as uint64;
+        $var: uint64 need <- 0;
+        $var: uint64 v <- b;
+        $if (b >= 0xf0 && b < 0xf8) { need <- 3; v <- b - 0xf0; } $elif (b >= 0xe0) { need <- 2; v <- b - 0xe0; } $elif (b >= 0xc0) { need <- 1; v <- b - 0xc0; }
+        $if (b >= 0x80 && b < 0xc0) { need <- 0; }
+        $if (need > 0 && i + need < t.len() as uint64 + 0 || (need > 0 && i + need == t.len() as uint64 - 0)) { }
+        $var: bool okc <- i + need < t.len() as uint64 + 1;
+        $var: uint64 k <- 1;
+        $while (okc && k <= need) {
+            $if (i + k >= t.len() as uint64 || t[i + k] < 0x80 || t[i + k] >= 0xc0) { okc <- false; } $else { v <- v * 64 + (t[i + k] as uint64 - 0x80); }
+            k <- k + 1;
+        }
+        $if (okc) { o.push(v); i <- i + need + 1; } $else { o.push(b); i <- i + 1; }
+    }
+    $ret o;
+}
+$fn: by_is_ws(c: uint64) -> bool { $ret c == 0 || c == 32 || c == 9 || c == 13 || c == 10 || c == 0x85 || c == 0x2028 || c == 0x2029; }
+$fn: by_is_brk(c: uint64) -> bool { $ret c == 10 || c == 0x85 || c == 0x2028 || c == 0x2029; }
+$fn: by_has_ch(t: &$list[uint64], s: str) -> bool { $ret false; }
+$fn: by_dig(c: uint64) -> bool { $ret c >= 48 && c <= 57; }
+$fn: by_word(t: &$list[uint64], w: str) -> bool {
+    $if (t.len() as uint64 != w.len as uint64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] != w[i] as uint64) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# [-+]? sign at position p
+$fn: by_sign(t: &$list[uint64], p: uint64) -> uint64 { $if (p < t.len() as uint64 && (t[p] == 45 || t[p] == 43)) { $ret p + 1; } $ret p; }
+$fn: by_all_in(t: &$list[uint64], a: uint64, b: uint64, f: uint64) -> bool {
+    # f: 1 [0-9_], 2 [0-7_], 3 [01_], 4 [0-9a-fA-F_]
+    $var: uint64 i <- a;
+    $while (i < b) {
+        $var: uint64 c <- t[i];
+        $var: bool ok <- false;
+        $if (c == 95) { ok <- true; }
+        $elif (f == 1) { ok <- by_dig(c); }
+        $elif (f == 2) { ok <- c >= 48 && c <= 55; }
+        $elif (f == 3) { ok <- c == 48 || c == 49; }
+        $else { ok <- by_dig(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70); }
+        $if (!ok) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# a sexagesimal tail (:[0-5]?[0-9])+ from p to the end (or to stop at a '.')
+$fn: by_sexa(t: &$list[uint64], p: uint64, e: uint64) -> bool {
+    $var: uint64 i <- p;
+    $if (i >= e) { $ret false; }
+    $while (i < e) {
+        $if (t[i] != 58) { $ret false; }
+        i <- i + 1;
+        $if (i < e && t[i] >= 48 && t[i] <= 53 && i + 1 < e && by_dig(t[i + 1])) { i <- i + 2; }
+        $elif (i < e && by_dig(t[i])) { i <- i + 1; }
+        $else { $ret false; }
+    }
+    $ret true;
+}
+$fn: by_is_int(t: &$list[uint64]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 s <- by_sign(t, 0);
+    $if (s >= n) { $ret false; }
+    $if (s + 1 < n && t[s] == 48 && t[s + 1] == 98) { $ret s + 2 < n && by_all_in(t, s + 2, n, 3); }
+    $if (s + 1 < n && t[s] == 48 && t[s + 1] == 120) { $ret s + 2 < n && by_all_in(t, s + 2, n, 4); }
+    $if (t[s] == 48 && s + 1 < n) { $ret by_all_in(t, s + 1, n, 2); }
+    $if (t[s] == 48) { $ret s + 1 == n; }
+    $if (t[s] >= 49 && t[s] <= 57) {
+        $var: uint64 i <- s;
+        $while (i < n && (by_dig(t[i]) || t[i] == 95)) { i <- i + 1; }
+        $if (i == n) { $ret true; }
+        $ret by_sexa(t, i, n);
+    }
+    $ret false;
+}
+$fn: by_is_float(t: &$list[uint64]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 s <- by_sign(t, 0);
+    $if (s < n && t[s] == 46) {
+        $var: $list[uint64] r <- [];
+        $var: uint64 q <- s + 1;
+        $while (q < n) { r.push(t[q]); q <- q + 1; }
+        $if (by_word(&r, "inf") || by_word(&r, "Inf") || by_word(&r, "INF")) { $ret true; }
+        $if (s == 0 && (by_word(&r, "nan") || by_word(&r, "NaN") || by_word(&r, "NAN"))) { $ret true; }
+        $if (s != 0) { $ret false; }
+        $ret by_exp_tail(t, 1, n, true);
+    }
+    $if (s >= n || !by_dig(t[s])) { $ret false; }
+    $var: uint64 i <- s;
+    $while (i < n && (by_dig(t[i]) || t[i] == 95)) { i <- i + 1; }
+    $if (i < n && t[i] == 46) { $ret by_exp_tail(t, i + 1, n, false); }
+    $if (i < n && t[i] == 58) {
+        # sexagesimal float: tail must end with a fraction
+        $var: uint64 d <- n;
+        $var: uint64 k <- i;
+        $while (k < n && t[k] != 46) { k <- k + 1; }
+        $if (k >= n) { $ret false; }
+        $ret by_sexa(t, i, k) && by_all_in(t, k + 1, n, 1);
+    }
+    $ret false;
+}
+# after the dot: digits/underscores then an optional [eE][-+][0-9]+ (the digit run must exist when the dot is leading)
+$fn: by_exp_tail(t: &$list[uint64], p: uint64, n: uint64, lead: bool) -> bool {
+    $var: uint64 i <- p;
+    $if (lead && (i >= n || !by_dig(t[i]))) { $ret false; }
+    $while (i < n && (by_dig(t[i]) || t[i] == 95)) { i <- i + 1; }
+    $if (i == n) { $ret true; }
+    $if ((t[i] == 101 || t[i] == 69) && i + 2 < n + 0 && (t[i + 1] == 45 || t[i + 1] == 43)) {
+        $var: uint64 j <- i + 2;
+        $while (j < n && by_dig(t[j])) { j <- j + 1; }
+        $ret j == n && j > i + 2;
+    }
+    $ret false;
+}
+$fn: by_nd(t: &$list[uint64], p: uint64, k: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < k) { $if (p + i >= t.len() as uint64 || !by_dig(t[p + i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: by_is_timestamp(t: &$list[uint64]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n == 10 && by_nd(t, 0, 4) && t[4] == 45 && by_nd(t, 5, 2) && t[7] == 45 && by_nd(t, 8, 2)) { $ret true; }
+    $if (!(n > 10 && by_nd(t, 0, 4) && t[4] == 45)) { $ret false; }
+    $var: uint64 i <- 5;
+    $var: uint64 c <- 0;
+    $while (i < n && by_dig(t[i]) && c < 2) { i <- i + 1; c <- c + 1; }
+    $if (c == 0 || i >= n || t[i] != 45) { $ret false; }
+    i <- i + 1; c <- 0;
+    $while (i < n && by_dig(t[i]) && c < 2) { i <- i + 1; c <- c + 1; }
+    $if (c == 0 || i >= n) { $ret false; }
+    $if (t[i] == 84 || t[i] == 116) { i <- i + 1; }
+    $elif (t[i] == 32 || t[i] == 9) { $while (i < n && (t[i] == 32 || t[i] == 9)) { i <- i + 1; } }
+    $else { $ret false; }
+    c <- 0;
+    $while (i < n && by_dig(t[i]) && c < 2) { i <- i + 1; c <- c + 1; }
+    $if (c == 0 || !by_nd(t, i + 1, 2) || i >= n || t[i] != 58) { $ret false; }
+    $if (!(i + 3 < n && t[i + 3] == 58 && by_nd(t, i + 4, 2))) { $ret false; }
+    i <- i + 6;
+    $if (i == n) { $ret true; }
+    $if (t[i] == 46) { i <- i + 1; $while (i < n && by_dig(t[i])) { i <- i + 1; } }
+    $if (i == n) { $ret true; }
+    $while (i < n && (t[i] == 32 || t[i] == 9)) { i <- i + 1; }
+    $if (i == n) { $ret false; }
+    $if (t[i] == 90) { $ret i + 1 == n; }
+    $if (t[i] == 45 || t[i] == 43) {
+        i <- i + 1;
+        $var: uint64 d <- 0;
+        $while (i < n && by_dig(t[i]) && d < 2) { i <- i + 1; d <- d + 1; }
+        $if (d == 0) { $ret false; }
+        $if (i == n) { $ret true; }
+        $ret i + 3 == n && t[i] == 58 && by_nd(t, i + 1, 2);
+    }
+    $ret false;
+}
+# would the plain scalar be read back as something other than a string
+$fn: by_not_str(t: &$list[uint64]) -> bool {
+    $if (t.len() == 0) { $ret true; }
+    $if (by_word(t, "~") || by_word(t, "null") || by_word(t, "Null") || by_word(t, "NULL")) { $ret true; }
+    $var: $list[str] bw <- ["yes", "Yes", "YES", "no", "No", "NO", "true", "True", "TRUE", "false", "False", "FALSE", "on", "On", "ON", "off", "Off", "OFF", "<<", "=", "!", "&", "*"];
+    $var: uint64 i <- 0;
+    $while (i < bw.len() as uint64) { $if (by_word(t, bw[i])) { $ret true; } i <- i + 1; }
+    $ret by_is_int(t) || by_is_float(t) || by_is_timestamp(t);
+}
+$fn: by_put(o: &mut $list[uint8], w: &mut BdYw, s: str) -> void { _uf_cat(o, s); w.col <- w.col + s.len as uint64; }
+$fn: by_put_cps(o: &mut $list[uint8], w: &mut BdYw, t: &$list[uint64], a: uint64, b: uint64) -> void {
+    $var: uint64 i <- a;
+    $while (i < b) { o.push(t[i] as uint8); i <- i + 1; }
+    w.col <- w.col + (b - a);
+}
+$fn: by_nl_indent(o: &mut $list[uint8], w: &mut BdYw, n: uint64) -> void {
+    o.push(10);
+    $var: uint64 i <- 0;
+    $while (i < n) { o.push(' '); i <- i + 1; }
+    w.col <- n; w.ws <- false;
+}
+$fn: by_hex(o: &mut $list[uint8], v: uint64, digits: uint64) -> void {
+    $var: uint64 d <- digits;
+    $while (d > 0) {
+        d <- d - 1;
+        $var: uint64 p <- 1;
+        $var: uint64 k <- 0;
+        $while (k < d) { p <- p * 16; k <- k + 1; }
+        $var: uint64 x <- (v // p) % 16;
+        $if (x < 10) { o.push(('0' as uint64 + x) as uint8); } $else { o.push(('A' as uint64 + x - 10) as uint8); }
+    }
+}
+# one scalar; `indent` is the column of continuation lines, `key` for simple keys (no folding)
+$fn: by_scalar(o: &mut $list[uint8], w: &mut BdYw, text: &$list[uint8], indent: uint64, key: bool) -> void {
+    $var: $list[uint64] t <- by_cps(text);
+    $var: uint64 n <- t.len() as uint64;
+    # analysis
+    $var: bool block_ind <- false;
+    $var: bool flow_ind <- false;
+    $var: bool line_breaks <- false;
+    $var: bool special <- false;
+    $var: bool lead_space <- false;
+    $var: bool lead_break <- false;
+    $var: bool trail_space <- false;
+    $var: bool trail_break <- false;
+    $var: bool break_space <- false;
+    $var: bool space_break <- false;
+    $if (n >= 3 && ((t[0] == 45 && t[1] == 45 && t[2] == 45) || (t[0] == 46 && t[1] == 46 && t[2] == 46))) { block_ind <- true; flow_ind <- true; }
+    $var: bool prec_ws <- true;
+    $var: bool foll_ws <- n == 1 || (n > 1 && by_is_ws(t[1]));
+    $var: bool prev_sp <- false;
+    $var: bool prev_br <- false;
+    $var: uint64 ix <- 0;
+    $while (ix < n) {
+        $var: uint64 ch <- t[ix];
+        $if (ix == 0) {
+            $if (ch == 35 || ch == 44 || ch == 91 || ch == 93 || ch == 123 || ch == 125 || ch == 38 || ch == 42 || ch == 33 || ch == 124 || ch == 62 || ch == 39 || ch == 34 || ch == 37 || ch == 64 || ch == 96) { flow_ind <- true; block_ind <- true; }
+            $if (ch == 63 || ch == 58) { flow_ind <- true; $if (foll_ws) { block_ind <- true; } }
+            $if (ch == 45 && foll_ws) { flow_ind <- true; block_ind <- true; }
+        } $else {
+            $if (ch == 44 || ch == 63 || ch == 91 || ch == 93 || ch == 123 || ch == 125) { flow_ind <- true; }
+            $if (ch == 58) { flow_ind <- true; $if (foll_ws) { block_ind <- true; } }
+            $if (ch == 35 && prec_ws) { flow_ind <- true; block_ind <- true; }
+        }
+        $if (by_is_brk(ch)) { line_breaks <- true; }
+        $if (!(ch == 10 || (ch >= 0x20 && ch <= 0x7e))) { special <- true; }
+        $if (ch == 32) {
+            $if (ix == 0) { lead_space <- true; }
+            $if (ix == n - 1) { trail_space <- true; }
+            $if (prev_br) { break_space <- true; }
+            prev_sp <- true; prev_br <- false;
+        } $elif (by_is_brk(ch)) {
+            $if (ix == 0) { lead_break <- true; }
+            $if (ix == n - 1) { trail_break <- true; }
+            $if (prev_sp) { space_break <- true; }
+            prev_sp <- false; prev_br <- true;
+        } $else { prev_sp <- false; prev_br <- false; }
+        ix <- ix + 1;
+        prec_ws <- by_is_ws(ch);
+        foll_ws <- ix + 1 >= n || by_is_ws(t[ix + 1]);
+    }
+    $var: bool a_flow <- true;
+    $var: bool a_block <- true;
+    $var: bool a_single <- true;
+    $var: bool a_blk_scalar <- true;
+    $if (n == 0) { a_blk_scalar <- false; }
+    $if (lead_space || lead_break || trail_space || trail_break) { a_flow <- false; a_block <- false; }
+    $if (break_space) { a_flow <- false; a_block <- false; a_single <- false; }
+    $if (space_break || special) { a_flow <- false; a_block <- false; a_single <- false; }
+    $if (line_breaks) { a_flow <- false; a_block <- false; a_single <- false; }
+    $if (flow_ind) { a_flow <- false; }
+    $if (block_ind) { a_block <- false; }
+    $var: bool multiline <- line_breaks;
+    $var: bool plain <- !(key && (n == 0 || multiline)) && a_block && !by_not_str(&t);
+    $var: bool single <- a_single && !(key && multiline);
+    $var: bool split <- !key;
+    $if (plain) {
+        $if (!w.ws) { o.push(' '); w.col <- w.col + 1; }
+        w.ws <- false;
+        $var: bool spaces <- false;
+        $var: uint64 start <- 0;
+        $var: uint64 end <- 0;
+        $while (end <= n) {
+            $var: bool has <- end < n;
+            $var: uint64 ch2 <- 0;
+            $if (has) { ch2 <- t[end]; }
+            $if (spaces) {
+                $if (!has || ch2 != 32) {
+                    $if (start + 1 == end && w.col > 80 && split) { by_nl_indent(o, w, indent); }
+                    $else { by_put_cps(o, w, &t, start, end); }
+                    start <- end;
+                }
+            } $else {
+                $if (!has || ch2 == 32) { $if (start < end) { by_put_cps(o, w, &t, start, end); } start <- end; }
+            }
+            $if (has) { spaces <- ch2 == 32; }
+            end <- end + 1;
+        }
+        $ret;
+    }
+    $if (single) {
+        $if (!w.ws) { o.push(' '); w.col <- w.col + 1; }
+        o.push(39); w.col <- w.col + 1; w.ws <- false;
+        $var: bool spaces2 <- false;
+        $var: uint64 start2 <- 0;
+        $var: uint64 end2 <- 0;
+        $while (end2 <= n) {
+            $var: bool has2 <- end2 < n;
+            $var: uint64 c3 <- 0;
+            $if (has2) { c3 <- t[end2]; }
+            $if (spaces2) {
+                $if (!has2 || c3 != 32) {
+                    $if (start2 + 1 == end2 && w.col > 80 && split && start2 != 0 && end2 != n) { by_nl_indent(o, w, indent); }
+                    $else { by_put_cps(o, w, &t, start2, end2); }
+                    start2 <- end2;
+                }
+            } $else {
+                $if (!has2 || c3 == 32 || c3 == 39) { $if (start2 < end2) { by_put_cps(o, w, &t, start2, end2); start2 <- end2; } }
+            }
+            $if (has2 && c3 == 39) { by_put(o, w, "''"); start2 <- end2 + 1; }
+            $if (has2) { spaces2 <- c3 == 32; }
+            end2 <- end2 + 1;
+        }
+        o.push(39); w.col <- w.col + 1; w.ws <- false;
+        $ret;
+    }
+    # double quoted
+    $if (!w.ws) { o.push(' '); w.col <- w.col + 1; }
+    o.push(34); w.col <- w.col + 1; w.ws <- false;
+    $var: uint64 st <- 0;
+    $var: uint64 en <- 0;
+    $while (en <= n) {
+        $var: bool has3 <- en < n;
+        $var: uint64 c4 <- 0;
+        $if (has3) { c4 <- t[en]; }
+        $if (!has3 || c4 == 34 || c4 == 92 || c4 == 0x85 || c4 == 0x2028 || c4 == 0x2029 || c4 == 0xfeff || !(c4 >= 0x20 && c4 <= 0x7e)) {
+            $if (st < en) { by_put_cps(o, w, &t, st, en); st <- en; }
+            $if (has3) {
+                $var: $list[uint8] esc <- [];
+                esc.push(92);
+                $if (c4 == 0) { esc.push('0'); } $elif (c4 == 7) { esc.push('a'); } $elif (c4 == 8) { esc.push('b'); } $elif (c4 == 9) { esc.push('t'); } $elif (c4 == 10) { esc.push('n'); }
+                $elif (c4 == 11) { esc.push('v'); } $elif (c4 == 12) { esc.push('f'); } $elif (c4 == 13) { esc.push('r'); } $elif (c4 == 27) { esc.push('e'); } $elif (c4 == 34) { esc.push(34); }
+                $elif (c4 == 92) { esc.push(92); } $elif (c4 == 0x85) { esc.push('N'); } $elif (c4 == 0xa0) { esc.push('_'); } $elif (c4 == 0x2028) { esc.push('L'); } $elif (c4 == 0x2029) { esc.push('P'); }
+                $elif (c4 <= 0xff) { esc.push('x'); by_hex(&mut esc, c4, 2); }
+                $elif (c4 <= 0xffff) { esc.push('u'); by_hex(&mut esc, c4, 4); }
+                $else { esc.push('U'); by_hex(&mut esc, c4, 8); }
+                _uf_catl(o, &esc); w.col <- w.col + esc.len() as uint64;
+                st <- en + 1;
+            }
+        }
+        $if (en > 0 && en + 1 < n && (c4 == 32 || st >= en) && w.col as int64 + (en as int64 - st as int64) > 80 && split) {
+            by_put_cps(o, w, &t, st, en);
+            by_put(o, w, "\\");
+            $if (st < en) { st <- en; }
+            by_nl_indent(o, w, indent);
+            $if (t[st] == 32) { by_put(o, w, "\\"); }
+        }
+        en <- en + 1;
+    }
+    o.push(34); w.col <- w.col + 1; w.ws <- false;
+}
+$fn: by_key(o: &mut $list[uint8], w: &mut BdYw, k: &$list[uint8], indent: uint64) -> void {
+    by_scalar(o, w, k, indent, true);
+    o.push(':'); w.col <- w.col + 1; w.ws <- false;
+}
+$fn: by_kv(o: &mut $list[uint8], w: &mut BdYw, k: str, v: &$list[uint8], at: uint64) -> void {
+    by_key(o, w, &_uf_lit(k), at + 2);
+    by_scalar(o, w, v, at + 2, false);
+}
+$fn: by_kv_num(o: &mut $list[uint8], w: &mut BdYw, k: &$list[uint8], v: uint64, at: uint64) -> void {
+    by_key(o, w, k, at + 2);
+    o.push(' '); _uf_num(o, v);
+}
+$fn: by_id3(o: &mut $list[uint8], n: uint64) -> void {
+    o.push('0' + ((n // 100) % 10) as uint8); o.push('0' + ((n // 10) % 10) as uint8); o.push('0' + (n % 10) as uint8);
+}
+$fn: by_line(o: &mut $list[uint8], w: &mut BdYw, at: uint64) -> void { by_nl_indent(o, w, at); w.ws <- true; }
+$fn: by_counts(r: &BdRun, f: &BdFile, at: uint64, o: &mut $list[uint8], w: &mut BdYw, tot: bool) -> void {
+    $var: $list[str] cn <- ["UNDEFINED", "LOW", "MEDIUM", "HIGH"];
+    $var: $list[uint64] order <- [3, 1, 2, 0];
+    $var: uint64 pass <- 0;
+    $if (!(tot || f.ok)) { pass <- 2; }
+    $while (pass < 2) {
+        $var: uint64 q <- 0;
+        $while (q < 4) {
+            $var: uint64 rk <- order[q];
+            $var: uint64 v <- 0;
+            $if (tot) {
+                $var: uint64 fj <- 0;
+                $while (fj < r.files.len() as uint64) { $if (r.files[fj].ok) { v <- v + bd_file_counts(&r.files[fj], pass == 1, rk); } fj <- fj + 1; }
+            } $else { v <- bd_file_counts(f, pass == 1, rk); }
+            $var: $list[uint8] key <- _uf_lit("CONFIDENCE.");
+            $if (pass == 1) { key <- _uf_lit("SEVERITY."); }
+            _uf_cat(&mut key, cn[rk]);
+            by_line(o, w, at); by_kv_num(o, w, &key, v, at);
+            q <- q + 1;
+        }
+        pass <- pass + 1;
+    }
+    $var: uint64 loc <- 0; $var: uint64 nos <- 0; $var: uint64 skt <- 0;
+    $if (tot) {
+        $var: uint64 fi <- 0;
+        $while (fi < r.files.len() as uint64) { loc <- loc + r.files[fi].loc; nos <- nos + r.files[fi].nosec; skt <- skt + r.files[fi].skipped_tests; fi <- fi + 1; }
+    } $else { loc <- f.loc; nos <- f.nosec; skt <- f.skipped_tests; }
+    by_line(o, w, at); by_kv_num(o, w, &_uf_lit("loc"), loc, at);
+    by_line(o, w, at); by_kv_num(o, w, &_uf_lit("nosec"), nos, at);
+    by_line(o, w, at); by_kv_num(o, w, &_uf_lit("skipped_tests"), skt, at);
+}
+$fn: bd_report_yaml(r: &BdRun, out: &mut $list[uint8]) -> void {
+    $var: $list[uint64] sel <- bd_sorted(r, &bd_selected(r));
+    $var: BdYw w <- BdYw{ col: 0, ws: true };
+    by_key(out, &mut w, &_uf_lit("errors"), 2);
+    $if (r.skipped_names.len() == 0) { _uf_cat(out, " []"); }
+    $else {
+        $var: uint64 i <- 0;
+        $while (i < r.skipped_names.len() as uint64) {
+            by_nl_indent(out, &mut w, 0); _uf_cat(out, "- "); w.col <- 2; w.ws <- true;
+            by_kv(out, &mut w, "filename", &r.skipped_names[i], 2);
+            by_line(out, &mut w, 2); by_kv(out, &mut w, "reason", &r.skipped_reasons[i], 2);
+            i <- i + 1;
+        }
+    }
+    by_line(out, &mut w, 0); by_kv(out, &mut w, "generated_at", &r.now, 0);
+    by_line(out, &mut w, 0); by_key(out, &mut w, &_uf_lit("metrics"), 2);
+    $var: $list[$list[uint8]] keys <- [];
+    $var: uint64 fi <- 0;
+    $while (fi < r.files.len() as uint64) { keys.push(_uf_copy(&r.files[fi].name)); fi <- fi + 1; }
+    keys.push(_uf_lit("_totals"));
+    $var: $list[uint64] ord <- [];
+    fi <- 0;
+    $while (fi < keys.len() as uint64) { ord.push(fi); fi <- fi + 1; }
+    $var: uint64 a <- 1;
+    $while (a < ord.len() as uint64) {
+        $var: uint64 v <- ord[a];
+        $var: uint64 b <- a;
+        $while (b > 0 && _uf_cmp(&keys[ord[b - 1]], &keys[v]) > 0) { ord[b] <- ord[b - 1]; b <- b - 1; }
+        ord[b] <- v;
+        a <- a + 1;
+    }
+    $var: uint64 oi <- 0;
+    $while (oi < ord.len() as uint64) {
+        $var: uint64 ki <- ord[oi];
+        by_line(out, &mut w, 2); by_key(out, &mut w, &keys[ki], 4);
+        $if (ki < r.files.len() as uint64) { by_counts(r, &r.files[ki], 4, out, &mut w, false); }
+        $else { by_counts(r, &r.files[0], 4, out, &mut w, true); }
+        oi <- oi + 1;
+    }
+    by_line(out, &mut w, 0); by_key(out, &mut w, &_uf_lit("results"), 2);
+    $if (sel.len() == 0) { _uf_cat(out, " []"); }
+    $else {
+        # identical line_range lists of one visited node are one object in bandit: PyYAML writes an anchor and aliases
+        $var: $list[uint64] anc <- [];
+        $var: $list[uint64] alias <- [];
+        $var: uint64 na <- 0;
+        $var: uint64 q <- 0;
+        $while (q < sel.len() as uint64) {
+            anc.push(0); alias.push(0);
+            $var: uint64 j <- 0;
+            $if (r.issues[sel[q]].rid != 0) {
+                $while (j < q) {
+                    $if (r.issues[sel[j]].rid == r.issues[sel[q]].rid && _uf_same(&r.issues[sel[j]].fname, &r.issues[sel[q]].fname)) {
+                        $if (anc[j] == 0) { na <- na + 1; anc[j] <- na; }
+                        alias[q] <- anc[j];
+                        $break;
+                    }
+                    j <- j + 1;
+                }
+            }
+            q <- q + 1;
+        }
+        $var: uint64 k <- 0;
+        $while (k < sel.len() as uint64) {
+            $var: uint64 ix <- sel[k];
+            by_nl_indent(out, &mut w, 0); _uf_cat(out, "- "); w.col <- 2; w.ws <- true;
+            $var: $list[uint8] code <- bd_get_code(r, &r.issues[ix], r.lines as int64, false);
+            $var: $list[uint8] code2 <- [];
+            $var: uint64 cz <- 0;
+            $while (cz < code.len() as uint64) { $if (code[cz] == 10) { code2.push(92); code2.push('n'); } $else { code2.push(code[cz]); } cz <- cz + 1; }
+            by_kv(out, &mut w, "code", &code2, 2);
+            by_line(out, &mut w, 2); by_kv_num(out, &mut w, &_uf_lit("col_offset"), r.issues[ix].col, 2);
+            by_line(out, &mut w, 2); by_kv_num(out, &mut w, &_uf_lit("end_col_offset"), r.issues[ix].end_col, 2);
+            by_line(out, &mut w, 2); by_kv(out, &mut w, "filename", &r.issues[ix].fname, 2);
+            by_line(out, &mut w, 2); by_kv(out, &mut w, "issue_confidence", &bd_rank_text(r.issues[ix].conf), 2);
+            by_line(out, &mut w, 2); by_key(out, &mut w, &_uf_lit("issue_cwe"), 4);
+            $if (r.issues[ix].cwe == 0) { _uf_cat(out, " {}"); }
+            $else {
+                by_line(out, &mut w, 4); by_kv_num(out, &mut w, &_uf_lit("id"), r.issues[ix].cwe, 4);
+                by_line(out, &mut w, 4); by_kv(out, &mut w, "link", &bd_cwe_link(r.issues[ix].cwe), 4);
+            }
+            by_line(out, &mut w, 2); by_kv(out, &mut w, "issue_severity", &bd_rank_text(r.issues[ix].sev), 2);
+            by_line(out, &mut w, 2); by_kv(out, &mut w, "issue_text", &r.issues[ix].text, 2);
+            by_line(out, &mut w, 2); by_kv_num(out, &mut w, &_uf_lit("line_number"), r.issues[ix].line, 2);
+            by_line(out, &mut w, 2); by_key(out, &mut w, &_uf_lit("line_range"), 4);
+            $if (alias[k] > 0) { _uf_cat(out, " *id"); by_id3(out, alias[k]); }
+            $elif (r.issues[ix].range.len() == 0) { _uf_cat(out, " []"); }
+            $else {
+                $if (anc[k] > 0) { _uf_cat(out, " &id"); by_id3(out, anc[k]); }
+                $var: uint64 z <- 0;
+                $while (z < r.issues[ix].range.len() as uint64) { by_line(out, &mut w, 2); _uf_cat(out, "- "); _uf_num(out, r.issues[ix].range[z]); z <- z + 1; }
+            }
+            by_line(out, &mut w, 2); by_kv(out, &mut w, "more_info", &bd_url(&r.issues[ix].test_id), 2);
+            by_line(out, &mut w, 2); by_kv(out, &mut w, "test_id", &r.issues[ix].test_id, 2);
+            by_line(out, &mut w, 2); by_kv(out, &mut w, "test_name", &r.issues[ix].test, 2);
+            k <- k + 1;
+        }
+    }
+    out.push(10);
+}

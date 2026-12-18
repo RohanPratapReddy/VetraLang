@@ -71,23 +71,21 @@ Built: message id categories and exit bits, a ten symbol table, eleven option de
 
 ## Part `security_lint` (converted from bandit)
 
-Ids, levels, filtering, nosec and exit status are built; scanning, plugins, formatters and the command line are stubs. Document: `docs/std/devtools/std-devtools-code-quality-library.md`.
+Port of bandit 1.9.4, checked against bandit on 400 files of the CPython library, hand written corpora and the report of each formatter. Document: `docs/std/devtools/std-devtools-code-quality-library.md`; command line: `vquality security`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| test ids `B1xx`..`B7xx` | built | `security_lint_parse_id` (syntax and family; the catalogue itself is out of scope) |
-| `-l`, `-ll`, `-lll`, `-i`, `-ii`, `-iii` | built | `security_lint_level_from_flags` |
-| severity and confidence filter, `constants.RANKING` | built | `security_lint_issue_reported` |
-| `-t/--tests`, `-s/--skip` | built | `security_lint_id_in_list` |
-| `# nosec`, `--ignore-nosec` | subset | ids matched; plugin names after nosec not matched; ignore flag is the caller's |
-| `--exit-zero`, exit status | built | `security_lint_exit_code` |
-| `BanditManager.run_tests`, discovery, `-r`, `-x` | stub | needs Python front end and files |
-| formatters `csv custom html json sarif screen txt xml yaml`, `--msg-template` | stub | needs text building |
-| `-b/--baseline`, `--ini`, `-c`, `-p` | stub | files, YAML/TOML |
-| `main` | stub | argv |
-| `BanditNodeVisitor`, `Context`, `BanditTestSet`, `BanditMetaAst` | out-of-scope | `ast` machinery |
-| plugin catalogue (`assert_used` .. `django_mark_safe`), `blacklists.calls`, `blacklists.imports` | out-of-scope | each plugin is a Python AST pattern |
-| `Issue`, `Cwe`, `utils.*`, config tables | out-of-scope | records and helpers over `ast` |
+| plugins `B101`..`B704` (42), blacklist `B301`..`B323`, `B401`..`B415`, `B001` filter | built | `security_lint/tests_*.vtra`, `blacklist.vtra`; the same findings as bandit |
+| `BanditNodeVisitor`, `Context`, `BanditTestSet`, `utils.linerange`, `DeepAssignation` | built | `core`, `ctx`, `scan` |
+| `# nosec`, `# nosec B101,name`, `--ignore-nosec` | built | including bandit's last-token quirk and the nosec / skipped counters |
+| `-l`, `-i`, `--severity-level`, `--confidence-level`, `-t`, `-s`, `-n`, `-a`, `-q`, `-v`, `--exit-zero` | built | `api` |
+| `-r`, `-x`, include / exclude globs, `.bandit` discovery, `--ini` | built | `api`, `config` |
+| `-c` YAML and `[tool.bandit]`, per-plugin options | built | `config` (YAML subset: mappings, lists, flow lists, quoted scalars) |
+| `-b/--baseline` with candidates | built | `baseline` |
+| formatters `txt screen json csv xml yaml custom` | built | `report`; `--msg-template` supports `{name!r:spec}` format specs |
+| formatters `html`, `sarif` | not built | reported as an error |
+| `-p/--profile`, `profiles`, `blacklist_calls`, `blacklist_imports` | not built | legacy keys; reported as an error |
+| stdin target `-`, plugin entry points, `-d` debug log | not built | |
 
 ## Part `code_format` (converted from black)
 

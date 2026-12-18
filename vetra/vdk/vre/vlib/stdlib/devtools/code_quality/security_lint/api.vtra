@@ -1,0 +1,660 @@
+$lang: 6;
+# ============================================================================
+# security_lint_api.vtra : `bandit` 1.9.4 over sources the caller has read.
+#   security_lint_main(argv, names, sources, bad_names, bad_reasons, cwd, now_text, now_json, out, err, out_file) -> exit status 0, 1 (issues) or 2 (usage or configuration error)
+#     argv: the command line words, argv[0] the program name; names / sources: the files the caller read (the .py files, the .bandit files, and the files named by -c, --ini, -b);
+#     bad_names / bad_reasons: files the caller could not read (they are reported as skipped); cwd: for the custom format tags abspath and relpath;
+#     now_text "2026-12-17 10:00:00.000000+00:00" and now_json "2026-12-17T10:00:00Z": the clock, written into the reports.
+#     out: the report (to the file named by -o when out_file is not empty), err: the messages bandit logs.
+#   Options: -r -a -n -c -p -t -s -l -i --severity-level --confidence-level -f -o --msg-template -v -d -q --ignore-nosec -x -b --ini --exit-zero --version -h (unique prefixes of long options too).
+#   Formats: txt, screen, json, csv, custom, xml, yaml. html and sarif are not written.
+# ============================================================================
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../dependency_check/toml;
+$import: ./core;
+$import: ./blacklist;
+$import: ./scan;
+$import: ./report;
+$import: ./config;
+$import: ./baseline;
+$import: ./errors;
+
+$struct: BdArgs {
+    $list[$list[uint8]] targets; bool recursive; $list[uint8] agg; int64 lines; $list[uint8] config; $list[uint8] profile; $list[uint8] tests; $list[uint8] skips;
+    uint64 severity; uint64 confidence; bool has_sev_s; bool has_conf_s; $list[uint8] format; $list[uint8] template; bool has_template; $list[uint8] output; bool verbose; bool quiet; bool debug;
+    bool ignore_nosec; $list[uint8] exclude; bool has_exclude; $list[uint8] baseline; $list[uint8] ini; bool exit_zero; bool help; bool version; bool bad; $list[uint8] msg;
+}
+$fn: bd_usage_text() -> str {
+    $ret "usage: bandit [-h] [-r] [-a {file,vuln}] [-n CONTEXT_LINES] [-c CONFIG_FILE]\n              [-p PROFILE] [-t TESTS] [-s SKIPS] [-l |\n              --severity-level {all,low,medium,high}] [-i |\n              --confidence-level {all,low,medium,high}]\n              [-f {csv,custom,html,json,screen,txt,xml,yaml}]\n              [--msg-template MSG_TEMPLATE] [-o [OUTPUT_FILE]] [-v | -q] [-d]\n              [--ignore-nosec] [-x EXCLUDED_PATHS] [-b BASELINE]\n              [--ini INI_PATH] [--exit-zero] [--version]\n              [targets ...]\n";
+}
+$fn: bd_help_text() -> str {
+    $ret "usage: bandit [-h] [-r] [-a {file,vuln}] [-n CONTEXT_LINES] [-c CONFIG_FILE]\n              [-p PROFILE] [-t TESTS] [-s SKIPS] [-l |\n              --severity-level {all,low,medium,high}] [-i |\n              --confidence-level {all,low,medium,high}]\n              [-f {csv,custom,html,json,screen,txt,xml,yaml}]\n              [--msg-template MSG_TEMPLATE] [-o [OUTPUT_FILE]] [-v | -q] [-d]\n              [--ignore-nosec] [-x EXCLUDED_PATHS] [-b BASELINE]\n              [--ini INI_PATH] [--exit-zero] [--version]\n              [targets ...]\n\nBandit - a Python source code security analyzer\n\npositional arguments:\n  targets               source file(s) or directory(s) to be tested\n\noptions:\n  -h, --help            show this help message and exit\n  -r, --recursive       find and process files in subdirectories\n  -a, --aggregate {file,vuln}\n                        aggregate output by vulnerability (default) or by\n                        filename\n  -n, --number CONTEXT_LINES\n                        maximum number of code lines to output for each issue\n  -c, --configfile CONFIG_FILE\n                        optional config file to use for selecting plugins and\n                        overriding defaults\n  -p, --profile PROFILE\n                        profile to use (defaults to executing all tests)\n  -t, --tests TESTS     comma-separated list of test IDs to run\n  -s, --skip SKIPS      comma-separated list of test IDs to skip\n  -l, --level           report only issues of a given severity level or higher\n                        (-l for LOW, -ll for MEDIUM, -lll for HIGH)\n  --severity-level {all,low,medium,high}\n                        report only issues of a given severity level or\n                        higher. \"all\" and \"low\" are likely to produce the same\n                        results, but it is possible for rules to be undefined\n                        which will not be listed in \"low\".\n  -i, --confidence      report only issues of a given confidence level or\n                        higher (-i for LOW, -ii for MEDIUM, -iii for HIGH)\n  --confidence-level {all,low,medium,high}\n                        report only issues of a given confidence level or\n                        higher. \"all\" and \"low\" are likely to produce the same\n                        results, but it is possible for rules to be undefined\n                        which will not be listed in \"low\".\n  -f, --format {csv,custom,html,json,screen,txt,xml,yaml}\n                        specify output format\n  --msg-template MSG_TEMPLATE\n                        specify output message template (only usable with\n                        --format custom), see CUSTOM FORMAT section for list\n                        of available values\n  -o, --output [OUTPUT_FILE]\n                        write report to filename\n  -v, --verbose         output extra information like excluded and included\n                        files\n  -d, --debug           turn on debug mode\n  -q, --quiet, --silent\n                        only show output in the case of an error\n  --ignore-nosec        do not skip lines with # nosec comments\n  -x, --exclude EXCLUDED_PATHS\n                        comma-separated list of paths (glob patterns\n                        supported) to exclude from scan (note that these are\n                        in addition to the excluded paths provided in the\n                        config file) (default:\n                        .svn,CVS,.bzr,.hg,.git,__pycache__,.tox,.eggs,*.egg)\n  -b, --baseline BASELINE\n                        path of a baseline report to compare against (only\n                        JSON-formatted files are accepted)\n  --ini INI_PATH        path to a .bandit file that supplies command line\n                        arguments\n  --exit-zero           exit with 0, even with results found\n  --version             show program's version number and exit\n\nCUSTOM FORMATTING\n-----------------\n\nAvailable tags:\n\n    {abspath}, {relpath}, {line}, {col}, {test_id},\n    {severity}, {msg}, {confidence}, {range}\n\nExample usage:\n\n    Default template:\n    bandit -r examples/ --format custom --msg-template \\\n    \"{abspath}:{line}: {test_id}[bandit]: {severity}: {msg}\"\n\n    Provides same output as:\n    bandit -r examples/ --format custom\n\n    Tags can also be formatted in python string.format() style:\n    bandit -r examples/ --format custom --msg-template \\\n    \"{relpath:20.20s}: {line:03}: {test_id:^8}: DEFECT: {msg:>20}\"\n\n    See python documentation for more information about formatting style:\n    https://docs.python.org/3/library/string.html\n\nThe following tests were discovered and loaded:\n-----------------------------------------------\n	B101	assert_used\n	B102	exec_used\n	B103	set_bad_file_permissions\n	B104	hardcoded_bind_all_interfaces\n	B105	hardcoded_password_string\n	B106	hardcoded_password_funcarg\n	B107	hardcoded_password_default\n	B108	hardcoded_tmp_directory\n	B110	try_except_pass\n	B112	try_except_continue\n	B113	request_without_timeout\n	B201	flask_debug_true\n	B202	tarfile_unsafe_members\n	B301	pickle\n	B302	marshal\n	B303	md5\n	B304	ciphers\n	B305	cipher_modes\n	B306	mktemp_q\n	B307	eval\n	B308	mark_safe\n	B310	urllib_urlopen\n	B311	random\n	B312	telnetlib\n	B313	xml_bad_cElementTree\n	B314	xml_bad_ElementTree\n	B315	xml_bad_expatreader\n	B316	xml_bad_expatbuilder\n	B317	xml_bad_sax\n	B318	xml_bad_minidom\n	B319	xml_bad_pulldom\n	B321	ftplib\n	B323	unverified_context\n	B324	hashlib_insecure_functions\n	B401	import_telnetlib\n	B402	import_ftplib\n	B403	import_pickle\n	B404	import_subprocess\n	B405	import_xml_etree\n	B406	import_xml_sax\n	B407	import_xml_expat\n	B408	import_xml_minidom\n	B409	import_xml_pulldom\n	B411	import_xmlrpclib\n	B412	import_httpoxy\n	B413	import_pycrypto\n	B415	import_pyghmi\n	B501	request_with_no_cert_validation\n	B502	ssl_with_bad_version\n	B503	ssl_with_bad_defaults\n	B504	ssl_with_no_version\n	B505	weak_cryptographic_key\n	B506	yaml_load\n	B507	ssh_no_host_key_verification\n	B508	snmp_insecure_version\n	B509	snmp_weak_cryptography\n	B601	paramiko_calls\n	B602	subprocess_popen_with_shell_equals_true\n	B603	subprocess_without_shell_equals_true\n	B604	any_other_function_with_shell_equals_true\n	B605	start_process_with_a_shell\n	B606	start_process_with_no_shell\n	B607	start_process_with_partial_path\n	B608	hardcoded_sql_expressions\n	B609	linux_commands_wildcard_injection\n	B610	django_extra_used\n	B611	django_rawsql_used\n	B612	logging_config_insecure_listen\n	B613	trojansource\n	B614	pytorch_load\n	B615	huggingface_unsafe_download\n	B701	jinja2_autoescape_false\n	B702	use_of_mako_templates\n	B703	django_mark_safe\n	B704	markupsafe_markup_xss\n";
+}
+$fn: bd_fail(a: &mut BdArgs, m: &$list[uint8]) -> void { a.bad <- true; a.msg <- _uf_copy(m); }
+# the long options: name, takes a value
+$fn: bd_long_names() -> $list[str] {
+    $ret ["recursive", "aggregate", "number", "configfile", "profile", "tests", "skip", "level", "severity-level", "confidence", "confidence-level", "format", "msg-template", "output",
+          "verbose", "debug", "quiet", "silent", "ignore-nosec", "exclude", "baseline", "ini", "exit-zero", "version", "help"];
+}
+$fn: bd_long_val() -> $list[bool] {
+    $ret [false, true, true, true, true, true, true, false, true, false, true, true, true, true, false, false, false, false, false, true, true, true, false, false, false];
+}
+# the short letter of each long option ('-' none)
+$fn: bd_long_short() -> $list[uint8] {
+    $ret ['r', 'a', 'n', 'c', 'p', 't', 's', 'l', 0, 'i', 0, 'f', 0, 'o', 'v', 'd', 'q', 0, 0, 'x', 'b', 0, 0, 0, 'h'];
+}
+$fn: bd_apply(a: &mut BdArgs, opt: uint64, val: &$list[uint8], has: bool) -> void {
+    $var: $list[str] nm <- bd_long_names();
+    $var: $list[uint8] o <- _uf_lit(nm[opt]);
+    $if (_uf_eq(&o, "recursive")) { a.recursive <- true; }
+    $elif (_uf_eq(&o, "aggregate")) {
+        $if (!(_uf_eq(val, "file") || _uf_eq(val, "vuln"))) { bd_fail(a, &bd_u("argument -a/--aggregate: invalid choice")); $ret; }
+        a.agg <- _uf_copy(val);
+    }
+    $elif (_uf_eq(&o, "number")) {
+        $var: uint64 i <- 0; $var: int64 v <- 0; $var: bool neg <- false;
+        $if (val.len() > 0 && val[0] == '-') { neg <- true; i <- 1; }
+        $if (i >= val.len() as uint64) { bd_fail(a, &bd_u("argument -n/--number: invalid int value")); $ret; }
+        $while (i < val.len() as uint64) { $if (val[i] < '0' || val[i] > '9') { bd_fail(a, &bd_u("argument -n/--number: invalid int value")); $ret; } v <- v * 10 + (val[i] - '0') as int64; i <- i + 1; }
+        $if (neg) { v <- 0 - v; }
+        a.lines <- v;
+    }
+    $elif (_uf_eq(&o, "configfile")) { a.config <- _uf_copy(val); }
+    $elif (_uf_eq(&o, "profile")) { a.profile <- _uf_copy(val); }
+    $elif (_uf_eq(&o, "tests")) { a.tests <- _uf_copy(val); }
+    $elif (_uf_eq(&o, "skip")) { a.skips <- _uf_copy(val); }
+    $elif (_uf_eq(&o, "level")) { a.severity <- a.severity + 1; }
+    $elif (_uf_eq(&o, "severity-level")) {
+        $if (_uf_eq(val, "all")) { a.severity <- 1; } $elif (_uf_eq(val, "low")) { a.severity <- 2; } $elif (_uf_eq(val, "medium")) { a.severity <- 3; } $elif (_uf_eq(val, "high")) { a.severity <- 4; }
+        $else { bd_fail(a, &bd_u("argument --severity-level: invalid choice")); $ret; }
+        a.has_sev_s <- true;
+    }
+    $elif (_uf_eq(&o, "confidence")) { a.confidence <- a.confidence + 1; }
+    $elif (_uf_eq(&o, "confidence-level")) {
+        $if (_uf_eq(val, "all")) { a.confidence <- 1; } $elif (_uf_eq(val, "low")) { a.confidence <- 2; } $elif (_uf_eq(val, "medium")) { a.confidence <- 3; } $elif (_uf_eq(val, "high")) { a.confidence <- 4; }
+        $else { bd_fail(a, &bd_u("argument --confidence-level: invalid choice")); $ret; }
+        a.has_conf_s <- true;
+    }
+    $elif (_uf_eq(&o, "format")) {
+        $if (!(_uf_eq(val, "csv") || _uf_eq(val, "custom") || _uf_eq(val, "html") || _uf_eq(val, "json") || _uf_eq(val, "sarif") || _uf_eq(val, "screen") || _uf_eq(val, "txt") || _uf_eq(val, "xml") || _uf_eq(val, "yaml"))) {
+            bd_fail(a, &bd_u("argument -f/--format: invalid choice")); $ret;
+        }
+        a.format <- _uf_copy(val);
+    }
+    $elif (_uf_eq(&o, "msg-template")) { a.template <- _uf_copy(val); a.has_template <- true; }
+    $elif (_uf_eq(&o, "output")) { a.output <- _uf_copy(val); }
+    $elif (_uf_eq(&o, "verbose")) { a.verbose <- true; }
+    $elif (_uf_eq(&o, "debug")) { a.debug <- true; }
+    $elif (_uf_eq(&o, "quiet") || _uf_eq(&o, "silent")) { a.quiet <- true; }
+    $elif (_uf_eq(&o, "ignore-nosec")) { a.ignore_nosec <- true; }
+    $elif (_uf_eq(&o, "exclude")) { a.exclude <- _uf_copy(val); a.has_exclude <- true; }
+    $elif (_uf_eq(&o, "baseline")) { a.baseline <- _uf_copy(val); }
+    $elif (_uf_eq(&o, "ini")) { a.ini <- _uf_copy(val); }
+    $elif (_uf_eq(&o, "exit-zero")) { a.exit_zero <- true; }
+    $elif (_uf_eq(&o, "version")) { a.version <- true; }
+    $elif (_uf_eq(&o, "help")) { a.help <- true; }
+}
+$fn: bd_parse_args(argv: &$list[$list[uint8]], a: &mut BdArgs) -> void {
+    $var: $list[str] nm <- bd_long_names();
+    $var: $list[bool] wv <- bd_long_val();
+    $var: $list[uint8] sh <- bd_long_short();
+    $var: uint64 i <- 1;
+    $var: bool only_pos <- false;
+    $while (i < argv.len() as uint64 && !a.bad) {
+        $var: $list[uint8] w <- argv[i];
+        $if (only_pos || w.len() < 2 || w[0] != '-') { a.targets.push(_uf_copy(&w)); i <- i + 1; $continue; }
+        $if (w.len() == 2 && w[1] == '-') { only_pos <- true; i <- i + 1; $continue; }
+        $if (w[1] == '-') {
+            $var: $list[uint8] name <- [];
+            $var: $list[uint8] val <- [];
+            $var: bool has <- false;
+            $var: uint64 k <- 2;
+            $while (k < w.len() as uint64 && w[k] != '=') { name.push(w[k]); k <- k + 1; }
+            $if (k < w.len() as uint64) { has <- true; k <- k + 1; $while (k < w.len() as uint64) { val.push(w[k]); k <- k + 1; } }
+            $var: uint64 hit <- 999;
+            $var: uint64 cnt <- 0;
+            $var: uint64 o <- 0;
+            $while (o < nm.len() as uint64) {
+                $if (_uf_eq(&name, nm[o])) { hit <- o; cnt <- 1; $break; }
+                $if (bd_prefix(&name, nm[o])) { hit <- o; cnt <- cnt + 1; }
+                o <- o + 1;
+            }
+            $if (cnt != 1) { bd_fail(a, &bd_u("unrecognized or ambiguous option")); $break; }
+            $if (wv[hit]) {
+                $if (!has) {
+                    $if (i + 1 >= argv.len() as uint64) { bd_fail(a, &bd_u("expected one argument")); $break; }
+                    i <- i + 1; val <- _uf_copy(&argv[i]); has <- true;
+                }
+            }
+            bd_apply(a, hit, &val, has);
+            i <- i + 1;
+            $continue;
+        }
+        # a cluster of short options
+        $var: uint64 k2 <- 1;
+        $while (k2 < w.len() as uint64 && !a.bad) {
+            $var: uint8 c <- w[k2];
+            $var: uint64 hit2 <- 999;
+            $var: uint64 o2 <- 0;
+            $while (o2 < sh.len() as uint64) { $if (sh[o2] == c) { hit2 <- o2; } o2 <- o2 + 1; }
+            $if (hit2 == 999) { bd_fail(a, &bd_u("unrecognized arguments")); $break; }
+            $if (wv[hit2]) {
+                $var: $list[uint8] val2 <- [];
+                $var: uint64 z <- k2 + 1;
+                $if (z < w.len() as uint64) { $while (z < w.len() as uint64) { val2.push(w[z]); z <- z + 1; } }
+                $elif (hit2 == 13 && (i + 1 >= argv.len() as uint64 || (argv[i + 1].len() > 0 && argv[i + 1][0] == '-'))) { }
+                $else {
+                    $if (i + 1 >= argv.len() as uint64) { bd_fail(a, &bd_u("expected one argument")); $break; }
+                    i <- i + 1; val2 <- _uf_copy(&argv[i]);
+                }
+                bd_apply(a, hit2, &val2, true);
+                $break;
+            }
+            bd_apply(a, hit2, &[], false);
+            k2 <- k2 + 1;
+        }
+        i <- i + 1;
+    }
+}
+$fn: bd_prefix(p: &$list[uint8], full: str) -> bool {
+    $if (p.len() > full.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < p.len() as uint64) { $if (p[i] != full[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- configuration tree access
+$struct: BdCfg { DcToml d; bool has; }
+$fn: bd_cfg_get(c: &BdCfg, a: str, b: str) -> uint64 {
+    $if (!c.has) { $ret DCT_NONE; }
+    $var: uint64 t <- dependency_check_toml_get(&c.d, 0, &_uf_lit(a));
+    $if (b.len == 0) { $ret t; }
+    $ret dependency_check_toml_get(&c.d, t, &_uf_lit(b));
+}
+$fn: bd_cfg_list(c: &BdCfg, n: uint64, out: &mut $list[$list[uint8]]) -> bool {
+    $if (n == DCT_NONE) { $ret false; }
+    $if (c.d.kind[n] == DCT_ARRAY) {
+        $var: uint64 i <- 0;
+        $while (i < c.d.kids[n].len() as uint64) { out.push(_uf_copy(&c.d.text[c.d.kids[n][i]])); i <- i + 1; }
+        $ret true;
+    }
+    $if (c.d.kind[n] == DCT_STR || c.d.kind[n] == DCT_RAW) { out.push(_uf_copy(&c.d.text[n])); $ret true; }
+    $ret false;
+}
+$fn: bd_cfg_int(c: &BdCfg, a: str, b: str, v: uint64) -> uint64 {
+    $var: uint64 n <- bd_cfg_get(c, a, b);
+    $if (n == DCT_NONE || c.d.kind[n] == DCT_TABLE || c.d.kind[n] == DCT_ARRAY) { $ret v; }
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 0;
+    $while (i < c.d.text[n].len() as uint64) { $if (c.d.text[n][i] < '0' || c.d.text[n][i] > '9') { $ret v; } r <- r * 10 + (c.d.text[n][i] - '0') as uint64; i <- i + 1; }
+    $ret r;
+}
+$fn: bd_cfg_bool(c: &BdCfg, a: str, b: str, v: bool) -> bool {
+    $var: uint64 n <- bd_cfg_get(c, a, b);
+    $if (n == DCT_NONE || c.d.kind[n] != DCT_RAW) { $ret v; }
+    $var: $list[uint8] t <- _uf_lower(&c.d.text[n]);
+    $if (_uf_eq(&t, "true") || _uf_eq(&t, "yes") || _uf_eq(&t, "on") || _uf_eq(&t, "1")) { $ret true; }
+    $if (_uf_eq(&t, "false") || _uf_eq(&t, "no") || _uf_eq(&t, "off") || _uf_eq(&t, "0")) { $ret false; }
+    $ret v;
+}
+$fn: bd_find_src(names: &$list[$list[uint8]], sources: &$list[$list[uint8]], n: &$list[uint8]) -> uint64 {
+    $var: $list[uint8] want <- bd_join_path(&bd_norm_path(n), n.len() > 0 && n[0] == '/');
+    $var: uint64 i <- 0;
+    $while (i < names.len() as uint64) {
+        $if (_uf_same(&bd_join_path(&bd_norm_path(&names[i]), names[i].len() > 0 && names[i][0] == '/'), &want)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret PY_NIL;
+}
+$fn: bd_split_commas(t: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == ',') { o.push(cur); cur <- []; } $else { cur.push(t[i]); } i <- i + 1; }
+    o.push(cur);
+    $ret o;
+}
+# ---------------------------------------------------------------- the test filter (BanditTestSet._get_filter)
+$fn: bd_known_test(id: &$list[uint8]) -> bool {
+    $if (bd_test_index(id) != 9999 || _uf_eq(id, "B001")) { $ret true; }
+    $var: $list[$list[uint8]] recs <- security_lint_blacklist_records();
+    $var: uint64 i <- 0;
+    $while (i < recs.len() as uint64) { $if (_uf_same(&bd_fields(&recs[i])[1], id)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: bd_bl_ids() -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[$list[uint8]] recs <- security_lint_blacklist_records();
+    $var: uint64 i <- 0;
+    $while (i < recs.len() as uint64) {
+        $var: $list[$list[uint8]] f <- bd_fields(&recs[i]);
+        $if (f[0].len() == 1 && f[0][0] == 'C' || f[0][0] == 'I') { $if (!bd_has(&o, &f[1])) { o.push(_uf_copy(&f[1])); } }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: bd_any_in(a: &$list[$list[uint8]], b: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len() as uint64) { $if (bd_has(b, &a[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: bd_filter(inc: &$list[$list[uint8]], exc: &$list[$list[uint8]]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] bl <- bd_bl_ids();
+    $var: $list[$list[uint8]] i2 <- _uf_copy_ll(inc);
+    $var: $list[$list[uint8]] e2 <- _uf_copy_ll(exc);
+    $if (bd_has(&i2, &_uf_lit("B001"))) {
+        $if (!bd_any_in(&i2, &bl)) { $var: uint64 k <- 0; $while (k < bl.len() as uint64) { $if (!bd_has(&i2, &bl[k])) { i2.push(_uf_copy(&bl[k])); } k <- k + 1; } }
+        i2 <- bd_without(&i2, &_uf_lit("B001"));
+    }
+    $if (bd_has(&e2, &_uf_lit("B001"))) {
+        $if (!bd_any_in(&e2, &bl)) { $var: uint64 k2 <- 0; $while (k2 < bl.len() as uint64) { $if (!bd_has(&e2, &bl[k2])) { e2.push(_uf_copy(&bl[k2])); } k2 <- k2 + 1; } }
+        e2 <- bd_without(&e2, &_uf_lit("B001"));
+    }
+    $var: $list[$list[uint8]] base <- [];
+    $if (i2.len() > 0) { base <- i2; }
+    $else {
+        base <- bd_strs(&bd_test_ids());
+        base.push(_uf_lit("B001"));
+        $var: uint64 k3 <- 0;
+        $while (k3 < bl.len() as uint64) { base.push(_uf_copy(&bl[k3])); k3 <- k3 + 1; }
+    }
+    $var: $list[$list[uint8]] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < base.len() as uint64) { $if (!bd_has(&e2, &base[i])) { o.push(_uf_copy(&base[i])); } i <- i + 1; }
+    $ret o;
+}
+$fn: _uf_copy_ll(l: &$list[$list[uint8]]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { o.push(_uf_copy(&l[i])); i <- i + 1; }
+    $ret o;
+}
+$fn: bd_without(l: &$list[$list[uint8]], x: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) { $if (!_uf_same(&l[i], x)) { o.push(_uf_copy(&l[i])); } i <- i + 1; }
+    $ret o;
+}
+# ---------------------------------------------------------------- file discovery (BanditManager.discover_files)
+$fn: bd_norm_target(t: &$list[uint8]) -> $list[uint8] { $ret bd_join_path_n(&bd_norm_path(t), t.len() > 0 && t[0] == '/'); }
+$fn: bd_join_path_n(parts: &$list[$list[uint8]], abs: bool) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $if (abs) { o.push('/'); }
+    $var: uint64 i <- 0;
+    $while (i < parts.len() as uint64) { $if (i > 0) { o.push('/'); } _uf_catl(&mut o, &parts[i]); i <- i + 1; }
+    $ret o;
+}
+# is name n below the (normalized) directory d
+$fn: bd_under(n: &$list[uint8], d: &$list[uint8]) -> bool {
+    $if (d.len() == 0) { $ret n.len() == 0 || n[0] != '/'; }
+    $if (d.len() == 1 && d[0] == '/') { $ret n.len() > 0 && n[0] == '/'; }
+    $if (n.len() <= d.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < d.len() as uint64) { $if (n[i] != d[i]) { $ret false; } i <- i + 1; }
+    $ret n[d.len() as uint64] == '/';
+}
+$fn: bd_glob_in(path: &$list[uint8], globs: &$list[$list[uint8]]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < globs.len() as uint64) { $if (_uf_fnm_at(&globs[i], 0, path, 0)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: bd_is_included(path: &$list[uint8], inc: &$list[$list[uint8]], exc: &$list[$list[uint8]], enforce: bool) -> bool {
+    $if (!(bd_glob_in(path, inc) || !enforce)) { $ret false; }
+    $if (bd_glob_in(path, exc)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < exc.len() as uint64) { $if (_uf_contains2(path, &exc[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _uf_contains2(h: &$list[uint8], n: &$list[uint8]) -> bool {
+    $if (n.len() == 0) { $ret true; }
+    $if (n.len() > h.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i + n.len() as uint64 <= h.len() as uint64) {
+        $var: uint64 k <- 0;
+        $while (k < n.len() as uint64 && h[i + k] == n[k]) { k <- k + 1; }
+        $if (k == n.len() as uint64) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: bd_path_join(a: &$list[uint8], b: &$list[uint8]) -> $list[uint8] {
+    $if (b.len() > 0 && b[0] == '/') { $ret _uf_copy(b); }
+    $var: $list[uint8] o <- _uf_copy(a);
+    $if (o.len() > 0 && o[o.len() as uint64 - 1] != '/') { o.push('/'); }
+    _uf_catl(&mut o, b);
+    $ret o;
+}
+$fn: bd_sort_ll(l: &mut $list[$list[uint8]]) -> void {
+    $var: uint64 i <- 1;
+    $while (i < l.len() as uint64) {
+        $var: $list[uint8] v <- _uf_copy(&l[i]);
+        $var: uint64 j <- i;
+        $while (j > 0 && _uf_cmp(&l[j - 1], &v) > 0) { l[j] <- _uf_copy(&l[j - 1]); j <- j - 1; }
+        l[j] <- v;
+        i <- i + 1;
+    }
+}
+$fn: bd_add_unique(l: &mut $list[$list[uint8]], t: &$list[uint8]) -> void {
+    $if (!bd_has(l, t)) { l.push(_uf_copy(t)); }
+}
+
+$fn: bd_parse_int_text(t: &$list[uint8], v: &mut int64) -> bool {
+    $if (t.len() == 0) { $ret false; }
+    $var: int64 r <- 0;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] < '0' || t[i] > '9') { $ret false; } r <- r * 10 + (t[i] - '0') as int64; i <- i + 1; }
+    *v <- r;
+    $ret true;
+}
+$fn: bd_ini_get(keys: &$list[$list[uint8]], vals: &$list[$list[uint8]], k: str) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) { $if (_uf_eq(&keys[i], k)) { $ret _uf_copy(&vals[i]); } i <- i + 1; }
+    $ret [];
+}
+# the plugin options of the configuration into the scan options
+$fn: bd_plugin_opts(c: &BdCfg, o: &mut BdOpts) -> void {
+    $var: $list[$list[uint8]] l <- [];
+    $if (bd_cfg_list(c, bd_cfg_get(c, "hardcoded_tmp_directory", "tmp_dirs"), &mut l)) { o.tmp_dirs <- l; }
+    l <- [];
+    $if (bd_cfg_list(c, bd_cfg_get(c, "assert_used", "skips"), &mut l)) { o.assert_skips <- l; }
+    o.tec_pass <- bd_cfg_bool(c, "try_except_pass", "check_typed_exception", false);
+    o.tec_cont <- bd_cfg_bool(c, "try_except_continue", "check_typed_exception", false);
+    l <- [];
+    $if (bd_cfg_list(c, bd_cfg_get(c, "ssl_with_bad_version", "bad_protocol_versions"), &mut l)) { o.bad_ssl <- l; }
+    l <- [];
+    $if (bd_cfg_list(c, bd_cfg_get(c, "shell_injection", "subprocess"), &mut l)) { o.sh_sub <- l; }
+    l <- [];
+    $if (bd_cfg_list(c, bd_cfg_get(c, "shell_injection", "shell"), &mut l)) { o.sh_shell <- l; }
+    l <- [];
+    $if (bd_cfg_list(c, bd_cfg_get(c, "shell_injection", "no_shell"), &mut l)) { o.sh_none <- l; }
+    o.dsa_high <- bd_cfg_int(c, "weak_cryptographic_key", "weak_key_size_dsa_high", o.dsa_high);
+    o.dsa_med <- bd_cfg_int(c, "weak_cryptographic_key", "weak_key_size_dsa_medium", o.dsa_med);
+    o.rsa_high <- bd_cfg_int(c, "weak_cryptographic_key", "weak_key_size_rsa_high", o.rsa_high);
+    o.rsa_med <- bd_cfg_int(c, "weak_cryptographic_key", "weak_key_size_rsa_medium", o.rsa_med);
+    o.ec_high <- bd_cfg_int(c, "weak_cryptographic_key", "weak_key_size_ec_high", o.ec_high);
+    o.ec_med <- bd_cfg_int(c, "weak_cryptographic_key", "weak_key_size_ec_medium", o.ec_med);
+    l <- [];
+    $if (bd_cfg_list(c, bd_cfg_get(c, "markupsafe_xss", "extend_markup_names"), &mut l)) { o.mk_names <- l; }
+    l <- [];
+    $if (bd_cfg_list(c, bd_cfg_get(c, "markupsafe_xss", "allowed_calls"), &mut l)) { o.mk_calls <- l; }
+}
+$fn: security_lint_main(argv: &$list[$list[uint8]], names: &$list[$list[uint8]], sources: &$list[$list[uint8]], bad_names: &$list[$list[uint8]], bad_reasons: &$list[$list[uint8]],
+        cwd: &$list[uint8], now_text: &$list[uint8], now_json: &$list[uint8], out: &mut $list[uint8], err: &mut $list[uint8], out_file: &mut $list[uint8]) -> int64 {
+    $var: BdArgs a <- BdArgs{ targets: [], recursive: false, agg: _uf_lit("file"), lines: 3, config: [], profile: [], tests: [], skips: [], severity: 1, confidence: 1, has_sev_s: false, has_conf_s: false,
+        format: _uf_lit("txt"), template: [], has_template: false, output: [], verbose: false, quiet: false, debug: false, ignore_nosec: false,
+        exclude: _uf_lit(".svn,CVS,.bzr,.hg,.git,__pycache__,.tox,.eggs,*.egg"), has_exclude: false, baseline: [], ini: [], exit_zero: false, help: false, version: false, bad: false, msg: [] };
+    bd_parse_args(argv, &mut a);
+    $if (a.bad) { _uf_cat(err, bd_usage_text()); _uf_cat(err, "bandit: error: "); _uf_catl(err, &a.msg); err.push(10); $ret 2; }
+    $if (a.help) { _uf_cat(out, bd_help_text()); $ret 0; }
+    $if (a.version) { _uf_cat(out, "bandit 1.9.4\n"); $ret 0; }
+    $if (a.has_template && !_uf_eq(&a.format, "custom")) { _uf_cat(err, bd_usage_text()); _uf_cat(err, "bandit: error: --msg-template can only be used with --format=custom\n"); $ret 2; }
+    # the ini file: --ini, or the one .bandit below the targets
+    $var: $list[$list[uint8]] ik <- [];
+    $var: $list[$list[uint8]] iv <- [];
+    $var: bool has_ini <- false;
+    $var: bool ini_type_error <- false;
+    $var: $list[uint8] ini_name <- [];
+    $if (a.ini.len() > 0) { ini_name <- _uf_copy(&a.ini); }
+    $else {
+        $var: $list[$list[uint8]] found <- [];
+        $var: uint64 t <- 0;
+        $while (t < a.targets.len() as uint64) {
+            $var: $list[uint8] nt <- bd_norm_target(&a.targets[t]);
+            $var: uint64 n <- 0;
+            $while (n < names.len() as uint64) {
+                $var: $list[$list[uint8]] np <- bd_norm_path(&names[n]);
+                $if (np.len() > 0 && _uf_eq(&np[np.len() as uint64 - 1], ".bandit") && (bd_under(&names[n], &nt) || (_uf_same(&bd_norm_target(&names[n]), &nt)))) { found.push(_uf_copy(&names[n])); }
+                n <- n + 1;
+            }
+            t <- t + 1;
+        }
+        $if (found.len() > 1) {
+            $var: $list[uint8] m <- _uf_lit("Multiple .bandit files found - scan separately or choose one with --ini\n\t");
+            $var: uint64 f <- 0;
+            $while (f < found.len() as uint64) { $if (f > 0) { _uf_cat(&mut m, ", "); } _uf_catl(&mut m, &found[f]); f <- f + 1; }
+            bd_log(err, "main", "ERROR", &m);
+            $ret 2;
+        }
+        $if (found.len() == 1) { ini_name <- _uf_copy(&found[0]); }
+    }
+    $if (ini_name.len() > 0) {
+        $var: uint64 si <- bd_find_src(names, sources, &ini_name);
+        $if (si != PY_NIL) { has_ini <- security_lint_config_ini(&sources[si], &mut ik, &mut iv); }
+        $if (!has_ini) {
+            $var: $list[uint8] m2 <- _uf_lit("Unable to parse config file ");
+            _uf_catl(&mut m2, &ini_name); _uf_cat(&mut m2, " or missing [bandit] section");
+            bd_log(err, "utils", "WARNING", &m2);
+        }
+    }
+    $if (has_ini) {
+        $var: $list[uint8] v <- bd_ini_get(&ik, &iv, "configfile");
+        $if (a.config.len() == 0 && v.len() > 0) { a.config <- v; }
+        v <- bd_ini_get(&ik, &iv, "exclude");
+        $if (!a.has_exclude && v.len() > 0) { a.exclude <- v; }
+        v <- bd_ini_get(&ik, &iv, "skips");
+        $if (a.skips.len() == 0 && v.len() > 0) { a.skips <- v; }
+        v <- bd_ini_get(&ik, &iv, "tests");
+        $if (a.tests.len() == 0 && v.len() > 0) { a.tests <- v; }
+        v <- bd_ini_get(&ik, &iv, "targets");
+        $if (a.targets.len() == 0 && v.len() > 0) { a.targets <- bd_split_commas(&v); }
+        v <- bd_ini_get(&ik, &iv, "recursive");
+        $if (!a.recursive && v.len() > 0) { a.recursive <- true; }
+        v <- bd_ini_get(&ik, &iv, "aggregate");
+        $if (_uf_eq(&a.agg, "file") && v.len() > 0) { a.agg <- v; }
+        v <- bd_ini_get(&ik, &iv, "number");
+        $var: int64 nv <- 0;
+        $if (a.lines == 3 && bd_parse_int_text(&v, &mut nv) && nv != 0) { a.lines <- nv; }
+        v <- bd_ini_get(&ik, &iv, "profile");
+        $if (a.profile.len() == 0 && v.len() > 0) { a.profile <- v; }
+        v <- bd_ini_get(&ik, &iv, "level");
+        $if (a.severity == 1 && v.len() > 0) { ini_type_error <- true; }
+        v <- bd_ini_get(&ik, &iv, "confidence");
+        $if (a.confidence == 1 && v.len() > 0) { ini_type_error <- true; }
+        v <- bd_ini_get(&ik, &iv, "format");
+        $if (_uf_eq(&a.format, "txt") && v.len() > 0) { a.format <- v; }
+        v <- bd_ini_get(&ik, &iv, "msg-template");
+        $if (!a.has_template && v.len() > 0) { a.template <- v; a.has_template <- true; }
+        v <- bd_ini_get(&ik, &iv, "output");
+        $if (a.output.len() == 0 && v.len() > 0) { a.output <- v; }
+        v <- bd_ini_get(&ik, &iv, "verbose");
+        $if (!a.verbose && v.len() > 0) { a.verbose <- true; }
+        v <- bd_ini_get(&ik, &iv, "quiet");
+        $if (!a.quiet && v.len() > 0) { a.quiet <- true; }
+        v <- bd_ini_get(&ik, &iv, "ignore-nosec");
+        $if (!a.ignore_nosec && v.len() > 0) { a.ignore_nosec <- true; }
+        v <- bd_ini_get(&ik, &iv, "baseline");
+        $if (a.baseline.len() == 0 && v.len() > 0) { a.baseline <- v; }
+    }
+    # the configuration file
+    $var: BdCfg cfg <- BdCfg{ d: DcToml{ kind: [], text: [], kids: [], keys: [], src: [], pos: 0, bad: false }, has: false };
+    $if (a.config.len() > 0) {
+        $var: uint64 ci <- bd_find_src(names, sources, &a.config);
+        $if (ci == PY_NIL) { $var: $list[uint8] m3 <- _uf_copy(&a.config); _uf_cat(&mut m3, " : Could not read config file."); bd_log(err, "main", "ERROR", &m3); $ret 2; }
+        $if (_uf_ends(&a.config, ".toml")) {
+            $var: DcToml full <- DcToml{ kind: [], text: [], kids: [], keys: [], src: [], pos: 0, bad: false };
+            $if (dependency_check_toml_parse(&sources[ci], &full) != 0) { $var: $list[uint8] m4 <- _uf_copy(&a.config); _uf_cat(&mut m4, " : Error parsing file."); bd_log(err, "main", "ERROR", &m4); $ret 2; }
+            $var: uint64 tool <- dependency_check_toml_get(&full, 0, &_uf_lit("tool"));
+            $var: uint64 bn <- dependency_check_toml_get(&full, tool, &_uf_lit("bandit"));
+            $if (bn != DCT_NONE) { cfg.d <- full; cfg.has <- true; bd_cfg_rebase(&mut cfg, bn); }
+        } $else {
+            $if (!security_lint_config_yaml(&sources[ci], &mut cfg.d)) { $var: $list[uint8] m5 <- _uf_copy(&a.config); _uf_cat(&mut m5, " : Error parsing file."); bd_log(err, "main", "ERROR", &m5); $ret 2; }
+            cfg.has <- true;
+        }
+    }
+    $if (a.targets.len() == 0) { _uf_cat(err, bd_usage_text()); $ret 2; }
+    # the profile
+    $var: $list[$list[uint8]] inc <- [];
+    $var: $list[$list[uint8]] exc <- [];
+    $var: $list[$list[uint8]] cl <- [];
+    $if (a.profile.len() > 0) { bd_log(err, "main", "ERROR", &bd_u("legacy profiles are not supported by this port")); $ret 2; }
+    $if (bd_cfg_list(&cfg, bd_cfg_get(&cfg, "tests", ""), &mut cl)) { $var: uint64 q <- 0; $while (q < cl.len() as uint64) { bd_add_unique(&mut inc, &cl[q]); q <- q + 1; } }
+    cl <- [];
+    $if (bd_cfg_list(&cfg, bd_cfg_get(&cfg, "skips", ""), &mut cl)) { $var: uint64 q2 <- 0; $while (q2 < cl.len() as uint64) { bd_add_unique(&mut exc, &cl[q2]); q2 <- q2 + 1; } }
+    $if (a.tests.len() > 0) { $var: $list[$list[uint8]] tl <- bd_split_commas(&a.tests); $var: uint64 q3 <- 0; $while (q3 < tl.len() as uint64) { bd_add_unique(&mut inc, &tl[q3]); q3 <- q3 + 1; } }
+    $if (a.skips.len() > 0) { $var: $list[$list[uint8]] sl <- bd_split_commas(&a.skips); $var: uint64 q4 <- 0; $while (q4 < sl.len() as uint64) { bd_add_unique(&mut exc, &sl[q4]); q4 <- q4 + 1; } }
+    $var: uint64 pi <- 0;
+    $while (pi < inc.len() as uint64) { $if (!bd_known_test(&inc[pi])) { $var: $list[uint8] w <- _uf_lit("Unknown test found in profile: "); _uf_catl(&mut w, &inc[pi]); bd_log(err, "extension_loader", "WARNING", &w); } pi <- pi + 1; }
+    pi <- 0;
+    $while (pi < exc.len() as uint64) { $if (!bd_known_test(&exc[pi])) { $var: $list[uint8] w2 <- _uf_lit("Unknown test found in profile: "); _uf_catl(&mut w2, &exc[pi]); bd_log(err, "extension_loader", "WARNING", &w2); } pi <- pi + 1; }
+    $var: $list[$list[uint8]] both <- [];
+    pi <- 0;
+    $while (pi < inc.len() as uint64) { $if (bd_has(&exc, &inc[pi])) { both.push(_uf_copy(&inc[pi])); } pi <- pi + 1; }
+    $if (both.len() > 0) {
+        $var: $list[uint8] m6 <- _uf_lit("Non-exclusive include/exclude test sets: {");
+        $var: uint64 b <- 0;
+        $while (b < both.len() as uint64) { $if (b > 0) { _uf_cat(&mut m6, ", "); } m6.push(39); _uf_catl(&mut m6, &both[b]); m6.push(39); b <- b + 1; }
+        m6.push('}');
+        bd_log(err, "main", "ERROR", &m6);
+        $ret 2;
+    }
+    $var: BdOpts o <- bd_new_scan_opts();
+    o.on <- bd_filter(&inc, &exc);
+    o.ignore_nosec <- a.ignore_nosec;
+    bd_plugin_opts(&cfg, &mut o);
+    $var: bool any_plugin <- false;
+    pi <- 0;
+    $while (pi < o.on.len() as uint64) { $if (bd_test_index(&o.on[pi]) != 9999 || bd_has(&bd_bl_ids(), &o.on[pi])) { any_plugin <- true; } pi <- pi + 1; }
+    $if (!any_plugin) { bd_log(err, "main", "ERROR", &bd_u("No tests would be run, please check the profile.")); $ret 2; }
+    # discovery
+    $var: $list[$list[uint8]] excl_globs <- [];
+    $var: $list[$list[uint8]] incl_globs <- [];
+    $if (!bd_cfg_list(&cfg, bd_cfg_get(&cfg, "exclude_dirs", ""), &mut excl_globs)) { excl_globs <- []; }
+    $if (!bd_cfg_list(&cfg, bd_cfg_get(&cfg, "include", ""), &mut incl_globs)) {
+        $if (a.config.len() == 0) { incl_globs.push(_uf_lit("*.py")); incl_globs.push(_uf_lit("*.pyw")); } $else { incl_globs.push(_uf_lit("*.py")); }
+    }
+    $var: $list[$list[uint8]] xl <- bd_split_commas(&a.exclude);
+    pi <- 0;
+    $while (pi < xl.len() as uint64) {
+        $var: $list[uint8] xp <- _uf_copy(&xl[pi]);
+        $var: uint64 n <- 0;
+        $var: bool isdir <- false;
+        $var: $list[uint8] nx <- bd_norm_target(&xp);
+        $while (n < names.len() as uint64) { $if (bd_under(&names[n], &nx)) { isdir <- true; } n <- n + 1; }
+        $if (isdir) { xp <- bd_path_join(&xp, &_uf_lit("*")); }
+        excl_globs.push(xp);
+        pi <- pi + 1;
+    }
+    $var: $list[$list[uint8]] files <- [];
+    $var: $list[$list[uint8]] excluded <- [];
+    $var: uint64 ti <- 0;
+    $while (ti < a.targets.len() as uint64) {
+        $var: $list[uint8] tg <- a.targets[ti];
+        $var: $list[uint8] nt2 <- bd_norm_target(&tg);
+        $var: bool isd <- false;
+        $var: uint64 n2 <- 0;
+        $while (n2 < names.len() as uint64) { $if (bd_under(&names[n2], &nt2)) { isd <- true; } n2 <- n2 + 1; }
+        $if (isd) {
+            $if (a.recursive) {
+                n2 <- 0;
+                $while (n2 < names.len() as uint64) {
+                    $if (bd_under(&names[n2], &nt2)) {
+                        $var: $list[uint8] rest <- [];
+                        $var: uint64 z <- nt2.len() as uint64;
+                        $if (z > 0 && !(z == 1 && nt2[0] == '/')) { z <- z + 1; }
+                        $while (z < names[n2].len() as uint64) { rest.push(names[n2][z]); z <- z + 1; }
+                        $var: $list[uint8] path <- bd_path_join(&tg, &rest);
+                        $if (bd_is_included(&path, &incl_globs, &excl_globs, true)) { bd_add_unique(&mut files, &path); } $else { bd_add_unique(&mut excluded, &path); }
+                    }
+                    n2 <- n2 + 1;
+                }
+            } $else {
+                $var: $list[uint8] w3 <- _uf_lit("Skipping directory (");
+                _uf_catl(&mut w3, &tg); _uf_cat(&mut w3, "), use -r flag to scan contents");
+                bd_log(err, "manager", "WARNING", &w3);
+            }
+        } $elif (bd_is_included(&tg, &incl_globs, &excl_globs, false)) {
+            $var: $list[uint8] fname <- _uf_copy(&tg);
+            $if (!(tg.len() == 1 && tg[0] == '-')) { fname <- bd_path_join(&_uf_lit("."), &tg); }
+            bd_add_unique(&mut files, &fname);
+        } $else { bd_add_unique(&mut excluded, &tg); }
+        ti <- ti + 1;
+    }
+    bd_sort_ll(&mut files);
+    bd_sort_ll(&mut excluded);
+    # run
+    $var: BdRun run <- BdRun{ issues: [], files: [], src_names: [], sources: [], skipped_names: [], skipped_reasons: [], excluded: excluded, files_list: [], sev_min: a.severity - 1, conf_min: a.confidence - 1,
+        lines: 3, quiet: a.quiet, verbose: a.verbose, by_vuln: _uf_eq(&a.agg, "vuln"), now: [], cwd: _uf_copy(cwd), template: _uf_copy(&a.template), has_template: a.has_template, has_base: false, unm: [], cands: [] };
+    $if (a.lines < 0) { run.lines <- 0; } $else { run.lines <- a.lines as uint64; }
+    $var: uint64 fi <- 0;
+    $while (fi < files.len() as uint64) {
+        $var: $list[uint8] fname2 <- files[fi];
+        $var: $list[uint8] rel <- fname2;
+        $var: uint64 bi <- 0;
+        $var: bool unread <- false;
+        $while (bi < bad_names.len() as uint64) { $if (_uf_same(&bd_norm_target(&bad_names[bi]), &bd_norm_target(&fname2))) { unread <- true; run.skipped_names.push(_uf_copy(&fname2)); run.skipped_reasons.push(_uf_copy(&bad_reasons[bi])); } bi <- bi + 1; }
+        $if (!unread) {
+            $var: uint64 si2 <- bd_find_src(names, sources, &fname2);
+            $if (si2 == PY_NIL) { run.skipped_names.push(_uf_copy(&fname2)); run.skipped_reasons.push(_uf_lit("No such file or directory")); }
+            $else {
+                $var: BdFile fm <- bd_new_file(&fname2);
+                $var: bool ok <- security_lint_scan_source(&o, &fname2, &sources[si2], &mut run.issues, &mut fm);
+                run.src_names.push(_uf_copy(&fname2));
+                run.sources.push(bd_strip_bom(&sources[si2]));
+                run.files.push(fm);
+                $if (ok) { run.files_list.push(_uf_copy(&fname2)); } $else { run.skipped_names.push(_uf_copy(&fname2)); run.skipped_reasons.push(_uf_copy(&run.files[run.files.len() as uint64 - 1].reason)); }
+            }
+        }
+        fi <- fi + 1;
+    }
+    $if (ini_type_error) {
+        bd_log(err, "main", "ERROR", &bd_u("TypeError: unsupported operand type(s) for -: 'str' and 'int'"));
+        $ret 1;
+    }
+    $if (a.severity > 4 || a.confidence > 4) { bd_log(err, "main", "ERROR", &bd_u("IndexError: list index out of range")); $ret 1; }
+    # the baseline
+    $if (a.baseline.len() > 0) {
+        $var: uint64 bi2 <- bd_find_src(names, sources, &a.baseline);
+        $if (bi2 == PY_NIL) { $var: $list[uint8] mb <- _uf_lit("Could not open baseline report: "); _uf_catl(&mut mb, &a.baseline); bd_log(err, "main", "WARNING", &mb); $ret 2; }
+        $if (!(_uf_eq(&a.format, "custom") || _uf_eq(&a.format, "html") || _uf_eq(&a.format, "json") || _uf_eq(&a.format, "screen") || _uf_eq(&a.format, "txt"))) {
+            bd_log(err, "main", "WARNING", &bd_u("Baseline must be used with one of the following formats: ['custom', 'html', 'json', 'screen', 'txt']"));
+            $ret 2;
+        }
+        $var: $list[BdIssue] base <- [];
+        $var: $list[uint8] bm <- [];
+        $if (security_lint_baseline_parse(&sources[bi2], &mut base, &mut bm)) {
+            $if (base.len() > 0) {
+                run.has_base <- true;
+                security_lint_baseline_compare(&run.issues, &base, run.sev_min, run.conf_min, &mut run.unm, &mut run.cands);
+            }
+        } $else { $var: $list[uint8] mw <- _uf_lit("Failed to load baseline data: "); _uf_catl(&mut mw, &bm); bd_log(err, "manager", "WARNING", &mw); }
+    }
+    # report
+    $var: bool good <- true;
+    $if (_uf_eq(&a.format, "json") || _uf_eq(&a.format, "yaml")) { run.now <- _uf_copy(now_json); } $else { run.now <- _uf_copy(now_text); }
+    $if (_uf_eq(&a.format, "txt")) { bd_report_text(&run, false, out); }
+    $elif (_uf_eq(&a.format, "screen")) { bd_report_text(&run, true, out); }
+    $elif (_uf_eq(&a.format, "json")) { bd_report_json(&run, out); }
+    $elif (_uf_eq(&a.format, "csv")) { bd_report_csv(&run, out); }
+    $elif (_uf_eq(&a.format, "xml")) { bd_report_xml(&run, out); }
+    $elif (_uf_eq(&a.format, "yaml")) { bd_report_yaml(&run, out); }
+    $elif (_uf_eq(&a.format, "custom")) { good <- bd_report_custom(&run, out, err); }
+    $else {
+        $var: $list[uint8] m7 <- _uf_lit("Unable to output report using '");
+        _uf_catl(&mut m7, &a.format); _uf_cat(&mut m7, "' formatter: this port does not write that format");
+        bd_log(err, "main", "ERROR", &m7);
+        $ret 2;
+    }
+    $if (!good) { $ret 2; }
+    *out_file <- _uf_copy(&a.output);
+    $if (bd_selected(&run).len() > 0 && !a.exit_zero) { $ret 1; }
+    $ret 0;
+}
+# the table `bn` of the full TOML document becomes the root: its entries are copied into a new tree
+$fn: bd_cfg_rebase(c: &mut BdCfg, bn: uint64) -> void {
+    $var: DcToml nd <- DcToml{ kind: [], text: [], kids: [], keys: [], src: [], pos: 0, bad: false };
+    $var: uint64 root <- bd_copy_node(&c.d, bn, &mut nd);
+    c.d <- nd;
+}
+$fn: bd_copy_node(s: &DcToml, n: uint64, d: &mut DcToml) -> uint64 {
+    $var: uint64 m <- _dt_new(d, s.kind[n]);
+    d.text[m] <- _uf_copy(&s.text[n]);
+    $var: uint64 i <- 0;
+    $while (i < s.kids[n].len() as uint64) {
+        $var: uint64 c <- bd_copy_node(s, s.kids[n][i], d);
+        d.kids[m].push(c);
+        $if (s.kind[n] == DCT_TABLE) { d.keys[m].push(_uf_copy(&s.keys[n][i])); }
+        i <- i + 1;
+    }
+    $ret m;
+}

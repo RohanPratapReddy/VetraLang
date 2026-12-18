@@ -1,0 +1,263 @@
+$lang: 6;
+# security_lint_ctx.vtra : bandit's Context over the call being tested: call_args, call_keywords, get_call_arg_value, check_call_arg_value, get_lineno_for_call_arg,
+#   get_call_arg_at_position, the imports tests, and Python's str() and repr() of the values the tests print.
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../unused_find/scan;
+$import: ./core;
+
+# the call node's arguments and keywords: fields (func, args, keywords)
+$fn: bd_call_args(s: &BdScan) -> $list[uint64] { $ret bd_list(s, s.cnode, 1); }
+$fn: bd_call_kws(s: &BdScan) -> $list[uint64] { $ret bd_list(s, s.cnode, 2); }
+# keyword fields (arg, value)
+$fn: bd_kw_arg(s: &BdScan, k: uint64) -> $list[uint8] { $ret bd_text(s, k, 0); }
+$fn: bd_kw_has_arg(s: &BdScan, k: uint64) -> bool { $ret bd_has_text(s, k, 0); }
+$fn: bd_kw_value(s: &BdScan, k: uint64) -> uint64 { $ret bd_node(s, k, 1); }
+
+# context.call_args_count
+$fn: bd_nargs(s: &BdScan) -> uint64 { $ret bd_call_args(s).len() as uint64; }
+# context.call_args[i]
+$fn: bd_call_arg(s: &mut BdScan, i: uint64) -> uint64 {
+    $var: $list[uint64] a <- bd_call_args(s);
+    $ret bd_arg_value(s, a[i]);
+}
+# is `name` a key of call_keywords
+$fn: bd_has_kw(s: &BdScan, name: str) -> bool {
+    $var: $list[uint64] ks <- bd_call_kws(s);
+    $var: uint64 i <- 0;
+    $while (i < ks.len() as uint64) {
+        $if (bd_kw_has_arg(s, ks[i]) && _uf_eq(&bd_kw_arg(s, ks[i]), name)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# context.get_call_arg_value(name): the value of the last keyword with that name, PY_NIL when there is none or it has no literal value
+$fn: bd_kwv(s: &mut BdScan, name: str) -> uint64 {
+    $var: $list[uint64] ks <- bd_call_kws(s);
+    $var: uint64 i <- ks.len() as uint64;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (bd_kw_has_arg(s, ks[i]) && _uf_eq(&bd_kw_arg(s, ks[i]), name)) { $ret bd_arg_value(s, bd_kw_value(s, ks[i])); }
+    }
+    $ret PY_NIL;
+}
+# context.get_lineno_for_call_arg(name): line of the first keyword with that name, 0 when none
+$fn: bd_kw_line(s: &BdScan, name: str) -> uint64 {
+    $var: $list[uint64] ks <- bd_call_kws(s);
+    $var: uint64 i <- 0;
+    $while (i < ks.len() as uint64) {
+        $if (bd_kw_has_arg(s, ks[i]) && _uf_eq(&bd_kw_arg(s, ks[i]), name)) { $ret bd_lineno(s, bd_kw_value(s, ks[i])); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# context.get_call_arg_at_position(i): attribute name, else literal value; PY_NIL when out of range
+$fn: bd_arg_at(s: &mut BdScan, i: uint64) -> uint64 {
+    $var: uint64 n <- bd_nargs(s);
+    $if (n == 0 || i >= n) { $ret PY_NIL; }
+    $var: $list[uint64] a <- bd_call_args(s);
+    $ret bd_arg_value(s, a[i]);
+}
+# value == one of the names (check_call_arg_value with a list)
+$fn: bd_veq_any(s: &BdScan, v: uint64, l: &$list[$list[uint8]]) -> bool {
+    $if (v == PY_NIL || s.vk[v] != BV_STR) { $ret false; }
+    $ret bd_has(l, &s.vt[v]);
+}
+# imports tests
+$fn: bd_imp_exact(s: &BdScan, m: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.imports.len() as uint64) { $if (_uf_eq(&s.imports[i], m)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: bd_imp_like(s: &BdScan, m: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.imports.len() as uint64) { $if (_uf_contains(&s.imports[i], m)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- Python text of values
+$fn: bd_hexd(o: &mut $list[uint8], v: uint64, w: uint64) -> void {
+    $var: uint64 k <- w;
+    $while (k > 0) {
+        k <- k - 1;
+        $var: uint64 dv <- v;
+        $var: uint64 j <- 0;
+        $while (j < k) { dv <- dv // 16; j <- j + 1; }
+        $var: uint64 d <- dv % 16;
+        $if (d < 10) { o.push(('0' as uint64 + d) as uint8); } $else { o.push(('a' as uint64 + d - 10) as uint8); }
+    }
+}
+# repr of a str
+$fn: bd_repr_str(t: &$list[uint8]) -> $list[uint8] {
+    $var: bool sq <- false;
+    $var: bool dq <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == 39) { sq <- true; } $if (t[i] == 34) { dq <- true; } i <- i + 1; }
+    $var: uint8 q <- 39;
+    $if (sq && !dq) { q <- 34; }
+    $var: $list[uint8] o <- [];
+    o.push(q);
+    i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == q || c == 92) { o.push(92); o.push(c); }
+        $elif (c == 10) { o.push(92); o.push('n'); }
+        $elif (c == 13) { o.push(92); o.push('r'); }
+        $elif (c == 9) { o.push(92); o.push('t'); }
+        $elif (c < 32 || c == 127) { o.push(92); o.push('x'); bd_hexd(&mut o, c as uint64, 2); }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+    o.push(q);
+    $ret o;
+}
+# repr of bytes
+$fn: bd_repr_bytes(t: &$list[uint8]) -> $list[uint8] {
+    $var: bool sq <- false;
+    $var: bool dq <- false;
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) { $if (t[i] == 39) { sq <- true; } $if (t[i] == 34) { dq <- true; } i <- i + 1; }
+    $var: uint8 q <- 39;
+    $if (sq && !dq) { q <- 34; }
+    $var: $list[uint8] o <- [];
+    o.push('b');
+    o.push(q);
+    i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == q || c == 92) { o.push(92); o.push(c); }
+        $elif (c == 10) { o.push(92); o.push('n'); }
+        $elif (c == 13) { o.push(92); o.push('r'); }
+        $elif (c == 9) { o.push(92); o.push('t'); }
+        $elif (c < 32 || c >= 127) { o.push(92); o.push('x'); bd_hexd(&mut o, c as uint64, 2); }
+        $else { o.push(c); }
+        i <- i + 1;
+    }
+    o.push(q);
+    $ret o;
+}
+# repr of a float literal given by its source text (exact for literals of up to 15 significant digits)
+$fn: bd_float_repr(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] digs <- [];
+    $var: int64 pointpos <- -1;
+    $var: int64 ex <- 0;
+    $var: uint64 i <- 0;
+    $var: bool inf <- false;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (c == '.') { pointpos <- digs.len() as int64; }
+        $elif (c == '_') { }
+        $elif (c == 'e' || c == 'E') {
+            i <- i + 1;
+            $var: bool neg <- false;
+            $if (i < t.len() as uint64 && (t[i] == '-' || t[i] == '+')) { neg <- t[i] == '-'; i <- i + 1; }
+            $while (i < t.len() as uint64 && t[i] >= '0' && t[i] <= '9') { ex <- ex * 10 + (t[i] - '0') as int64; i <- i + 1; }
+            $if (neg) { ex <- 0 - ex; }
+            $break;
+        }
+        $else { digs.push(c); }
+        i <- i + 1;
+    }
+    $if (pointpos < 0) { pointpos <- digs.len() as int64; }
+    # strip leading zeros, then trailing zeros
+    $var: uint64 b <- 0;
+    $while (b < digs.len() as uint64 && digs[b] == '0') { b <- b + 1; }
+    $var: $list[uint8] o <- [];
+    $if (b == digs.len() as uint64) { $ret _uf_lit("0.0"); }
+    $var: int64 e10 <- pointpos - b as int64 + ex;
+    $var: uint64 en <- digs.len() as uint64;
+    $while (en > b && digs[en - 1] == '0') { en <- en - 1; }
+    $var: $list[uint8] d <- [];
+    $var: uint64 q <- b;
+    $while (q < en) { d.push(digs[q]); q <- q + 1; }
+    # value = 0.d * 10^e10 ; decimal exponent of the first digit
+    $var: int64 x <- e10 - 1;
+    $var: int64 nd <- d.len() as int64;
+    $if (x < -4 || x >= 16) {
+        o.push(d[0]);
+        $if (nd > 1) { o.push('.'); $var: uint64 z <- 1; $while (z < d.len() as uint64) { o.push(d[z]); z <- z + 1; } }
+        o.push('e');
+        $if (x < 0) { o.push('-'); bd_dec_abs(&mut o, x); } $else { o.push('+'); bd_dec_abs(&mut o, x); }
+        $if (x > -10 && x < 10) { }
+        $ret bd_fix_exp(&o);
+    }
+    $if (x < 0) {
+        o.push('0'); o.push('.');
+        $var: int64 zz <- 0 - x - 1;
+        $while (zz > 0) { o.push('0'); zz <- zz - 1; }
+        _uf_catl(&mut o, &d);
+        $ret o;
+    }
+    $var: int64 intd <- x + 1;
+    $var: int64 k <- 0;
+    $while (k < intd) { $if (k < nd) { o.push(d[k as uint64]); } $else { o.push('0'); } k <- k + 1; }
+    o.push('.');
+    $if (nd > intd) { $var: int64 f <- intd; $while (f < nd) { o.push(d[f as uint64]); f <- f + 1; } } $else { o.push('0'); }
+    $ret o;
+}
+$fn: bd_dec_abs(o: &mut $list[uint8], v: int64) -> void {
+    $var: uint64 m <- 0;
+    $if (v < 0) { m <- (0 - v) as uint64; } $else { m <- v as uint64; }
+    _uf_num(o, m);
+}
+# Python writes the exponent with at least two digits
+$fn: bd_fix_exp(o: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 n <- o.len() as uint64;
+    $var: uint64 p <- 0;
+    $while (p < n && o[p] != 'e') { p <- p + 1; }
+    $if (n - p == 3) {
+        $var: $list[uint8] r <- [];
+        $var: uint64 i <- 0;
+        $while (i < n) { r.push(o[i]); i <- i + 1; $if (i == p + 2) { r.push('0'); r.push(o[n - 1]); i <- n; } }
+        $ret r;
+    }
+    $ret _uf_copy(o);
+}
+# str() of a value
+$fn: bd_pystr(s: &BdScan, v: uint64) -> $list[uint8] {
+    $if (v == PY_NIL) { $ret _uf_lit("None"); }
+    $var: uint8 k <- s.vk[v];
+    $if (k == BV_STR) { $ret _uf_copy(&s.vt[v]); }
+    $ret bd_pyrepr(s, v);
+}
+# repr() of a value
+$fn: bd_pyrepr(s: &BdScan, v: uint64) -> $list[uint8] {
+    $if (v == PY_NIL) { $ret _uf_lit("None"); }
+    $var: uint8 k <- s.vk[v];
+    $if (k == BV_STR) { $ret bd_repr_str(&s.vt[v]); }
+    $if (k == BV_BYTES) { $ret bd_repr_bytes(&s.vt[v]); }
+    $if (k == BV_INT) {
+        $if (s.vt[v].len() > 0) { $ret _uf_copy(&s.vt[v]); }
+        $var: $list[uint8] o <- [];
+        bd_dec(&mut o, s.vn[v]);
+        $ret o;
+    }
+    $if (k == BV_FLOAT) { $ret bd_float_repr(&s.vt[v]); }
+    $if (k == BV_COMPLEX) { $ret _uf_copy(&s.vt[v]); }
+    $if (k == BV_LIST || k == BV_TUPLE || k == BV_SET) {
+        $var: $list[uint8] o <- [];
+        $var: uint64 n <- s.vkids[v].len() as uint64;
+        $if (k == BV_LIST) { o.push('['); } $elif (k == BV_TUPLE) { o.push('('); } $else { $if (n == 0) { $ret _uf_lit("set()"); } o.push('{'); }
+        $var: uint64 i <- 0;
+        $while (i < n) {
+            $if (i > 0) { o.push(','); o.push(' '); }
+            _uf_catl(&mut o, &bd_pyrepr(s, s.vkids[v][i]));
+            i <- i + 1;
+        }
+        $if (k == BV_TUPLE && n == 1) { o.push(','); }
+        $if (k == BV_LIST) { o.push(']'); } $elif (k == BV_TUPLE) { o.push(')'); } $else { o.push('}'); }
+        $ret o;
+    }
+    $ret _uf_lit("{}");
+}
+# oct() of a non-negative integer
+$fn: bd_oct(v: int64) -> $list[uint8] {
+    $var: $list[uint8] o <- _uf_lit("0o");
+    $if (v == 0) { o.push('0'); $ret o; }
+    $var: $list[uint8] d <- [];
+    $var: uint64 m <- v as uint64;
+    $while (m > 0) { d.push(('0' as uint64 + (m % 8)) as uint8); m <- m // 8; }
+    $var: uint64 i <- d.len() as uint64;
+    $while (i > 0) { i <- i - 1; o.push(d[i]); }
+    $ret o;
+}

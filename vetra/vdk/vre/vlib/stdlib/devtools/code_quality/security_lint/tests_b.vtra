@@ -1,0 +1,323 @@
+$lang: 6;
+# security_lint_tests_b.vtra : bandit plugins B602..B612 (shell injection, SQL, wildcard, django, logging.config.listen).
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../unused_find/scan;
+$import: ./core;
+$import: ./ctx;
+$import: ./tests_a;
+
+# the shell= keyword evaluated as bandit's has_shell does
+$fn: bd_has_shell(s: &BdScan) -> bool {
+    $var: bool result <- false;
+    $var: $list[uint64] ks <- bd_call_kws(s);
+    $if (!bd_has_kw(s, "shell")) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < ks.len() as uint64) {
+        $if (bd_kw_has_arg(s, ks[i]) && _uf_eq(&bd_kw_arg(s, ks[i]), "shell")) {
+            $var: uint64 val <- bd_kw_value(s, ks[i]);
+            $var: uint64 tag <- 0;
+            $if (bd_is_const(s, val)) { tag <- bd_const_tag(s, val); }
+            $if (bd_is_const(s, val) && (tag == PYV_INT || tag == PYV_BIGINT || tag == PYV_BOOL || tag == PYV_FLOAT || tag == PYV_COMPLEX)) {
+                $if (tag == PYV_INT || tag == PYV_BOOL) { result <- py_get_val(&s.a, val, 0) != 0; }
+                $elif (tag == PYV_BIGINT) { result <- !bd_text_zero(&s.a.strs[py_get_val(&s.a, val, 0)]); }
+                $else { result <- !bd_text_zero(&s.a.strs[py_get_val(&s.a, val, 0)]); }
+            }
+            $elif (bd_is(s, val, PYK_LIST)) { result <- bd_list(s, val, 0).len() > 0; }
+            $elif (bd_is(s, val, PYK_DICT)) { result <- bd_list(s, val, 0).len() > 0; }
+            $elif (bd_is(s, val, PYK_NAME) && (_uf_eq(&bd_text(s, val, 0), "False") || _uf_eq(&bd_text(s, val, 0), "None"))) { result <- false; }
+            $elif (bd_is_const(s, val)) {
+                $if (tag == PYV_STR || tag == PYV_BYTES) { result <- s.a.strs[py_get_val(&s.a, val, 0)].len() > 0; }
+                $elif (tag == PYV_NULL) { result <- false; }
+                $else { result <- true; }
+            }
+            $else { result <- true; }
+        }
+        i <- i + 1;
+    }
+    $ret result;
+}
+$fn: bd_first_arg_is_str(s: &BdScan) -> bool {
+    $var: $list[uint64] al <- bd_call_args(s);
+    $ret al.len() > 0 && bd_is_str(s, al[0]);
+}
+$fn: bt_b602(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_has(&s.o.sh_sub, &s.cqual) || !bd_has_shell(s) || bd_nargs(s) == 0) { $ret false; }
+    $if (bd_first_arg_is_str(s)) {
+        bd_set_s(r, BD_LOW, BD_HIGH, CWE_OS_COMMAND_INJECTION, "subprocess call with shell=True seems safe, but may be changed in the future, consider rewriting without shell");
+    } $else {
+        bd_set_s(r, BD_HIGH, BD_HIGH, CWE_OS_COMMAND_INJECTION, "subprocess call with shell=True identified, security issue.");
+    }
+    $var: uint64 l <- bd_kw_line(s, "shell");
+    $if (l != 0) { bd_at_line(r, l); }
+    $ret true;
+}
+$fn: bt_b603(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_has(&s.o.sh_sub, &s.cqual) || bd_has_shell(s)) { $ret false; }
+    bd_set_s(r, BD_LOW, BD_HIGH, CWE_OS_COMMAND_INJECTION, "subprocess call - check for execution of untrusted input.");
+    $var: uint64 l <- bd_kw_line(s, "shell");
+    $if (l != 0) { bd_at_line(r, l); }
+    $ret true;
+}
+$fn: bt_b604(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (bd_has(&s.o.sh_sub, &s.cqual) || !bd_has_shell(s)) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_LOW, CWE_OS_COMMAND_INJECTION, "Function call with shell=True parameter identified, possible security issue.");
+    $var: uint64 l <- bd_kw_line(s, "shell");
+    $if (l != 0) { bd_at_line(r, l); }
+    $ret true;
+}
+$fn: bt_b605(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_has(&s.o.sh_shell, &s.cqual) || bd_nargs(s) == 0) { $ret false; }
+    $if (bd_first_arg_is_str(s)) {
+        bd_set_s(r, BD_LOW, BD_HIGH, CWE_OS_COMMAND_INJECTION, "Starting a process with a shell: Seems safe, but may be changed in the future, consider rewriting without shell");
+    } $else {
+        bd_set_s(r, BD_HIGH, BD_HIGH, CWE_OS_COMMAND_INJECTION, "Starting a process with a shell, possible injection detected, security issue.");
+    }
+    $ret true;
+}
+$fn: bt_b606(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_has(&s.o.sh_none, &s.cqual)) { $ret false; }
+    bd_set_s(r, BD_LOW, BD_MEDIUM, CWE_OS_COMMAND_INJECTION, "Starting a process without a shell.");
+    $ret true;
+}
+# full_path_match: ^(?:[A-Za-z](?=\:)|[\\/.])
+$fn: bd_full_path(t: &$list[uint8]) -> bool {
+    $if (t.len() == 0) { $ret false; }
+    $var: uint8 c <- t[0];
+    $if (c == 92 || c == '/' || c == '.') { $ret true; }
+    $ret ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && t.len() > 1 && t[1] == ':';
+}
+$fn: bt_b607(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: $list[uint64] al <- bd_call_args(s);
+    $if (al.len() == 0) { $ret false; }
+    $if (!(bd_has(&s.o.sh_sub, &s.cqual) || bd_has(&s.o.sh_shell, &s.cqual) || bd_has(&s.o.sh_none, &s.cqual))) { $ret false; }
+    $var: uint64 node <- al[0];
+    $if (bd_is(s, node, PYK_LIST)) {
+        $var: $list[uint64] el <- bd_list(s, node, 0);
+        $if (el.len() > 0) { node <- el[0]; }
+    }
+    $if (bd_is_str(s, node) && !bd_full_path(&bd_str_value(s, node))) {
+        bd_set_s(r, BD_LOW, BD_HIGH, CWE_OS_COMMAND_INJECTION, "Starting a process with a partial executable path");
+        $ret true;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- B608
+$fn: bd_ws(c: uint8) -> bool { $ret c == ' ' || (c >= 9 && c <= 13) || (c >= 28 && c <= 31); }
+$fn: bd_word_at(t: &$list[uint8], p: uint64, w: str) -> bool {
+    $if (p + w.len > t.len() as uint64) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (bd_lc(t[p + i]) != w[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# first position q >= from where word w is followed by whitespace (or, with paren, '('), 0xffffffff when none
+$fn: bd_find_kw(t: &$list[uint8], from: uint64, w: str, paren: bool) -> uint64 {
+    $var: uint64 q <- from;
+    $while (q + w.len < t.len() as uint64) {
+        $if (bd_word_at(t, q, w)) {
+            $var: uint8 c <- t[q + w.len];
+            $if (bd_ws(c) || (paren && c == '(')) { $ret q; }
+        }
+        q <- q + 1;
+    }
+    $ret 4294967295;
+}
+# end of ws+ starting at p (p after the keyword); 0xffffffff when no whitespace
+$fn: bd_skip_ws(t: &$list[uint8], p: uint64) -> uint64 {
+    $if (p >= t.len() as uint64 || !bd_ws(t[p])) { $ret 4294967295; }
+    $var: uint64 q <- p;
+    $while (q < t.len() as uint64 && bd_ws(t[q])) { q <- q + 1; }
+    $ret q;
+}
+$fn: bd_sql_match(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 p <- 0;
+    $while (p < n) {
+        $if (bd_word_at(t, p, "select") && p + 6 < n && bd_ws(t[p + 6])) {
+            $if (bd_find_kw(t, p + 7, "from", false) != 4294967295) { $ret true; }
+        }
+        $if (bd_word_at(t, p, "delete")) {
+            $var: uint64 a <- bd_skip_ws(t, p + 6);
+            $if (a != 4294967295 && bd_word_at(t, a, "from") && a + 4 < n && bd_ws(t[a + 4])) { $ret true; }
+        }
+        $if (bd_word_at(t, p, "insert")) {
+            $var: uint64 b <- bd_skip_ws(t, p + 6);
+            $if (b != 4294967295 && bd_word_at(t, b, "into") && b + 4 < n && bd_ws(t[b + 4])) {
+                $if (bd_find_kw(t, b + 5, "values", true) != 4294967295) { $ret true; }
+            }
+        }
+        $if (bd_word_at(t, p, "update") && p + 6 < n && bd_ws(t[p + 6])) {
+            $if (bd_find_kw(t, p + 7, "set", false) != 4294967295) { $ret true; }
+        }
+        p <- p + 1;
+    }
+    $ret false;
+}
+# utils.concat_string leaf walk: appends the string values of the leaves of the BinOp chain below `top`, skipping the subtree of `stop`
+$fn: bd_concat_leaves(s: &BdScan, node: uint64, stop: uint64, out: &mut $list[uint8], first: &mut bool) -> void {
+    $if (node == stop) { $ret; }
+    $var: uint64 side <- 0;
+    $while (side < 2) {
+        $var: uint64 ch <- bd_node(s, node, 0);
+        $if (side == 1) { ch <- bd_node(s, node, 2); }
+        $if (bd_is(s, ch, PYK_BINOP)) { bd_concat_leaves(s, ch, stop, out, first); }
+        $elif (bd_is_str(s, ch)) {
+            $if (!*first) { out.push(' '); }
+            *first <- false;
+            _uf_catl(out, &bd_str_value(s, ch));
+        }
+        side <- side + 1;
+    }
+}
+$fn: bt_b608(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: uint64 node <- s.cnode;
+    $var: uint64 p <- s.parent[node];
+    $var: uint64 wrapper <- PY_NIL;
+    $var: $list[uint8] stmt <- [];
+    $var: bool replace <- false;
+    $if (bd_is(s, p, PYK_BINOP)) {
+        $var: uint64 top <- p;
+        $while (bd_is(s, s.parent[top], PYK_BINOP)) { top <- s.parent[top]; }
+        $var: bool first <- false;
+        stmt <- _uf_copy(&s.cstr);
+        bd_concat_leaves(s, top, p, &mut stmt, &mut first);
+        wrapper <- s.parent[top];
+    }
+    $elif (bd_is(s, p, PYK_ATTRIBUTE) && (_uf_eq(&bd_text(s, p, 1), "format") || _uf_eq(&bd_text(s, p, 1), "replace"))) {
+        stmt <- _uf_copy(&s.cstr);
+        wrapper <- s.parent[s.parent[p]];
+        $if (_uf_eq(&bd_text(s, p, 1), "replace")) { replace <- true; }
+    }
+    $elif (bd_is(s, p, PYK_JOINEDSTR)) {
+        $var: $list[uint64] vl <- bd_list(s, p, 0);
+        $var: uint64 firstc <- PY_NIL;
+        $var: uint64 i <- 0;
+        $while (i < vl.len() as uint64) {
+            $if (bd_is_str(s, vl[i])) {
+                $if (firstc == PY_NIL) { firstc <- vl[i]; }
+                _uf_catl(&mut stmt, &bd_str_value(s, vl[i]));
+            }
+            i <- i + 1;
+        }
+        $if (firstc == node) { wrapper <- s.parent[p]; } $else { stmt <- []; }
+    }
+    $var: bool exec_call <- false;
+    $if (bd_is(s, wrapper, PYK_CALL)) {
+        $var: uint64 fn <- bd_node(s, wrapper, 0);
+        $var: $list[uint8] nm <- [];
+        $if (bd_is(s, fn, PYK_ATTRIBUTE)) { nm <- bd_text(s, fn, 1); } $elif (bd_is(s, fn, PYK_NAME)) { nm <- bd_text(s, fn, 0); }
+        exec_call <- _uf_eq(&nm, "execute") || _uf_eq(&nm, "executemany");
+    }
+    $if (!bd_sql_match(&stmt)) { $ret false; }
+    $var: uint64 conf <- BD_LOW;
+    $if (exec_call && !replace) { conf <- BD_MEDIUM; }
+    bd_set_s(r, BD_MEDIUM, conf, CWE_SQL_INJECTION, "Possible SQL injection vector through string-based query construction.");
+    $ret true;
+}
+
+# ---------------------------------------------------------------- B609 .. B612
+$fn: bt_b609(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $var: bool in_shell <- bd_has(&s.o.sh_shell, &s.cqual);
+    $var: bool in_sub <- bd_has(&s.o.sh_sub, &s.cqual);
+    $if (!(in_shell || (in_sub && bd_veq_str(s, bd_kwv(s, "shell"), "True")))) { $ret false; }
+    $if (bd_nargs(s) < 1) { $ret false; }
+    $var: uint64 arg <- bd_arg_at(s, 0);
+    $var: $list[uint8] t <- [];
+    $if (arg != PY_NIL && s.vk[arg] == BV_LIST) {
+        $var: uint64 i <- 0;
+        $while (i < s.vkids[arg].len() as uint64) {
+            t.push(' ');
+            _uf_catl(&mut t, &bd_pystr(s, s.vkids[arg][i]));
+            i <- i + 1;
+        }
+    } $elif (bd_is_strv(s, arg)) { t <- _uf_copy(&s.vt[arg]); }
+    $if (t.len() == 0) { $ret false; }
+    $var: $list[str] funcs <- ["chown", "chmod", "tar", "rsync"];
+    $var: bool star <- false;
+    $var: uint64 k <- 0;
+    $while (k < t.len() as uint64) { $if (t[k] == '*') { star <- true; } k <- k + 1; }
+    $var: uint64 f <- 0;
+    $while (f < funcs.len() as uint64) {
+        $if (_uf_contains(&t, funcs[f]) && star) {
+            $var: $list[uint8] msg <- _uf_lit("Possible wildcard injection in call: ");
+            _uf_catl(&mut msg, &s.cqual);
+            bd_set(r, BD_HIGH, BD_MEDIUM, CWE_IMPROPER_WILDCARD, &msg);
+            $var: uint64 l <- bd_kw_line(s, "shell");
+            $if (l != 0) { bd_at_line(r, l); }
+            $ret true;
+        }
+        f <- f + 1;
+    }
+    $ret false;
+}
+$fn: bd_is_const_str(s: &BdScan, n: uint64) -> bool { $ret bd_is_str(s, n); }
+# the node of keyword `name` (last one wins), PY_NIL when none
+$fn: bd_kw_node(s: &BdScan, name: str) -> uint64 {
+    $var: $list[uint64] ks <- bd_call_kws(s);
+    $var: uint64 i <- ks.len() as uint64;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (bd_kw_has_arg(s, ks[i]) && _uf_eq(&bd_kw_arg(s, ks[i]), name)) { $ret bd_kw_value(s, ks[i]); }
+    }
+    $ret PY_NIL;
+}
+$fn: bt_b610(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!_uf_eq(&s.cname, "extra")) { $ret false; }
+    $var: $list[str] keys <- ["select", "where", "params", "tables", "order_by", "select_params"];
+    $var: $list[uint64] nodes <- [];
+    $var: uint64 q <- 0;
+    $while (q < keys.len() as uint64) { nodes.push(bd_kw_node(s, keys[q])); q <- q + 1; }
+    $var: $list[uint64] al <- bd_call_args(s);
+    $var: uint64 i <- 0;
+    $while (i < al.len() as uint64 && i < 6) { nodes[i] <- al[i]; i <- i + 1; }
+    $var: bool insecure <- false;
+    $var: uint64 w <- 1;
+    $while (w < 4 && !insecure) {
+        $if (w == 1 || w == 3) {
+            $var: uint64 v <- nodes[w];
+            $if (v != PY_NIL) {
+                $if (bd_is(s, v, PYK_LIST)) {
+                    $var: $list[uint64] el <- bd_list(s, v, 0);
+                    $var: uint64 j <- 0;
+                    $while (j < el.len() as uint64) { $if (!bd_is_str(s, el[j])) { insecure <- true; $break; } j <- j + 1; }
+                } $else { insecure <- true; }
+            }
+        }
+        w <- w + 1;
+    }
+    $if (!insecure && nodes[0] != PY_NIL) {
+        $var: uint64 sel <- nodes[0];
+        $if (bd_is(s, sel, PYK_DICT)) {
+            $var: $list[uint64] ks <- bd_list(s, sel, 0);
+            $var: uint64 a <- 0;
+            $while (a < ks.len() as uint64) { $if (ks[a] == PY_NIL || !bd_is_str(s, ks[a])) { insecure <- true; $break; } a <- a + 1; }
+            $if (!insecure) {
+                $var: $list[uint64] vs <- bd_list(s, sel, 1);
+                $var: uint64 b <- 0;
+                $while (b < vs.len() as uint64) { $if (!bd_is_str(s, vs[b])) { insecure <- true; $break; } b <- b + 1; }
+            }
+        } $else { insecure <- true; }
+    }
+    $if (!insecure) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_MEDIUM, CWE_SQL_INJECTION, "Use of extra potential SQL attack vector.");
+    $ret true;
+}
+$fn: bt_b611(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!bd_imp_like(s, "django.db.models") || !_uf_eq(&s.cname, "RawSQL")) { $ret false; }
+    $var: uint64 sql <- PY_NIL;
+    $var: $list[uint64] al <- bd_call_args(s);
+    $if (al.len() > 0) { sql <- al[0]; }
+    $else {
+        sql <- bd_kw_node(s, "sql");
+        $if (sql == PY_NIL) { $ret false; }
+    }
+    $if (bd_is_str(s, sql)) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_MEDIUM, CWE_SQL_INJECTION, "Use of RawSQL potential SQL attack vector.");
+    $ret true;
+}
+$fn: bt_b612(s: &mut BdScan, r: &mut BdIssue) -> bool {
+    $if (!_uf_eq(&s.cqual, "logging.config.listen") || bd_has_kw(s, "verify")) { $ret false; }
+    bd_set_s(r, BD_MEDIUM, BD_HIGH, CWE_CODE_INJECTION, "Use of insecure logging.config.listen detected.");
+    $ret true;
+}

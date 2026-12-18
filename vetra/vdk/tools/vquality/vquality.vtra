@@ -7,6 +7,7 @@ $lang: 6;
 #   vquality complexity [-C <folder>] cc|raw|mi|hal [radon options] PATH... complexity metrics (see devtools/code_quality/complexity/metric)
 #   vquality gate [-C <folder>] [xenon options] PATH...                     complexity gate (see devtools/code_quality/complexity/gate)
 #   vquality dead [-C <folder>] [--fix] [--dry] [options] PATH...           dead code report and fixes (see devtools/code_quality/dead/remove); --fix rewrites the files
+#   vquality security [-C <folder>] [bandit options] TARGET...              the security checks of bandit 1.9.4 (see devtools/code_quality/security_lint); -c, --ini, -b name files of the project, -o a file written
 # A PATH that is a folder stands for every .py file below it.
 # -C names the project folder (default: the working folder); every file of the project that a check reads is loaded first, the checks themselves never touch the disk.
 # --site names a folder of installed distributions (a site-packages) for deps: the *.dist-info folders give the names, top level modules and RECORD files of the packages.
@@ -20,12 +21,13 @@ $import: ../../vre/vlib/stdlib/devtools/code_quality/unused_find/cli;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/complexity/metric/cli;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/complexity/gate/api;
 $import: ../../vre/vlib/stdlib/devtools/code_quality/dead/remove/api;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/security_lint/api;
 
 $const: uint64 VQ_FILE_LIMIT <- 16777216;
 $const: uint64 VQ_DIR_LIMIT <- 200000;
 
 $fn: vq_usage() -> int64 {
-    h_err("usage: vquality deps|imports|unused|complexity|gate|dead [-C <folder>] ... (see the header of vquality.vtra)\n");
+    h_err("usage: vquality deps|imports|unused|complexity|gate|dead|security [-C <folder>] ... (see the header of vquality.vtra)\n");
     $ret 2;
 }
 $fn: vq_err_bytes(l: &$list[uint8]) -> void { $if (l.len() > 0) { h_write_fd(2, l.data, l.len()); } }
@@ -44,7 +46,7 @@ $fn: vq_ends(s: str, suffix: str) -> bool {
 }
 # the files a check can need: Python and notebooks, manifests and requirements, configuration, ignore files
 $fn: vq_wanted(name: str) -> bool {
-    $ret vq_ends(name, ".py") || vq_ends(name, ".ipynb") || vq_ends(name, ".toml") || vq_ends(name, ".txt") || vq_ends(name, ".in") || vq_ends(name, ".cfg") || vq_ends(name, ".ini")
+    $ret vq_ends(name, ".py") || vq_ends(name, ".pyw") || vq_ends(name, ".yaml") || vq_ends(name, ".yml") || vq_ends(name, ".json") || vq_eq(name, ".bandit") || vq_ends(name, ".ipynb") || vq_ends(name, ".toml") || vq_ends(name, ".txt") || vq_ends(name, ".in") || vq_ends(name, ".cfg") || vq_ends(name, ".ini")
         || vq_eq(name, ".gitignore") || vq_eq(name, ".ignore") || vq_eq(name, ".importlinter");
 }
 $fn: vq_load(path: str, into: &mut $list[uint8]) -> bool {
@@ -282,6 +284,57 @@ $fn: vq_tool(kind: uint64, args: &$list[str]) -> int64 {
     h_out_bytes(&out);
     $ret code as int64;
 }
+# two digits / the digits of a number padded to n
+$fn: vq_pad(o: &mut $list[uint8], v: uint64, n: uint64) -> void {
+    $var: uint64 p <- 1;
+    $var: uint64 k <- 1;
+    $while (k < n) { p <- p * 10; k <- k + 1; }
+    $while (p > 0) { o.push(('0' as uint64 + (v // p) % 10) as uint8); p <- p // 10; }
+}
+# the clock as bandit writes it: "2026-12-17 10:00:00.000000+00:00" and "2026-12-17T10:00:00Z"
+$fn: vq_clock(secs: int64, sep: uint8, tail_json: bool) -> $list[uint8] {
+    $var: uint64 days <- (secs as uint64) // 86400;
+    $var: uint64 rem <- (secs as uint64) % 86400;
+    # civil date from days since 1970 (Howard Hinnant's algorithm)
+    $var: uint64 z <- days + 719468;
+    $var: uint64 era <- z // 146097;
+    $var: uint64 doe <- z - era * 146097;
+    $var: uint64 yoe <- (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365;
+    $var: uint64 doy <- doe - (365 * yoe + yoe // 4 - yoe // 100);
+    $var: uint64 mp <- (5 * doy + 2) // 153;
+    $var: uint64 d <- doy - (153 * mp + 2) // 5 + 1;
+    $var: uint64 m <- mp + 3;
+    $if (mp >= 10) { m <- mp - 9; }
+    $var: uint64 y <- yoe + era * 400;
+    $if (m <= 2) { y <- y + 1; }
+    $var: $list[uint8] o <- [];
+    vq_pad(&mut o, y, 4); o.push('-'); vq_pad(&mut o, m, 2); o.push('-'); vq_pad(&mut o, d, 2); o.push(sep);
+    vq_pad(&mut o, rem // 3600, 2); o.push(':'); vq_pad(&mut o, (rem // 60) % 60, 2); o.push(':'); vq_pad(&mut o, rem % 60, 2);
+    $if (tail_json) { o.push('Z'); } $else { _uf_cat(&mut o, ".000000+00:00"); }
+    $ret o;
+}
+$fn: vq_security(args: &$list[str]) -> int64 {
+    $var: str root <- h_working_folder();
+    $var: $list[$list[uint8]] words <- [];
+    vq_split_args(args, 2, &mut root, &mut words);
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $if (!vq_project(root, &mut names, &mut srcs)) { $ret 2; }
+    $var: $list[$list[uint8]] av <- [_uf_lit("bandit")];
+    $var: uint64 i <- 0;
+    $while (i < words.len()) { av.push(_uf_copy(&words[i])); i <- i + 1; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    $var: $list[uint8] ofile <- [];
+    $var: int64 now <- h_now();
+    $var: int64 rc <- security_lint_main(&av, &names, &srcs, &[], &[], &_uf_lit(root), &vq_clock(now, ' ', false), &vq_clock(now, 'T', true), &mut out, &mut errs, &mut ofile);
+    vq_err_bytes(&errs);
+    $if (ofile.len() > 0) {
+        $var: str p <- h_str_range(&ofile, 0, ofile.len());
+        $if (!h_write_atomic(p, &out, 420)) { h_err("cannot write "); h_err(p); h_err("\n"); $ret 2; }
+    } $else { h_out_bytes(&out); }
+    $ret rc;
+}
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $if (args.len() < 2) { $ret vq_usage(); }
@@ -291,5 +344,6 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (vq_eq(args[1], "complexity")) { $ret vq_tool(2, &args); }
     $if (vq_eq(args[1], "gate")) { $ret vq_tool(3, &args); }
     $if (vq_eq(args[1], "dead")) { $ret vq_tool(4, &args); }
+    $if (vq_eq(args[1], "security")) { $ret vq_security(&args); }
     $ret vq_usage();
 }
