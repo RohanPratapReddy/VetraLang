@@ -1,0 +1,213 @@
+$lang: 6;
+# rf_ast.vtra : helpers over the Python syntax tree for the rules of fast_lint: field access, positions in characters, source text of a node, a pre order walk with the parent of every node.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../style_lint/driver;
+
+# a node field (PY_NIL when absent)
+$fn: rf_nd(a: &PyAst, n: uint64, f: uint64) -> uint64 {
+    $if (py_get_tag(a, n, f) != PYV_NODE) { $ret PY_NIL; }
+    $ret py_get_val(a, n, f);
+}
+# the id of a list field (every list field has one)
+$fn: rf_ls(a: &PyAst, n: uint64, f: uint64) -> uint64 { $ret py_get_val(a, n, f); }
+$fn: rf_ln(a: &PyAst, l: uint64) -> uint64 { $ret a.lists[l].len() as uint64; }
+$fn: rf_li(a: &PyAst, l: uint64, i: uint64) -> uint64 { $ret a.lists[l][i]; }
+# the number of items of a list field
+$fn: rf_count(a: &PyAst, n: uint64, f: uint64) -> uint64 { $ret a.lists[py_get_val(a, n, f)].len() as uint64; }
+$fn: rf_item(a: &PyAst, n: uint64, f: uint64, i: uint64) -> uint64 { $ret a.lists[py_get_val(a, n, f)][i]; }
+# a string field (identifiers, attribute names, ...)
+$fn: rf_s(a: &PyAst, n: uint64, f: uint64) -> $list[uint8] {
+    $if (py_get_tag(a, n, f) != PYV_STR) { $ret []; }
+    $ret _uf_copy(&a.strs[py_get_val(a, n, f)]);
+}
+$fn: rf_has_s(a: &PyAst, n: uint64, f: uint64) -> bool { $ret py_get_tag(a, n, f) == PYV_STR; }
+$fn: rf_is(a: &PyAst, n: uint64, k: uint64) -> bool { $ret n != PY_NIL && py_kind(a, n) == k; }
+# the identifier of a Name node
+$fn: rf_name_id(a: &PyAst, n: uint64) -> $list[uint8] { $ret rf_s(a, n, 0); }
+$fn: rf_is_name(a: &PyAst, n: uint64, s: str) -> bool { $ret rf_is(a, n, PYK_NAME) && _uf_eq(&rf_name_id(a, n), s); }
+
+# ---------------------------------------------------------------- positions
+# the line (1 based) and the column (1 based, in characters) of a byte offset
+$fn: rf_row(a: &PyAst, off: uint64) -> uint64 { $ret py_line_of(a, off); }
+$fn: rf_col(a: &PyAst, off: uint64) -> uint64 {
+    $var: uint64 l <- py_line_of(a, off);
+    $var: uint64 b <- a.lstart[l - 1];
+    $var: uint64 n <- 0;
+    $var: uint64 i <- b;
+    $while (i < off && i < a.src.len() as uint64) {
+        $if ((a.src[i] as uint64) % 256 < 128 || (a.src[i] as uint64) >= 192) { n <- n + 1; }
+        i <- i + 1;
+    }
+    $ret n + 1;
+}
+# the byte offset of (row, col) with a 1 based column in characters
+$fn: rf_off(a: &PyAst, row: uint64, col: uint64) -> uint64 {
+    $if (row == 0 || row > a.lstart.len() as uint64) { $ret a.src.len() as uint64; }
+    $var: uint64 i <- a.lstart[row - 1];
+    $var: uint64 n <- 1;
+    $while (n < col && i < a.src.len() as uint64 && a.src[i] != 10) {
+        i <- i + 1;
+        $while (i < a.src.len() as uint64 && (a.src[i] as uint64) >= 128 && (a.src[i] as uint64) < 192) { i <- i + 1; }
+        n <- n + 1;
+    }
+    $ret i;
+}
+$fn: rf_src(a: &PyAst, b: uint64, e: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- b;
+    $while (i < e && i < a.src.len() as uint64) { o.push(a.src[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: rf_node_src(a: &PyAst, n: uint64) -> $list[uint8] { $ret rf_src(a, a.nb[n], a.ne[n]); }
+
+# ---------------------------------------------------------------- walk
+# the nodes in pre order, and the parent of every node (PY_NIL for the root)
+$fn: rf_walk(a: &PyAst, order: &mut $list[uint64], parent: &mut $list[uint64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < a.nk.len() as uint64) { parent.push(PY_NIL); i <- i + 1; }
+    $var: $list[uint64] stack <- [];
+    stack.push(a.root);
+    $while (stack.len() > 0) {
+        $var: uint64 n <- stack[stack.len() as uint64 - 1];
+        stack.pop();
+        order.push(n);
+        $var: uint64 k <- py_kind(a, n);
+        $var: uint64 nf <- py_kind_nfields(k);
+        # the children in field order are pushed in reverse
+        $var: $list[uint64] ch <- [];
+        $var: uint64 f <- 0;
+        $while (f < nf) {
+            $var: uint64 tag <- py_get_tag(a, n, f);
+            $if (tag == PYV_NODE) { ch.push(py_get_val(a, n, f)); }
+            $elif (tag == PYV_LIST && py_field_kind(k, f) <= 1) {
+                $var: uint64 l <- py_get_val(a, n, f);
+                $var: uint64 j <- 0;
+                $while (j < a.lists[l].len() as uint64) {
+                    $if (a.lists[l][j] != PY_NIL) { ch.push(a.lists[l][j]); }
+                    j <- j + 1;
+                }
+            }
+            f <- f + 1;
+        }
+        $var: uint64 c <- ch.len() as uint64;
+        $while (c > 0) { c <- c - 1; parent[ch[c]] <- n; stack.push(ch[c]); }
+    }
+}
+$fn: rf_is_stmt_kind(k: uint64) -> bool {
+    $ret k == PYK_ANNASSIGN || k == PYK_ASSERT || k == PYK_ASSIGN || k == PYK_ASYNCFOR || k == PYK_ASYNCFUNCTIONDEF || k == PYK_ASYNCWITH || k == PYK_AUGASSIGN
+        || k == PYK_BREAK || k == PYK_CLASSDEF || k == PYK_CONTINUE || k == PYK_DELETE || k == PYK_EXPR || k == PYK_FOR || k == PYK_FUNCTIONDEF || k == PYK_GLOBAL
+        || k == PYK_IF || k == PYK_IMPORT || k == PYK_IMPORTFROM || k == PYK_MATCH || k == PYK_NONLOCAL || k == PYK_PASS || k == PYK_RAISE || k == PYK_RETURN
+        || k == PYK_TRY || k == PYK_TRYSTAR || k == PYK_TYPEALIAS || k == PYK_WHILE || k == PYK_WITH;
+}
+$fn: rf_is_func(a: &PyAst, n: uint64) -> bool { $ret rf_is(a, n, PYK_FUNCTIONDEF) || rf_is(a, n, PYK_ASYNCFUNCTIONDEF); }
+# the first node of the kind that starts at the offset (outermost first in the pre order)
+$fn: rf_at(a: &PyAst, order: &$list[uint64], kind: uint64, off: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) {
+        $if (py_kind(a, order[i]) == kind && a.nb[order[i]] == off) { $ret order[i]; }
+        i <- i + 1;
+    }
+    $ret PY_NIL;
+}
+
+# ---------------------------------------------------------------- the context of the rules of one file
+# bn / bo: every name the file binds (parameters, stores, defs, imports) and where; in_name / in_qual: the import bindings (the name and the qualified name it stands for)
+$struct: RfCtx {
+    $list[uint64] order; $list[uint64] parent;
+    $list[$list[uint8]] bn; $list[uint64] bo;
+    $list[$list[uint8]] in_name; $list[$list[uint8]] in_qual;
+}
+$fn: rf_dotted_first(nm: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 d <- 0;
+    $while (d < nm.len() as uint64 && nm[d] != '.') { d <- d + 1; }
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < d) { o.push(nm[i]); i <- i + 1; }
+    $ret o;
+}
+$fn: rf_ctx_build(a: &PyAst, c: &mut RfCtx) -> void {
+    rf_walk(a, &mut c.order, &mut c.parent);
+    $var: uint64 i <- 0;
+    $while (i < c.order.len() as uint64) {
+        $var: uint64 n <- c.order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_ARG || k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); }
+        $elif (k == PYK_NAME && py_get_val(a, n, 1) == PYE_STORE) { c.bn.push(rf_s(a, n, 0)); c.bo.push(a.nb[n]); }
+        $elif (k == PYK_EXCEPTHANDLER && rf_has_s(a, n, 1)) { c.bn.push(rf_s(a, n, 1)); c.bo.push(a.nb[n]); }
+        $elif (k == PYK_IMPORT || k == PYK_IMPORTFROM) {
+            $var: uint64 fld <- 0;
+            $if (k == PYK_IMPORTFROM) { fld <- 1; }
+            $var: uint64 j <- 0;
+            $while (j < rf_count(a, n, fld)) {
+                $var: uint64 al <- rf_item(a, n, fld, j);
+                j <- j + 1;
+                $var: $list[uint8] nm <- rf_s(a, al, 0);
+                $var: $list[uint8] asn <- rf_s(a, al, 1);
+                $var: $list[uint8] bound <- [];
+                $var: $list[uint8] qual <- [];
+                $if (k == PYK_IMPORT) {
+                    $if (asn.len() > 0) { bound <- asn; qual <- nm; } $else { bound <- rf_dotted_first(&nm); qual <- _uf_copy(&bound); }
+                } $else {
+                    $if (_uf_eq(&nm, "*")) { $continue; }
+                    $if (asn.len() > 0) { bound <- asn; } $else { bound <- _uf_copy(&nm); }
+                    $var: uint64 lv <- py_get_val(a, n, 2);
+                    $var: uint64 q <- 0;
+                    $while (q < lv) { qual.push('.'); q <- q + 1; }
+                    _uf_catl(&mut qual, &rf_s(a, n, 0));
+                    $if (rf_s(a, n, 0).len() > 0 || lv == 0) { qual.push('.'); }
+                    _uf_catl(&mut qual, &nm);
+                }
+                c.in_name.push(_uf_copy(&bound)); c.in_qual.push(qual);
+                c.bn.push(bound); c.bo.push(a.nb[al]);
+            }
+        }
+    }
+}
+# the import binding of a name: its qualified name, or empty
+$fn: rf_import_qual(c: &RfCtx, w: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $while (i < c.in_name.len() as uint64) { $if (_uf_same(&c.in_name[i], w)) { $ret _uf_copy(&c.in_qual[i]); } i <- i + 1; }
+    $ret [];
+}
+# true when the name is bound by something other than an import (a parameter, a store, a def) anywhere in the file
+$fn: rf_bound_other(c: &RfCtx, w: &$list[uint8]) -> bool {
+    $var: uint64 cnt <- 0;
+    $var: uint64 i <- 0;
+    $while (i < c.bn.len() as uint64) { $if (_uf_same(&c.bn[i], w)) { cnt <- cnt + 1; } i <- i + 1; }
+    $var: uint64 imps <- 0;
+    i <- 0;
+    $while (i < c.in_name.len() as uint64) { $if (_uf_same(&c.in_name[i], w)) { imps <- imps + 1; } i <- i + 1; }
+    $ret cnt > imps;
+}
+# the dotted name of a Name / Attribute chain written in the source (a.b.c), or empty
+$fn: rf_dotted(a: &PyAst, n: uint64) -> $list[uint8] {
+    $if (rf_is(a, n, PYK_NAME)) { $ret rf_s(a, n, 0); }
+    $if (rf_is(a, n, PYK_ATTRIBUTE)) {
+        $var: $list[uint8] b <- rf_dotted(a, rf_nd(a, n, 0));
+        $if (b.len() == 0) { $ret []; }
+        b.push('.');
+        _uf_catl(&mut b, &rf_s(a, n, 1));
+        $ret b;
+    }
+    $ret [];
+}
+# the qualified name an expression stands for: an imported name or attribute of one resolves through the import, a builtin that is not rebound stays as it is
+$fn: rf_qualified(a: &PyAst, c: &RfCtx, n: uint64) -> $list[uint8] {
+    $var: $list[uint8] d <- rf_dotted(a, n);
+    $if (d.len() == 0) { $ret []; }
+    $var: $list[uint8] first <- rf_dotted_first(&d);
+    $var: $list[uint8] q <- rf_import_qual(c, &first);
+    $if (q.len() > 0) {
+        $var: $list[uint8] rest <- [];
+        $var: uint64 i <- first.len() as uint64;
+        $while (i < d.len() as uint64) { rest.push(d[i]); i <- i + 1; }
+        _uf_catl(&mut q, &rest);
+        $ret q;
+    }
+    $if (rf_bound_other(c, &first)) { $ret []; }
+    $ret d;
+}
+$fn: rf_q_is(a: &PyAst, c: &RfCtx, n: uint64, s: str) -> bool { $ret _uf_eq(&rf_qualified(a, c, n), s); }

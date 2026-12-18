@@ -1,0 +1,122 @@
+$lang: 6;
+# rf_msg.vtra : the pyflakes and pycodestyle results of the style_lint port written the way ruff words them (rule codes of ruff, messages of ruff 0.17).
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+
+# the text between the n-th pair of single quotes (n from 0); empty when there is none
+$fn: rf_quoted(t: &$list[uint8], n: uint64) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < t.len() as uint64) {
+        $if (t[i] == '\'') {
+            $var: uint64 j <- i + 1;
+            $while (j < t.len() as uint64 && t[j] != '\'') { j <- j + 1; }
+            $if (k == n) { $ret sl_slice(t, i + 1, j); }
+            k <- k + 1;
+            i <- j + 1;
+        } $else { i <- i + 1; }
+    }
+    $ret [];
+}
+# the text after the first occurrence of s (empty when s does not occur)
+$fn: rf_after(t: &$list[uint8], s: str) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $while (i + s.len <= t.len() as uint64) {
+        $var: uint64 k <- 0;
+        $while (k < s.len && t[i + k] == s[k]) { k <- k + 1; }
+        $if (k == s.len) { $ret sl_slice(t, i + s.len, t.len() as uint64); }
+        i <- i + 1;
+    }
+    $ret [];
+}
+$fn: rf_bt(o: &mut $list[uint8], t: &$list[uint8]) -> void { o.push('`'); _uf_catl(o, t); o.push('`'); }
+# the number after "from line " in a message
+$fn: rf_line_of_text(t: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] r <- rf_after(t, "from line ");
+    $var: uint64 i <- 0;
+    $while (i < r.len() as uint64 && r[i] >= '0' && r[i] <= '9') { i <- i + 1; }
+    $ret sl_slice(&r, 0, i);
+}
+# the `%` / `.format` kinds: flake8 writes 'text' % ... or 'text'.format(...); only the tail after the first "... " / "(...) " is kept
+$fn: rf_tail(t: &$list[uint8], marker: str) -> $list[uint8] { $ret rf_after(t, marker); }
+
+# translates one result of the style_lint port; false when ruff has no such rule (or the rule is handled elsewhere)
+$fn: rf_translate(code: &$list[uint8], text: &$list[uint8], is_init: bool, o_code: &mut $list[uint8], o_text: &mut $list[uint8]) -> bool {
+    *o_code <- _uf_copy(code);
+    $var: $list[uint8] m <- [];
+    $var: $list[uint8] q <- rf_quoted(text, 0);
+    $if (_uf_eq(code, "F401")) {
+        $if (_uf_ends(&q, ".*") || _uf_eq(&q, "*")) { $ret false; }
+        $var: uint64 asp <- 0;
+        $while (asp + 4 <= q.len() as uint64 && !_uf_same(&sl_slice(&q, asp, asp + 4), &_uf_lit(" as "))) { asp <- asp + 1; }
+        $if (asp + 4 <= q.len() as uint64) { q <- sl_slice(&q, 0, asp); }
+        rf_bt(&mut m, &q); _uf_cat(&mut m, " imported but unused");
+        $if (is_init) { _uf_cat(&mut m, "; consider removing, adding to `__all__`, or using a redundant alias"); }
+    } $elif (_uf_eq(code, "F402")) {
+        _uf_cat(&mut m, "Import "); rf_bt(&mut m, &q); _uf_cat(&mut m, " from line "); _uf_catl(&mut m, &rf_line_of_text(text)); _uf_cat(&mut m, " shadowed by loop variable");
+    } $elif (_uf_eq(code, "F403")) {
+        m.push('`'); _uf_catl(&mut m, &q); _uf_cat(&mut m, "` used; unable to detect undefined names");
+    } $elif (_uf_eq(code, "F404")) {
+        _uf_cat(&mut m, "`from __future__` imports must occur at the beginning of the file");
+    } $elif (_uf_eq(code, "F405")) {
+        rf_bt(&mut m, &q); _uf_cat(&mut m, " may be undefined, or defined from star imports");
+    } $elif (_uf_eq(code, "F406")) {
+        m.push('`'); _uf_catl(&mut m, &q); _uf_cat(&mut m, "` only allowed at module level");
+    } $elif (_uf_eq(code, "F407")) {
+        _uf_cat(&mut m, "Future feature "); rf_bt(&mut m, &q); _uf_cat(&mut m, " is not defined");
+    } $elif (_uf_eq(code, "F501")) {
+        _uf_cat(&mut m, "`%`-format string has invalid format string: "); _uf_catl(&mut m, &rf_after(text, "invalid format string: "));
+    } $elif (_uf_eq(code, "F502")) { _uf_cat(&mut m, "`%`-format string expected mapping but got sequence");
+    } $elif (_uf_eq(code, "F503")) { _uf_cat(&mut m, "`%`-format string expected sequence but got mapping");
+    } $elif (_uf_eq(code, "F504")) { _uf_cat(&mut m, "`%`-format string has unused named argument(s): "); _uf_catl(&mut m, &rf_after(text, "named argument(s): "));
+    } $elif (_uf_eq(code, "F505")) { _uf_cat(&mut m, "`%`-format string is missing argument(s) for placeholder(s): "); _uf_catl(&mut m, &rf_after(text, "placeholder(s): "));
+    } $elif (_uf_eq(code, "F506")) { _uf_cat(&mut m, "`%`-format string has mixed positional and named placeholders");
+    } $elif (_uf_eq(code, "F507")) { _uf_cat(&mut m, "`%`-format string has "); _uf_catl(&mut m, &rf_after(text, "% ... has "));
+    } $elif (_uf_eq(code, "F508")) { _uf_cat(&mut m, "`%`-format string `*` specifier requires sequence");
+    } $elif (_uf_eq(code, "F509")) { _uf_cat(&mut m, "`%`-format string has unsupported format character "); rf_bt(&mut m, &rf_quoted(text, 1));
+    } $elif (_uf_eq(code, "F521")) { _uf_cat(&mut m, "`.format` call has invalid format string: "); 
+        $var: $list[uint8] why <- rf_after(text, "invalid format string: ");
+        $if (_uf_starts(&why, "expected '")) { why[0] <- 'E'; }
+        $if (_uf_starts(&why, "Max string recursion")) { why <- _uf_lit("Max format placeholder recursion exceeded"); }
+        _uf_catl(&mut m, &why);
+    } $elif (_uf_eq(code, "F522")) { _uf_cat(&mut m, "`.format` call has unused keyword argument(s): "); _uf_catl(&mut m, &rf_after(text, "named argument(s): "));
+    } $elif (_uf_eq(code, "F523")) { _uf_cat(&mut m, "`.format` call has unused arguments at position(s): "); _uf_catl(&mut m, &rf_after(text, "position(s): "));
+    } $elif (_uf_eq(code, "F524")) { _uf_cat(&mut m, "`.format` call is missing argument(s) for placeholder(s): "); _uf_catl(&mut m, &rf_after(text, "placeholder(s): "));
+    } $elif (_uf_eq(code, "F525")) { _uf_cat(&mut m, "`.format` string mixes automatic and manual numbering");
+    } $elif (_uf_eq(code, "F541")) { _uf_cat(&mut m, "f-string without any placeholders");
+    } $elif (_uf_eq(code, "F621")) { _uf_cat(&mut m, "Too many expressions in star-unpacking assignment");
+    } $elif (_uf_eq(code, "F622")) { _uf_cat(&mut m, "Two starred expressions in assignment");
+    } $elif (_uf_eq(code, "F601") || _uf_eq(code, "F602") || _uf_eq(code, "F621") || _uf_eq(code, "F632")) { _uf_cat(&mut m, "x");
+    } $elif (_uf_eq(code, "F631")) { _uf_cat(&mut m, "Assert test is a non-empty tuple, which is always `True`");
+    } $elif (_uf_eq(code, "F633")) { _uf_cat(&mut m, "Use of `>>` is invalid with `print` function");
+    } $elif (_uf_eq(code, "F634")) { _uf_cat(&mut m, "If test is a tuple, which is always `True`");
+    } $elif (_uf_eq(code, "F701")) { _uf_cat(&mut m, "`break` outside loop");
+    } $elif (_uf_eq(code, "F702")) { _uf_cat(&mut m, "`continue` not properly in loop");
+    } $elif (_uf_eq(code, "F704")) {
+        rf_bt(&mut m, &q); _uf_cat(&mut m, " statement outside of a function");
+    } $elif (_uf_eq(code, "F706")) { _uf_cat(&mut m, "`return` statement outside of a function/method");
+    } $elif (_uf_eq(code, "F707")) { _uf_cat(&mut m, "An `except` block as not the last exception handler");
+    } $elif (_uf_eq(code, "F811")) {
+        _uf_cat(&mut m, "Redefinition of unused "); rf_bt(&mut m, &q); _uf_cat(&mut m, " from line "); _uf_catl(&mut m, &rf_line_of_text(text)); _uf_cat(&mut m, ": "); rf_bt(&mut m, &q); _uf_cat(&mut m, " redefined here");
+    } $elif (_uf_eq(code, "F821")) { _uf_cat(&mut m, "Undefined name "); rf_bt(&mut m, &q);
+    } $elif (_uf_eq(code, "F822")) { _uf_cat(&mut m, "Undefined name "); rf_bt(&mut m, &q); _uf_cat(&mut m, " in `__all__`");
+    } $elif (_uf_eq(code, "F823")) { _uf_cat(&mut m, "Local variable "); rf_bt(&mut m, &q); _uf_cat(&mut m, " referenced before assignment");
+    } $elif (_uf_eq(code, "F841")) { _uf_cat(&mut m, "Local variable "); rf_bt(&mut m, &q); _uf_cat(&mut m, " is assigned to but never used");
+    } $elif (_uf_eq(code, "F842")) { _uf_cat(&mut m, "Local variable "); rf_bt(&mut m, &q); _uf_cat(&mut m, " is annotated but never used");
+    } $elif (_uf_eq(code, "F901")) { _uf_cat(&mut m, "`raise NotImplemented` should be `raise NotImplementedError`");
+    } $elif (_uf_eq(code, "E401")) { _uf_cat(&mut m, "Multiple imports on one line");
+    } $elif (_uf_eq(code, "E402")) { _uf_cat(&mut m, "Module level import not at top of file");
+    } $elif (_uf_eq(code, "E701")) { _uf_cat(&mut m, "Multiple statements on one line (colon)");
+    } $elif (_uf_eq(code, "E702")) { _uf_cat(&mut m, "Multiple statements on one line (semicolon)");
+    } $elif (_uf_eq(code, "E703")) { _uf_cat(&mut m, "Statement ends with an unnecessary semicolon");
+        } $elif (_uf_eq(code, "E731")) { _uf_cat(&mut m, "Do not assign a `lambda` expression, use a `def`");
+    } $elif (_uf_eq(code, "W191")) { _uf_cat(&mut m, "Indentation contains tabs");
+    } $elif (_uf_eq(code, "W291")) { _uf_cat(&mut m, "Trailing whitespace");
+    } $elif (_uf_eq(code, "W292")) { _uf_cat(&mut m, "No newline at end of file");
+    } $elif (_uf_eq(code, "W293")) { _uf_cat(&mut m, "Blank line contains whitespace");
+    } $elif (_uf_eq(code, "W605")) { _uf_cat(&mut m, "Invalid escape sequence: `\\"); _uf_catl(&mut m, &sl_slice(&rf_quoted(text, 0), 1, rf_quoted(text, 0).len() as uint64)); m.push('`');
+    } $elif (_uf_eq(code, "C901")) { $ret false;
+    } $else { $ret false; }
+    *o_text <- m;
+    $ret true;
+}

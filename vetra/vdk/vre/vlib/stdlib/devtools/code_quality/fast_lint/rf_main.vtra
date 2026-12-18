@@ -1,0 +1,652 @@
+$lang: 6;
+# rf_main.vtra : `ruff check` for the rules of fast_lint: options, rule selection, the files, noqa comments, output (concise), statistics, exit status.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../../source_parsing/syntax_tree/py_stmt;
+$import: ../unused_find/scan;
+$import: ../style_lint/fctx;
+$import: ../style_lint/sl_util;
+$import: ../style_lint/sl_opts;
+$import: ../style_lint/driver;
+$import: ./rf_table;
+$import: ./rf_msg;
+$import: ./rf_ast;
+$import: ./rf_rules_e;
+
+$struct: RfOpts {
+    $list[$list[uint8]] select; bool has_select; $list[$list[uint8]] extend_select;
+    $list[$list[uint8]] ignore; $list[$list[uint8]] extend_ignore;
+    int64 line_length; int64 tab_size; int64 max_complexity;
+    $list[uint8] format; bool exit_zero; bool statistics; bool quiet; bool no_noqa;
+    $list[$list[uint8]] files; $list[$list[uint8]] exclude; $list[$list[uint8]] extend_exclude;
+    bool isolated;
+}
+# one diagnostic of a file
+$struct: RfDiag { $list[uint8] code; $list[uint8] text; uint64 row; uint64 col; uint64 seq; bool fix; bool unsafe; uint64 alt_row; }
+
+$fn: rf_opts_new() -> RfOpts {
+    $ret RfOpts { select: [], has_select: false, extend_select: [], ignore: [], extend_ignore: [], line_length: 88, tab_size: 4, max_complexity: 10,
+        format: _uf_lit("concise"), exit_zero: false, statistics: false, quiet: false, no_noqa: false, files: [], exclude: [], extend_exclude: [], isolated: false };
+}
+
+# ---------------------------------------------------------------- rule selection
+$fn: rf_prefix_len(code: &$list[uint8], sel: &$list[uint8]) -> int64 {
+    $if (_uf_eq(sel, "ALL")) { $ret 0; }
+    $if (sel.len() > code.len()) { $ret -1; }
+    $var: uint64 i <- 0;
+    $while (i < sel.len() as uint64) { $if (sel[i] != code[i]) { $ret -1; } i <- i + 1; }
+    $ret sel.len() as int64;
+}
+$fn: rf_best(code: &$list[uint8], l: &$list[$list[uint8]]) -> int64 {
+    $var: int64 best <- -1;
+    $var: uint64 i <- 0;
+    $while (i < l.len() as uint64) {
+        $var: int64 p <- rf_prefix_len(code, &l[i]);
+        $if (p > best) { best <- p; }
+        i <- i + 1;
+    }
+    $ret best;
+}
+# the rules of ruff 0.17 without configuration (rf_default_rules); a longer selector wins over a shorter one, an ignore wins a tie
+$fn: rf_in_default(code: &$list[uint8]) -> bool {
+    $var: $list[str] d <- rf_default_rules();
+    $var: uint64 i <- 0;
+    $while (i < d.len) {
+        $if (_uf_eq(code, d[i])) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: rf_enabled(o: &RfOpts, code: &$list[uint8]) -> bool {
+    $var: int64 s <- -1;
+    $if (o.has_select) { s <- rf_best(code, &o.select); }
+    $elif (rf_in_default(code)) { s <- code.len() as int64; }
+    $var: int64 e <- rf_best(code, &o.extend_select);
+    $if (e > s) { s <- e; }
+    $var: int64 i <- rf_best(code, &o.ignore);
+    $var: int64 j <- rf_best(code, &o.extend_ignore);
+    $if (j > i) { i <- j; }
+    $if (s < 0) { $ret false; }
+    $ret s > i;
+}
+# the name and the fix availability of a rule from the table
+$fn: rf_rule_info(code: &$list[uint8], name: &mut $list[uint8], fix: &mut uint8) -> bool {
+    $var: $list[str] t <- rf_table();
+    $var: uint64 i <- 0;
+    $while (i < t.len) {
+        $var: str r <- t[i];
+        $var: uint64 k <- 0;
+        $while (k < code.len() as uint64 && k < r.len && r[k] == code[k]) { k <- k + 1; }
+        $if (k == code.len() as uint64 && r[k] == ' ') {
+            $var: uint64 e <- k + 1;
+            $while (r[e] != ' ') { e <- e + 1; }
+            $var: $list[uint8] nm <- [];
+            $var: uint64 z <- k + 1;
+            $while (z < e) { nm.push(r[z]); z <- z + 1; }
+            *name <- nm;
+            *fix <- r[e + 1];
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- options
+$fn: rf_add_codes(l: &mut $list[$list[uint8]], v: &$list[uint8]) -> void {
+    $var: $list[$list[uint8]] p <- sl_split_list(v);
+    $var: uint64 i <- 0;
+    $while (i < p.len() as uint64) { l.push(_uf_copy(&p[i])); i <- i + 1; }
+}
+$fn: rf_parse_args(argv: &$list[$list[uint8]], o: &mut RfOpts, emsg: &mut $list[uint8]) -> bool {
+    $var: uint64 i <- 1;
+    $if (i < argv.len() as uint64 && _uf_eq(&argv[i], "check")) { i <- i + 1; }
+    $while (i < argv.len() as uint64) {
+        $var: $list[uint8] a <- _uf_copy(&argv[i]);
+        i <- i + 1;
+        $if (a.len() < 2 || a[0] != '-') { o.files.push(a); $continue; }
+        $var: $list[uint8] name <- a;
+        $var: $list[uint8] val <- [];
+        $var: bool has_val <- false;
+        $var: uint64 eq <- 0;
+        $while (eq < a.len() as uint64 && a[eq] != '=') { eq <- eq + 1; }
+        $if (a[1] == '-' && eq < a.len() as uint64) { name <- sl_slice(&a, 0, eq); val <- sl_slice(&a, eq + 1, a.len() as uint64); has_val <- true; }
+        $var: bool takes <- _uf_eq(&name, "--select") || _uf_eq(&name, "--ignore") || _uf_eq(&name, "--extend-select") || _uf_eq(&name, "--extend-ignore")
+            || _uf_eq(&name, "--line-length") || _uf_eq(&name, "--output-format") || _uf_eq(&name, "--exclude") || _uf_eq(&name, "--extend-exclude") || _uf_eq(&name, "--config");
+        $if (takes && !has_val) {
+            $if (i >= argv.len() as uint64) { _uf_cat(emsg, "a value is required for '"); _uf_catl(emsg, &name); _uf_cat(emsg, " <VALUE>' but none was supplied"); $ret false; }
+            val <- _uf_copy(&argv[i]); i <- i + 1;
+        }
+        $if (_uf_eq(&name, "--select")) { o.has_select <- true; rf_add_codes(&mut o.select, &val); }
+        $elif (_uf_eq(&name, "--ignore")) { rf_add_codes(&mut o.ignore, &val); }
+        $elif (_uf_eq(&name, "--extend-select")) { rf_add_codes(&mut o.extend_select, &val); }
+        $elif (_uf_eq(&name, "--extend-ignore")) { rf_add_codes(&mut o.extend_ignore, &val); }
+        $elif (_uf_eq(&name, "--line-length")) {
+            $var: int64 n <- 0;
+            $if (!sl_parse_int(&val, &n) || n <= 0) { _uf_cat(emsg, "invalid value '"); _uf_catl(emsg, &val); _uf_cat(emsg, "' for '--line-length <LINE_LENGTH>'"); $ret false; }
+            o.line_length <- n;
+        }
+        $elif (_uf_eq(&name, "--output-format")) { o.format <- val; }
+        $elif (_uf_eq(&name, "--exclude")) { rf_add_codes(&mut o.exclude, &val); }
+        $elif (_uf_eq(&name, "--extend-exclude")) { rf_add_codes(&mut o.extend_exclude, &val); }
+        $elif (_uf_eq(&name, "--exit-zero")) { o.exit_zero <- true; }
+        $elif (_uf_eq(&name, "--statistics")) { o.statistics <- true; }
+        $elif (_uf_eq(&name, "--quiet") || _uf_eq(&name, "-q")) { o.quiet <- true; }
+        $elif (_uf_eq(&name, "--isolated") || _uf_eq(&name, "--no-cache") || _uf_eq(&name, "--config") || _uf_eq(&name, "--no-respect-gitignore") || _uf_eq(&name, "--preview")) { }
+        $elif (_uf_eq(&name, "--ignore-noqa")) { o.no_noqa <- true; }
+        $else { _uf_cat(emsg, "unexpected argument '"); _uf_catl(emsg, &name); _uf_cat(emsg, "' found"); $ret false; }
+    }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- line width (E501)
+$fn: rf_char_width(c: uint32) -> uint64 {
+    $if (c == 0) { $ret 0; }
+    $if (c < 32 || (c >= 127 && c < 160)) { $ret 0; }
+    $if ((c >= 768 && c <= 879) || (c >= 8203 && c <= 8207) || c == 65279 || (c >= 65024 && c <= 65039)) { $ret 0; }
+    $if ((c >= 4352 && c <= 4447) || (c >= 11904 && c <= 12350) || (c >= 12352 && c <= 13247) || (c >= 13312 && c <= 19903) || (c >= 19968 && c <= 40959)
+        || (c >= 40960 && c <= 42191) || (c >= 44032 && c <= 55203) || (c >= 63744 && c <= 64255) || (c >= 65040 && c <= 65049) || (c >= 65072 && c <= 65135)
+        || (c >= 65280 && c <= 65376) || (c >= 65504 && c <= 65510) || (c >= 127744 && c <= 129791) || (c >= 131072 && c <= 262141)) { $ret 2; }
+    $ret 1;
+}
+$fn: rf_line_width(l: &$list[uint32], b: uint64, e: uint64, tab: uint64) -> uint64 {
+    $var: uint64 w <- 0;
+    $var: uint64 i <- b;
+    $while (i < e) {
+        $if (l[i] == 9) { w <- w + tab - (w % tab); }
+        $else { w <- w + rf_char_width(l[i]); }
+        i <- i + 1;
+    }
+    $ret w;
+}
+$fn: rf_ws(c: uint32) -> bool { $ret c == 32 || c == 9 || c == 12 || c == 11 || c == 160 || c == 13 || c == 10 || c == 8195 || c == 8194 || c == 12288; }
+# ruff's is_overlong: the width over the limit, unless the line is one word, "# word", or ends in a URL that starts before the limit
+$fn: rf_overlong(l: &$list[uint32], limit: uint64, tab: uint64, width: &mut uint64) -> bool {
+    $var: uint64 n <- l.len() as uint64;
+    $while (n > 0 && (l[n - 1] == 10 || l[n - 1] == 13)) { n <- n - 1; }
+    $var: uint64 w <- rf_line_width(l, 0, n, tab);
+    $if (w <= limit) { $ret false; }
+    # the chunks
+    $var: uint64 cs <- 0;
+    $var: uint64 nchunks <- 0;
+    $var: uint64 first_b <- 0; $var: uint64 first_e <- 0;
+    $var: uint64 last_b <- 0; $var: uint64 last_e <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $while (i < n && rf_ws(l[i])) { i <- i + 1; }
+        $if (i >= n) { $break; }
+        $var: uint64 s <- i;
+        $while (i < n && !rf_ws(l[i])) { i <- i + 1; }
+        $if (nchunks == 0) { first_b <- s; first_e <- i; }
+        last_b <- s; last_e <- i;
+        nchunks <- nchunks + 1;
+    }
+    $if (nchunks < 2) { $ret false; }
+    # "# word": a comment that is one word (the "#" and the word)
+    $if (nchunks == 2 && first_e - first_b == 1 && (l[first_b] == 35)) { $ret false; }
+    $if (nchunks == 2 && first_e - first_b == 2 && l[first_b] == 47 && l[first_b + 1] == 47) { $ret false; }
+    # a URL as the last chunk, beginning before the limit
+    $var: bool url <- false;
+    $var: uint64 k <- last_b;
+    $while (k + 2 < last_e) { $if (l[k] == 58 && l[k + 1] == 47 && l[k + 2] == 47) { url <- true; } k <- k + 1; }
+    $if (url) {
+        $var: uint64 lw <- rf_line_width(l, last_b, last_e, tab);
+        $if (w - lw <= limit) { $ret false; }
+    }
+    *width <- w;
+    $ret true;
+}
+
+# ---------------------------------------------------------------- noqa
+# the codes of a noqa comment text: found, blanket (no codes), the codes
+$fn: rf_noqa_in(t: &$list[uint8], blanket: &mut bool, codes: &mut $list[$list[uint8]]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (t[i] == '#') {
+            $var: uint64 p <- i + 1;
+            $while (p < n && (t[p] == ' ' || t[p] == 9)) { p <- p + 1; }
+            $if (p + 4 <= n && sl_lower(t[p]) == 'n' && sl_lower(t[p + 1]) == 'o' && sl_lower(t[p + 2]) == 'q' && sl_lower(t[p + 3]) == 'a') {
+                p <- p + 4;
+                *blanket <- true;
+                $if (p < n && t[p] == ':') {
+                    p <- p + 1;
+                    $var: $list[$list[uint8]] cs <- [];
+                    $while (p < n) {
+                        $while (p < n && (t[p] == ' ' || t[p] == 9 || t[p] == ',')) { p <- p + 1; }
+                        $var: uint64 s <- p;
+                        $while (p < n && ((t[p] >= 'A' && t[p] <= 'Z') || (t[p] >= 'a' && t[p] <= 'z'))) { p <- p + 1; }
+                        $var: uint64 ds <- p;
+                        $while (p < n && t[p] >= '0' && t[p] <= '9') { p <- p + 1; }
+                        $if (ds == s || p == ds) { $break; }
+                        $var: $list[uint8] cd <- sl_slice(t, s, p);
+                        $var: uint64 u <- 0;
+                        $while (u < cd.len() as uint64) { $if (cd[u] >= 'a' && cd[u] <= 'z') { cd[u] <- cd[u] - 32; } u <- u + 1; }
+                        cs.push(cd);
+                    }
+                    $if (cs.len() > 0) { *blanket <- false; *codes <- cs; }
+                }
+                $ret true;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- one file
+$fn: rf_less(r: &$list[RfDiag], a: uint64, b: uint64) -> bool {
+    $if (r[a].row != r[b].row) { $ret r[a].row < r[b].row; }
+    $if (r[a].col != r[b].col) { $ret r[a].col < r[b].col; }
+    $ret r[a].seq < r[b].seq;
+}
+$fn: rf_sort(r: &$list[RfDiag]) -> $list[uint64] {
+    $var: $list[uint64] idx <- [];
+    $var: uint64 i <- 0;
+    $while (i < r.len() as uint64) { idx.push(i); i <- i + 1; }
+    # insertion sort by (row, col, seq)
+    i <- 1;
+    $while (i < idx.len() as uint64) {
+        $var: uint64 v <- idx[i];
+        $var: uint64 j <- i;
+        $while (j > 0 && rf_less(r, v, idx[j - 1])) { idx[j] <- idx[j - 1]; j <- j - 1; }
+        idx[j] <- v;
+        i <- i + 1;
+    }
+    $ret idx;
+}
+$fn: rf_lines(src: &$list[uint8]) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] ls <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $while (i < src.len() as uint64) {
+        cur.push(src[i]);
+        $if (src[i] == 10) { ls.push(cur); cur <- []; }
+        i <- i + 1;
+    }
+    $if (cur.len() > 0) { ls.push(cur); }
+    $ret ls;
+}
+# the code points of a line
+$fn: rf_cps(t: &$list[uint8]) -> $list[uint32] {
+    $var: $list[uint32] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint32 c <- t[i] as uint32;
+        $var: uint64 n <- 0;
+        $if (c >= 240) { c <- c % 8; n <- 3; } $elif (c >= 224) { c <- c % 16; n <- 2; } $elif (c >= 192) { c <- c % 32; n <- 1; }
+        i <- i + 1;
+        $while (n > 0 && i < t.len() as uint64) { c <- c * 64 + (t[i] as uint32 % 64); i <- i + 1; n <- n - 1; }
+        o.push(c);
+    }
+    $ret o;
+}
+# the line without a trailing pragma comment (# type: ..., # noqa, # pyright: ...), and without the blanks before it
+$fn: rf_strip_pragma(l: &$list[uint8]) -> $list[uint8] {
+    $var: uint64 i <- 0;
+    $var: uint64 last <- l.len() as uint64;
+    $while (i < l.len() as uint64) {
+        $if (l[i] == '#') {
+            $var: uint64 p <- i + 1;
+            $while (p < l.len() as uint64 && (l[p] == ' ' || l[p] == 9)) { p <- p + 1; }
+            $var: $list[uint8] rest <- _uf_lower(&sl_slice(l, p, l.len() as uint64));
+            $if (_uf_starts(&rest, "type:") || _uf_starts(&rest, "noqa") || _uf_starts(&rest, "nosec") || _uf_starts(&rest, "pyright:") || _uf_starts(&rest, "pylint:")
+                || _uf_starts(&rest, "flake8:") || _uf_starts(&rest, "ruff:") || _uf_starts(&rest, "isort:") || _uf_starts(&rest, "nosemgrep") || _uf_starts(&rest, "mypy:")) {
+                $var: uint64 e <- i;
+                $while (e > 0 && (l[e - 1] == ' ' || l[e - 1] == 9)) { e <- e - 1; }
+                $ret sl_slice(l, 0, e);
+            }
+        }
+        i <- i + 1;
+    }
+    $ret _uf_copy(l);
+}
+$fn: rf_is_comment_line(t: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64 && (t[i] == ' ' || t[i] == 9 || t[i] == 12)) { i <- i + 1; }
+    $ret i < t.len() as uint64 && t[i] == '#';
+}
+# a diagnostic suppressed by a noqa comment: on its own line, or on the last line of a multi line string that contains it
+$fn: rf_suppressed(f: &SlFile, row: uint64, code: &$list[uint8]) -> bool {
+    $var: uint64 line <- row;
+    $var: uint64 s <- 0;
+    $while (s < f.sg_lo.len() as uint64) {
+        $if (f.sg_lo[s] <= row && row <= f.sg_hi[s] && f.sg_hi[s] > line) { line <- f.sg_hi[s]; }
+        s <- s + 1;
+    }
+    $var: uint64 c <- 0;
+    $while (c < f.cm_row.len() as uint64) {
+        $if (f.cm_row[c] == line || f.cm_row[c] == row) {
+            $var: bool blanket <- false;
+            $var: $list[$list[uint8]] codes <- [];
+            $if (rf_noqa_in(&f.cm_text[c], &mut blanket, &mut codes)) {
+                $if (blanket) { $ret true; }
+                $var: uint64 k <- 0;
+                $while (k < codes.len() as uint64) { $if (_uf_same(&codes[k], code)) { $ret true; } k <- k + 1; }
+            }
+        }
+        c <- c + 1;
+    }
+    $ret false;
+}
+# the file level "# ruff: noqa" / "# flake8: noqa": true when everything is ignored, else the codes that are
+$fn: rf_file_noqa(f: &SlFile, lines: &$list[$list[uint8]], codes: &mut $list[$list[uint8]]) -> bool {
+    $var: uint64 c <- 0;
+    $while (c < f.cm_row.len() as uint64) {
+        $var: uint64 r <- f.cm_row[c];
+        $if (r >= 1 && r <= lines.len() as uint64 && rf_is_comment_line(&lines[r - 1])) {
+            $var: $list[uint8] t <- _uf_lower(&f.cm_text[c]);
+            $var: uint64 p <- 1;
+            $while (p < t.len() as uint64 && (t[p] == ' ' || t[p] == 9)) { p <- p + 1; }
+            $var: bool ok <- false;
+            $if (p + 5 <= t.len() as uint64 && _uf_same(&sl_slice(&t, p, p + 5), &_uf_lit("ruff:"))) { p <- p + 5; ok <- true; }
+            $elif (p + 7 <= t.len() as uint64 && _uf_same(&sl_slice(&t, p, p + 7), &_uf_lit("flake8:"))) { p <- p + 7; ok <- true; }
+            $if (ok) {
+                $while (p < t.len() as uint64 && (t[p] == ' ' || t[p] == 9)) { p <- p + 1; }
+                $if (p + 4 <= t.len() as uint64 && _uf_same(&sl_slice(&t, p, p + 4), &_uf_lit("noqa"))) {
+                    $var: uint64 q <- p + 4;
+                    $while (q < t.len() as uint64 && (t[q] == ' ' || t[q] == 9)) { q <- q + 1; }
+                    $if (q >= t.len() as uint64) { $ret true; }
+                    $if (t[q] == ':') {
+                        $var: $list[uint8] rest <- sl_slice(&f.cm_text[c], q + 1, f.cm_text[c].len() as uint64);
+                        $var: $list[uint8] fake <- _uf_lit("# noqa:");
+                        _uf_catl(&mut fake, &rest);
+                        $var: bool bl <- false;
+                        $var: $list[$list[uint8]] cd <- [];
+                        $if (rf_noqa_in(&fake, &mut bl, &mut cd) && !bl) { sl_list_add(codes, &cd); }
+                    }
+                }
+            }
+        }
+        c <- c + 1;
+    }
+    $ret false;
+}
+
+$fn: rf_push_alt(ds: &mut $list[RfDiag], code: &$list[uint8], text: &$list[uint8], row: uint64, col: uint64, alt: uint64) -> void {
+    ds.push(RfDiag { code: _uf_copy(code), text: _uf_copy(text), row: row, col: col, seq: ds.len() as uint64, fix: false, unsafe: false, alt_row: alt });
+}
+$fn: rf_push(ds: &mut $list[RfDiag], code: &$list[uint8], text: &$list[uint8], row: uint64, col: uint64) -> void {
+    ds.push(RfDiag { code: _uf_copy(code), text: _uf_copy(text), row: row, col: col, seq: ds.len() as uint64, fix: false, unsafe: false, alt_row: 0 });
+}
+# the (code, text) of a C901 result of the port: 'name' is too complex (N)
+$fn: rf_c901(text: &$list[uint8], limit: int64, out: &mut $list[uint8]) -> void {
+    $var: $list[uint8] nm <- rf_quoted(text, 0);
+    rf_bt(out, &nm);
+    _uf_cat(out, " is too complex (");
+    $var: $list[uint8] n <- rf_after(text, "too complex (");
+    $var: uint64 e <- 0;
+    $while (e < n.len() as uint64 && n[e] != ')') { e <- e + 1; }
+    _uf_catl(out, &sl_slice(&n, 0, e));
+    _uf_cat(out, " > ");
+    _uf_num(out, limit as uint64);
+    out.push(')');
+}
+$fn: rf_check_file(o: &RfOpts, name: &$list[uint8], src: &$list[uint8], ds: &mut $list[RfDiag]) -> void {
+    $var: SlOpts so <- sl_opts_new();
+    so.max_line_length <- 1000000;
+    so.max_complexity <- -1;
+    so.disable_noqa <- true;
+    $var: SlFile f <- SlFile { name: [], res: [], phys: [], has_phys: [], n_phys: 0, n_logical: 0, n_tokens: 0, cm_row: [], cm_text: [], sg_lo: [], sg_hi: [] };
+    sl_check_file(&so, name, src, &mut f);
+    $var: $list[$list[uint8]] lines <- rf_lines(src);
+    $var: $list[$list[uint8]] fcodes <- [];
+    $var: bool all_off <- !o.no_noqa && rf_file_noqa(&f, &lines, &mut fcodes);
+    $if (all_off) { $ret; }
+    $var: bool is_init <- _uf_eq(&sl_basename(name), "__init__.py");
+    $var: PyAst a <- py_parse(src, 0);
+    $var: $list[uint64] order <- [];
+    $var: $list[uint64] parent <- [];
+    $if (a.ok) { rf_walk(&a, &order, &parent); }
+    $var: $list[RfDiag] raw <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.res.len() as uint64) {
+        $var: $list[uint8] code <- _uf_copy(&f.res[i].code);
+        $var: $list[uint8] t <- [];
+        $if (_uf_eq(&code, "E999")) {
+            $var: $list[uint8] msg <- rf_after(&f.res[i].text, ": ");
+            raw.push(RfDiag { code: [], text: msg, row: f.res[i].row, col: f.res[i].col, seq: raw.len() as uint64, fix: false, unsafe: false, alt_row: 0 });
+        } $elif (rf_translate(&code, &f.res[i].text, is_init, &mut code, &mut t)) {
+            $var: uint64 row <- f.res[i].row;
+            $var: uint64 col <- f.res[i].col + 1;
+            $if (a.ok) {
+                $var: uint64 off <- rf_off(&a, row, col);
+                $var: uint64 no <- rf_remap(&a, &order, &code, &f.res[i].text, off);
+                $if (no != off) { row <- rf_row(&a, no); col <- rf_col(&a, no); }
+            }
+            $var: bool keep <- true;
+            $if (a.ok) {
+                $var: uint64 so_off <- rf_off(&a, row, col);
+                $var: uint64 so_new <- so_off;
+                $if (!rf_special(&a, &order, &parent, &code, &f.res[i].text, so_off, &mut t, &mut so_new)) { keep <- false; }
+                $if (so_new != so_off) { row <- rf_row(&a, so_new); col <- rf_col(&a, so_new); }
+            }
+            $if (a.ok && _uf_eq(&code, "F401")) {
+                $var: uint64 no2 <- rf_off(&a, row, col);
+                $if (rf_try_import(&a, &order, &parent, no2)) {
+                    $var: uint64 cut <- 0;
+                    $while (cut < t.len() as uint64 && t[cut] != ';') { cut <- cut + 1; }
+                    t <- sl_slice(&t, 0, cut);
+                    _uf_cat(&mut t, "; consider using `importlib.util.find_spec` to test for availability");
+                }
+            }
+            $if (a.ok && _uf_eq(&code, "F841")) {
+                $var: $list[uint8] qn <- rf_quoted(&f.res[i].text, 0);
+                $if (qn.len() > 0 && qn[0] == '_') {
+                    $var: bool all_ok <- true;
+                    $var: uint64 z <- 0;
+                    $var: bool tail <- false;
+                    $while (z < qn.len() as uint64) {
+                        $var: uint8 ch <- qn[z];
+                        $if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_')) { all_ok <- false; }
+                        z <- z + 1;
+                    }
+                    $if (all_ok) { keep <- false; }
+                }
+            }
+            $if (a.ok && _uf_eq(&code, "F811")) {
+                $var: uint64 fr <- 0;
+                $var: $list[uint8] ln <- rf_line_of_text(&f.res[i].text);
+                $var: uint64 z2 <- 0;
+                $while (z2 < ln.len() as uint64) { fr <- fr * 10 + (ln[z2] as uint64 - 48); z2 <- z2 + 1; }
+                $var: uint64 first <- rf_def_on_line(&a, &order, fr);
+                $var: uint64 second <- rf_stmt_around(&a, &order, PYK_IMPORT, PYK_IMPORTFROM, rf_off(&a, row, col));
+                $if (second == PY_NIL) { second <- rf_def_on_line(&a, &order, row); }
+                $if (first != PY_NIL && second != PY_NIL && rf_different_branches(&a, &parent, first, second)) { keep <- false; }
+                $if (second != PY_NIL && rf_try_import(&a, &order, &parent, a.nb[second])) { keep <- false; }
+                $var: uint64 anyst <- rf_innermost_stmt(&a, &order, rf_off(&a, row, col));
+                $if (anyst != PY_NIL && rf_node_in_import_try(&a, &parent, anyst)) { keep <- false; }
+                $if (first != PY_NIL && rf_node_in_import_try(&a, &parent, first)) { keep <- false; }
+                $if (first != PY_NIL && rf_has_decorator(&a, first, "overload")) { keep <- false; }
+            }
+            $if (keep) {
+                $var: uint64 alt <- 0;
+                $if (a.ok && _uf_eq(&code, "F401")) {
+                    $var: uint64 ist <- rf_stmt_around(&a, &order, PYK_IMPORT, PYK_IMPORTFROM, rf_off(&a, row, col));
+                    $if (ist != PY_NIL) { alt <- rf_row(&a, a.nb[ist]); }
+                }
+                rf_push_alt(&mut raw, &code, &t, row, col, alt);
+            }
+        }
+        i <- i + 1;
+    }
+    $if (a.ok) {
+        $var: $list[RfHit] hits <- [];
+        rf_rules_e(&a, &order, &parent, o.max_complexity, &mut hits);
+        $var: uint64 hi <- 0;
+        $while (hi < hits.len() as uint64) {
+            rf_push(&mut raw, &hits[hi].code, &hits[hi].text, rf_row(&a, hits[hi].off), rf_col(&a, hits[hi].off));
+            hi <- hi + 1;
+        }
+    }
+    # E101 and E501 on every physical line
+    $var: uint64 li <- 0;
+    $while (li < lines.len() as uint64) {
+        $var: bool inside <- false;
+        $var: uint64 sg <- 0;
+        $while (sg < f.sg_lo.len() as uint64) { $if (f.sg_lo[sg] < li as uint64 + 1 && li as uint64 + 1 <= f.sg_hi[sg]) { inside <- true; } sg <- sg + 1; }
+        $if (!inside) {
+            $var: bool sp <- false;
+            $var: bool tb <- false;
+            $var: uint64 z <- 0;
+            $while (z < lines[li].len() as uint64 && (lines[li][z] == ' ' || lines[li][z] == 9)) { $if (lines[li][z] == ' ') { sp <- true; } $else { tb <- true; } z <- z + 1; }
+            $if (sp && tb) { rf_push(&mut raw, &_uf_lit("E101"), &_uf_lit("Indentation contains mixed spaces and tabs"), li as uint64 + 1, 1); }
+        }
+        $var: $list[uint32] cp <- rf_cps(&rf_strip_pragma(&lines[li]));
+        $var: uint64 w <- 0;
+        $if (rf_overlong(&cp, o.line_length as uint64, o.tab_size as uint64, &mut w)) {
+            $var: $list[uint8] t <- _uf_lit("Line too long (");
+            _uf_num(&mut t, w); _uf_cat(&mut t, " > "); _uf_num(&mut t, o.line_length as uint64); t.push(')');
+            rf_push(&mut raw, &_uf_lit("E501"), &t, li as uint64 + 1, o.line_length as uint64 + 1);
+        }
+        li <- li + 1;
+    }
+    $var: uint64 k <- 0;
+    $while (k < raw.len() as uint64) {
+        $var: bool keep <- true;
+        $if (raw[k].code.len() > 0) {
+            $if (!rf_enabled(o, &raw[k].code)) { keep <- false; }
+            $if (keep && !o.no_noqa) {
+                $if (rf_suppressed(&f, raw[k].row, &raw[k].code) || (raw[k].alt_row > 0 && rf_suppressed(&f, raw[k].alt_row, &raw[k].code))) { keep <- false; }
+                $var: uint64 z <- 0;
+                $while (keep && z < fcodes.len() as uint64) { $if (_uf_same(&fcodes[z], &raw[k].code)) { keep <- false; } z <- z + 1; }
+            }
+        }
+        $if (keep) { ds.push(RfDiag { code: _uf_copy(&raw[k].code), text: _uf_copy(&raw[k].text), row: raw[k].row, col: raw[k].col, seq: ds.len() as uint64, fix: false, unsafe: false, alt_row: raw[k].alt_row }); }
+        k <- k + 1;
+    }
+}
+
+# ---------------------------------------------------------------- the command
+$fn: rf_display(p: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] r <- _uf_copy(p);
+    $while (r.len() > 2 && r[0] == '.' && r[1] == '/') { r <- sl_slice(&r, 2, r.len() as uint64); }
+    $ret r;
+}
+$fn: rf_ruff_exclude() -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] o <- [];
+    $var: $list[str] d <- [".bzr", ".direnv", ".eggs", ".git", ".git-rewrite", ".hg", ".ipynb_checkpoints", ".mypy_cache", ".nox", ".pants.d", ".pyenv", ".pytest_cache", ".pytype",
+        ".ruff_cache", ".svn", ".tox", ".venv", ".vscode", "__pypackages__", "_build", "buck-out", "dist", "node_modules", "site-packages", "venv"];
+    $var: uint64 i <- 0;
+    $while (i < d.len) { o.push(_uf_lit(d[i])); i <- i + 1; }
+    $ret o;
+}
+# fast_lint_main: `ruff check`; names / sources are the files of the project (names relative to cwd or absolute); returns the exit status
+$fn: fast_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], sources: &$list[$list[uint8]], cwd: &$list[uint8], stdin: &$list[uint8],
+        out: &mut $list[uint8], err: &mut $list[uint8]) -> int64 {
+    $var: $list[$list[uint8]] names <- [];
+    $var: uint64 ni <- 0;
+    $while (ni < names0.len() as uint64) { names.push(sl_abspath(cwd, &names0[ni])); ni <- ni + 1; }
+    $var: RfOpts o <- rf_opts_new();
+    $var: $list[uint8] emsg <- [];
+    $if (!rf_parse_args(argv, &mut o, &mut emsg)) { _uf_cat(err, "error: "); _uf_catl(err, &emsg); err.push(10); $ret 2; }
+    $var: uint64 bad <- 0;
+    $while (bad < 0) { bad <- bad + 1; }
+    # the files
+    $var: SlOpts so <- sl_opts_new();
+    so.exclude <- rf_ruff_exclude();
+    sl_list_add(&mut so.exclude, &o.extend_exclude);
+    $if (o.exclude.len() > 0) { so.exclude <- sl_list_copy(&o.exclude); }
+    so.filename <- [_uf_lit("*.py"), _uf_lit("*.pyi"), _uf_lit("*.pyw")];
+    so.files <- sl_list_copy(&o.files);
+    $var: $list[$list[uint8]] files <- [];
+    sl_expand_paths(&so, cwd, &names, &mut files);
+    $var: $list[uint8] paths_out <- [];
+    $var: $list[$list[uint8]] fnames <- [];
+    $var: $list[$list[RfDiag]] fdiags <- [];
+    $var: uint64 fi <- 0;
+    $while (fi < files.len() as uint64) {
+        $var: $list[uint8] disp <- rf_display(&files[fi]);
+        fi <- fi + 1;
+        $var: $list[RfDiag] ds <- [];
+        $var: uint64 at <- sl_find_file(cwd, &names, &disp);
+        $if (at < names.len() as uint64) { rf_check_file(&o, &disp, &sources[at], &mut ds); }
+        $else {
+            $var: $list[uint8] m <- _uf_lit("No such file or directory (os error 2)");
+            ds.push(RfDiag { code: _uf_lit("E902"), text: m, row: 1, col: 1, seq: 0, fix: false, unsafe: false, alt_row: 0 });
+        }
+        fnames.push(disp);
+        fdiags.push(ds);
+    }
+    # the files in the order of their names
+    $var: $list[uint64] ord <- [];
+    $var: uint64 q <- 0;
+    $while (q < fnames.len() as uint64) { ord.push(q); q <- q + 1; }
+    q <- 1;
+    $while (q < ord.len() as uint64) {
+        $var: uint64 v <- ord[q];
+        $var: uint64 j <- q;
+        $while (j > 0 && _uf_cmp(&fnames[v], &fnames[ord[j - 1]]) < 0) { ord[j] <- ord[j - 1]; j <- j - 1; }
+        ord[j] <- v;
+        q <- q + 1;
+    }
+    $var: uint64 total <- 0;
+    $var: uint64 fixable <- 0;
+    $var: $list[$list[uint8]] st_code <- [];
+    $var: $list[uint64] st_n <- [];
+    $var: uint64 oi <- 0;
+    $while (oi < ord.len() as uint64) {
+        $var: uint64 fx <- ord[oi];
+        oi <- oi + 1;
+        $var: $list[uint64] di <- rf_sort(&fdiags[fx]);
+        $var: uint64 d <- 0;
+        $while (d < di.len() as uint64) {
+            $var: uint64 x <- di[d];
+            d <- d + 1;
+            total <- total + 1;
+            $var: $list[uint8] code <- _uf_copy(&fdiags[fx][x].code);
+            $var: $list[uint8] nm <- [];
+            $var: uint8 fixk <- 'n';
+            $var: bool known <- rf_rule_info(&code, &mut nm, &mut fixk);
+            $var: bool fix <- known && fixk == 'a';
+            $if (fix) { fixable <- fixable + 1; }
+            $if (o.statistics) {
+                $var: uint64 s <- 0;
+                $while (s < st_code.len() as uint64 && !_uf_same(&st_code[s], &code)) { s <- s + 1; }
+                $if (s == st_code.len() as uint64) { st_code.push(_uf_copy(&code)); st_n.push(1); } $else { st_n[s] <- st_n[s] + 1; }
+            }
+            $if (!o.quiet && !o.statistics) {
+                _uf_catl(out, &fnames[fx]); out.push(':');
+                _uf_num(out, fdiags[fx][x].row); out.push(':'); _uf_num(out, fdiags[fx][x].col); _uf_cat(out, ": ");
+                $if (code.len() == 0) { _uf_cat(out, "invalid-syntax: "); }
+                $else { _uf_catl(out, &code); out.push(' '); $if (fix) { _uf_cat(out, "[*] "); } }
+                _uf_catl(out, &fdiags[fx][x].text);
+                out.push(10);
+            }
+        }
+    }
+    $if (o.statistics) {
+        $var: uint64 a <- 1;
+        $var: uint64 s <- 0;
+        # in the order of the codes
+        $var: $list[uint64] so2 <- [];
+        $while (s < st_code.len() as uint64) { so2.push(s); s <- s + 1; }
+        a <- 1;
+        $while (a < so2.len() as uint64) {
+            $var: uint64 v <- so2[a];
+            $var: uint64 j <- a;
+            $while (j > 0 && _uf_cmp(&st_code[v], &st_code[so2[j - 1]]) < 0) { so2[j] <- so2[j - 1]; j <- j - 1; }
+            so2[j] <- v;
+            a <- a + 1;
+        }
+        a <- 0;
+        $while (a < so2.len() as uint64) {
+            $var: $list[uint8] nm <- [];
+            $var: uint8 fixk <- 'n';
+            rf_rule_info(&st_code[so2[a]], &mut nm, &mut fixk);
+            _uf_num(out, st_n[so2[a]]); out.push(9); _uf_catl(out, &st_code[so2[a]]); out.push(9);
+            $if (fixk == 'a') { _uf_cat(out, "[*] "); } $else { }
+            _uf_catl(out, &nm); out.push(10);
+            a <- a + 1;
+        }
+    }
+    $if (!o.quiet) {
+        $if (total == 0) { _uf_cat(out, "All checks passed!\n"); }
+        $else {
+            _uf_cat(out, "Found "); _uf_num(out, total); _uf_cat(out, " error"); $if (total != 1) { out.push('s'); } _uf_cat(out, ".\n");
+            $if (fixable > 0) { _uf_cat(out, "[*] "); _uf_num(out, fixable); _uf_cat(out, " fixable with the `--fix` option.\n"); }
+        }
+    }
+    $if (total > 0 && !o.exit_zero) { $ret 1; }
+    $ret 0;
+}

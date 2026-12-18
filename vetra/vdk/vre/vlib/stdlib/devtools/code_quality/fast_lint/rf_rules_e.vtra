@@ -1,0 +1,566 @@
+$lang: 6;
+# rf_rules_e.vtra : rules of ruff's E and C90 groups written on the syntax tree (C901, E713, E714, E721, E722, E741, E742, E743) and the positions ruff gives to pyflakes results.
+$import: ../../source_parsing/syntax_tree/py_kinds;
+$import: ../../source_parsing/syntax_tree/py_ast;
+$import: ../unused_find/scan;
+$import: ../style_lint/sl_util;
+$import: ./rf_ast;
+$import: ./rf_msg;
+
+# a diagnostic found on the tree: code, text, byte offset
+$struct: RfHit { $list[uint8] code; $list[uint8] text; uint64 off; }
+$fn: rf_hit(h: &mut $list[RfHit], code: str, text: &$list[uint8], off: uint64) -> void { h.push(RfHit { code: _uf_lit(code), text: _uf_copy(text), off: off }); }
+$fn: rf_hit_s(h: &mut $list[RfHit], code: str, text: str, off: uint64) -> void { h.push(RfHit { code: _uf_lit(code), text: _uf_lit(text), off: off }); }
+
+$fn: rf_is_word_char(c: uint8) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 128; }
+# the offset of the identifier of a def or class statement (after async, def / class and the blanks)
+$fn: rf_def_name_off(a: &PyAst, n: uint64) -> uint64 {
+    $var: uint64 i <- a.nb[n];
+    $var: uint64 pass <- 0;
+    $while (pass < 3) {
+        $while (i < a.src.len() as uint64 && (a.src[i] == ' ' || a.src[i] == 9 || a.src[i] == 12 || a.src[i] == 92 || a.src[i] == 10 || a.src[i] == 13)) { i <- i + 1; }
+        $var: uint64 s <- i;
+        $while (i < a.src.len() as uint64 && rf_is_word_char(a.src[i])) { i <- i + 1; }
+        $var: $list[uint8] w <- rf_src(a, s, i);
+        $if (_uf_eq(&w, "async")) { pass <- pass + 1; $continue; }
+        $if (_uf_eq(&w, "def") || _uf_eq(&w, "class")) {
+            $while (i < a.src.len() as uint64 && (a.src[i] == ' ' || a.src[i] == 9 || a.src[i] == 12 || a.src[i] == 92 || a.src[i] == 10 || a.src[i] == 13)) { i <- i + 1; }
+            $ret i;
+        }
+        $ret a.nb[n];
+    }
+    $ret a.nb[n];
+}
+# the offset of the last whole word `w` in src[b, e)
+$fn: rf_word_in(a: &PyAst, b: uint64, e: uint64, w: &$list[uint8]) -> uint64 {
+    $var: uint64 best <- b;
+    $var: uint64 i <- b;
+    $while (i + w.len() as uint64 <= e) {
+        $var: bool ok <- true;
+        $var: uint64 k <- 0;
+        $while (k < w.len() as uint64) { $if (a.src[i + k] != w[k]) { ok <- false; $break; } k <- k + 1; }
+        $if (ok && (i == 0 || !rf_is_word_char(a.src[i - 1])) && (i + w.len() as uint64 >= a.src.len() as uint64 || !rf_is_word_char(a.src[i + w.len() as uint64]))) { best <- i; }
+        i <- i + 1;
+    }
+    $ret best;
+}
+# the offset of the name of an except handler (after "as"); comments are skipped
+$fn: rf_handler_name_off(a: &PyAst, h: uint64) -> uint64 {
+    $var: uint64 body <- rf_item(a, h, 2, 0);
+    $var: uint64 e <- a.nb[body];
+    $var: $list[uint8] w <- rf_s(a, h, 1);
+    $var: uint64 best <- a.nb[h];
+    $var: uint64 i <- a.nb[h];
+    $while (i < e) {
+        $if (a.src[i] == '#') { $while (i < e && a.src[i] != 10) { i <- i + 1; } $continue; }
+        $var: bool ok <- true;
+        $var: uint64 k <- 0;
+        $while (k < w.len() as uint64) { $if (i + k >= e || a.src[i + k] != w[k]) { ok <- false; $break; } k <- k + 1; }
+        $if (ok && (i == 0 || !rf_is_word_char(a.src[i - 1])) && !rf_is_word_char(a.src[i + w.len() as uint64])) { best <- i; }
+        i <- i + 1;
+    }
+    $ret best;
+}
+
+# ---------------------------------------------------------------- C901
+$fn: rf_cx_list(a: &PyAst, l: uint64) -> uint64;
+$fn: rf_irrefutable(a: &PyAst, c: uint64) -> bool {
+    $if (rf_nd(a, c, 1) != PY_NIL) { $ret false; }
+    $var: uint64 p <- rf_nd(a, c, 0);
+    $ret rf_is(a, p, PYK_MATCHAS) && rf_nd(a, p, 0) == PY_NIL;
+}
+$fn: rf_cx_list(a: &PyAst, l: uint64) -> uint64 {
+    $var: uint64 cx <- 0;
+    $var: uint64 i <- 0;
+    $while (i < rf_ln(a, l)) {
+        $var: uint64 s <- rf_li(a, l, i);
+        $var: uint64 k <- py_kind(a, s);
+        $if (k == PYK_IF) {
+            $var: uint64 cur <- s;
+            cx <- cx + 1 + rf_cx_list(a, rf_ls(a, cur, 1));
+            $var: bool more <- true;
+            $while (more) {
+                more <- false;
+                $var: uint64 oe <- rf_ls(a, cur, 2);
+                $if (rf_ln(a, oe) == 1 && rf_is(a, rf_li(a, oe, 0), PYK_IF) && a.src[a.nb[rf_li(a, oe, 0)]] == 'e') {
+                    cur <- rf_li(a, oe, 0);
+                    cx <- cx + 1 + rf_cx_list(a, rf_ls(a, cur, 1));
+                    more <- true;
+                } $else { cx <- cx + rf_cx_list(a, oe); }
+            }
+        } $elif (k == PYK_FOR || k == PYK_ASYNCFOR) { cx <- cx + 1 + rf_cx_list(a, rf_ls(a, s, 2)) + rf_cx_list(a, rf_ls(a, s, 3));
+        } $elif (k == PYK_WHILE) { cx <- cx + 1 + rf_cx_list(a, rf_ls(a, s, 1)) + rf_cx_list(a, rf_ls(a, s, 2));
+        } $elif (k == PYK_WITH || k == PYK_ASYNCWITH) { cx <- cx + rf_cx_list(a, rf_ls(a, s, 1));
+        } $elif (k == PYK_TRY || k == PYK_TRYSTAR) {
+            cx <- cx + rf_cx_list(a, rf_ls(a, s, 0));
+            $if (rf_ln(a, rf_ls(a, s, 2)) > 0) { cx <- cx + 1; }
+            cx <- cx + rf_cx_list(a, rf_ls(a, s, 2)) + rf_cx_list(a, rf_ls(a, s, 3));
+            $var: uint64 hl <- rf_ls(a, s, 1);
+            $var: uint64 h <- 0;
+            $while (h < rf_ln(a, hl)) { cx <- cx + 1 + rf_cx_list(a, rf_ls(a, rf_li(a, hl, h), 2)); h <- h + 1; }
+        } $elif (k == PYK_MATCH) {
+            $var: uint64 cl <- rf_ls(a, s, 1);
+            $var: uint64 c <- 0;
+            $while (c < rf_ln(a, cl)) { cx <- cx + 1 + rf_cx_list(a, rf_ls(a, rf_li(a, cl, c), 2)); c <- c + 1; }
+            $if (rf_ln(a, cl) > 0 && rf_irrefutable(a, rf_li(a, cl, rf_ln(a, cl) - 1))) { cx <- cx - 1; }
+        } $elif (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) { cx <- cx + 1 + rf_cx_list(a, rf_ls(a, s, 2));
+        } $elif (k == PYK_CLASSDEF) { cx <- cx + rf_cx_list(a, rf_ls(a, s, 3)); }
+        i <- i + 1;
+    }
+    $ret cx;
+}
+
+# ---------------------------------------------------------------- E7xx on the tree
+$fn: rf_ambiguous(w: &$list[uint8]) -> bool { $ret w.len() == 1 && (w[0] == 'l' || w[0] == 'O' || w[0] == 'I'); }
+$fn: rf_builtin_type_name(w: &$list[uint8]) -> bool {
+    $var: $list[str] d <- ["int", "str", "float", "complex", "bool", "bytes", "bytearray", "frozenset", "list", "set", "dict", "tuple", "type", "object", "range", "slice", "memoryview",
+        "property", "classmethod", "staticmethod", "super", "enumerate", "zip", "map", "filter", "reversed",
+        "BaseException", "Exception", "ArithmeticError", "AssertionError", "AttributeError", "BlockingIOError", "BrokenPipeError", "BufferError", "ChildProcessError",
+        "ConnectionAbortedError", "ConnectionError", "ConnectionRefusedError", "ConnectionResetError", "EOFError", "EnvironmentError", "FileExistsError", "FileNotFoundError",
+        "FloatingPointError", "GeneratorExit", "IOError", "ImportError", "IndentationError", "IndexError", "InterruptedError", "IsADirectoryError", "KeyError", "KeyboardInterrupt",
+        "LookupError", "MemoryError", "ModuleNotFoundError", "NameError", "NotADirectoryError", "NotImplementedError", "OSError", "OverflowError", "PermissionError",
+        "ProcessLookupError", "RecursionError", "ReferenceError", "RuntimeError", "StopAsyncIteration", "StopIteration", "SyntaxError", "SystemError", "SystemExit", "TabError",
+        "TimeoutError", "TypeError", "UnboundLocalError", "UnicodeDecodeError", "UnicodeEncodeError", "UnicodeError", "UnicodeTranslateError", "ValueError", "ZeroDivisionError",
+        "Warning", "UserWarning", "DeprecationWarning", "PendingDeprecationWarning", "SyntaxWarning", "RuntimeWarning", "FutureWarning", "ImportWarning", "UnicodeWarning",
+        "BytesWarning", "ResourceWarning", "EncodingWarning", "BaseExceptionGroup", "ExceptionGroup"];
+    $var: uint64 i <- 0;
+    $while (i < d.len) { $if (_uf_eq(w, d[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: rf_is_type_expr(a: &PyAst, order: &$list[uint64], parent: &$list[uint64], n: uint64) -> bool {
+    $if (rf_is(a, n, PYK_NAME)) { $ret rf_builtin_type_name(&rf_name_id(a, n)) && !rf_shadowed(a, order, parent, n, &rf_name_id(a, n)); }
+    $if (rf_is(a, n, PYK_CALL)) {
+        $var: uint64 f <- rf_nd(a, n, 0);
+        $ret rf_is_name(a, f, "type") && !rf_shadowed(a, order, parent, n, &_uf_lit("type")) && rf_count(a, n, 1) == 1 && rf_count(a, n, 2) == 0;
+    }
+    $ret false;
+}
+$fn: rf_rules_e(a: &PyAst, order: &$list[uint64], parent: &$list[uint64], max_cx: int64, h: &mut $list[RfHit]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: uint64 n <- order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, n);
+        $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF) {
+            $var: uint64 cx <- rf_cx_list(a, rf_ls(a, n, 2)) + 1;
+            $var: uint64 nm <- rf_def_name_off(a, n);
+            $if ((cx as int64) > max_cx) {
+                $var: $list[uint8] t <- [];
+                rf_bt(&mut t, &rf_s(a, n, 0)); _uf_cat(&mut t, " is too complex ("); _uf_num(&mut t, cx); _uf_cat(&mut t, " > "); _uf_num(&mut t, max_cx as uint64); t.push(')');
+                rf_hit(h, "C901", &t, nm);
+            }
+            $if (rf_ambiguous(&rf_s(a, n, 0))) {
+                $var: $list[uint8] t <- _uf_lit("Ambiguous function name: "); rf_bt(&mut t, &rf_s(a, n, 0)); rf_hit(h, "E743", &t, nm);
+            }
+        } $elif (k == PYK_IMPORTFROM) {
+            $var: uint64 al <- 0;
+            $while (al < rf_count(a, n, 1)) {
+                $if (_uf_eq(&rf_s(a, rf_item(a, n, 1, al), 0), "*")) {
+                    $var: $list[uint8] m <- _uf_lit("`from ");
+                    $var: uint64 lv <- py_get_val(a, n, 2);
+                    $var: uint64 dd <- 0;
+                    $while (dd < lv) { m.push('.'); dd <- dd + 1; }
+                    _uf_catl(&mut m, &rf_s(a, n, 0));
+                    _uf_cat(&mut m, " import *` used; unable to detect undefined names");
+                    rf_hit(h, "F403", &m, a.nb[n]);
+                }
+                al <- al + 1;
+            }
+        } $elif (k == PYK_CLASSDEF) {
+            $if (rf_ambiguous(&rf_s(a, n, 0))) {
+                $var: $list[uint8] t <- _uf_lit("Ambiguous class name: "); rf_bt(&mut t, &rf_s(a, n, 0)); rf_hit(h, "E742", &t, rf_def_name_off(a, n));
+            }
+        } $elif (k == PYK_NAME) {
+            $if (py_get_val(a, n, 1) == PYE_STORE && rf_ambiguous(&rf_s(a, n, 0))) {
+                $var: $list[uint8] t <- _uf_lit("Ambiguous variable name: "); rf_bt(&mut t, &rf_s(a, n, 0)); rf_hit(h, "E741", &t, a.nb[n]);
+            }
+        } $elif (k == PYK_ARG) {
+            $if (rf_ambiguous(&rf_s(a, n, 0))) {
+                $var: $list[uint8] t <- _uf_lit("Ambiguous variable name: "); rf_bt(&mut t, &rf_s(a, n, 0)); rf_hit(h, "E741", &t, a.nb[n]);
+            }
+        } $elif (k == PYK_EXCEPTHANDLER) {
+            $if (rf_nd(a, n, 0) == PY_NIL) {
+                $var: bool rr <- false;
+                $var: uint64 b <- 0;
+                $while (b < rf_count(a, n, 2)) {
+                    $var: uint64 s <- rf_item(a, n, 2, b);
+                    $if (rf_is(a, s, PYK_RAISE) && rf_nd(a, s, 0) == PY_NIL) { rr <- true; }
+                    b <- b + 1;
+                }
+                $if (!rr) { rf_hit_s(h, "E722", "Do not use bare `except`", a.nb[n]); }
+            }
+            $if (rf_has_s(a, n, 1) && rf_ambiguous(&rf_s(a, n, 1))) {
+                $var: $list[uint8] t <- _uf_lit("Ambiguous variable name: "); rf_bt(&mut t, &rf_s(a, n, 1)); rf_hit(h, "E741", &t, rf_handler_name_off(a, n));
+            }
+        } $elif (k == PYK_COMPARE) {
+            $var: uint64 ops <- rf_ls(a, n, 1);
+            $var: uint64 cs <- rf_ls(a, n, 2);
+            $var: uint64 prev <- rf_nd(a, n, 0);
+            $var: uint64 j <- 0;
+            $while (j < rf_ln(a, ops)) {
+                $var: uint64 op <- rf_li(a, ops, j);
+                $var: uint64 nx <- rf_li(a, cs, j);
+                $if ((op == PYE_EQ || op == PYE_NOTEQ) && (rf_is_type_expr(a, order, parent, prev) || rf_is_type_expr(a, order, parent, nx))) {
+                    rf_hit_s(h, "E721", "Use `is` and `is not` for type comparisons, or `isinstance()` for isinstance checks", a.nb[n]);
+                    $break;
+                }
+                prev <- nx;
+                j <- j + 1;
+            }
+            # E711 / E712 on each pair of operands
+            prev <- rf_nd(a, n, 0);
+            j <- 0;
+            $while (j < rf_ln(a, ops)) {
+                $var: uint64 op2 <- rf_li(a, ops, j);
+                $var: uint64 nx2 <- rf_li(a, cs, j);
+                $if (op2 == PYE_EQ || op2 == PYE_NOTEQ) {
+                    $var: uint64 other <- PY_NIL;
+                    $var: uint64 lit <- PY_NIL;
+                    $if (rf_is(a, nx2, PYK_CONSTANT) && (py_get_tag(a, nx2, 0) == PYV_NULL || py_get_tag(a, nx2, 0) == PYV_BOOL)) { lit <- nx2; other <- prev; }
+                    $elif (j == 0 && rf_is(a, prev, PYK_CONSTANT) && (py_get_tag(a, prev, 0) == PYV_NULL || py_get_tag(a, prev, 0) == PYV_BOOL)) { lit <- prev; other <- nx2; }
+                    $if (lit != PY_NIL) {
+                        $if (py_get_tag(a, lit, 0) == PYV_NULL) {
+                            $if (op2 == PYE_EQ) { rf_hit_s(h, "E711", "Comparison to `None` should be `cond is None`", a.nb[lit]); }
+                            $else { rf_hit_s(h, "E711", "Comparison to `None` should be `cond is not None`", a.nb[lit]); }
+                        } $else {
+                            $var: bool tv <- py_get_val(a, lit, 0) == 1;
+                            $var: $list[uint8] m <- _uf_lit("Avoid ");
+                            $if (op2 == PYE_EQ) { _uf_cat(&mut m, "equality"); } $else { _uf_cat(&mut m, "inequality"); }
+                            _uf_cat(&mut m, " comparisons to `");
+                            $if (tv) { _uf_cat(&mut m, "True"); } $else { _uf_cat(&mut m, "False"); }
+                            _uf_cat(&mut m, "`; use `");
+                            $var: bool truthy <- (op2 == PYE_EQ) == tv;
+                            $if (!truthy) { _uf_cat(&mut m, "not "); }
+                            _uf_catl(&mut m, &rf_node_src(a, other));
+                            $if (truthy) { _uf_cat(&mut m, ":` for truth checks"); } $else { _uf_cat(&mut m, ":` for false checks"); }
+                            rf_hit(h, "E712", &m, a.nb[n]);
+                        }
+                    }
+                }
+                prev <- nx2;
+                j <- j + 1;
+            }
+        } $elif (k == PYK_UNARYOP) {
+            $var: uint64 o <- rf_nd(a, n, 1);
+            $if (py_get_val(a, n, 0) == PYE_NOT && rf_is(a, o, PYK_COMPARE) && rf_count(a, o, 1) == 1) {
+                $var: uint64 op <- rf_item(a, o, 1, 0);
+                $if (op == PYE_IN) { rf_hit_s(h, "E713", "Test for membership should be `not in`", a.nb[o]); }
+                $elif (op == PYE_IS) { rf_hit_s(h, "E714", "Test for object identity should be `is not`", a.nb[o]); }
+            }
+        }
+    }
+}
+
+# ---------------------------------------------------------------- the positions of ruff for results of the pyflakes port
+# the text of an alias the way pyflakes names it: a.b, a as b, m.a, m.a as b, .m.a
+$fn: rf_alias_text(a: &PyAst, stmt: uint64, al: uint64, bound_only: bool) -> $list[uint8] {
+    $var: $list[uint8] nm <- rf_s(a, al, 0);
+    $var: $list[uint8] asn <- rf_s(a, al, 1);
+    $var: $list[uint8] o <- [];
+    $if (bound_only) {
+        $if (asn.len() > 0) { $ret asn; }
+        $if (py_kind(a, stmt) == PYK_IMPORT) {
+            $var: uint64 d <- 0;
+            $while (d < nm.len() as uint64 && nm[d] != '.') { d <- d + 1; }
+            $ret sl_slice(&nm, 0, d);
+        }
+        $ret nm;
+    }
+    $if (py_kind(a, stmt) == PYK_IMPORTFROM) {
+        $var: uint64 lv <- py_get_val(a, stmt, 2);
+        $var: uint64 q <- 0;
+        $while (q < lv) { o.push('.'); q <- q + 1; }
+        _uf_catl(&mut o, &rf_s(a, stmt, 0));
+        $if (!(lv > 0 && rf_s(a, stmt, 0).len() == 0)) { $if (rf_s(a, stmt, 0).len() > 0 || lv == 0) { o.push('.'); } }
+    }
+    _uf_catl(&mut o, &nm);
+    $if (asn.len() > 0 && !_uf_same(&asn, &nm)) { _uf_cat(&mut o, " as "); _uf_catl(&mut o, &asn); }
+    $ret o;
+}
+$fn: rf_alias_pos(a: &PyAst, order: &$list[uint64], off: uint64, name: &$list[uint8], bound_only: bool) -> uint64 {
+    $var: uint64 st <- rf_at(a, order, PYK_IMPORT, off);
+    $var: uint64 fld <- 0;
+    $if (st == PY_NIL) { st <- rf_at(a, order, PYK_IMPORTFROM, off); fld <- 1; }
+    $if (st == PY_NIL) { $ret off; }
+    $var: uint64 j <- 0;
+    $while (j < rf_count(a, st, fld)) {
+        $var: uint64 al <- rf_item(a, st, fld, j);
+        $if (_uf_same(&rf_alias_text(a, st, al, bound_only), name)) {
+            $var: $list[uint8] asn <- rf_s(a, al, 1);
+            $if (asn.len() > 0) { $ret rf_word_in(a, a.nb[al], a.ne[al], &asn); }
+            $ret a.nb[al];
+        }
+        j <- j + 1;
+    }
+    $ret off;
+}
+$fn: rf_remap(a: &PyAst, order: &$list[uint64], code: &$list[uint8], text: &$list[uint8], off: uint64) -> uint64 {
+    $var: $list[uint8] q <- rf_quoted(text, 0);
+    $if (_uf_eq(code, "F401")) { $ret rf_alias_pos(a, order, off, &q, false); }
+    $if (_uf_eq(code, "F811")) {
+        $var: uint64 r <- rf_alias_pos(a, order, off, &q, true);
+        $if (r != off) { $ret r; }
+        $var: uint64 fd <- rf_at(a, order, PYK_FUNCTIONDEF, off);
+        $if (fd == PY_NIL) { fd <- rf_at(a, order, PYK_ASYNCFUNCTIONDEF, off); }
+        $if (fd == PY_NIL) { fd <- rf_at(a, order, PYK_CLASSDEF, off); }
+        $if (fd != PY_NIL) { $ret rf_def_name_off(a, fd); }
+        $ret off;
+    }
+    $if (_uf_eq(code, "F841")) {
+        $var: uint64 hd <- rf_at(a, order, PYK_EXCEPTHANDLER, off);
+        $if (hd != PY_NIL && _uf_same(&rf_s(a, hd, 1), &q)) { $ret rf_handler_name_off(a, hd); }
+        $ret off;
+    }
+    $if (_uf_eq(code, "F822") || _uf_eq(code, "F405")) {
+        $var: uint64 st <- rf_at(a, order, PYK_ASSIGN, off);
+        $if (st == PY_NIL) { st <- rf_at(a, order, PYK_AUGASSIGN, off); }
+        $if (st == PY_NIL) { st <- rf_at(a, order, PYK_ANNASSIGN, off); }
+        $if (st == PY_NIL) { $ret off; }
+        $var: uint64 i <- 0;
+        $while (i < order.len() as uint64) {
+            $var: uint64 c <- order[i];
+            i <- i + 1;
+            $if (py_kind(a, c) == PYK_CONSTANT && a.nb[c] >= a.nb[st] && a.nb[c] < a.ne[st] && py_get_tag(a, c, 0) == PYV_STR && _uf_same(&rf_s(a, c, 0), &q)) { $ret a.nb[c]; }
+        }
+        $ret off;
+    }
+    $if (_uf_eq(code, "E401")) {
+        $var: uint64 i <- 0;
+        $while (i < order.len() as uint64) {
+            $var: uint64 c <- order[i];
+            i <- i + 1;
+            $if (py_kind(a, c) == PYK_IMPORT && a.nb[c] <= off && off < a.ne[c]) { $ret a.nb[c]; }
+        }
+    }
+    $ret off;
+}
+
+# ---------------------------------------------------------------- scopes and branches
+$fn: rf_in_list(a: &PyAst, l: uint64, n: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < rf_ln(a, l)) { $if (rf_li(a, l, i) == n) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# the innermost node of one of the kinds that contains the offset
+$fn: rf_stmt_around(a: &PyAst, order: &$list[uint64], kind1: uint64, kind2: uint64, off: uint64) -> uint64 {
+    $var: uint64 best <- PY_NIL;
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: uint64 c <- order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, c);
+        $if ((k == kind1 || k == kind2) && a.nb[c] <= off && off < a.ne[c]) { best <- c; }
+    }
+    $ret best;
+}
+$fn: rf_catches_import_error(a: &PyAst, t: uint64) -> bool {
+    $if (t == PY_NIL) { $ret false; }
+    $if (rf_is_name(a, t, "ImportError") || rf_is_name(a, t, "ModuleNotFoundError")) { $ret true; }
+    $if (rf_is(a, t, PYK_TUPLE)) {
+        $var: uint64 j <- 0;
+        $while (j < rf_count(a, t, 0)) { $if (rf_catches_import_error(a, rf_item(a, t, 0, j))) { $ret true; } j <- j + 1; }
+    }
+    $ret false;
+}
+# true when the import statement is in the body of a try with a handler for ImportError / ModuleNotFoundError
+$fn: rf_try_import(a: &PyAst, order: &$list[uint64], parent: &$list[uint64], off: uint64) -> bool {
+    $var: uint64 st <- rf_stmt_around(a, order, PYK_IMPORT, PYK_IMPORTFROM, off);
+    $ret rf_node_in_import_try(a, parent, st);
+}
+$fn: rf_node_in_import_try(a: &PyAst, parent: &$list[uint64], st: uint64) -> bool {
+    $var: uint64 child <- st;
+    $while (child != PY_NIL && parent[child] != PY_NIL) {
+        $var: uint64 p <- parent[child];
+        $if ((py_kind(a, p) == PYK_TRY || py_kind(a, p) == PYK_TRYSTAR) && rf_in_list(a, rf_ls(a, p, 0), child)) {
+            $var: uint64 hl <- rf_ls(a, p, 1);
+            $var: uint64 j <- 0;
+            $while (j < rf_ln(a, hl)) { $if (rf_catches_import_error(a, rf_nd(a, rf_li(a, hl, j), 0))) { $ret true; } j <- j + 1; }
+        }
+        child <- p;
+    }
+    $ret false;
+}
+# the branch of a node: the Try or If that holds it and the field (0 body, 1 handlers, 2 orelse, 3 finalbody) it is in, innermost first
+$fn: rf_branches(a: &PyAst, parent: &$list[uint64], n: uint64, owner: &mut $list[uint64], branch: &mut $list[uint64]) -> void {
+    $var: uint64 child <- n;
+    $while (child != PY_NIL && parent[child] != PY_NIL) {
+        $var: uint64 p <- parent[child];
+        $var: uint64 pk <- py_kind(a, p);
+        $if (pk == PYK_TRY || pk == PYK_TRYSTAR) {
+            $if (rf_in_list(a, rf_ls(a, p, 0), child)) { owner.push(p); branch.push(0); }
+            $elif (rf_in_list(a, rf_ls(a, p, 1), child)) { owner.push(p); branch.push(1000 + child); }
+            $elif (rf_in_list(a, rf_ls(a, p, 2), child)) { owner.push(p); branch.push(2); }
+            $elif (rf_in_list(a, rf_ls(a, p, 3), child)) { owner.push(p); branch.push(3); }
+        } $elif (pk == PYK_IF) {
+            $if (rf_in_list(a, rf_ls(a, p, 1), child)) { owner.push(p); branch.push(1); }
+            $elif (rf_in_list(a, rf_ls(a, p, 2), child)) { owner.push(p); branch.push(2); }
+        } $elif (pk == PYK_EXCEPTHANDLER) {
+            # a statement of a handler is in the branch of that handler: handled through the Try above (the handler is the child)
+        }
+        child <- p;
+    }
+}
+# true when the two nodes are in different branches of one try / if
+$fn: rf_different_branches(a: &PyAst, parent: &$list[uint64], x: uint64, y: uint64) -> bool {
+    $var: $list[uint64] ox <- []; $var: $list[uint64] bx <- [];
+    $var: $list[uint64] oy <- []; $var: $list[uint64] by <- [];
+    rf_branches(a, parent, x, &mut ox, &mut bx);
+    rf_branches(a, parent, y, &mut oy, &mut by);
+    $var: uint64 i <- 0;
+    $while (i < ox.len() as uint64) {
+        $var: uint64 j <- 0;
+        $while (j < oy.len() as uint64) {
+            $if (ox[i] == oy[j] && bx[i] != by[j]) { $ret true; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the first statement that starts on the line (import, def, class, assignment)
+$fn: rf_def_on_line(a: &PyAst, order: &$list[uint64], row: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: uint64 c <- order[i];
+        i <- i + 1;
+        $var: uint64 k <- py_kind(a, c);
+        $if ((k == PYK_IMPORT || k == PYK_IMPORTFROM || k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) && py_line_of(a, a.nb[c]) == row) { $ret c; }
+        $if ((k == PYK_IMPORT || k == PYK_IMPORTFROM) && py_line_of(a, a.nb[c]) <= row && row <= py_line_of(a, a.ne[c])) { $ret c; }
+    }
+    $ret PY_NIL;
+}
+# a name bound anywhere under the node (parameters, stores, imports, defs)
+$fn: rf_binds(a: &PyAst, order: &$list[uint64], lo: uint64, hi: uint64, w: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: uint64 c <- order[i];
+        i <- i + 1;
+        $if (a.nb[c] < lo || a.nb[c] >= hi) { $continue; }
+        $var: uint64 k <- py_kind(a, c);
+        $if ((k == PYK_ARG || k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_CLASSDEF) && _uf_same(&rf_s(a, c, 0), w)) { $ret true; }
+        $if (k == PYK_NAME && py_get_val(a, c, 1) == PYE_STORE && _uf_same(&rf_s(a, c, 0), w)) { $ret true; }
+        $if (k == PYK_ALIAS) {
+            $var: $list[uint8] asn <- rf_s(a, c, 1);
+            $var: $list[uint8] nm <- rf_s(a, c, 0);
+            $if (asn.len() > 0) { $if (_uf_same(&asn, w)) { $ret true; } }
+            $else { $var: uint64 d <- 0; $while (d < nm.len() as uint64 && nm[d] != '.') { d <- d + 1; } $if (_uf_same(&sl_slice(&nm, 0, d), w)) { $ret true; } }
+        }
+    }
+    $ret false;
+}
+# true when the name is bound in the scopes around the node (so that it is not the builtin)
+$fn: rf_shadowed(a: &PyAst, order: &$list[uint64], parent: &$list[uint64], n: uint64, w: &$list[uint8]) -> bool {
+    $var: uint64 p <- parent[n];
+    $while (p != PY_NIL) {
+        $var: uint64 k <- py_kind(a, p);
+        $if (k == PYK_FUNCTIONDEF || k == PYK_ASYNCFUNCTIONDEF || k == PYK_LAMBDA) {
+            $if (rf_binds(a, order, a.nb[p], a.ne[p], w)) { $ret true; }
+        }
+        p <- parent[p];
+    }
+    $ret rf_binds(a, order, 0, a.src.len() as uint64 + 1, w);
+}
+
+# ---------------------------------------------------------------- results whose text or position need the tree
+# the outermost node of any kind that starts at the offset
+$fn: rf_any_at(a: &PyAst, order: &$list[uint64], off: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) { $if (a.nb[order[i]] == off) { $ret order[i]; } i <- i + 1; }
+    $ret PY_NIL;
+}
+# false when the result is dropped; sets the text and the offset for the others
+$fn: rf_special(a: &PyAst, order: &$list[uint64], parent: &$list[uint64], code: &$list[uint8], text: &$list[uint8], off: uint64, t: &mut $list[uint8], no: &mut uint64) -> bool {
+    $if (_uf_eq(code, "F621")) { $ret false; }
+    $if (_uf_eq(code, "F632")) {
+        $var: uint64 c <- rf_at(a, order, PYK_COMPARE, off);
+        $if (c == PY_NIL) { $ret true; }
+        $var: uint64 ops <- rf_ls(a, c, 1);
+        $var: uint64 j <- 0;
+        $while (j < rf_ln(a, ops)) {
+            $if (rf_li(a, ops, j) == PYE_IS) { *t <- _uf_lit("Use `==` to compare constant literals"); $ret true; }
+            $if (rf_li(a, ops, j) == PYE_ISNOT) { *t <- _uf_lit("Use `!=` to compare constant literals"); $ret true; }
+            j <- j + 1;
+        }
+        $ret true;
+    }
+    $if (_uf_eq(code, "F704")) {
+        $var: uint64 i <- 0;
+        $while (i < order.len() as uint64) {
+            $var: uint64 c <- order[i];
+            i <- i + 1;
+            $if (a.nb[c] == off) {
+                $if (py_kind(a, c) == PYK_YIELDFROM) { *t <- _uf_lit("`yield from` statement outside of a function"); $ret true; }
+                $if (py_kind(a, c) == PYK_AWAIT) { *t <- _uf_lit("`await` statement outside of a function"); $ret true; }
+            }
+        }
+        $ret true;
+    }
+    $if (_uf_eq(code, "F634")) {
+        $var: uint64 n <- rf_at(a, order, PYK_IF, off);
+        $if (n == PY_NIL) { $ret false; }
+        $var: uint64 tst <- rf_nd(a, n, 0);
+        $if (tst != PY_NIL) { *no <- a.nb[tst]; }
+        $ret true;
+    }
+    $if (_uf_eq(code, "F601") || _uf_eq(code, "F602")) {
+        $var: uint64 n <- rf_any_at(a, order, off);
+        $var: uint64 pick <- PY_NIL;
+        $var: uint64 i <- 0;
+        $while (i < order.len() as uint64) {
+            $var: uint64 c <- order[i];
+            i <- i + 1;
+            $if (a.nb[c] == off && parent[c] != PY_NIL && py_kind(a, parent[c]) == PYK_DICT && rf_in_list(a, rf_ls(a, parent[c], 0), c)) { pick <- c; $break; }
+        }
+        $if (pick == PY_NIL) { $ret true; }
+        $var: bool later <- false;
+        $var: uint64 dk <- rf_ls(a, parent[pick], 0);
+        $var: uint64 q <- 0;
+        $while (q < rf_ln(a, dk) && rf_li(a, dk, q) != pick) {
+            $var: uint64 ek <- rf_li(a, dk, q);
+            $if (ek != PY_NIL && _uf_same(&rf_node_src(a, ek), &rf_node_src(a, pick))) { later <- true; }
+            q <- q + 1;
+        }
+        $if (!later) { $ret false; }
+        $var: $list[uint8] m <- [];
+        $if (_uf_eq(code, "F601")) { _uf_cat(&mut m, "Dictionary key literal "); } $else { _uf_cat(&mut m, "Dictionary key "); }
+        rf_bt(&mut m, &rf_node_src(a, pick));
+        _uf_cat(&mut m, " repeated");
+        *t <- m;
+        $ret true;
+    }
+    $if (_uf_eq(code, "F403")) { $ret false; }
+    $if (_uf_eq(code, "F901")) {
+        $var: uint64 r <- rf_at(a, order, PYK_RAISE, off);
+        $if (r != PY_NIL && rf_nd(a, r, 0) != PY_NIL) { *no <- a.nb[rf_nd(a, r, 0)]; }
+        $ret true;
+    }
+    $ret true;
+}
+
+# the innermost statement (any kind) that contains the offset
+$fn: rf_innermost_stmt(a: &PyAst, order: &$list[uint64], off: uint64) -> uint64 {
+    $var: uint64 best <- PY_NIL;
+    $var: uint64 i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: uint64 c <- order[i];
+        i <- i + 1;
+        $if (rf_is_stmt_kind(py_kind(a, c)) && a.nb[c] <= off && off < a.ne[c]) { best <- c; }
+    }
+    $ret best;
+}
+$fn: rf_has_decorator(a: &PyAst, n: uint64, w: str) -> bool {
+    $if (!(rf_is_func(a, n) || rf_is(a, n, PYK_CLASSDEF))) { $ret false; }
+    $var: uint64 fld <- 3;
+    $if (rf_is(a, n, PYK_CLASSDEF)) { fld <- 4; }
+    $var: uint64 i <- 0;
+    $while (i < rf_count(a, n, fld)) {
+        $var: uint64 d <- rf_item(a, n, fld, i);
+        $var: $list[uint8] t <- rf_dotted(a, d);
+        $if (rf_is(a, d, PYK_CALL)) { t <- rf_dotted(a, rf_nd(a, d, 0)); }
+        $var: uint64 dot <- t.len() as uint64;
+        $while (dot > 0 && t[dot - 1] != '.') { dot <- dot - 1; }
+        $if (_uf_eq(&sl_slice(&t, dot, t.len() as uint64), w)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}

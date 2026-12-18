@@ -15,7 +15,9 @@ $import: ./mccabe;
 $import: ./sl_util;
 $import: ./sl_opts;
 
-$struct: SlFile { $list[uint8] name; $list[FlRes] res; $list[$list[uint8]] phys; $list[bool] has_phys; uint64 n_phys; uint64 n_logical; uint64 n_tokens; }
+$struct: SlFile { $list[uint8] name; $list[FlRes] res; $list[$list[uint8]] phys; $list[bool] has_phys; uint64 n_phys; uint64 n_logical; uint64 n_tokens;
+    # comments (row, text) and the rows of the strings that span several lines (first, last), for the callers that do their own noqa handling
+    $list[uint64] cm_row; $list[$list[uint8]] cm_text; $list[uint64] sg_lo; $list[uint64] sg_hi; }
 $struct: SlGuide { $list[uint8] pattern; bool has_pattern; SlDecider d; }
 
 # ---------------------------------------------------------------- one file
@@ -142,6 +144,16 @@ $fn: sl_check_file(o: &SlOpts, name: &$list[uint8], src: &$list[uint8], f: &mut 
         fl_process_tokens(&mut c);
         f.n_logical <- c.stat_logical;
         f.n_tokens <- c.stat_tokens;
+        $var: uint64 tk <- 0;
+        $while (tk < c.tk.ty.len() as uint64) {
+            $var: uint64 tty <- c.tk.ty[tk] as uint64;
+            $if (tty == FT_COMMENT) {
+                f.cm_row.push(c.tk.sr[tk]);
+                f.cm_text.push(fl_utf8_encode(&tok_text(&c, tk)));
+            }
+            $if ((tty == FT_STRING || tty == FT_FSTART || tty == FT_TSTART) && c.tk.er[tk] > c.tk.sr[tk]) { f.sg_lo.push(c.tk.sr[tk]); f.sg_hi.push(c.tk.er[tk]); }
+            tk <- tk + 1;
+        }
         $var: uint64 ci <- 0;
         $while (ci < c.res.len() as uint64) {
             all.push(FlRes { code: _uf_copy(&c.res[ci].code), text: _uf_copy(&c.res[ci].text), row: c.res[ci].row, col: c.res[ci].col, seq: all.len() as uint64 });
@@ -533,7 +545,7 @@ $fn: style_lint_main(argv: &$list[$list[uint8]], names0: &$list[$list[uint8]], s
     $var: $list[SlFile] results <- [];
     $var: uint64 fi <- 0;
     $while (fi < files.len() as uint64) {
-        $var: SlFile f <- SlFile { name: [], res: [], phys: [], has_phys: [], n_phys: 0, n_logical: 0, n_tokens: 0 };
+        $var: SlFile f <- SlFile { name: [], res: [], phys: [], has_phys: [], n_phys: 0, n_logical: 0, n_tokens: 0, cm_row: [], cm_text: [], sg_lo: [], sg_hi: [] };
         $var: $list[uint8] disp <- _uf_copy(&files[fi]);
         fi <- fi + 1;
         $if (_uf_eq(&disp, "-")) {
