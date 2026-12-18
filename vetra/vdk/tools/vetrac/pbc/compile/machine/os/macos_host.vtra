@@ -3,6 +3,10 @@
 # on 32 bits, a wake wakes every waiter, which the callers allow by re-checking). The routines are the numbers 490 to 497 of the routine table of macos.vtra, which turn the
 # answer of a function into a negative error. Not here: the affinity and the priority of one thread answer "no such call" (-38) at run time; the signal operations are
 # refused by name.
+# store (load 0) or load (load 1) of the pair of 64 bit registers a and b at the stack pointer plus off
+$fn: mac_a_pair(ptr cx, int64 load, int64 a, int64 b, int64 off) -> void {
+    ai(cx, 0xA9000000 | (load <&s 22) | ((off / 8) <&s 15) | (b <&s 10) | (31 <&s 5) | a);
+}
 $fn: mac_a_do(ptr cx, int64 nr) -> void { mac_note_call(cx, x_pos(cx), nr); ai(cx, 0x94000000); }
 
 $fn: mac_x_host(ptr cx, ptr r, int64 imm) -> void {
@@ -129,7 +133,7 @@ $fn: mac_a_host(ptr cx, ptr r, int64 imm) -> void {
     $if (imm == HOST_THREAD_START) {
         $var: int64 over <- a_fwd(cx, 0x14000000);
         $var: int64 stub <- x_pos(cx);
-        ai(cx, 0xA9B57BFD); ai(cx, 0xA9014FF3); ai(cx, 0xA90257F5); ai(cx, 0xA9035FF7); ai(cx, 0xA90467F9); ai(cx, 0xA9056FFB);
+        ai(cx, 0xA9B57BFD); mac_a_pair(cx, 0, 19, 20, 16); mac_a_pair(cx, 0, 21, 22, 32); mac_a_pair(cx, 0, 23, 24, 48); mac_a_pair(cx, 0, 25, 26, 64); mac_a_pair(cx, 0, 27, 28, 80);
         ai(cx, 0x6D0627E8); ai(cx, 0x6D072FEA); ai(cx, 0x6D0837EC); ai(cx, 0x6D093FEE);
         ai(cx, 0xF90053E0);
         ai(cx, 0xF9400001); ai(cx, 0xF9400400);
@@ -141,7 +145,7 @@ $fn: mac_a_host(ptr cx, ptr r, int64 imm) -> void {
         mac_got_call(cx, "___ulock_wake");
         a_here(cx, no_word);
         ai(cx, 0x6D493FEE); ai(cx, 0x6D4837EC); ai(cx, 0x6D472FEA); ai(cx, 0x6D4627E8);
-        ai(cx, 0xA9456FFB); ai(cx, 0xA94467F9); ai(cx, 0xA9435FF7); ai(cx, 0xA94257F5); ai(cx, 0xA9414FF3);
+        mac_a_pair(cx, 1, 27, 28, 80); mac_a_pair(cx, 1, 25, 26, 64); mac_a_pair(cx, 1, 23, 24, 48); mac_a_pair(cx, 1, 21, 22, 32); mac_a_pair(cx, 1, 19, 20, 16);
         ai(cx, 0x52800000);
         ai(cx, 0xA8CB7BFD); ai(cx, 0xD65F03C0);
         a_here(cx, over);
