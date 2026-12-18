@@ -2451,6 +2451,7 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
 # child in registers; the clone call ignores both (no thread pointer is set). The child calls the entry on its new stack and ends with the entry's answer.
 $fn: x_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (target_fbsd(cx)) { fb_host(cx, r, imm); $ret; }
     $if (!target_host_linux(cx)) { host_refuse(cx, imm, rd(r, 48)); $ret; }
     $if (imm == HOST_THREAD_START) {
         mov_load(cx, 9, temp_off(cx, rd(args, 0)));

@@ -22,6 +22,8 @@ $unsafe $fn: main(int64 argc, ptr argv) -> int64 {
     $if (conc_this_thread_sleep_ns(2000000) != 0) { $ret 8; }
     $if (conc_this_thread_set_name("named") != 0) { $ret 9; }
     $var: Arr[uint8:16] nm;
-    $if (conc_this_thread_name(&mut nm[0..16]) != 5) { $ret 10; }
+    # a system that cannot read a name back says so; one that can gives the name that was set
+    $var: int64 got <- conc_this_thread_name(&mut nm[0..16]);
+    $if (got != 5 && got != CONC_E_UNSUPPORTED) { $ret 10; }
     $ret 0;
 }
