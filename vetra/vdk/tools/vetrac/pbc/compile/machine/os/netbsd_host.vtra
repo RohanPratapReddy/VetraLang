@@ -1,0 +1,101 @@
+# The host operations (shared/container/vir.vtra) on x86-64 NetBSD, with the kernel's own numbers (the helpers are those of freebsd_host). A thread starts through
+# _lwp_create from a context that getcontext filled in and that gets the start routine, a stack and the record of the entry; waiting is the futex call. Not here: the
+# priority of one thread and its affinity answer "no such call" (-38) at run time; the signal operations are refused by name.
+$fn: nb_host(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == HOST_THREAD_START) {
+        eb(cx, 0xE9); $var: int64 over <- x_pos(cx); e32(cx, 0);
+        $var: int64 stub <- x_pos(cx);
+        ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0);
+        ebytes3(cx, 0x48, 0x8B, 0x07);
+        ebytes4(cx, 0x48, 0x8B, 0x57, 0x10);
+        ebytes4(cx, 0x48, 0x8B, 0x7F, 0x08);
+        eb(cx, 0x52); eb(cx, 0x52);
+        ebytes2(cx, 0xFF, 0xD0);
+        eb(cx, 0x5A); eb(cx, 0x5A);
+        ebytes3(cx, 0x48, 0xC7, 0x02); e32(cx, 0);
+        ebytes3(cx, 0x48, 0x89, 0xD7);
+        eb(cx, 0xBE); e32(cx, 1);
+        eb(cx, 0xBA); e32(cx, 0x7FFFFFFF);
+        ebytes3(cx, 0x45, 0x31, 0xD2);
+        ebytes3(cx, 0x45, 0x31, 0xC0);
+        ebytes3(cx, 0x45, 0x31, 0xC9);
+        fb_sys(cx, 166);
+        fb_sys(cx, 310);
+        eb(cx, 0xF4);
+        patch32(cx, over, x_pos(cx) - (over + 4));
+        # a context below the stack pointer (784 bytes), filled by getcontext, then changed: flags, rdi (the record), rbp, rip (the start routine), rsp
+        ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, 800);
+        ebytes3(cx, 0x48, 0x89, 0xE7);
+        fb_raw(cx, 307);
+        mov_load(cx, 1, temp_off(cx, rd(args, 16)));
+        ebytes4(cx, 0x48, 0x83, 0xE9, 0x20);
+        mov_load(cx, 0, temp_off(cx, rd(args, 0))); ebytes3(cx, 0x48, 0x89, 0x01);
+        mov_load(cx, 0, temp_off(cx, rd(args, 8))); ebytes4(cx, 0x48, 0x89, 0x41, 0x08);
+        mov_load(cx, 0, temp_off(cx, rd(args, 24))); ebytes4(cx, 0x48, 0x89, 0x41, 0x10);
+        ebytes3(cx, 0xC7, 0x04, 0x24); e32(cx, 5);
+        ebytes4(cx, 0x48, 0x89, 0x4C, 0x24); eb(cx, 56);
+        fb_zero_slot(cx, 152);
+        ebytes3(cx, 0x48, 0x8D, 0x05); e32(cx, stub - (x_pos(cx) + 4));
+        ebytes4(cx, 0x48, 0x89, 0x84, 0x24); e32(cx, 224);
+        ebytes4(cx, 0x48, 0x89, 0x8C, 0x24); e32(cx, 248);
+        ebytes3(cx, 0x48, 0x89, 0xE7);
+        eb(cx, 0xBE); e32(cx, 0x40);
+        mov_load(cx, 2, temp_off(cx, rd(args, 24)));
+        fb_raw(cx, 309);
+        ebytes3(cx, 0x48, 0x81, 0xC4); e32(cx, 800);
+        ebytes3(cx, 0x48, 0x85, 0xC0);
+        ebytes2(cx, 0x0F, 0x85); $var: int64 failed <- x_pos(cx); e32(cx, 0);
+        mov_load(cx, 1, temp_off(cx, rd(args, 24)));
+        ebytes2(cx, 0x8B, 0x01);
+        patch32(cx, failed, x_pos(cx) - (failed + 4));
+        $ret;
+    }
+    $if (imm == HOST_THREAD_EXIT) { fb_raw(cx, 310); $ret; }
+    $if (imm == HOST_WAIT) {
+        mov_load(cx, 7, temp_off(cx, rd(args, 0))); mov_load(cx, 2, temp_off(cx, rd(args, 8))); mov_load(cx, 10, temp_off(cx, rd(args, 16)));
+        ebytes2(cx, 0x31, 0xF6);
+        ebytes3(cx, 0x45, 0x31, 0xC0); ebytes3(cx, 0x45, 0x31, 0xC9);
+        fb_raw(cx, 166); $ret;
+    }
+    $if (imm == HOST_WAKE) {
+        mov_load(cx, 7, temp_off(cx, rd(args, 0))); mov_load(cx, 2, temp_off(cx, rd(args, 8)));
+        eb(cx, 0xBE); e32(cx, 1);
+        ebytes3(cx, 0x45, 0x31, 0xD2); ebytes3(cx, 0x45, 0x31, 0xC0); ebytes3(cx, 0x45, 0x31, 0xC9);
+        fb_raw(cx, 166); $ret;
+    }
+    $if (imm == HOST_CPU_MASK) {
+        # _sched_getaffinity(this process, this thread, size, mask) takes only the size of the kernel's set: sizes of 4, 8, ... bytes are tried
+        mov_load(cx, 10, temp_off(cx, rd(args, 0)));
+        ebytes2(cx, 0x41, 0xB8); e32(cx, 4);
+        $var: int64 top <- x_pos(cx);
+        ebytes2(cx, 0x31, 0xFF); ebytes2(cx, 0x31, 0xF6);
+        ebytes3(cx, 0x4C, 0x89, 0xC2);
+        fb_raw(cx, 349);
+        ebytes3(cx, 0x48, 0x85, 0xC0);
+        ebytes2(cx, 0x74, 0x0F);
+        ebytes4(cx, 0x49, 0x83, 0xC0, 0x04);
+        ebytes3(cx, 0x49, 0x81, 0xF8); e32(cx, 128);
+        ebytes2(cx, 0x7E, (top - (x_pos(cx) + 2)) & 255);
+        ebytes2(cx, 0xEB, 0x03);
+        ebytes3(cx, 0x4C, 0x89, 0xC0);
+        $ret;
+    }
+    $if (imm == HOST_THREAD_SET_NAME) {
+        mov_load(cx, 6, temp_off(cx, rd(args, 0)));
+        fb_raw(cx, 311);
+        ebytes3(cx, 0x48, 0x89, 0xC7);
+        fb_raw(cx, 323); $ret;
+    }
+    $if (imm == HOST_THREAD_GET_NAME) {
+        mov_load(cx, 6, temp_off(cx, rd(args, 0)));
+        fb_raw(cx, 311);
+        ebytes3(cx, 0x48, 0x89, 0xC7);
+        eb(cx, 0xBA); e32(cx, 16);
+        fb_raw(cx, 324); $ret;
+    }
+    $if (imm == HOST_THREAD_AFFINITY || imm == HOST_THREAD_PRIORITY) { ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 38); $ret; }
+    $if (imm == HOST_THREAD_ID) { nb_call(cx, 186, rd(r, 48)); $ret; }
+    $if (imm == HOST_YIELD) { nb_call(cx, 24, rd(r, 48)); $ret; }
+    host_refuse(cx, imm, rd(r, 48));
+}

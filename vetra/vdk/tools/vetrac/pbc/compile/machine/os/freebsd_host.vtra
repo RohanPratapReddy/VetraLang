@@ -3,15 +3,22 @@
 # written at the top of that stack and a small start routine (emitted here, jumped over) runs the entry, clears the id word, wakes its waiters and ends the thread.
 # Not here: the name of a thread cannot be read back, and the priority of one thread is not a system call (both answer "no such call", -38, at run time); the
 # signal operations are still refused by name.
-$fn: fb_raw(ptr cx, int64 n) -> void {
+# "mov eax, n; syscall" (on OpenBSD entered in the list of pinned calls), and the same followed by the return stub
+$fn: fb_sys(ptr cx, int64 n) -> void {
     eb(cx, 0xB8); e32(cx, n);
+    $if (target_obsd(cx)) { ob_pin(cx, n); }
     ebytes2(cx, 0x0F, 0x05);
+}
+$fn: fb_raw(ptr cx, int64 n) -> void {
+    fb_sys(cx, n);
     eb(cx, 0xE8); e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
 }
 # mov qword [rsp + off], 0
 $fn: fb_zero_slot(ptr cx, int64 off) -> void { ebytes4(cx, 0x48, 0xC7, 0x44, 0x24); eb(cx, off); e32(cx, 0); }
 $fn: fb_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (target_nbsd(cx)) { nb_host(cx, r, imm); $ret; }
+    $if (target_obsd(cx)) { ob_host(cx, r, imm); $ret; }
     $if (imm == HOST_THREAD_START) {
         # the start routine, in the child: rdi is the record (entry, argument, id word)
         eb(cx, 0xE9); $var: int64 over <- x_pos(cx); e32(cx, 0);
@@ -29,9 +36,9 @@ $fn: fb_host(ptr cx, ptr r, int64 imm) -> void {
         eb(cx, 0xBA); e32(cx, 0x7FFFFFFF);
         ebytes3(cx, 0x45, 0x31, 0xD2);
         ebytes3(cx, 0x45, 0x31, 0xC0);
-        eb(cx, 0xB8); e32(cx, 454); ebytes2(cx, 0x0F, 0x05);
+        fb_sys(cx, 454);
         ebytes2(cx, 0x31, 0xFF);
-        eb(cx, 0xB8); e32(cx, 431); ebytes2(cx, 0x0F, 0x05);
+        fb_sys(cx, 431);
         eb(cx, 0xF4);
         patch32(cx, over, x_pos(cx) - (over + 4));
         # the record at the top of the new stack, then the parameters of thr_new below the stack pointer
@@ -78,14 +85,20 @@ $fn: fb_host(ptr cx, ptr r, int64 imm) -> void {
         fb_raw(cx, 454); $ret;
     }
     $if (imm == HOST_CPU_MASK) {
-        # cpuset_getaffinity(the cpus of a thread, this one, mask size, mask); the answer is the size in bytes, as on Linux
-        mov_load(cx, 8, temp_off(cx, rd(args, 0))); mov_load(cx, 10, temp_off(cx, rd(args, 8)));
+        # cpuset_getaffinity(the cpus of a thread, this one, mask size, mask) takes only sizes up to the kernel's set: 8, 16, 24 and 32 bytes are tried; the answer is the size
+        mov_load(cx, 8, temp_off(cx, rd(args, 0)));
+        ebytes2(cx, 0x41, 0xBA); e32(cx, 8);
+        $var: int64 top <- x_pos(cx);
         eb(cx, 0xBF); e32(cx, 3);
         eb(cx, 0xBE); e32(cx, 1);
         ebytes3(cx, 0x48, 0xC7, 0xC2); e32(cx, 0 - 1);
         fb_raw(cx, 487);
         ebytes3(cx, 0x48, 0x85, 0xC0);
-        ebytes2(cx, 0x75, 0x03);
+        ebytes2(cx, 0x74, 0x0C);
+        ebytes4(cx, 0x49, 0x83, 0xC2, 0x08);
+        ebytes4(cx, 0x49, 0x83, 0xFA, 0x20);
+        ebytes2(cx, 0x7E, (top - (x_pos(cx) + 2)) & 255);
+        ebytes2(cx, 0xEB, 0x03);
         ebytes3(cx, 0x4C, 0x89, 0xD0);
         $ret;
     }
