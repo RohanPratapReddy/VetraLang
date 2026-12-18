@@ -667,7 +667,7 @@ $fn: a_host_call(ptr cx, int64 nr) -> void { a_const(cx, 8, nr); ai(cx, 0xD40000
 $fn: a_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
     $if (target_mac(cx)) { mac_a_host(cx, r, imm); $ret; }
-    $if (!target_host_linux(cx)) { host_refuse(cx, imm, rd(r, 48)); $ret; }
+    $if (!target_host_linux(cx)) { host_trap(cx, imm, rd(r, 48)); $ret; }
     $if (imm == HOST_THREAD_START) {
         a_ld(cx, 9, rd(args, 0)); a_ld(cx, 10, rd(args, 8)); a_ld(cx, 1, rd(args, 16)); a_ld(cx, 2, rd(args, 24)); a_ld(cx, 4, rd(args, 24));
         a_const(cx, 0, HOST_CLONE_FLAGS); a_const(cx, 3, 0);
@@ -713,7 +713,7 @@ $fn: a_host(ptr cx, ptr r, int64 imm) -> void {
     $if (imm == HOST_SIGNAL_NUMBER) { a_ld(cx, 0, rd(args, 0)); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_THREAD_ID) { a_host_call(cx, 178); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_YIELD) { a_host_call(cx, 124); a_st(cx, rd(r, 16)); $ret; }
-    host_refuse(cx, imm, rd(r, 48));
+    host_trap(cx, imm, rd(r, 48));
 }
 $fn: a_gen_syscall(ptr cx, ptr r) -> void {
     $var: int64 imm <- rd(r, 40);

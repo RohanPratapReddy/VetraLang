@@ -2,18 +2,22 @@
 $const: int64 WIN_A64_BASE <- 5368709120;
 $const: int64 WIN_STATE_SLOT <- 184;
 $const: int64 WIN_RVA <- 4096;
-$const: int64 WIN_IMPORTS <- 38;
+$const: int64 WIN_IMPORTS <- 44;
 $const: int64 WIN_BCRYPT <- 14;
 # offsets from the start of the import tables (at CODE_BASE): the address tables, the lookup tables, the descriptors, the names. The address
 # table of "kernel32.dll" holds 37 entries and a null, that of "bcrypt.dll" follows with one entry and a null
-$const: int64 WIN_BCRYPT_TABLE <- 304;
-$const: int64 WIN_IAT_LEN <- 320;
-$const: int64 WIN_ILT <- 320;
-$const: int64 WIN_DESC <- 640;
-$const: int64 WIN_NAMES <- 704;
+$const: int64 WIN_BCRYPT_TABLE <- 352;
+$const: int64 WIN_IAT_LEN <- 368;
+$const: int64 WIN_ILT <- 368;
+$const: int64 WIN_DESC <- 736;
+$const: int64 WIN_NAMES <- 800;
 # the state record: the place of the import tables, then the places of the routines
 $const: int64 WS_IMPORTS <- 0;
 $const: int64 WS_ROUTINE <- 8;
+# the list of the places in the code that name the writable state of the runtime: a count, then (place, offset) pairs
+$const: int64 WS_FIX <- 1000;
+# the writable state of the runtime routines that is added behind the globals: the counter of pipe names, then the table of descriptors
+$const: int64 WIN_STATE_BYTES <- 4096;
 
 $fn: win_image_base(ptr cx) -> int64 { $if (target_win_a64(cx)) { $ret WIN_A64_BASE; } $ret ELF_BASE; }
 # the address of the byte at offset 0 of the code buffer: a Windows image maps the buffer one page after its base, behind its headers
@@ -39,6 +43,35 @@ $fn: win_hex(ptr cx, ptr s) -> void {
         i <- i + 2;
     }
 }
+$fn: c0(ptr s, int64 i) -> int64 { $ret load_u8(s + i) as int64; }
+# the text of the runtime routines: pairs of hex digits are bytes; "!x" is a call through the import named by the letter, "#hhhh" the address of the writable state at that
+# offset (placed when the image is written), "$hh" the displacement to the routine of that number
+$fn: win_hex2(ptr cx, ptr s) -> void {
+    $var: int64 i <- 0;
+    $var: int64 n <- str_len(s);
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i) as int64;
+        $if (c == 33) {
+            ebytes2(cx, 0xFF, 0x15);
+            e32(cx, rd(win_state(cx), WS_IMPORTS) + win_slot(win_imp_idx(load_u8(s + i + 1) as int64)) - (x_pos(cx) + 4));
+            i <- i + 2;
+        } $else $if (c == 35) {
+            $var: int64 off <- (win_digit(c0(s, i + 1)) <&s 12) | (win_digit(c0(s, i + 2)) <&s 8) | (win_digit(c0(s, i + 3)) <&s 4) | win_digit(c0(s, i + 4));
+            $var: ptr fl <- rd(win_state(cx), WS_FIX) as ptr;
+            $var: int64 k <- rd(fl, 0);
+            wr(fl, 8 + k * 16, x_pos(cx)); wr(fl, 16 + k * 16, off); wr(fl, 0, k + 1);
+            e32(cx, 0);
+            i <- i + 5;
+        } $else $if (c == 36) {
+            $var: int64 rk <- (win_digit(c0(s, i + 1)) <&s 4) | win_digit(c0(s, i + 2));
+            e32(cx, rd(win_state(cx), WS_ROUTINE + rk * 8) - (x_pos(cx) + 4));
+            i <- i + 3;
+        } $else {
+            eb(cx, (win_digit(c) <&s 4) | win_digit(c0(s, i + 1)));
+            i <- i + 2;
+        }
+    }
+}
 $fn: win_import_name(int64 i) -> ptr {
     $match (i) {
         0 => { $ret "ExitProcess"; } 1 => { $ret "GetStdHandle"; } 2 => { $ret "ReadFile"; } 3 => { $ret "WriteFile"; }
@@ -54,6 +87,8 @@ $fn: win_import_name(int64 i) -> ptr {
         30 => { $ret "DuplicateHandle"; } 31 => { $ret "GetFileInformationByHandle"; }
         32 => { $ret "GetFileAttributesExA"; } 33 => { $ret "GetFileInformationByHandleEx"; }
         34 => { $ret "CreateProcessA"; } 35 => { $ret "WaitForSingleObject"; } 37 => { $ret "CreateThread"; }
+        38 => { $ret "CreateNamedPipeA"; } 39 => { $ret "CreateEventA"; } 40 => { $ret "GetOverlappedResult"; } 41 => { $ret "PeekNamedPipe"; }
+        42 => { $ret "SetConsoleCtrlHandler"; } 43 => { $ret "SetUnhandledExceptionFilter"; }
         _ => { }
     }
     $ret "GetExitCodeProcess";
@@ -96,7 +131,9 @@ $fn: win_imports(ptr cx) -> void {
 $fn: win_mark(ptr cx, int64 k) -> void { wr(win_state(cx), WS_ROUTINE + k * 8, x_pos(cx)); }
 # the import tables and the routines, before the entry of the program
 $fn: win_begin(ptr cx) -> void {
-    wr(rd(cx, X_TRAP) as ptr, WIN_STATE_SLOT, arena_alloc(cx, 512) as int64);
+    wr(rd(cx, X_TRAP) as ptr, WIN_STATE_SLOT, arena_alloc(cx, 1024) as int64);
+    wr(win_state(cx), WS_FIX, arena_alloc(cx, 4096) as int64);
+    wr(rd(win_state(cx), WS_FIX) as ptr, 0, 0);
     win_imports(cx);
     $if (target_win_a64(cx)) { win_a_routines(cx); $ret; }
     # 0: read
@@ -518,6 +555,14 @@ $fn: win_entry_args(ptr cx) -> void {
     win_hex(cx, "807e0122751041c6062249ffc64883c602e978ffffff83f70148ffc6e96dffffff41880649ffc648ffc6e95fffffff41");
     win_hex(cx, "c6060049ffc6e933ffffff4ac704fb000000004ac744fb08000000004c89ff4889de");
 }
+# the routines of the runtime (windows_runtime.vtra) that stand before the older ones for these calls: the descriptors the program makes itself pass to them, the rest go on
+$fn: win_runtime_routine(int64 nr) -> int64 {
+    $match (nr) {
+        0 => { $ret 40; } 1 => { $ret 41; } 3 => { $ret 42; } 22 => { $ret 43; } 7 => { $ret 44; }
+        _ => { }
+    }
+    $ret 0 - 1;
+}
 # the routine for the call with the Linux number nr, -1 when there is none
 $fn: win_routine(int64 nr) -> int64 {
     $match (nr) {
@@ -534,10 +579,13 @@ $fn: win_routine(int64 nr) -> int64 {
 }
 # the call with the Linux number nr, its arguments in rdi, rsi, rdx, r10, r8, r9; the result in rax, a failure as a negative Linux number
 $fn: win_call(ptr cx, int64 nr, int64 pos) -> void {
-    $var: int64 k <- win_routine(nr);
+    $var: int64 k <- win_runtime_routine(nr);
+    $if (k < 0) { k <- win_routine(nr); }
+    # the event queues and the select of other systems: no such call, so a library falls back to what Windows has
+    $if (nr == 502 || nr == 503 || nr == 23 || nr == 232 || nr == 233 || nr == 281 || nr == 291) { ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 38); $ret; }
     $if (k < 0) {
         out_str(2, "pbc: x86_64-windows: no routine for the system call with the x86-64 Linux number "); out_dec(cx, 2, nr); out_str(2, "\n");
-        diag_emit(cx, E_UNSUPPORTED, pos, "this system call on x86_64-windows (no routine over the system's functions is written for it)"); $ret;
+        bsd_unsupported_call(cx, pos, "this system call on x86_64-windows (no routine over the system's functions is written for it)"); $ret;
     }
     eb(cx, 0xE8);
     e32(cx, rd(win_state(cx), WS_ROUTINE + k * 8) - (x_pos(cx) + 4));
@@ -564,6 +612,18 @@ $fn: pe_write(ptr cx, int64 ro_end, int64 data_off) -> void {
     $var: int64 gsize <- rd(cx, Y_GSIZE);
     $var: int64 ginit <- 0;
     $if (gsize > 0) { ginit <- rd(cx, Y_GINIT); }
+    # the runtime routines keep their state behind the globals, in a data section that every x86-64 image has
+    $var: int64 state_off <- (gsize + 15) & -16;
+    $if (!target_win_a64(cx)) {
+        gsize <- state_off + WIN_STATE_BYTES;
+        $var: ptr fl <- rd(win_state(cx), WS_FIX) as ptr;
+        $var: int64 fk <- 0;
+        $while (fk < rd(fl, 0)) {
+            $var: int64 fpos <- rd(fl, 8 + fk * 16);
+            put32(c, fpos, data_off + state_off + rd(fl, 16 + fk * 16) - (fpos + 4));
+            fk <- fk + 1;
+        }
+    }
     $var: int64 text_raw <- (ro_end + 4095) & -4096;
     $var: int64 data_raw <- (ginit + 4095) & -4096;
     $var: int64 total <- text_raw;

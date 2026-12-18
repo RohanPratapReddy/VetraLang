@@ -55,7 +55,7 @@ $fn: mac_x_host(ptr cx, ptr r, int64 imm) -> void {
         patch32(cx, failed, x_pos(cx) - (failed + 4));
         $ret;
     }
-    $if (imm == HOST_THREAD_EXIT) { host_refuse(cx, imm, pos); $ret; }
+    $if (imm == HOST_THREAD_EXIT) { host_trap(cx, imm, pos); $ret; }
     $if (imm == HOST_WAIT) {
         # the wait in microseconds from the limit (two words, seconds and nanoseconds), at least one, 0 without a limit
         mov_load(cx, 1, temp_off(cx, rd(args, 16)));
@@ -123,7 +123,7 @@ $fn: mac_x_host(ptr cx, ptr r, int64 imm) -> void {
     $if (imm == HOST_THREAD_AFFINITY || imm == HOST_THREAD_PRIORITY) { ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 38); $ret; }
     $if (imm == HOST_THREAD_ID) { mac_x_call(cx, 186, pos); $ret; }
     $if (imm == HOST_YIELD) { mac_x_call(cx, 24, pos); $ret; }
-    host_refuse(cx, imm, pos);
+    host_trap(cx, imm, pos);
 }
 
 $fn: mac_a_host(ptr cx, ptr r, int64 imm) -> void {
@@ -167,7 +167,7 @@ $fn: mac_a_host(ptr cx, ptr r, int64 imm) -> void {
         a_here(cx, failed);
         a_st(cx, rd(r, 16)); $ret;
     }
-    $if (imm == HOST_THREAD_EXIT) { host_refuse(cx, imm, pos); $ret; }
+    $if (imm == HOST_THREAD_EXIT) { host_trap(cx, imm, pos); $ret; }
     $if (imm == HOST_WAIT) {
         a_ld(cx, 9, rd(args, 16));
         a_const(cx, 3, 0);
@@ -224,5 +224,5 @@ $fn: mac_a_host(ptr cx, ptr r, int64 imm) -> void {
     $if (imm == HOST_THREAD_AFFINITY || imm == HOST_THREAD_PRIORITY) { a_const(cx, 0, 0 - 38); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_THREAD_ID) { mac_a_do(cx, 186); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_YIELD) { mac_a_do(cx, 24); a_st(cx, rd(r, 16)); $ret; }
-    host_refuse(cx, imm, pos);
+    host_trap(cx, imm, pos);
 }

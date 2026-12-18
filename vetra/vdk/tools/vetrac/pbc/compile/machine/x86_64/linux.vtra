@@ -2454,7 +2454,7 @@ $fn: x_host(ptr cx, ptr r, int64 imm) -> void {
     $if (target_bsd(cx)) { fb_host(cx, r, imm); $ret; }
     $if (target_mac(cx)) { mac_x_host(cx, r, imm); $ret; }
     $if (target_win(cx)) { win_x_host(cx, r, imm); $ret; }
-    $if (!target_host_linux(cx)) { host_refuse(cx, imm, rd(r, 48)); $ret; }
+    $if (!target_host_linux(cx)) { host_trap(cx, imm, rd(r, 48)); $ret; }
     $if (imm == HOST_THREAD_START) {
         mov_load(cx, 9, temp_off(cx, rd(args, 0)));
         mov_load(cx, 8, temp_off(cx, rd(args, 8)));
@@ -2529,7 +2529,7 @@ $fn: x_host(ptr cx, ptr r, int64 imm) -> void {
     $if (imm == HOST_SIGNAL_NUMBER) { mov_load(cx, 0, temp_off(cx, rd(args, 0))); $ret; }
     $if (imm == HOST_THREAD_ID) { x_kernel(cx, 186, rd(r, 48)); $ret; }
     $if (imm == HOST_YIELD) { x_kernel(cx, 24, rd(r, 48)); $ret; }
-    host_refuse(cx, imm, rd(r, 48));
+    host_trap(cx, imm, rd(r, 48));
 }
 # the system call with the Linux number nr, its arguments in their registers: as is on Linux, translated for another system
 $fn: x_kernel(ptr cx, int64 nr, int64 pos) -> void {
@@ -2551,7 +2551,7 @@ $fn: x86_begin(ptr cx) -> void {
     wr(cx, X_TRAP, arena_alloc(cx, 256) as int64);
     $if (target_obsd(cx)) { ob_begin(cx); }
     $if (target_bsd(cx)) { fb_return_stub(cx); }
-    $if (target_win(cx)) { win_begin(cx); }
+    $if (target_win(cx)) { win_begin(cx); $if (!target_win_a64(cx)) { win_runtime_routines(cx); } }
     # _start: argc and argv from the stack, call main, exit with its result
     wr(cx, X_START, x_pos(cx));
     $if (target_win(cx)) { win_entry_args(cx); }

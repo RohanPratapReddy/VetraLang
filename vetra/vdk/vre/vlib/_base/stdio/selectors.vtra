@@ -6,6 +6,7 @@ $import: ./byte_words;
 $import: ./event_flags;
 $import: ./direct/errors;
 $import: ./direct/raw;
+$import: ../sync/primitives/base/word_ops;
 
 # ---- poll ------------------------------------------------------------------------------------------------------
 # a poll set is a byte buffer of 8 byte pollfd records: descriptor (4), requested events (2), returned events (2)
@@ -111,15 +112,56 @@ $fn:"fd_set_remove"(&[uint8] set, uint64 fd) {
 }
 
 # select(nfds, read, write, except, timeout_ns) : the sets are updated in place; a negative timeout waits forever
+# a system that has no select of its own (it answers "no such call") gets it over poll: one record for each descriptor in a set, and the sets rewritten from what poll found
+$fn:"select_by_poll"(uint64 nfds, &[uint8] readable, &[uint8] writable, &[uint8] exceptional, int64 timeout_ns) -> int64 {
+    $var: Arr[uint8:8192] recs;
+    $var: uint64 n <- 0;
+    $var: uint64 fd <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 ms <- 0 - 1;
+    $var: int64 r <- 0;
+    $var: int64 count <- 0;
+    $while (fd < nfds) {
+        $var: uint64 ev <- 0;
+        $if (fd_set_has(readable, fd)) { ev <- ev | 1; }
+        $if (fd_set_has(writable, fd)) { ev <- ev | 4; }
+        $if (fd_set_has(exceptional, fd)) { ev <- ev | 2; }
+        $if (ev != 0) {
+            io_store_u32(recs[0:8192], n * 8, fd);
+            io_store_u16(recs[0:8192], n * 8 + 4, ev);
+            io_store_u16(recs[0:8192], n * 8 + 6, 0);
+            n <- n + 1;
+        }
+        fd <- fd + 1;
+    }
+    $if (timeout_ns >= 0) { ms <- (timeout_ns + 999999) // 1000000; }
+    r <- $host_poll(recs.ptr, n, ms);
+    $if (r < 0) { $ret r; }
+    fd_set_zero(readable); fd_set_zero(writable); fd_set_zero(exceptional);
+    $while (i < n) {
+        $var: uint64 got <- io_load_u16(recs[0:8192], i * 8 + 6);
+        $var: uint64 who <- io_load_u32(recs[0:8192], i * 8);
+        $if ((got & 0x19) != 0) { fd_set_add(readable, who); count <- count + 1; }
+        $if ((got & 0x0C) != 0) { fd_set_add(writable, who); count <- count + 1; }
+        $if ((got & 2) != 0) { fd_set_add(exceptional, who); count <- count + 1; }
+        i <- i + 1;
+    }
+    $ret count;
+}
+
 $fn:"select"(uint64 nfds, &[uint8] readable, &[uint8] writable, &[uint8] exceptional, int64 timeout_ns) -> int64 {
     $var: Arr[uint8:16] tv;
+    $var: int64 r <- 0;
     $if (nfds > FD_SETSIZE || readable.len < 128 || writable.len < 128 || exceptional.len < 128) { $ret IO_E_INVAL; }
     $if (timeout_ns < 0) {
-        $ret $host_select(nfds, readable.ptr, writable.ptr, exceptional.ptr, 0);
+        r <- $host_select(nfds, readable.ptr, writable.ptr, exceptional.ptr, 0);
+    } $else {
+        io_store_u64(tv[0:16], 0, (timeout_ns as uint64) // 1000000000);
+        io_store_u64(tv[0:16], 8, ((timeout_ns as uint64) % 1000000000) // 1000);
+        r <- $host_select(nfds, readable.ptr, writable.ptr, exceptional.ptr, tv.ptr);
     }
-    io_store_u64(tv[0:16], 0, (timeout_ns as uint64) // 1000000000);
-    io_store_u64(tv[0:16], 8, ((timeout_ns as uint64) % 1000000000) // 1000);
-    $ret $host_select(nfds, readable.ptr, writable.ptr, exceptional.ptr, tv.ptr);
+    $if (r == 0 - 38) { $ret select_by_poll(nfds, readable, writable, exceptional, timeout_ns); }
+    $ret r;
 }
 
 # ---- epoll -----------------------------------------------------------------------------------------------------
@@ -141,11 +183,21 @@ $const: uint64 KQ_EOF <- 0x8000;
 $const: uint64 KQ_ERROR <- 0x4000;
 $const: uint64 KQ_BATCH <- 32;
 
+# a system with neither epoll nor kqueue keeps the registrations in a block of its own and answers each wait with poll: the block holds 256 entries of 32 bytes
+$const: uint64 POLLSET_ENTRIES <- 256;
+$const: uint64 POLLSET_BYTES <- 8192;
+
 $fn:"Epoll_new"(&Epoll e) -> int64 {
     e.kq <- 0;
     $var: int64 kfd <- $host_kqueue();
     $if (kfd >= 0) { e.kq <- 1; e.epfd <- kfd; e.open <- 1; $ret 0; }
     $var: int64 fd <- $host_epoll_create1(EPOLL_CLOEXEC);
+    $if (fd == 0 - 38) {
+        $var: int64 block <- $host_mmap(0, POLLSET_BYTES as int64, 3, 34, 0 - 1, 0);
+        $if (block < 0 && block > 0 - 4096) { e.open <- 0; $ret block; }
+        e.kq <- 2; e.epfd <- block; e.open <- 1;
+        $ret 0;
+    }
     $if (fd < 0) { e.open <- 0; $ret fd; }
     e.epfd <- fd;
     e.open <- 1;
@@ -224,10 +276,86 @@ $fn:"kq_wait"(&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 {
     $ret r;
 }
 
+# the entries of a poll set (32 bytes: descriptor, events, in use, user data; each a 64 bit word)
+$fn:"ps_load"(int64 base, uint64 at) -> uint64 { $ret atomic_load_u64((((base as uint64) + at) as ptr as &uint8)); }
+$fn:"ps_store"(int64 base, uint64 at, uint64 v) { atomic_store_u64((((base as uint64) + at) as ptr as &uint8), v); $ret; }
+
+# the index of the entry of a descriptor, or -1
+$fn:"pollset_find"(&Epoll e, int64 fd) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < POLLSET_ENTRIES) {
+        $if (ps_load(e.epfd, i * 32 + 16) != 0 && ps_load(e.epfd, i * 32) == (fd as uint64)) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn:"pollset_control"(&Epoll e, uint64 op, int64 fd, uint64 events, uint64 data) -> int64 {
+    $var: int64 at <- pollset_find(e, fd);
+    $var: Arr[uint8:144] st;
+    $var: uint64 i <- 0;
+    $if (op == EPOLL_OP_DEL) {
+        $if (at < 0) { $ret 0 - 2; }
+        ps_store(e.epfd, (at as uint64) * 32 + 16, 0);
+        $ret 0;
+    }
+    $if (op == EPOLL_OP_ADD && at >= 0) { $ret 0 - 17; }
+    $if (op == EPOLL_OP_MOD && at < 0) { $ret 0 - 2; }
+    # a regular file cannot be waited on this way, as with epoll
+    $if ($host_fstat(fd, st.ptr) == 0 && (io_load_u32(st[0:144], 24) & 0xF000) == 0x8000) { $ret 0 - 1; }
+    $if (at < 0) {
+        $while (i < POLLSET_ENTRIES && at < 0) {
+            $if (ps_load(e.epfd, i * 32 + 16) == 0) { at <- i as int64; }
+            i <- i + 1;
+        }
+        $if (at < 0) { $ret 0 - 28; }
+    }
+    ps_store(e.epfd, (at as uint64) * 32, fd as uint64);
+    ps_store(e.epfd, (at as uint64) * 32 + 8, events);
+    ps_store(e.epfd, (at as uint64) * 32 + 16, 1);
+    ps_store(e.epfd, (at as uint64) * 32 + 24, data);
+    $ret 0;
+}
+
+# the events of a poll set: the registered descriptors are asked about, and the ones that answer are written as records
+$fn:"pollset_wait"(&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:2048] recs;
+    $var: Arr[uint64:256] owner;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 out <- 0;
+    $var: uint64 cap <- records.len // EPOLL_RECORD_BYTES;
+    $var: int64 r <- 0;
+    $while (i < POLLSET_ENTRIES) {
+        $if (ps_load(e.epfd, i * 32 + 16) != 0) {
+            io_store_u32(recs[0:2048], n * 8, ps_load(e.epfd, i * 32));
+            io_store_u16(recs[0:2048], n * 8 + 4, ps_load(e.epfd, i * 32 + 8) & 5);
+            io_store_u16(recs[0:2048], n * 8 + 6, 0);
+            owner[n] <- i;
+            n <- n + 1;
+        }
+        i <- i + 1;
+    }
+    r <- $host_poll(recs.ptr, n, timeout_ms);
+    $if (r <= 0) { $ret r; }
+    i <- 0;
+    $while (i < n && out < cap) {
+        $var: uint64 got <- io_load_u16(recs[0:2048], i * 8 + 6);
+        $if (got != 0) {
+            io_store_u32(records, out * 12, got & 0x1D);
+            io_store_u64(records, out * 12 + 4, ps_load(e.epfd, owner[i] * 32 + 24));
+            out <- out + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out as int64;
+}
+
 $fn:"Epoll_control"(&Epoll e, uint64 op, int64 fd, uint64 events, uint64 data) -> int64 {
     $var: Arr[uint8:12] rec;
     $if (e.open == 0) { $ret IO_E_BADF; }
     $if (e.kq == 1) { $ret kq_control(e, op, fd, events, data); }
+    $if (e.kq == 2) { $ret pollset_control(e, op, fd, events, data); }
     io_store_u32(rec[0:12], 0, events);
     io_store_u64(rec[0:12], 4, data);
     $ret $host_epoll_ctl(e.epfd, op, fd, rec.ptr);
@@ -242,6 +370,7 @@ $fn:"Epoll_poll"(&Epoll e, &[uint8] records, int64 timeout_ms) -> int64 {
     $if (e.open == 0) { $ret IO_E_BADF; }
     $if (records.len < EPOLL_RECORD_BYTES) { $ret IO_E_INVAL; }
     $if (e.kq == 1) { $ret kq_wait(e, records, timeout_ms); }
+    $if (e.kq == 2) { $ret pollset_wait(e, records, timeout_ms); }
     $ret $host_epoll_wait(e.epfd, records.ptr, records.len // EPOLL_RECORD_BYTES, timeout_ms);
 }
 
@@ -251,6 +380,7 @@ $fn:"epoll_event_data"(&[uint8] records, uint64 i) -> uint64 { $ret io_load_u64(
 $fn:"Epoll_close"(&Epoll e) -> int64 {
     $if (e.open == 0) { $ret IO_E_BADF; }
     e.open <- 0;
+    $if (e.kq == 2) { $ret $host_munmap(e.epfd, POLLSET_BYTES as int64); }
     $ret io_close(e.epfd);
 }
 

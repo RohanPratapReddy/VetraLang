@@ -154,6 +154,11 @@ $fn: bsd_unsupported_call(ptr cx, int64 pos, ptr detail) -> void {
     diag_emit(cx, E_UNSUPPORTED_RUN, pos, detail);
     $if (target_a64(cx)) { ai(cx, 0xD4200000); } $else { ebytes2(cx, 0x0F, 0x0B); }
 }
+# a host operation that the target has no lowering for: named, then the same warning and trap as a system call without a translation
+$fn: host_trap(ptr cx, int64 op, int64 pos) -> void {
+    out_str(2, "pbc: the host operation "); out_str(2, host_name(op) as ptr); out_str(2, " is not lowered for this target\n");
+    bsd_unsupported_call(cx, pos, "this host operation on this target (no lowering is written for it)");
+}
 # one Linux -> 4.4BSD/Darwin signal remap: if ecx == from, esi = to
 $fn: bsd_x_sig_one(ptr cx, int64 from, int64 to) -> void {
     ebytes3(cx, 0x83, 0xF9, from);
