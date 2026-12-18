@@ -1,0 +1,237 @@
+$lang: 6;
+# sv_core.vtra : the shared part of the Vetra linter: the rule table (ids, lint names, groups, default levels, long descriptions), the settings record, the run record, the level
+# of a diagnostic (the settings, then the @warn / @error attributes of the scope it stands in) and the report of one finding.
+#   levels   allow < warn < deny < forbid (docs/conventions/error-handling-and-diagnostics.md 3.5). A rule written with the tag `L_<UPPER_NAME>` is the same rule.
+#   groups   correctness, style (with its sub-group naming), perf, suspicious, pedantic, unsafe, deprecated, future_incompat, docs, complexity, lexical.
+#   hard     E0816 E0817 E0818 are lexical errors without a level: they start at forbid and no option or attribute lowers them.
+#   attrs    @warn.allow(x), @warn.expect(x), @warn.warn(x), @error.deny(x), @error.forbid(x) apply to the item that follows (its function, type or statement); x is a rule, a tag or a group.
+$import: ../unused_find/scan;
+$import: ./sv_scan;
+
+$const: uint64 SV_LV_ALLOW <- 0;
+$const: uint64 SV_LV_WARN <- 1;
+$const: uint64 SV_LV_DENY <- 2;
+$const: uint64 SV_LV_FORBID <- 3;
+$const: uint64 SV_RULES <- 37;
+$const: uint64 SV_R_UNREACHABLE <- 0;
+$const: uint64 SV_R_SWITCH <- 1;
+$const: uint64 SV_R_UNUSED_VAR <- 2;
+$const: uint64 SV_R_UNUSED_PARAM <- 3;
+$const: uint64 SV_R_SELF_ASSIGN <- 4;
+$const: uint64 SV_R_SAME_BRANCH <- 5;
+$const: uint64 SV_R_SAME_OPERAND <- 6;
+$const: uint64 SV_R_DUP_IMPORT <- 7;
+$const: uint64 SV_R_SECRET <- 8;
+$const: uint64 SV_R_DOCS <- 9;
+$const: uint64 SV_R_CYCLOMATIC <- 10;
+$const: uint64 SV_R_ARGUMENTS <- 11;
+$const: uint64 SV_R_FN_LINES <- 12;
+$const: uint64 SV_R_NESTING <- 13;
+$const: uint64 SV_R_FILE_LINES <- 14;
+$const: uint64 SV_R_SNAKE <- 15;
+$const: uint64 SV_R_UPPER <- 16;
+$const: uint64 SV_R_TYPES <- 17;
+$const: uint64 SV_R_VARIANTS <- 18;
+$const: uint64 SV_R_TPARAMS <- 19;
+$const: uint64 SV_R_ACRONYM <- 20;
+$const: uint64 SV_R_TRAILING <- 21;
+$const: uint64 SV_R_LENGTH <- 22;
+$const: uint64 SV_R_BUILTIN <- 23;
+$const: uint64 SV_R_CONFUSABLE <- 24;
+$const: uint64 SV_R_FOREIGN <- 25;
+$const: uint64 SV_R_GENERATED <- 26;
+$const: uint64 SV_R_FILE_NAME <- 27;
+$const: uint64 SV_R_LOOP_SHADOW <- 28;
+$const: uint64 SV_R_ALWAYS_TRUE <- 29;
+$const: uint64 SV_R_SPIN <- 30;
+$const: uint64 SV_R_KEYWORD_ALIAS <- 31;
+$const: uint64 SV_R_FLOAT_EQ <- 32;
+$const: uint64 SV_R_NON_ASCII <- 33;
+$const: uint64 SV_R_TOO_LONG <- 34;
+$const: uint64 SV_R_RESERVED <- 35;
+$const: uint64 SV_R_UNFULFILLED <- 36;
+
+$struct: SvCfg {
+    $list[uint64] level;
+    uint64 cyclomatic; uint64 arguments; uint64 fn_lines; uint64 nesting; uint64 file_lines;
+    # R11-NAME-01: 0 types, variants and type parameters are snake_case (the default), 1 they are PascalCase
+    uint64 type_case;
+    uint64 name_length;
+}
+# one finding: the rule, its level after the attributes, the span (1-based line and column, byte offsets), the message, the help text and how often it was repeated
+$struct: SvDiag {
+    uint64 rule; uint64 level; uint64 line; uint64 col; uint64 eline; uint64 ecol; uint64 bstart; uint64 bend; $list[uint8] text; $list[uint8] help; uint64 reps;
+}
+$struct: SvRun {
+    SvSrc s; SvCfg cfg; $list[SvDiag] out; $list[$list[uint8]] exported;
+    # the attribute scopes: the units they cover, the rule or group they name, the kind (0 allow, 1 expect, 2 deny, 3 forbid, 4 warn), the unit of the attribute, whether it matched
+    $list[uint64] sc_lo; $list[uint64] sc_hi; $list[$list[uint8]] sc_sel; $list[uint64] sc_kind; $list[uint64] sc_at; $list[bool] sc_fired;
+    bool in_extern; bool generated;
+}
+$struct: SvFn { uint64 cyc; uint64 deepest; }
+
+$fn: sv_rule_id(r: uint64) -> str {
+    $var: $list[str] t <- ["FLOW-L01", "FLOW-L04", "UNUSED-L01", "UNUSED-L04", "BUG-L04", "BUG-L05", "BUG-L06", "IMPORT-L02", "SAFE-L03", "DOC-L01", "CPLX-L01", "CPLX-L03", "CPLX-L04", "CPLX-L05", "CPLX-L06",
+        "NAME-L01", "NAME-L02", "NAME-L03", "NAME-L04", "NAME-L05", "NAME-L06", "NAME-L07", "NAME-L08", "NAME-L09", "NAME-L10", "NAME-L11", "NAME-L12", "NAME-L13",
+        "LOOP-L01", "LOOP-L02", "LOOP-L03", "SUSP-L01", "SUSP-L02", "E0816", "E0817", "E0818", "LINT-L01"];
+    $ret t[r];
+}
+$fn: sv_rule_name(r: uint64) -> str {
+    $var: $list[str] t <- ["unreachable_code", "switch_no_default", "unused_variables", "unused_parameters", "self_assignment", "identical_branches", "identical_operands", "duplicate_import",
+        "hardcoded_secret", "missing_docs", "cyclomatic_complexity", "too_many_arguments", "function_length", "nesting_depth", "file_length",
+        "non_snake_case", "non_upper_case_globals", "non_snake_case_types", "non_snake_case_variants", "non_snake_case_type_params", "acronym_run", "trailing_underscore_misuse",
+        "identifier_length", "shadows_builtin", "confusable_case", "foreign_name_unmapped", "generated_code_naming", "non_snake_case_file",
+        "shadow_loop_var", "always_true_cond", "spin_wait", "shadows_keyword_alias", "float_equality", "ident_non_ascii", "ident_too_long", "ident_reserved_form", "unfulfilled_lint_expectation"];
+    $ret t[r];
+}
+$fn: sv_rule_group(r: uint64) -> str {
+    $var: $list[str] t <- ["correctness", "pedantic", "style", "pedantic", "suspicious", "suspicious", "suspicious", "style", "unsafe", "docs", "complexity", "pedantic", "complexity", "complexity", "complexity",
+        "naming", "naming", "naming", "naming", "naming", "naming", "naming", "pedantic", "suspicious", "suspicious", "naming", "naming", "naming",
+        "suspicious", "suspicious", "suspicious", "suspicious", "suspicious", "lexical", "lexical", "lexical", "suspicious"];
+    $ret t[r];
+}
+# what the rule says, for --explain
+$fn: sv_rule_doc(r: uint64) -> str {
+    $var: $list[str] t <- [
+        "A statement follows an unconditional $ret, $break, $continue or a divergent call in the same block, so it never runs (L_UNREACHABLE_CODE).",
+        "A $switch has no else: arm. Over an integer the statement falls out when nothing matches; over an enum, option or result it is an error (L_SWITCH_NO_DEFAULT).",
+        "A $var or $buf is declared and never read; a plain assignment to it is not a read.",
+        "A parameter is never read in the body of its function. Names that start with an underscore are skipped.",
+        "A statement assigns a value to itself.",
+        "The $if block and the $else block hold the same statements.",
+        "Both operands of a comparison, difference or logical operator are the same name (a float compared with itself is the test for NaN and is not reported).",
+        "The same $import statement appears twice in one source.",
+        "A name that says password, secret, token, api_key or private_key is given a text that looks like a secret.",
+        "A function in the $export list has no comment above it.",
+        "A function has more decision points than the limit (default 15).",
+        "A function has more parameters than the limit (default 7).",
+        "A function is longer than the limit in lines (default 150).",
+        "A function nests blocks deeper than the limit (default 5).",
+        "A file has more lines than the limit (default 2000).",
+        "A variable, parameter, function, method, field, module, label, attribute or import name is not snake_case: letters a-z, digits, single underscores, a letter first; one leading underscore (module private) or one trailing underscore (skipped on copy) is allowed.",
+        "A constant is not SCREAMING_SNAKE_CASE.",
+        "A type name ($struct, $enum, $cls, $trait, $stmac) is not snake_case (R11-NAME-01; with --type-case=pascal it must be PascalCase).",
+        "An enum variant is not snake_case. SCREAMING ERR_ registry variants are exempt (R11-NAME-03).",
+        "A type parameter is not snake_case; a const generic parameter may be SCREAMING (R11-NAME-02).",
+        "A name that is not SCREAMING has two capitals in a row (HTTPClient): an acronym is an ordinary word, http_client.",
+        "A trailing underscore on a name that is not a field, or a name with a leading and a trailing underscore.",
+        "A name is longer than 63 symbols (the hard limit of 255 is E0817). Off unless asked for.",
+        "A declaration takes the name of a primitive type or a prelude name (len, min, max, abs, print, result, option, int32, str ...).",
+        "Two names declared in one scope differ only by letter case.",
+        "A name declared in an $extern block does not conform and has no @link_name attribute: declare a snake_case name and map it with @link_name.",
+        "A file marked @generated breaks the naming rules: reported once for the file instead of once per name.",
+        "A .vtra, .vbf or .vbfs file or the folder of a module has a name that is not snake_case, uses a character outside a-z A-Z 0-9 _ -, starts with a digit, or uses a reserved double-underscore form.",
+        "A $var inside a $for body has the name of the loop variable.",
+        "A loop condition on an unsigned or signed integer is always true because the counter is compared with the largest value of its type.",
+        "A $while loop with an empty body polls an atomic with .load: wait with await flag.wait() or a $select arm.",
+        "A local is named like a bare statement keyword (if, for, while, loop, match ...).",
+        "An == or != compares a float with a float, or a float with a literal: use === or a tolerance.",
+        "E0816: a non-ASCII character stands next to or inside an identifier. Unicode is legal only in texts and comments. No level.",
+        "E0817: an identifier is longer than 255 symbols. No level.",
+        "E0818: a declaration uses a reserved form: three or more leading underscores, a leading double underscore, an underscore before a capital, or consecutive underscores inside the name. No level.",
+        "A @warn.expect(x) names a rule that did not fire in its scope."];
+    $ret t[r];
+}
+# the tag of a lint in the output: L_ and the upper-case name; the lexical errors keep their code
+$fn: sv_rule_tag(r: uint64) -> $list[uint8] {
+    $if (r >= SV_R_NON_ASCII && r <= SV_R_RESERVED) { $ret _uf_lit(sv_rule_id(r)); }
+    $var: $list[uint8] o <- _uf_lit("L_");
+    $var: $list[uint8] n <- _uf_lit(sv_rule_name(r));
+    $var: uint64 i <- 0;
+    $while (i < n.len() as uint64) {
+        $if (n[i] >= 'a' && n[i] <= 'z') { o.push(n[i] - 32); } $else { o.push(n[i]); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: sv_slice_bytes(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 k <- a;
+    $while (k < b) { o.push(t[k]); k <- k + 1; }
+    $ret o;
+}
+# the default levels of the catalog; the naming rules warn, the lexical errors are forbidden
+$fn: sv_cfg_new() -> SvCfg {
+    $var: SvCfg c <- SvCfg { level: [], cyclomatic: 15, arguments: 7, fn_lines: 150, nesting: 5, file_lines: 2000, type_case: 0, name_length: 63 };
+    $var: $list[uint64] d <- [1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+        1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1,
+        1, 1, 1, 1, 1, 3, 3, 3, 1];
+    $var: uint64 i <- 0;
+    $while (i < SV_RULES) { c.level.push(d[i]); i <- i + 1; }
+    $ret c;
+}
+# does the rule belong to the group (the group naming is a sub-group of style)
+$fn: sv_in_group(r: uint64, g: &$list[uint8]) -> bool {
+    $if (_uf_eq(g, sv_rule_group(r))) { $ret true; }
+    $ret _uf_eq(g, "style") && _uf_eq(&_uf_lit(sv_rule_group(r)), "naming");
+}
+# a rule by its id, its lint name, or its tag; SV_RULES when unknown
+$fn: sv_rule_find(name: &$list[uint8]) -> uint64 {
+    $var: uint64 r <- 0;
+    $while (r < SV_RULES) {
+        $if (_uf_eq(name, sv_rule_id(r)) || _uf_eq(name, sv_rule_name(r)) || _uf_same(name, &sv_rule_tag(r))) { $ret r; }
+        r <- r + 1;
+    }
+    $if (_uf_eq(name, "non_camel_case_types")) { $ret SV_R_TYPES; }
+    $ret SV_RULES;
+}
+# does the name (a rule, a tag, a group, or warnings) select the rule
+$fn: sv_sel_match(r: uint64, sel: &$list[uint8]) -> bool {
+    $if (_uf_eq(sel, "warnings") || _uf_eq(sel, "all")) { $ret true; }
+    $if (sv_rule_find(sel) == r) { $ret true; }
+    $ret sv_in_group(r, sel);
+}
+$fn: sv_group_known(g: &$list[uint8]) -> bool {
+    $var: $list[str] k <- ["correctness", "style", "naming", "perf", "suspicious", "pedantic", "unsafe", "deprecated", "future_incompat", "docs", "complexity", "lexical"];
+    $var: uint64 i <- 0;
+    $while (i < k.len) { $if (_uf_eq(g, k[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# the end of the span of unit u as a line and a column
+$fn: sv_end_pos(s: &SvSrc, u: uint64, eline: &mut uint64, ecol: &mut uint64) -> void {
+    $var: uint64 line <- s.line[u];
+    $var: uint64 col <- s.col[u];
+    $var: uint64 k <- s.start[u];
+    $while (k < s.stop[u]) {
+        $if (s.src[k] == 10) { line <- line + 1; col <- 1; } $else { col <- col + 1; }
+        k <- k + 1;
+    }
+    *eline <- line;
+    *ecol <- col;
+}
+# the level of rule at unit u after the attributes of the scopes around it; SV_LV_ALLOW when a scope allows or expects it
+$fn: sv_level_at(r: &mut SvRun, rule: uint64, u: uint64) -> uint64 {
+    $var: uint64 lvl <- r.cfg.level[rule];
+    $var: bool forbidden <- lvl == SV_LV_FORBID;
+    $var: bool off <- lvl == SV_LV_ALLOW;
+    $var: uint64 i <- 0;
+    $while (i < r.sc_lo.len() as uint64) {
+        $if (r.sc_lo[i] <= u && u < r.sc_hi[i] && sv_sel_match(rule, &r.sc_sel[i])) {
+            $var: uint64 kd <- r.sc_kind[i];
+            $if (kd == 0 || kd == 1) {
+                r.sc_fired[i] <- true;
+                $if (!forbidden) { off <- true; }
+            } $elif (kd == 2) { $if (!forbidden) { lvl <- SV_LV_DENY; off <- false; } }
+            $elif (kd == 3) { lvl <- SV_LV_FORBID; forbidden <- true; off <- false; }
+            $else { $if (!forbidden) { $if (lvl < SV_LV_WARN) { lvl <- SV_LV_WARN; } off <- false; } }
+        }
+        i <- i + 1;
+    }
+    $if (off) { $ret SV_LV_ALLOW; }
+    $ret lvl;
+}
+# one finding at unit u: a message in one line, lower-case first word, at most 120 symbols, no final period (error-handling-and-diagnostics.md 3.4)
+$fn: sv_report_h(r: &mut SvRun, rule: uint64, u: uint64, text: &$list[uint8], help: &$list[uint8]) -> void {
+    $var: uint64 lvl <- sv_level_at(r, rule, u);
+    $if (lvl == SV_LV_ALLOW) { $ret; }
+    $var: $list[uint8] m <- _uf_copy(text);
+    $if (m.len() > 120) { m <- sv_slice_bytes(&m, 0, 120); }
+    $while (m.len() > 0 && m[m.len() as uint64 - 1] == '.') { m.pop(); }
+    $var: uint64 el <- 0;
+    $var: uint64 ec <- 0;
+    sv_end_pos(&r.s, u, &mut el, &mut ec);
+    r.out.push(SvDiag { rule: rule, level: lvl, line: r.s.line[u], col: r.s.col[u], eline: el, ecol: ec, bstart: r.s.start[u], bend: r.s.stop[u], text: m, help: _uf_copy(help), reps: 1 });
+}
+$fn: sv_report(r: &mut SvRun, rule: uint64, u: uint64, text: &$list[uint8]) -> void { sv_report_h(r, rule, u, text, &_uf_lit("")); }
+$fn: sv_report_s(r: &mut SvRun, rule: uint64, u: uint64, text: str) -> void { sv_report_h(r, rule, u, &_uf_lit(text), &_uf_lit("")); }

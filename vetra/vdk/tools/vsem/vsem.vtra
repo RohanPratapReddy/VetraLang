@@ -1,9 +1,10 @@
 $lang: 6;
 # ============================================================================
 # vsem: the Vetra source linter of the library devtools/code_quality/semantic_lint, as a command
-#   vsem [-C <folder>] [--allow=R] [--warn=R] [--deny=R] [--forbid=R] [--deny-warnings] [--message-format=short|json] [--max-cyclomatic=N] [--max-arguments=N]
-#        [--max-function-lines=N] [--max-nesting=N] [--max-file-lines=N] [--config=<file>] FILE|FOLDER...
-#   vsem --list-rules
+#   vsem [-C <folder>] [--allow=R] [--warn=R] [--deny=R] [--forbid=R] [--deny-warnings] [--strict-naming] [--cap-lints=L --dependency=PATH] [--max-errors=N]
+#        [--message-format=short|json|sarif] [--error-format=short|json|sarif] [--type-case=snake|pascal] [--max-cyclomatic=N] [--max-arguments=N]
+#        [--max-function-lines=N] [--max-nesting=N] [--max-file-lines=N] [--max-name-length=N] [--config=<file>] FILE|FOLDER...
+#   vsem --list-rules | --explain=R
 # The .vtra files of the files and folders named are read first; the rules themselves never touch the disk. R is a rule id (UNUSED-L01) or a lint name (unused_variables), or
 # "warnings" for every rule that is not denied. --config names a settings file (lines `rule = level` and `thresholds.name = N`, see semantic_lint_load_config).
 # Exit: 0 clean, 2 usage or a file that cannot be read, 9 a denied lint fired (with --deny-warnings any lint).
@@ -85,6 +86,10 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         i <- i + 1;
         $if (vs_eq(a, "-C") && i < args.len()) { root <- args[i]; i <- i + 1; $continue; }
         $if (a.length > 9 && a.starts_with("--config=")) { config <- a.slice(9, a.length); $continue; }
+        # an option that takes its value as the next word: --deny warnings
+        $if ((vs_eq(a, "--allow") || vs_eq(a, "--warn") || vs_eq(a, "--deny") || vs_eq(a, "--forbid") || vs_eq(a, "--cap-lints") || vs_eq(a, "--explain")) && i < args.len()) {
+            av.push(h_bytes(a)); av.push(h_bytes(args[i])); i <- i + 1; $continue;
+        }
         $if (a.length > 1 && a.byte_at(0) == 45) { av.push(h_bytes(a)); } $else { paths.push(a); }
     }
     $var: $list[$list[uint8]] names <- [];
@@ -107,7 +112,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         $while (r < SV_RULES) { pre.push(vs_opt("--", lv[c.level[r]], sv_rule_id(r))); r <- r + 1; }
         pre.push(vs_num_opt("--max-cyclomatic=", c.cyclomatic)); pre.push(vs_num_opt("--max-arguments=", c.arguments));
         pre.push(vs_num_opt("--max-function-lines=", c.fn_lines)); pre.push(vs_num_opt("--max-nesting=", c.nesting));
-        pre.push(vs_num_opt("--max-file-lines=", c.file_lines));
+        pre.push(vs_num_opt("--max-file-lines=", c.file_lines)); pre.push(vs_num_opt("--max-name-length=", c.name_length));
+        $if (c.type_case == 1) { pre.push(vs_opt("--type-case", "", "pascal")); }
         $var: uint64 q <- 1;
         $while (q < av.len()) { pre.push(_uf_copy(&av[q])); q <- q + 1; }
         av <- pre;

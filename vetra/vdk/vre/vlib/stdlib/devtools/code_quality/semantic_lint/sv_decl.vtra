@@ -1,0 +1,476 @@
+$lang: 6;
+# sv_decl.vtra : the declaration rules of the Vetra linter: which words of a source are names that the writer chose, and what docs/conventions says about them.
+#   the naming group (NAME-L01 .. L13), the lexical errors E0816 E0817 E0818, shadowing of built-ins and keyword aliases, confusable case, the @warn/@error attribute scopes,
+#   the loop rules (shadowed loop variable, always-true condition, spin wait) and the name of a file.
+$import: ../unused_find/scan;
+$import: ./sv_scan;
+$import: ./sv_names;
+$import: ./sv_core;
+
+$const: uint64 SV_K_VAR <- 0;
+$const: uint64 SV_K_PARAM <- 1;
+$const: uint64 SV_K_FN <- 2;
+$const: uint64 SV_K_FIELD <- 3;
+$const: uint64 SV_K_CONST <- 4;
+$const: uint64 SV_K_TYPE <- 5;
+$const: uint64 SV_K_VARIANT <- 6;
+$const: uint64 SV_K_TPARAM <- 7;
+$const: uint64 SV_K_MODULE <- 8;
+$const: uint64 SV_K_ATTR <- 9;
+
+$fn: sv_kind_text(k: uint64) -> str {
+    $var: $list[str] t <- ["variable", "parameter", "function", "field", "constant", "type", "variant", "type parameter", "module", "attribute"];
+    $ret t[k];
+}
+# the last word at bracket depth zero in units a..b, up to the first `<-`, `=`, `;` after it; SV_NONE when none
+$fn: sv_decl_name(s: &SvSrc, a: uint64, b: uint64) -> uint64 {
+    $var: uint64 k <- a;
+    $var: uint64 found <- SV_NONE;
+    $while (k < b) {
+        $if (s.kind[k] == SV_OPEN) {
+            $if (s.mate[k] == SV_NONE) { $break; }
+            k <- s.mate[k] + 1;
+            $continue;
+        }
+        $if (sv_is(s, k, "<-") || sv_is(s, k, ";") || sv_is(s, k, "=")) { $break; }
+        $if (s.kind[k] == SV_WORD) { found <- k; }
+        k <- k + 1;
+    }
+    $ret found;
+}
+$fn: sv_pascal_ok(t: &$list[uint8]) -> bool {
+    $if (t.len() == 0 || !sv_uc(t[0])) { $ret false; }
+    $var: uint64 k <- 1;
+    $while (k < t.len() as uint64) {
+        $if (!(sv_lc(t[k]) || sv_uc(t[k]) || sv_dc(t[k]))) { $ret false; }
+        k <- k + 1;
+    }
+    $ret true;
+}
+$fn: sv_name_text(s: &SvSrc, u: uint64) -> $list[uint8] {
+    $var: $list[uint8] nm <- sv_text(s, u);
+    $if (s.kind[u] == SV_STR && nm.len() >= 2) { nm <- sv_slice_bytes(&nm, 1, nm.len() as uint64 - 1); }
+    $ret nm;
+}
+$fn: sv_name_msg_l(kind: uint64, nm: &$list[uint8], tail: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- _uf_lit("the ");
+    _uf_cat(&mut m, sv_kind_text(kind));
+    _uf_cat(&mut m, " name ");
+    _uf_catl(&mut m, nm);
+    m.push(' ');
+    _uf_catl(&mut m, tail);
+    $ret m;
+}
+$fn: sv_name_msg(kind: uint64, nm: &$list[uint8], tail: str) -> $list[uint8] { $ret sv_name_msg_l(kind, nm, &_uf_lit(tail)); }
+$fn: sv_help_rename(to: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] h <- _uf_lit("rename it to ");
+    _uf_catl(&mut h, to);
+    $ret h;
+}
+# the casing rules of one declared name of the given kind. mapped: the declaration carries @link_name
+$fn: sv_check_name(r: &mut SvRun, u: uint64, kind: uint64, mapped: bool) -> void {
+    $var: $list[uint8] nm <- sv_name_text(&r.s, u);
+    $if (nm.len() == 0 || nm[0] == '$' || nm[0] == '@' || sv_dc(nm[0])) { $ret; }
+    $var: uint64 rf <- sv_reserved_form(&nm);
+    $if (rf != SV_RF_NONE) {
+        sv_report_h(r, SV_R_RESERVED, u, &sv_name_msg(kind, &nm, "uses a reserved form"), &_uf_lit(sv_reserved_text(rf)));
+        $ret;
+    }
+    $if (sv_is_dunder(&nm)) { $ret; }
+    $var: bool pascal <- r.cfg.type_case == 1;
+    $if (kind == SV_K_CONST) {
+        $if (!sv_screaming_ok(&nm)) { sv_report_h(r, SV_R_UPPER, u, &sv_name_msg(kind, &nm, "is not SCREAMING_SNAKE_CASE"), &sv_help_rename(&sv_to_screaming(&nm))); }
+        $ret;
+    }
+    $if (kind == SV_K_TYPE || kind == SV_K_VARIANT || kind == SV_K_TPARAM) {
+        $var: uint64 rule <- SV_R_TYPES;
+        $if (kind == SV_K_VARIANT) { rule <- SV_R_VARIANTS; } $elif (kind == SV_K_TPARAM) { rule <- SV_R_TPARAMS; }
+        $var: bool ok <- false;
+        $if (pascal) { ok <- sv_pascal_ok(&nm); } $else { ok <- sv_snake_ok(&nm); }
+        $if (kind == SV_K_VARIANT && _uf_starts(&nm, "ERR_") && sv_screaming_ok(&nm)) { ok <- true; }
+        $if (kind == SV_K_TPARAM && sv_screaming_ok(&nm)) { ok <- true; }
+        $if (!ok) {
+            $var: $list[uint8] tail <- _uf_lit("");
+            $if (pascal) { tail <- _uf_lit("is not PascalCase"); } $else { tail <- _uf_lit("is not snake_case"); }
+            $var: $list[uint8] help <- _uf_lit("use PascalCase");
+            $if (!pascal) { help <- sv_help_rename(&sv_to_snake(&nm)); }
+            sv_report_h(r, rule, u, &sv_name_msg_l(kind, &nm, &tail), &help);
+            $if (sv_acronym_run(&nm) && !sv_screaming_ok(&nm)) {
+                sv_report_h(r, SV_R_ACRONYM, u, &sv_name_msg(kind, &nm, "has two capitals in a row: write an acronym as one word"), &sv_help_rename(&sv_to_snake(&nm)));
+            }
+        }
+        $if (kind == SV_K_TYPE && sv_builtin(&nm)) { sv_report_s(r, SV_R_BUILTIN, u, "this name is already provided by the prelude or the primitive types"); }
+        $ret;
+    }
+    $if (sv_trailing_both(&nm)) {
+        sv_report_h(r, SV_R_TRAILING, u, &sv_name_msg(kind, &nm, "has a leading and a trailing underscore"), &_uf_lit("keep one: a leading underscore marks it module private"));
+        $ret;
+    }
+    $if (!sv_snake_ok(&nm)) {
+        $var: uint64 rule <- SV_R_SNAKE;
+        $if (kind == SV_K_FN && r.in_extern && !mapped) { rule <- SV_R_FOREIGN; }
+        $if (rule == SV_R_FOREIGN) {
+            sv_report_h(r, rule, u, &sv_name_msg(kind, &nm, "is a foreign name without @link_name"), &sv_help_rename(&sv_to_snake(&nm)));
+        } $else {
+            sv_report_h(r, rule, u, &sv_name_msg(kind, &nm, "is not snake_case"), &sv_help_rename(&sv_to_snake(&nm)));
+        }
+        $if (sv_acronym_run(&nm) && !sv_screaming_ok(&nm)) {
+            sv_report_h(r, SV_R_ACRONYM, u, &sv_name_msg(kind, &nm, "has two capitals in a row: write an acronym as one word"), &sv_help_rename(&sv_to_snake(&nm)));
+        }
+        $ret;
+    }
+    $if (sv_trailing_one(&nm) && kind != SV_K_FIELD) {
+        sv_report_h(r, SV_R_TRAILING, u, &sv_name_msg(kind, &nm, "ends with an underscore, which only a field may do"), &_uf_lit("a trailing underscore marks a field that is skipped on an object copy"));
+    }
+    $if ((kind == SV_K_VAR || kind == SV_K_PARAM || kind == SV_K_FN) && sv_builtin(&nm)) {
+        sv_report_h(r, SV_R_BUILTIN, u, &sv_name_msg(kind, &nm, "takes the name of a primitive type or a prelude name"), &_uf_lit("choose another name"));
+    }
+    $if ((kind == SV_K_VAR || kind == SV_K_PARAM) && sv_keyword_alias(&nm)) {
+        sv_report_h(r, SV_R_KEYWORD_ALIAS, u, &sv_name_msg(kind, &nm, "is a bare statement keyword"), &_uf_lit("choose another name"));
+    }
+}
+# one names in a scope that differ only by case: seen holds the units of the names declared so far in the scope
+$fn: sv_note_decl(r: &mut SvRun, seen: &mut $list[uint64], u: uint64) -> void {
+    $var: $list[uint8] nm <- sv_name_text(&r.s, u);
+    $if (nm.len() == 0 || nm[0] == '_' || nm[0] == '$') { seen.push(u); $ret; }
+    $var: uint64 i <- 0;
+    $while (i < seen.len() as uint64) {
+        $var: $list[uint8] other <- sv_name_text(&r.s, seen[i]);
+        $if (!_uf_same(&other, &nm) && _uf_same(&_uf_lower(&other), &_uf_lower(&nm))) {
+            $var: $list[uint8] m <- _uf_lit("the name ");
+            _uf_catl(&mut m, &nm);
+            _uf_cat(&mut m, " differs only by case from ");
+            _uf_catl(&mut m, &other);
+            sv_report(r, SV_R_CONFUSABLE, u, &m);
+            $break;
+        }
+        i <- i + 1;
+    }
+    seen.push(u);
+}
+# the type parameters in `[a, b: bound]` that opens at unit o
+$fn: sv_check_tparams(r: &mut SvRun, o: uint64) -> void {
+    $if (r.s.mate[o] == SV_NONE) { $ret; }
+    $var: uint64 c <- r.s.mate[o];
+    $var: uint64 k <- o + 1;
+    $var: bool first <- true;
+    $while (k < c) {
+        $if (r.s.kind[k] == SV_OPEN && r.s.mate[k] != SV_NONE) { k <- r.s.mate[k] + 1; first <- false; $continue; }
+        $if (sv_is(&r.s, k, ",")) { first <- true; k <- k + 1; $continue; }
+        $if (first && r.s.kind[k] == SV_WORD && r.s.src[r.s.start[k]] != '$') { sv_check_name(r, k, SV_K_TPARAM, false); }
+        first <- false;
+        k <- k + 1;
+    }
+}
+# the variants of the enum whose block opens at unit bl
+$fn: sv_check_variants(r: &mut SvRun, bl: uint64) -> void {
+    $if (r.s.mate[bl] == SV_NONE) { $ret; }
+    $var: uint64 c <- r.s.mate[bl];
+    $var: uint64 k <- bl + 1;
+    $var: bool first <- true;
+    $while (k < c) {
+        $if (first && sv_is(&r.s, k, "@")) {
+            k <- sv_attr_end(&r.s, k);
+            $continue;
+        }
+        $if (r.s.kind[k] == SV_OPEN && r.s.mate[k] != SV_NONE) { k <- r.s.mate[k] + 1; first <- false; $continue; }
+        $if (sv_is(&r.s, k, ",")) { first <- true; k <- k + 1; $continue; }
+        $if (first && r.s.kind[k] == SV_WORD && r.s.src[r.s.start[k]] != '$') { sv_check_name(r, k, SV_K_VARIANT, false); }
+        first <- false;
+        k <- k + 1;
+    }
+}
+# the name a field statement declares: `name: type`, `$field: type name`, `type name`, with an optional `<-` or `=` default
+$fn: sv_field_name(s: &SvSrc, a: uint64, b: uint64) -> uint64 {
+    $var: uint64 st <- a;
+    $if (a < b && s.kind[a] == SV_WORD && s.src[s.start[a]] == '$' && sv_is(s, a + 1, ":")) { st <- a + 2; }
+    $elif (a + 2 < b && s.kind[a] == SV_WORD && s.src[s.start[a]] != '$' && sv_is(s, a + 1, ":") && !sv_is(s, a + 2, ":")) { $ret a; }
+    $ret sv_decl_name(s, st, b);
+}
+
+# ---------------------------------------------------------------- whole-source passes
+# E0816 a non-ASCII byte next to a word, E0817 a name over 255 symbols, NAME-L08 a name over the recommended length
+$fn: sv_pass_idents(r: &mut SvRun) -> void {
+    $var: uint64 n <- sv_n(&r.s);
+    $var: uint64 i <- 0;
+    $var: uint64 last <- SV_NONE;
+    $var: $list[$list[uint8]] told <- [];
+    $while (i < n) {
+        $if (r.s.kind[i] == SV_WORD && r.s.src[r.s.start[i]] != '$') {
+            $var: uint64 len <- r.s.stop[i] - r.s.start[i];
+            $if (len > 255) {
+                $var: $list[uint8] m <- _uf_lit("an identifier of ");
+                _uf_num(&mut m, len);
+                _uf_cat(&mut m, " symbols is longer than the 255 allowed");
+                sv_report(r, SV_R_TOO_LONG, i, &m);
+            } $elif (len > r.cfg.name_length) {
+                # a name is told once, where it first stands
+                $var: $list[uint8] nm <- sv_text(&r.s, i);
+                $var: bool known <- false;
+                $var: uint64 z <- 0;
+                $while (z < told.len() as uint64) { $if (_uf_same(&told[z], &nm)) { known <- true; } z <- z + 1; }
+                $if (!known) {
+                    told.push(_uf_copy(&nm));
+                    $var: $list[uint8] m <- _uf_lit("the name ");
+                    _uf_catl(&mut m, &nm);
+                    _uf_cat(&mut m, " has "); _uf_num(&mut m, len); _uf_cat(&mut m, " symbols, more than "); _uf_num(&mut m, r.cfg.name_length);
+                    sv_report(r, SV_R_LENGTH, i, &m);
+                }
+            }
+        } $elif (r.s.kind[i] == SV_OP && r.s.src[r.s.start[i]] >= 128) {
+            $var: bool near <- (i > 0 && r.s.kind[i - 1] == SV_WORD && r.s.stop[i - 1] == r.s.start[i]) || (i + 1 < n && r.s.kind[i + 1] == SV_WORD && r.s.start[i + 1] == r.s.stop[i]);
+            $if (near && last != r.s.start[i]) { sv_report_s(r, SV_R_NON_ASCII, i, "a non-ASCII character stands in an identifier"); }
+            $if (near) { last <- r.s.stop[i]; }
+        }
+        i <- i + 1;
+    }
+}
+# the words of the $import statements are module names
+$fn: sv_pass_imports(r: &mut SvRun) -> void {
+    $var: uint64 n <- sv_n(&r.s);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (sv_is(&r.s, i, "$import") && sv_is(&r.s, i + 1, ":")) {
+            $var: uint64 k <- i + 2;
+            $while (k < n && !sv_is(&r.s, k, ";")) {
+                $if (r.s.kind[k] == SV_WORD && r.s.src[r.s.start[k]] != '$' && !sv_is(&r.s, k, "as") && !sv_is(&r.s, k, "from") && !sv_is(&r.s, k, "self") && !sv_is(&r.s, k, "super")) {
+                    sv_check_name(r, k, SV_K_MODULE, false);
+                }
+                k <- k + 1;
+            }
+            i <- k;
+        }
+        i <- i + 1;
+    }
+}
+# the end of the attribute that starts at unit a (the `@`): past its name, its `.` part and its argument list
+$fn: sv_attr_end(s: &SvSrc, a: uint64) -> uint64 {
+    $var: uint64 k <- a + 1;
+    $if (k < sv_n(s) && s.kind[k] == SV_WORD) { k <- k + 1; }
+    $while (k + 1 < sv_n(s) && sv_is(s, k, ".") && s.kind[k + 1] == SV_WORD) { k <- k + 2; }
+    $if (k < sv_n(s) && sv_is(s, k, "(") && s.mate[k] != SV_NONE) { k <- s.mate[k] + 1; }
+    $ret k;
+}
+# the attributes: the names of the attributes, the generated mark, and the scopes of @warn / @error
+$fn: sv_pass_attrs(r: &mut SvRun) -> void {
+    $var: uint64 n <- sv_n(&r.s);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (sv_is(&r.s, i, "@") && i + 1 < n && r.s.kind[i + 1] == SV_WORD && r.s.start[i + 1] == r.s.stop[i]) {
+            sv_check_name(r, i + 1, SV_K_ATTR, false);
+            $var: uint64 k <- i + 2;
+            $if (sv_is(&r.s, k, ".") && k + 1 < n && r.s.kind[k + 1] == SV_WORD) { sv_check_name(r, k + 1, SV_K_ATTR, false); k <- k + 2; }
+            $if (sv_is(&r.s, i + 1, "generated")) { r.generated <- true; }
+            $if ((sv_is(&r.s, i + 1, "warn") || sv_is(&r.s, i + 1, "error")) && k == i + 4 && sv_is(&r.s, k, "(") && r.s.mate[k] != SV_NONE) {
+                $var: uint64 kd <- 9;
+                $if (sv_is(&r.s, i + 3, "allow")) { kd <- 0; } $elif (sv_is(&r.s, i + 3, "expect")) { kd <- 1; } $elif (sv_is(&r.s, i + 3, "deny")) { kd <- 2; }
+                $elif (sv_is(&r.s, i + 3, "forbid")) { kd <- 3; } $elif (sv_is(&r.s, i + 3, "warn")) { kd <- 4; }
+                $if (kd < 9) {
+                    $var: uint64 after <- r.s.mate[k] + 1;
+                    $while (after < n && sv_is(&r.s, after, "@")) { after <- sv_attr_end(&r.s, after); }
+                    $if (after < n) {
+                        $var: uint64 hi <- sv_stmt_end(&r.s, after, n);
+                        $var: uint64 q <- k + 1;
+                        $while (q < r.s.mate[k]) {
+                            $if (r.s.kind[q] == SV_WORD) {
+                                r.sc_lo.push(after); r.sc_hi.push(hi); r.sc_sel.push(sv_text(&r.s, q)); r.sc_kind.push(kd); r.sc_at.push(i + 1); r.sc_fired.push(false);
+                            }
+                            q <- q + 1;
+                        }
+                    }
+                }
+            }
+            i <- k;
+            $continue;
+        }
+        i <- i + 1;
+    }
+}
+# a @warn.expect(x) whose lint did not fire in its scope
+$fn: sv_pass_expect(r: &mut SvRun) -> void {
+    $var: uint64 i <- 0;
+    $while (i < r.sc_lo.len() as uint64) {
+        $if (r.sc_kind[i] == 1 && !r.sc_fired[i]) {
+            $var: $list[uint8] m <- _uf_lit("the expected lint ");
+            _uf_catl(&mut m, &r.sc_sel[i]);
+            _uf_cat(&mut m, " did not fire in this scope");
+            sv_report_h(r, SV_R_UNFULFILLED, r.sc_at[i], &m, &_uf_lit("remove the attribute"));
+        }
+        i <- i + 1;
+    }
+}
+# the file marked @generated: the naming findings of the file become one
+$fn: sv_pass_generated(r: &mut SvRun) -> void {
+    $if (!r.generated) { $ret; }
+    $var: $list[SvDiag] keep <- [];
+    $var: uint64 hits <- 0;
+    $var: uint64 first <- SV_NONE;
+    $var: uint64 i <- 0;
+    $while (i < r.out.len() as uint64) {
+        $var: uint64 ru <- r.out[i].rule;
+        $if (ru >= SV_R_SNAKE && ru <= SV_R_TRAILING) {
+            hits <- hits + 1;
+            $if (first == SV_NONE) { first <- i; }
+        } $else {
+            keep.push(SvDiag { rule: ru, level: r.out[i].level, line: r.out[i].line, col: r.out[i].col, eline: r.out[i].eline, ecol: r.out[i].ecol, bstart: r.out[i].bstart, bend: r.out[i].bend,
+                text: _uf_copy(&r.out[i].text), help: _uf_copy(&r.out[i].help), reps: 1 });
+        }
+        i <- i + 1;
+    }
+    $if (hits == 0) { $ret; }
+    $var: $list[uint8] m <- _uf_lit("");
+    _uf_num(&mut m, hits);
+    _uf_cat(&mut m, " names of this generated file break the naming rules");
+    $if (r.cfg.level[SV_R_GENERATED] != SV_LV_ALLOW) {
+        keep.push(SvDiag { rule: SV_R_GENERATED, level: r.cfg.level[SV_R_GENERATED], line: r.out[first].line, col: r.out[first].col, eline: r.out[first].eline, ecol: r.out[first].ecol,
+            bstart: r.out[first].bstart, bend: r.out[first].bend, text: m, help: _uf_lit("regenerate the file with conforming names or map them with @link_name"), reps: 1 });
+    }
+    # the list of the run is rebuilt element by element (a whole-list assignment would alias)
+    $while (r.out.len() > 0) { r.out.pop(); }
+    i <- 0;
+    $while (i < keep.len() as uint64) {
+        r.out.push(SvDiag { rule: keep[i].rule, level: keep[i].level, line: keep[i].line, col: keep[i].col, eline: keep[i].eline, ecol: keep[i].ecol, bstart: keep[i].bstart, bend: keep[i].bend,
+            text: _uf_copy(&keep[i].text), help: _uf_copy(&keep[i].help), reps: 1 });
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- loops
+$fn: sv_int_max(t: &$list[uint8]) -> uint64 {
+    $if (_uf_eq(t, "uint8") || _uf_eq(t, "u8")) { $ret 255; }
+    $if (_uf_eq(t, "uint16") || _uf_eq(t, "u16")) { $ret 65535; }
+    $if (_uf_eq(t, "uint32") || _uf_eq(t, "u32")) { $ret 4294967295; }
+    $if (_uf_eq(t, "int8") || _uf_eq(t, "i8")) { $ret 127; }
+    $if (_uf_eq(t, "int16") || _uf_eq(t, "i16")) { $ret 32767; }
+    $if (_uf_eq(t, "int32") || _uf_eq(t, "i32")) { $ret 2147483647; }
+    $ret 0;
+}
+# the value of a decimal number unit, 0 when it is not one that fits
+$fn: sv_num_value(s: &SvSrc, u: uint64) -> uint64 {
+    $if (s.kind[u] != SV_NUM) { $ret 0; }
+    $var: uint64 v <- 0;
+    $var: uint64 k <- s.start[u];
+    $while (k < s.stop[u] && _uf_digit(s.src[k])) {
+        $if (v > 1000000000000) { $ret 0; }
+        v <- v * 10 + (s.src[k] as uint64 - 48);
+        k <- k + 1;
+    }
+    $if (k < s.stop[u] && s.src[k] != 'u' && s.src[k] != 'i') { $ret 0; }
+    $ret v;
+}
+# the $for statement at i with its block at bl: the loop variable, a $var of that name in the body, and a counter compared with the largest value of its type
+$fn: sv_check_for(r: &mut SvRun, i: uint64, bl: uint64) -> void {
+    $var: uint64 lv <- SV_NONE;
+    $var: uint64 k <- i + 1;
+    $while (k < bl) {
+        $if (sv_is(&r.s, k, "in") && k > i + 1 && r.s.kind[k - 1] == SV_WORD) { lv <- k - 1; $break; }
+        k <- k + 1;
+    }
+    $if (lv != SV_NONE && r.s.src[r.s.start[lv]] != '$') {
+        sv_check_name(r, lv, SV_K_VAR, false);
+        $if (r.s.mate[bl] != SV_NONE) {
+            $var: uint64 q <- bl + 1;
+            $while (q < r.s.mate[bl]) {
+                $if (sv_is(&r.s, q, "$var") && sv_is(&r.s, q + 1, ":")) {
+                    $var: uint64 e <- sv_stmt_end(&r.s, q, r.s.mate[bl]);
+                    $var: uint64 nu <- sv_decl_name(&r.s, q + 2, e);
+                    $if (nu != SV_NONE && sv_same(&r.s, nu, lv)) {
+                        $var: $list[uint8] m <- _uf_lit("the variable ");
+                        _uf_catl(&mut m, &sv_text(&r.s, nu));
+                        _uf_cat(&mut m, " hides the loop variable of the same name");
+                        sv_report(r, SV_R_LOOP_SHADOW, nu, &m);
+                    }
+                }
+                q <- q + 1;
+            }
+        }
+    }
+    # the C-style header: $for ($var: u8 i <- 0; i <= 255; i++)
+    $var: uint64 d <- i + 1;
+    $while (d < bl && !(sv_is(&r.s, d, "$var") && sv_is(&r.s, d + 1, ":"))) { d <- d + 1; }
+    $if (d + 3 < bl) {
+        $var: uint64 ty <- d + 2;
+        $var: uint64 nu <- sv_decl_name(&r.s, d + 2, bl);
+        $if (nu != SV_NONE && r.s.kind[ty] == SV_WORD && nu != ty) {
+            $var: uint64 mx <- sv_int_max(&sv_text(&r.s, ty));
+            $var: uint64 z <- nu + 1;
+            $while (mx > 0 && z + 1 < bl) {
+                $if (sv_same(&r.s, z, nu) && sv_is(&r.s, z + 1, "<=") && z > nu + 1 && sv_num_value(&r.s, z + 2) == mx) {
+                    $var: $list[uint8] m <- _uf_lit("the condition is always true: ");
+                    _uf_catl(&mut m, &sv_text(&r.s, nu));
+                    _uf_cat(&mut m, " is a "); _uf_catl(&mut m, &sv_text(&r.s, ty)); _uf_cat(&mut m, " and "); _uf_num(&mut m, mx); _uf_cat(&mut m, " is its largest value");
+                    sv_report(r, SV_R_ALWAYS_TRUE, z + 1, &m);
+                    $break;
+                }
+                z <- z + 1;
+            }
+        }
+    }
+}
+# $while (!flag.load(...)) { }
+$fn: sv_check_spin(r: &mut SvRun, i: uint64, bl: uint64) -> void {
+    $if (r.s.mate[bl] != bl + 1) { $ret; }
+    $var: uint64 k <- i + 1;
+    $while (k + 1 < bl) {
+        $if (sv_is(&r.s, k, ".") && sv_is(&r.s, k + 1, "load")) {
+            sv_report_h(r, SV_R_SPIN, i, &_uf_lit("the loop polls an atomic with an empty body"), &_uf_lit("wait with await flag.wait() or a $select arm"));
+            $ret;
+        }
+        k <- k + 1;
+    }
+}
+# the attribute @link_name(...) stands right before the $fn at unit i
+$fn: sv_has_link_name(s: &SvSrc, i: uint64) -> bool {
+    $if (i < 4 || !sv_is(s, i - 1, ")")) { $ret false; }
+    $var: uint64 o <- s.mate[i - 1];
+    $if (o == SV_NONE || o < 3) { $ret false; }
+    $ret sv_is(s, o - 1, "link_name") && sv_is(s, o - 2, "@");
+}
+
+# ---------------------------------------------------------------- files
+$fn: sv_file_text(problem: uint64, what: str, nm: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- _uf_lit("the ");
+    _uf_cat(&mut m, what);
+    _uf_cat(&mut m, " name ");
+    _uf_catl(&mut m, nm);
+    $if (problem == 1) { _uf_cat(&mut m, " uses a character outside a-z A-Z 0-9 _ -"); }
+    $elif (problem == 2) { _uf_cat(&mut m, " starts with a digit"); }
+    $elif (problem == 4) { _uf_cat(&mut m, " uses a reserved double-underscore form"); }
+    $else { _uf_cat(&mut m, " is not snake_case"); }
+    $ret m;
+}
+$fn: sv_file_push(cfg: &SvCfg, out: &mut $list[SvDiag], text: &$list[uint8], to: &$list[uint8]) -> void {
+    $var: $list[uint8] h <- _uf_lit("rename it to ");
+    _uf_catl(&mut h, to);
+    out.push(SvDiag { rule: SV_R_FILE_NAME, level: cfg.level[SV_R_FILE_NAME], line: 1, col: 1, eline: 1, ecol: 1, bstart: 0, bend: 0, text: _uf_copy(text), help: h, reps: 1 });
+}
+# NAME-L13: the file stem and the folder that holds it, for a path of a .vtra, .vbf or .vbfs file (the extension is not part of the name)
+$fn: sv_check_file(path: &$list[uint8], cfg: &SvCfg, out: &mut $list[SvDiag]) -> void {
+    $if (cfg.level[SV_R_FILE_NAME] == SV_LV_ALLOW) { $ret; }
+    $var: uint64 n <- path.len() as uint64;
+    $var: uint64 slash <- SV_NONE;
+    $var: uint64 prev <- SV_NONE;
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $if (path[k] == '/') { prev <- slash; slash <- k; }
+        k <- k + 1;
+    }
+    $var: uint64 b0 <- 0;
+    $if (slash != SV_NONE) { b0 <- slash + 1; }
+    $var: $list[uint8] base <- sv_slice_bytes(path, b0, n);
+    $var: uint64 ext <- base.len() as uint64;
+    $if (_uf_ends(&base, ".vtra")) { ext <- ext - 5; } $elif (_uf_ends(&base, ".vbfs")) { ext <- ext - 5; } $elif (_uf_ends(&base, ".vbf")) { ext <- ext - 4; }
+    $else { $ret; }
+    $var: $list[uint8] stem <- sv_slice_bytes(&base, 0, ext);
+    $var: uint64 pf <- sv_file_problem(&stem);
+    $if (pf != 0) { sv_file_push(cfg, out, &sv_file_text(pf, "file", &stem), &sv_to_snake(&stem)); }
+    $if (slash != SV_NONE && slash > 0) {
+        $var: uint64 d0 <- 0;
+        $if (prev != SV_NONE) { d0 <- prev + 1; }
+        $var: $list[uint8] dir <- sv_slice_bytes(path, d0, slash);
+        $if (dir.len() > 0 && !_uf_eq(&dir, ".") && !_uf_eq(&dir, "..")) {
+            $var: uint64 dp <- sv_file_problem(&dir);
+            $if (dp != 0) { sv_file_push(cfg, out, &sv_file_text(dp, "folder", &dir), &sv_to_snake(&dir)); }
+        }
+    }
+}

@@ -1,66 +1,16 @@
 $lang: 6;
-# sv_rules.vtra : the lint rules of the Vetra linter over the units and blocks of sv_scan (docs/std/core/std-lint-and-analysis-library.md section 4). Every rule here is decided on the
-# text of one source, without names resolved across files and without types:
-#   FLOW-L01 unreachable_code     FLOW-L04 switch_no_default     UNUSED-L01 unused_variables   UNUSED-L04 unused_parameters
-#   BUG-L04 self_assignment       BUG-L05 identical_branches     BUG-L06 identical_operands    IMPORT-L02 duplicate_import
-#   SAFE-L03 hardcoded_secret     DOC-L01 missing_docs           CPLX-L01 cyclomatic_complexity  CPLX-L03 too_many_arguments
-#   CPLX-L04 function_length      CPLX-L05 nesting_depth         CPLX-L06 file_length
+# sv_rules.vtra : the rules of the Vetra linter over the units and blocks of sv_scan (docs/std/core/std-lint-and-analysis-library.md section 4 and the naming, control-flow and
+# diagnostics conventions of docs/conventions). Every rule is decided on the text of one source, without names resolved across files and without types. The table of rules
+# is in sv_core, the declaration and naming rules are in sv_decl, the name predicates in sv_names; here are the walk over the blocks and the rules that read statements:
+#   FLOW-L01 unreachable_code   FLOW-L04 switch_no_default   UNUSED-L01 unused_variables   UNUSED-L04 unused_parameters   BUG-L04 self_assignment
+#   BUG-L05 identical_branches  BUG-L06 identical_operands   IMPORT-L02 duplicate_import   SAFE-L03 hardcoded_secret      DOC-L01 missing_docs
+#   CPLX-L01 cyclomatic_complexity  CPLX-L03 too_many_arguments  CPLX-L04 function_length  CPLX-L05 nesting_depth  CPLX-L06 file_length
+#   SUSP-L02 float_equality     and, through sv_decl, the naming group, the loop rules, the lexical errors and the attribute scopes
 $import: ../unused_find/scan;
 $import: ./sv_scan;
-
-$const: uint64 SV_LV_ALLOW <- 0;
-$const: uint64 SV_LV_WARN <- 1;
-$const: uint64 SV_LV_DENY <- 2;
-$const: uint64 SV_LV_FORBID <- 3;
-$const: uint64 SV_RULES <- 15;
-
-$struct: SvCfg {
-    $list[uint64] level;
-    uint64 cyclomatic; uint64 arguments; uint64 fn_lines; uint64 nesting; uint64 file_lines;
-}
-$struct: SvDiag { uint64 rule; uint64 line; uint64 col; $list[uint8] text; }
-$struct: SvRun { SvSrc s; SvCfg cfg; $list[SvDiag] out; $list[$list[uint8]] exported; }
-$struct: SvFn { uint64 cyc; uint64 deepest; }
-
-$fn: sv_rule_id(r: uint64) -> str {
-    $var: $list[str] t <- ["FLOW-L01", "FLOW-L04", "UNUSED-L01", "UNUSED-L04", "BUG-L04", "BUG-L05", "BUG-L06", "IMPORT-L02", "SAFE-L03", "DOC-L01", "CPLX-L01", "CPLX-L03", "CPLX-L04", "CPLX-L05", "CPLX-L06"];
-    $ret t[r];
-}
-$fn: sv_rule_name(r: uint64) -> str {
-    $var: $list[str] t <- ["unreachable_code", "switch_no_default", "unused_variables", "unused_parameters", "self_assignment", "identical_branches", "identical_operands", "duplicate_import",
-        "hardcoded_secret", "missing_docs", "cyclomatic_complexity", "too_many_arguments", "function_length", "nesting_depth", "file_length"];
-    $ret t[r];
-}
-$fn: sv_rule_group(r: uint64) -> str {
-    $var: $list[str] t <- ["correctness", "pedantic", "style", "pedantic", "suspicious", "suspicious", "suspicious", "style", "unsafe", "docs", "complexity", "pedantic", "complexity", "complexity", "complexity"];
-    $ret t[r];
-}
-# the default levels of the catalog: unreachable_code denies; the complexity, pedantic and switch rules are allowed until a project asks for them
-$fn: sv_cfg_new() -> SvCfg {
-    $var: SvCfg c <- SvCfg { level: [], cyclomatic: 15, arguments: 7, fn_lines: 150, nesting: 5, file_lines: 2000 };
-    $var: $list[uint64] d <- [2, 0, 1, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0];
-    $var: uint64 i <- 0;
-    $while (i < SV_RULES) { c.level.push(d[i]); i <- i + 1; }
-    $ret c;
-}
-# a rule by its id, its lint name, or the tag with underscores of the older tools; SV_RULES when unknown
-$fn: sv_rule_find(name: &$list[uint8]) -> uint64 {
-    $var: uint64 r <- 0;
-    $while (r < SV_RULES) {
-        $if (_uf_eq(name, sv_rule_id(r)) || _uf_eq(name, sv_rule_name(r))) { $ret r; }
-        r <- r + 1;
-    }
-    $if (_uf_eq(name, "L_UNREACHABLE_CODE")) { $ret 0; }
-    $if (_uf_eq(name, "L_UNUSED_VARIABLES")) { $ret 2; }
-    $if (_uf_eq(name, "L_SWITCH_NO_DEFAULT")) { $ret 1; }
-    $ret SV_RULES;
-}
-
-$fn: sv_report(r: &mut SvRun, rule: uint64, u: uint64, text: &$list[uint8]) -> void {
-    $if (r.cfg.level[rule] == SV_LV_ALLOW) { $ret; }
-    r.out.push(SvDiag { rule: rule, line: r.s.line[u], col: r.s.col[u], text: _uf_copy(text) });
-}
-$fn: sv_report_s(r: &mut SvRun, rule: uint64, u: uint64, text: str) -> void { sv_report(r, rule, u, &_uf_lit(text)); }
+$import: ./sv_names;
+$import: ./sv_core;
+$import: ./sv_decl;
 
 # ---------------------------------------------------------------- helpers
 # does the text of unit u contain the name (a text with an f in front interpolates names)
@@ -101,22 +51,6 @@ $fn: sv_read_in(s: &SvSrc, a: uint64, b: uint64, name: &$list[uint8]) -> bool {
         k <- k + 1;
     }
     $ret false;
-}
-# the last word at bracket depth zero in units a..b, up to the first `<-`, `;` or `:` after it; SV_NONE when none
-$fn: sv_decl_name(s: &SvSrc, a: uint64, b: uint64) -> uint64 {
-    $var: uint64 k <- a;
-    $var: uint64 found <- SV_NONE;
-    $while (k < b) {
-        $if (s.kind[k] == SV_OPEN) {
-            $if (s.mate[k] == SV_NONE) { $break; }
-            k <- s.mate[k] + 1;
-            $continue;
-        }
-        $if (sv_is(s, k, "<-") || sv_is(s, k, ";")) { $break; }
-        $if (s.kind[k] == SV_WORD) { found <- k; }
-        k <- k + 1;
-    }
-    $ret found;
 }
 $fn: sv_lower_has(name: &$list[uint8], lit: str) -> bool { $ret _uf_contains(&_uf_lower(name), lit); }
 
@@ -181,10 +115,39 @@ $fn: sv_float_name(s: &SvSrc, u: uint64) -> bool {
     }
     $ret false;
 }
+# a number with a point or an exponent
+$fn: sv_float_lit(s: &SvSrc, u: uint64) -> bool {
+    $if (s.kind[u] != SV_NUM) { $ret false; }
+    $if (s.stop[u] - s.start[u] >= 2 && s.src[s.start[u]] == '0' && (s.src[s.start[u] + 1] == 'x' || s.src[s.start[u] + 1] == 'X')) { $ret false; }
+    $var: uint64 k <- s.start[u];
+    $while (k < s.stop[u]) {
+        $if (s.src[k] == '.' || s.src[k] == 'e' || s.src[k] == 'E') { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}
+# `a == b` or `a != b` at unit k where both operands are single units and the comparison is between floats: a float and a literal, or two names declared float
+$fn: sv_check_float_eq(r: &mut SvRun, k: uint64) -> void {
+    $var: uint64 l <- k - 1;
+    $var: uint64 q <- k + 1;
+    # both operands are whole: before the left one stands a bracket, a separator, a logical operator or a keyword, after the right one a closing bracket, a separator or a logical operator
+    $if (k >= 2 && !(r.s.kind[k - 2] == SV_OPEN || sv_is(&r.s, k - 2, ",") || sv_is(&r.s, k - 2, ";") || sv_is(&r.s, k - 2, "&&") || sv_is(&r.s, k - 2, "||") || sv_is(&r.s, k - 2, "!")
+        || sv_is(&r.s, k - 2, "<-") || sv_is(&r.s, k - 2, "$if") || sv_is(&r.s, k - 2, "$elif") || sv_is(&r.s, k - 2, "$while") || sv_is(&r.s, k - 2, "$ret"))) { $ret; }
+    $if (q + 1 < sv_n(&r.s) && !(r.s.kind[q + 1] == SV_CLOSE || sv_is(&r.s, q + 1, ",") || sv_is(&r.s, q + 1, ";") || sv_is(&r.s, q + 1, "&&") || sv_is(&r.s, q + 1, "||"))) { $ret; }
+    $var: bool lf <- sv_float_lit(&r.s, l) || (r.s.kind[l] == SV_WORD && sv_float_name(&r.s, l));
+    $var: bool qf <- sv_float_lit(&r.s, q) || (r.s.kind[q] == SV_WORD && sv_float_name(&r.s, q));
+    $if (r.s.kind[l] == SV_WORD && r.s.kind[q] == SV_WORD && sv_same(&r.s, l, q)) { $ret; }
+    $var: bool lit <- sv_float_lit(&r.s, l) || sv_float_lit(&r.s, q);
+    $var: bool other <- r.s.kind[l] == SV_WORD || r.s.kind[q] == SV_WORD || r.s.kind[l] == SV_NUM || r.s.kind[q] == SV_NUM;
+    $if ((lf && qf) || (lit && other)) {
+        sv_report_h(r, SV_R_FLOAT_EQ, k, &_uf_lit("a float is compared with =="), &_uf_lit("use === or a tolerance"));
+    }
+}
 $fn: sv_check_expr(r: &mut SvRun, a: uint64, b: uint64, fm: &mut SvFn) -> void {
     $var: uint64 k <- a;
     $while (k < b) {
         $if (sv_is(&r.s, k, "&&") || sv_is(&r.s, k, "||")) { fm.cyc <- fm.cyc + 1; }
+        $if ((sv_is(&r.s, k, "==") || sv_is(&r.s, k, "!=")) && k > a && k + 1 < b && !(sv_is(&r.s, k + 1, "=") && r.s.start[k + 1] == r.s.stop[k])) { sv_check_float_eq(r, k); }
         $if (k + 2 < b && r.s.kind[k] == SV_WORD && r.s.kind[k + 2] == SV_WORD && r.s.src[r.s.start[k]] != '$' && sv_same(&r.s, k, k + 2)
             && (sv_is(&r.s, k + 1, "==") || sv_is(&r.s, k + 1, "!=") || sv_is(&r.s, k + 1, "-") || sv_is(&r.s, k + 1, "/") || sv_is(&r.s, k + 1, "&&") || sv_is(&r.s, k + 1, "||")
                 || sv_is(&r.s, k + 1, "<") || sv_is(&r.s, k + 1, ">") || sv_is(&r.s, k + 1, "<=") || sv_is(&r.s, k + 1, ">="))) {
@@ -247,16 +210,21 @@ $fn: sv_comment_above(s: &SvSrc, line: uint64) -> bool {
 }
 $fn: sv_walk_block(r: &mut SvRun, lo: uint64, hi: uint64, depth: uint64, fm: &mut SvFn, top: bool) -> void;
 
-$fn: sv_function(r: &mut SvRun, i: uint64, e: uint64) -> void {
+$fn: sv_function(r: &mut SvRun, i: uint64, e: uint64) -> uint64 {
     $var: uint64 p <- i + 1;
-    $while (p < e && !sv_is(&r.s, p, "(")) { $if (sv_is(&r.s, p, "{")) { $ret; } p <- p + 1; }
-    $if (p >= e || r.s.mate[p] == SV_NONE) { $ret; }
+    $while (p < e && !sv_is(&r.s, p, "(")) { $if (sv_is(&r.s, p, "{")) { $ret SV_NONE; } p <- p + 1; }
+    $if (p >= e || r.s.mate[p] == SV_NONE) { $ret SV_NONE; }
     $var: uint64 pe <- r.s.mate[p];
     # the name: the word or text just before the parameter list
     $var: uint64 nu <- p - 1;
+    $if (sv_is(&r.s, nu, "]") && r.s.mate[nu] != SV_NONE && r.s.mate[nu] > i + 1) {
+        sv_check_tparams(r, r.s.mate[nu]);
+        nu <- r.s.mate[nu] - 1;
+    }
     $var: $list[uint8] fname <- sv_text(&r.s, nu);
     $if (r.s.kind[nu] == SV_STR && fname.len() >= 2) { fname <- _uf_copy(&sv_slice_bytes(&fname, 1, fname.len() as uint64 - 1)); }
     $var: uint64 body <- sv_block_of(&r.s, pe, e);
+    $if (r.s.kind[nu] == SV_WORD || r.s.kind[nu] == SV_STR) { sv_check_name(r, nu, SV_K_FN, sv_has_link_name(&r.s, i)); }
     # parameters
     $var: uint64 count <- 0;
     $var: $list[uint64] pnames <- [];
@@ -278,7 +246,7 @@ $fn: sv_function(r: &mut SvRun, i: uint64, e: uint64) -> void {
                 z <- z + 1;
             }
             $if (nm == SV_NONE) { nm <- sv_decl_name(&r.s, k, q); }
-            $if (nm != SV_NONE) { pnames.push(nm); }
+            $if (nm != SV_NONE) { pnames.push(nm); sv_check_name(r, nm, SV_K_PARAM, false); }
         }
         k <- q + 1;
     }
@@ -294,7 +262,7 @@ $fn: sv_function(r: &mut SvRun, i: uint64, e: uint64) -> void {
         _uf_cat(&mut m, " has no comment above it");
         sv_report(r, 9, nu, &m);
     }
-    $if (body == SV_NONE || r.s.mate[body] == SV_NONE) { $ret; }
+    $if (body == SV_NONE || r.s.mate[body] == SV_NONE) { $ret nu; }
     $var: uint64 close <- r.s.mate[body];
     $var: uint64 z2 <- 0;
     $while (z2 < pnames.len() as uint64) {
@@ -328,22 +296,57 @@ $fn: sv_function(r: &mut SvRun, i: uint64, e: uint64) -> void {
         _uf_cat(&mut m, " nests blocks "); _uf_num(&mut m, fm.deepest); _uf_cat(&mut m, " deep, more than "); _uf_num(&mut m, r.cfg.nesting);
         sv_report(r, 13, nu, &m);
     }
+    $ret nu;
 }
-$fn: sv_slice_bytes(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] {
-    $var: $list[uint8] o <- [];
-    $var: uint64 k <- a;
-    $while (k < b) { o.push(t[k]); k <- k + 1; }
-    $ret o;
+# ---------------------------------------------------------------- containers
+# a $struct, $cls, $trait, $impl, $extern, $stmac or $enum at i: its name, its type parameters, its fields or variants, its methods
+$fn: sv_container(r: &mut SvRun, i: uint64, e: uint64) -> void {
+    $var: bool named <- !(sv_is(&r.s, i, "$impl") || sv_is(&r.s, i, "$extern"));
+    $var: uint64 nu <- SV_NONE;
+    $if (named && sv_is(&r.s, i + 1, ":") && i + 2 < e && (r.s.kind[i + 2] == SV_WORD || r.s.kind[i + 2] == SV_STR)) {
+        nu <- i + 2;
+        sv_check_name(r, nu, SV_K_TYPE, false);
+        $if (nu + 1 < e && sv_is(&r.s, nu + 1, "[")) { sv_check_tparams(r, nu + 1); }
+    }
+    $var: uint64 bl <- sv_block_of(&r.s, i, e);
+    $if (bl == SV_NONE || r.s.mate[bl] == SV_NONE || sv_is(&r.s, i, "$stmac")) { $ret; }
+    $var: uint64 close <- r.s.mate[bl];
+    $if (sv_is(&r.s, i, "$enum")) { sv_check_variants(r, bl); $ret; }
+    $var: bool was <- r.in_extern;
+    $if (sv_is(&r.s, i, "$extern")) { r.in_extern <- true; }
+    $var: $list[uint64] seen <- [];
+    $var: uint64 k <- bl + 1;
+    $while (k < close) {
+        $if (sv_is(&r.s, k, "@")) { k <- sv_attr_end(&r.s, k); $continue; }
+        $var: uint64 q <- sv_stmt_end(&r.s, k, close);
+        $if (q <= k) { q <- k + 1; }
+        $if (sv_is(&r.s, k, "$fn")) {
+            $var: uint64 fnu <- sv_function(r, k, q);
+            $if (fnu != SV_NONE) { sv_note_decl(r, &mut seen, fnu); }
+        } $elif (sv_compound(&r.s, k)) {
+            $if (sv_is(&r.s, k, "$struct") || sv_is(&r.s, k, "$enum") || sv_is(&r.s, k, "$cls") || sv_is(&r.s, k, "$class") || sv_is(&r.s, k, "$trait") || sv_is(&r.s, k, "$impl") || sv_is(&r.s, k, "$extern")) { sv_container(r, k, q); }
+        } $elif (r.s.kind[k] == SV_WORD || sv_is(&r.s, k, "@")) {
+            $var: uint64 fu <- sv_field_name(&r.s, k, q);
+            $if (fu != SV_NONE && r.s.kind[fu] == SV_WORD && r.s.src[r.s.start[fu]] != '$') {
+                $if (sv_is(&r.s, k, "$const")) { sv_check_name(r, fu, SV_K_CONST, false); } $else { sv_check_name(r, fu, SV_K_FIELD, false); }
+                sv_note_decl(r, &mut seen, fu);
+            }
+        }
+        k <- q;
+    }
+    r.in_extern <- was;
 }
-
 # ---------------------------------------------------------------- blocks
 $fn: sv_walk_block(r: &mut SvRun, lo: uint64, hi: uint64, depth: uint64, fm: &mut SvFn, top: bool) -> void {
     $var: uint64 i <- lo;
     $var: bool dead <- false;
     $var: bool said <- false;
     $var: uint64 term <- SV_NONE;
+    $var: $list[uint64] seen <- [];
     $if (depth > fm.deepest) { fm.deepest <- depth; }
     $while (i < hi) {
+        # an attribute belongs to the item that follows it
+        $if (sv_is(&r.s, i, "@")) { i <- sv_attr_end(&r.s, i); $continue; }
         $var: uint64 e <- sv_stmt_end(&r.s, i, hi);
         $if (e <= i) { e <- i + 1; }
         $if (dead && !said) {
@@ -357,7 +360,11 @@ $fn: sv_walk_block(r: &mut SvRun, lo: uint64, hi: uint64, depth: uint64, fm: &mu
             $if (sv_is(&r.s, i, "$ret") || sv_is(&r.s, i, "$break") || sv_is(&r.s, i, "$continue") || sv_is(&r.s, i, "$panic") || sv_is(&r.s, i, "$unreachable")) {
                 $if (!dead) { dead <- true; term <- i; }
             } $elif (sv_is(&r.s, i, "$var") || sv_is(&r.s, i, "$buf")) {
-                $if (sv_is(&r.s, i + 1, ":")) { sv_check_var(r, i, e, hi); }
+                $if (sv_is(&r.s, i + 1, ":")) {
+                    sv_check_var(r, i, e, hi);
+                    $var: uint64 dn <- sv_decl_name(&r.s, i + 2, e);
+                    $if (dn != SV_NONE) { sv_check_name(r, dn, SV_K_VAR, false); sv_note_decl(r, &mut seen, dn); }
+                }
                 $var: uint64 ar <- i;
                 $while (ar < e && !sv_is(&r.s, ar, "<-")) { $if (r.s.kind[ar] == SV_OPEN && r.s.mate[ar] != SV_NONE) { ar <- r.s.mate[ar] + 1; } $else { ar <- ar + 1; } }
                 $if (ar + 2 < e && sv_is(&r.s, e - 1, ";") && ar + 3 == e) {
@@ -365,6 +372,10 @@ $fn: sv_walk_block(r: &mut SvRun, lo: uint64, hi: uint64, depth: uint64, fm: &mu
                     $if (nu != SV_NONE) { sv_check_secret(r, nu, ar + 1); }
                 }
             } $elif (sv_is(&r.s, i, "$const")) {
+                $if (sv_is(&r.s, i + 1, ":")) {
+                    $var: uint64 cn <- sv_decl_name(&r.s, i + 2, e);
+                    $if (cn != SV_NONE) { sv_check_name(r, cn, SV_K_CONST, false); sv_note_decl(r, &mut seen, cn); }
+                }
                 $var: uint64 ar <- i;
                 $while (ar < e && !sv_is(&r.s, ar, "<-")) { $if (r.s.kind[ar] == SV_OPEN && r.s.mate[ar] != SV_NONE) { ar <- r.s.mate[ar] + 1; } $else { ar <- ar + 1; } }
                 $if (ar + 3 == e && sv_is(&r.s, e - 1, ";")) {
@@ -380,10 +391,14 @@ $fn: sv_walk_block(r: &mut SvRun, lo: uint64, hi: uint64, depth: uint64, fm: &mu
             $var: uint64 hdr <- e;
             $if (bl != SV_NONE) { hdr <- bl; }
             $if (sv_is(&r.s, i, "$fn")) {
-                sv_function(r, i, e);
-            } $elif (sv_is(&r.s, i, "$struct") || sv_is(&r.s, i, "$enum") || sv_is(&r.s, i, "$class")) {
-                # fields are not statements
+                $var: uint64 fnu <- sv_function(r, i, e);
+                $if (fnu != SV_NONE) { sv_note_decl(r, &mut seen, fnu); }
+            } $elif (sv_is(&r.s, i, "$struct") || sv_is(&r.s, i, "$enum") || sv_is(&r.s, i, "$class") || sv_is(&r.s, i, "$cls") || sv_is(&r.s, i, "$trait") || sv_is(&r.s, i, "$impl")
+                || sv_is(&r.s, i, "$extern") || sv_is(&r.s, i, "$stmac")) {
+                sv_container(r, i, e);
             } $else {
+                $if (sv_is(&r.s, i, "$for") && bl != SV_NONE) { sv_check_for(r, i, bl); }
+                $if (sv_is(&r.s, i, "$while") && bl != SV_NONE && r.s.mate[bl] != SV_NONE) { sv_check_spin(r, i, bl); }
                 $if (sv_is(&r.s, i, "$if") || sv_is(&r.s, i, "$elif") || sv_is(&r.s, i, "$while") || sv_is(&r.s, i, "$for") || sv_is(&r.s, i, "$loop") || sv_is(&r.s, i, "$case")) { fm.cyc <- fm.cyc + 1; }
                 sv_check_expr(r, i, hdr, fm);
                 $if ((sv_is(&r.s, i, "$if") || sv_is(&r.s, i, "$elif")) && e < hi && sv_is(&r.s, e, "$else") && !sv_is(&r.s, e + 1, "$if")) {
@@ -436,35 +451,57 @@ $fn: sv_pre_imports(r: &mut SvRun) -> void {
         i <- i + 1;
     }
 }
-# checks one source; the diagnostics come in the order of the lines
-$fn: semantic_lint_check_source(src: &$list[uint8], cfg: &SvCfg, out: &mut $list[SvDiag]) -> int64 {
-    $var: SvRun r <- SvRun { s: sv_scan(src), cfg: SvCfg { level: [], cyclomatic: cfg.cyclomatic, arguments: cfg.arguments, fn_lines: cfg.fn_lines, nesting: cfg.nesting, file_lines: cfg.file_lines }, out: [], exported: [] };
+# one finding in front of another: by line and column, an error before a warning on the same span
+$fn: sv_diag_before(a: &SvDiag, b: &SvDiag) -> bool {
+    $if (a.line != b.line) { $ret a.line < b.line; }
+    $if (a.col != b.col) { $ret a.col < b.col; }
+    $ret a.level > b.level;
+}
+$fn: sv_diag_equal(a: &SvDiag, b: &SvDiag) -> bool { $ret a.rule == b.rule && a.line == b.line && a.col == b.col && a.bend == b.bend && _uf_same(&a.text, &b.text); }
+# a copy of the settings with its own level list
+$fn: sv_cfg_copy(cfg: &SvCfg) -> SvCfg {
+    $var: SvCfg c <- SvCfg { level: [], cyclomatic: cfg.cyclomatic, arguments: cfg.arguments, fn_lines: cfg.fn_lines, nesting: cfg.nesting, file_lines: cfg.file_lines,
+        type_case: cfg.type_case, name_length: cfg.name_length };
     $var: uint64 i <- 0;
-    $while (i < cfg.level.len() as uint64) { r.cfg.level.push(cfg.level[i]); i <- i + 1; }
+    $while (i < cfg.level.len() as uint64) { c.level.push(cfg.level[i]); i <- i + 1; }
+    $ret c;
+}
+# checks one source; the findings come in the order of the lines, the same finding twice once with a repeat count
+$fn: semantic_lint_check_source(src: &$list[uint8], cfg: &SvCfg, out: &mut $list[SvDiag]) -> int64 {
+    $var: uint64 base <- out.len() as uint64;
+    $var: SvRun r <- SvRun { s: sv_scan(src), cfg: sv_cfg_copy(cfg), out: [], exported: [], sc_lo: [], sc_hi: [], sc_sel: [], sc_kind: [], sc_at: [], sc_fired: [], in_extern: false, generated: false };
+    $var: uint64 i <- 0;
     sv_pre_exports(&mut r);
+    sv_pass_attrs(&mut r);
+    sv_pass_idents(&mut r);
+    sv_pass_imports(&mut r);
     sv_pre_imports(&mut r);
     $var: SvFn fm <- SvFn { cyc: 0, deepest: 0 };
     sv_walk_block(&mut r, 0, sv_n(&r.s), 0, &mut fm, true);
     $if (r.s.lines > cfg.file_lines && sv_n(&r.s) > 0) {
         $var: $list[uint8] m <- _uf_lit("the file has ");
         _uf_num(&mut m, r.s.lines); _uf_cat(&mut m, " lines, more than "); _uf_num(&mut m, cfg.file_lines);
-        sv_report(&mut r, 14, 0, &m);
+        sv_report(&mut r, SV_R_FILE_LINES, 0, &m);
     }
-    # insertion sort by line, column
+    sv_pass_expect(&mut r);
+    sv_pass_generated(&mut r);
+    # insertion sort of the findings
     $var: $list[uint64] ix <- [];
-    i <- 0;
     $while (i < r.out.len() as uint64) { ix.push(i); i <- i + 1; }
     i <- 1;
     $while (i < ix.len() as uint64) {
         $var: uint64 v <- ix[i];
         $var: uint64 j <- i;
-        $while (j > 0 && (r.out[v].line < r.out[ix[j - 1]].line || (r.out[v].line == r.out[ix[j - 1]].line && r.out[v].col < r.out[ix[j - 1]].col))) { ix[j] <- ix[j - 1]; j <- j - 1; }
+        $while (j > 0 && sv_diag_before(&r.out[v], &r.out[ix[j - 1]])) { ix[j] <- ix[j - 1]; j <- j - 1; }
         ix[j] <- v;
         i <- i + 1;
     }
     i <- 0;
     $while (i < ix.len() as uint64) {
-        out.push(SvDiag { rule: r.out[ix[i]].rule, line: r.out[ix[i]].line, col: r.out[ix[i]].col, text: _uf_copy(&r.out[ix[i]].text) });
+        $var: SvDiag d <- SvDiag { rule: r.out[ix[i]].rule, level: r.out[ix[i]].level, line: r.out[ix[i]].line, col: r.out[ix[i]].col, eline: r.out[ix[i]].eline, ecol: r.out[ix[i]].ecol,
+            bstart: r.out[ix[i]].bstart, bend: r.out[ix[i]].bend, text: _uf_copy(&r.out[ix[i]].text), help: _uf_copy(&r.out[ix[i]].help), reps: 1 };
+        $if (out.len() as uint64 > base && sv_diag_equal(&out[out.len() as uint64 - 1], &d)) { out[out.len() as uint64 - 1].reps <- out[out.len() as uint64 - 1].reps + 1; }
+        $else { out.push(d); }
         i <- i + 1;
     }
     $ret 0;

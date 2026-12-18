@@ -1,0 +1,173 @@
+$lang: 6;
+# sv_names.vtra : the name rules of docs/conventions/naming-and-identifiers.md and vetra_variable_naming_rules.md as functions on one name (a list of bytes). The linter in
+# sv_rules.vtra decides which names of a source are declarations and asks these functions what is wrong with them.
+#   sv_snake_ok      strict snake_case with the two Tier 2 forms (one leading `_` before a letter or digit, or one trailing `_`, not both)
+#   sv_screaming_ok  SCREAMING_SNAKE_CASE for constants (one leading `_` is allowed here: the reserved-form rule E0818 reports it)
+#   sv_reserved_form the reserved forms of section 4.2 (E0818): `___` and more, a leading `__`, `_` before a capital, `__` inside a name
+#   sv_acronym_run   two capitals in a row, sv_trailing_both `_x_`, sv_builtin and sv_keyword_alias the names a declaration should not take
+#   sv_to_snake and sv_to_screaming the mechanical conversion of section 12.2, used for the help text
+#   sv_file_problem  the rules for the name of a source file or a module folder (section 5.1 row 5, vetra_variable_naming_rules.md part II)
+$import: ../unused_find/scan;
+
+$const: uint64 SV_RF_NONE <- 0;
+$const: uint64 SV_RF_TRIPLE <- 1;
+$const: uint64 SV_RF_LEADING <- 2;
+$const: uint64 SV_RF_CAPITAL <- 3;
+$const: uint64 SV_RF_INNER <- 4;
+
+$fn: sv_lc(c: uint8) -> bool { $ret c >= 'a' && c <= 'z'; }
+$fn: sv_uc(c: uint8) -> bool { $ret c >= 'A' && c <= 'Z'; }
+$fn: sv_dc(c: uint8) -> bool { $ret c >= '0' && c <= '9'; }
+
+$fn: sv_snake_ok(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n == 0) { $ret false; }
+    $if (n == 1 && t[0] == '_') { $ret true; }
+    $var: uint64 a <- 0;
+    $var: uint64 b <- n;
+    $if (t[0] == '_') { a <- 1; }
+    $if (b > a && t[b - 1] == '_') {
+        $if (a == 1) { $ret false; }
+        b <- b - 1;
+    }
+    $if (b <= a) { $ret false; }
+    $if (a == 0 && !sv_lc(t[a])) { $ret false; }
+    $if (a == 1 && !(sv_lc(t[a]) || sv_dc(t[a]))) { $ret false; }
+    $var: uint64 k <- a;
+    $var: bool prev_us <- false;
+    $while (k < b) {
+        $var: uint8 c <- t[k];
+        $if (c == '_') {
+            $if (prev_us) { $ret false; }
+            prev_us <- true;
+        } $elif (sv_lc(c) || sv_dc(c)) {
+            prev_us <- false;
+        } $else { $ret false; }
+        k <- k + 1;
+    }
+    $ret !prev_us;
+}
+
+$fn: sv_screaming_ok(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 a <- 0;
+    $if (n > 0 && t[0] == '_') { a <- 1; }
+    $if (n <= a || !sv_uc(t[a])) { $ret false; }
+    $var: uint64 k <- a;
+    $var: bool prev_us <- false;
+    $while (k < n) {
+        $var: uint8 c <- t[k];
+        $if (c == '_') {
+            $if (prev_us) { $ret false; }
+            prev_us <- true;
+        } $elif (sv_uc(c) || sv_dc(c)) {
+            prev_us <- false;
+        } $else { $ret false; }
+        k <- k + 1;
+    }
+    $ret !prev_us;
+}
+
+# the registered engine forms `__name__` are not user declarations: the dunder registry owns them
+$fn: sv_is_dunder(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $ret n >= 5 && t[0] == '_' && t[1] == '_' && t[n - 1] == '_' && t[n - 2] == '_' && t[2] != '_' && t[n - 3] != '_';
+}
+$fn: sv_reserved_form(t: &$list[uint8]) -> uint64 {
+    $var: uint64 n <- t.len() as uint64;
+    $if (n < 2 || sv_is_dunder(t)) { $ret SV_RF_NONE; }
+    $if (n >= 3 && t[0] == '_' && t[1] == '_' && t[2] == '_') { $ret SV_RF_TRIPLE; }
+    $if (t[0] == '_' && t[1] == '_') { $ret SV_RF_LEADING; }
+    $if (t[0] == '_' && sv_uc(t[1])) { $ret SV_RF_CAPITAL; }
+    $var: uint64 k <- 1;
+    $while (k < n) {
+        $if (t[k] == '_' && t[k - 1] == '_') { $ret SV_RF_INNER; }
+        k <- k + 1;
+    }
+    $ret SV_RF_NONE;
+}
+$fn: sv_reserved_text(kind: uint64) -> str {
+    $if (kind == SV_RF_TRIPLE) { $ret "three or more leading underscores are reserved"; }
+    $if (kind == SV_RF_LEADING) { $ret "a leading double underscore is reserved for the compiler"; }
+    $if (kind == SV_RF_CAPITAL) { $ret "an underscore before a capital letter is reserved"; }
+    $ret "consecutive underscores inside a name are not allowed";
+}
+
+# two capitals in a row
+$fn: sv_acronym_run(t: &$list[uint8]) -> bool {
+    $var: uint64 k <- 1;
+    $while (k < t.len() as uint64) {
+        $if (sv_uc(t[k]) && sv_uc(t[k - 1])) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}
+# a leading and a trailing underscore on one name
+$fn: sv_trailing_both(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $ret n >= 3 && t[0] == '_' && t[n - 1] == '_' && !sv_is_dunder(t) && t[1] != '_' && t[n - 2] != '_';
+}
+$fn: sv_trailing_one(t: &$list[uint8]) -> bool {
+    $var: uint64 n <- t.len() as uint64;
+    $ret n >= 2 && t[n - 1] == '_' && t[n - 2] != '_' && t[0] != '_';
+}
+# the primitive types and the prelude names a declaration should not take (section 8.3)
+$fn: sv_builtin(t: &$list[uint8]) -> bool {
+    $var: $list[str] b <- ["int8", "int16", "int32", "int64", "int128", "uint8", "uint16", "uint32", "uint64", "uint128", "float16", "float32", "float64", "bool", "str",
+        "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "len", "min", "max", "abs", "print", "result", "option"];
+    $var: uint64 i <- 0;
+    $while (i < b.len) { $if (_uf_eq(t, b[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# the bare aliases of statement keywords (section 8.1)
+$fn: sv_keyword_alias(t: &$list[uint8]) -> bool {
+    $var: $list[str] b <- ["if", "elif", "else", "for", "while", "loop", "match", "switch", "case", "break", "continue", "ret", "yield", "return", "fn"];
+    $var: uint64 i <- 0;
+    $while (i < b.len) { $if (_uf_eq(t, b[i])) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# the mechanical conversion: a word boundary stands before a capital that follows a lowercase letter or a digit, and before the last capital of a run when a lowercase letter follows it
+$fn: sv_convert(t: &$list[uint8], upper: bool) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 n <- t.len() as uint64;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint8 c <- t[i];
+        $if (c == '-' || c == ' ') { c <- '_'; }
+        $if (sv_uc(c)) {
+            $var: bool boundary <- false;
+            $if (i > 0 && o.len() > 0 && o[o.len() as uint64 - 1] != '_') {
+                $if (sv_lc(t[i - 1]) || sv_dc(t[i - 1])) { boundary <- true; }
+                $elif (sv_uc(t[i - 1]) && i + 1 < n && sv_lc(t[i + 1])) { boundary <- true; }
+            }
+            $if (boundary) { o.push('_'); }
+            $if (upper) { o.push(c); } $else { o.push(c + 32); }
+        } $elif (sv_lc(c)) {
+            $if (upper) { o.push(c - 32); } $else { o.push(c); }
+        } $elif (c == '_') {
+            $if (o.len() == 0 || o[o.len() as uint64 - 1] != '_') { o.push('_'); }
+        } $else { o.push(c); }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: sv_to_snake(t: &$list[uint8]) -> $list[uint8] { $ret sv_convert(t, false); }
+$fn: sv_to_screaming(t: &$list[uint8]) -> $list[uint8] { $ret sv_convert(t, true); }
+
+# the name of a source file or a module folder, the extension already removed: 0 when it conforms, else
+#   1 a character outside a-z A-Z 0-9 _ -     2 a digit first     3 not snake_case     4 a reserved double-underscore form
+$fn: sv_file_problem(t: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.len() as uint64) {
+        $var: uint8 c <- t[i];
+        $if (!(sv_lc(c) || sv_uc(c) || sv_dc(c) || c == '_' || c == '-')) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (t.len() == 0) { $ret 3; }
+    $if (sv_dc(t[0])) { $ret 2; }
+    $if (sv_reserved_form(t) == SV_RF_LEADING || sv_reserved_form(t) == SV_RF_TRIPLE) { $ret 4; }
+    $if (sv_is_dunder(t)) { $ret 0; }
+    $if (!sv_snake_ok(t)) { $ret 3; }
+    $ret 0;
+}
