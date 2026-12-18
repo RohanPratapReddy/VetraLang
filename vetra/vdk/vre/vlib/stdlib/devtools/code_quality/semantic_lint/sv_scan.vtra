@@ -1,0 +1,200 @@
+$lang: 6;
+# sv_scan.vtra : the scanner of the Vetra linter: a Vetra source becomes units (words, numbers, texts, operators, brackets) with lines and columns, a table of matching brackets,
+# the comments, and the split of a block into statements. It never fails: a byte it does not know is an operator unit of one byte, an unterminated text ends at the end of the line
+# (or of the file for a text in three quotes) and an unmatched bracket has no mate.
+$import: ../unused_find/scan;
+
+$const: uint64 SV_WORD <- 1;
+$const: uint64 SV_NUM <- 2;
+$const: uint64 SV_STR <- 3;
+$const: uint64 SV_OP <- 4;
+$const: uint64 SV_OPEN <- 5;
+$const: uint64 SV_CLOSE <- 6;
+$const: uint64 SV_NONE <- 18446744073709551615;
+
+$struct: SvSrc {
+    $list[uint8] src;
+    $list[uint64] kind; $list[uint64] start; $list[uint64] stop; $list[uint64] line; $list[uint64] col;
+    $list[uint64] mate;
+    # comments: the line they stand on, and whether code stands before them on that line
+    $list[uint64] cm_line; $list[uint64] cm_start; $list[uint64] cm_stop; $list[bool] cm_trail;
+    uint64 lines;
+}
+
+$fn: sv_word_start(c: uint8) -> bool { $ret _uf_alpha(c) || c == '_' || c == '$'; }
+$fn: sv_word_char(c: uint8) -> bool { $ret _uf_alpha(c) || _uf_digit(c) || c == '_' || c == '$'; }
+$fn: sv_two(a: uint8, b: uint8) -> bool {
+    $if (a == '<' && (b == '-' || b == '=' || b == '<')) { $ret true; }
+    $if (a == '-' && b == '>') { $ret true; }
+    $if (a == ':' && b == ':') { $ret true; }
+    $if ((a == '=' || a == '!' || a == '>') && b == '=') { $ret true; }
+    $if (a == '=' && b == '>') { $ret true; }
+    $if (a == '>' && b == '>') { $ret true; }
+    $if (a == '&' && b == '&') { $ret true; }
+    $if (a == '|' && b == '|') { $ret true; }
+    $if (a == '.' && b == '.') { $ret true; }
+    $ret false;
+}
+$fn: sv_add(s: &mut SvSrc, kind: uint64, a: uint64, b: uint64, line: uint64, ls: uint64) -> void {
+    s.kind.push(kind); s.start.push(a); s.stop.push(b); s.line.push(line); s.col.push(a - ls + 1); s.mate.push(SV_NONE);
+}
+# the end of a text that opens at i with the quote q (one or three quotes)
+$fn: sv_text_end(src: &$list[uint8], i: uint64, q: uint8, three: bool) -> uint64 {
+    $var: uint64 n <- src.len() as uint64;
+    $var: uint64 j <- i + 1;
+    $if (three) { j <- i + 3; }
+    $while (j < n) {
+        $if (src[j] == '\\') { j <- j + 2; $continue; }
+        $if (three) {
+            $if (j + 2 < n && src[j] == q && src[j + 1] == q && src[j + 2] == q) { $ret j + 3; }
+        } $else {
+            $if (src[j] == q) { $ret j + 1; }
+            $if (src[j] == 10) { $ret j; }
+        }
+        j <- j + 1;
+    }
+    $ret n;
+}
+$fn: sv_scan(src: &$list[uint8]) -> SvSrc {
+    $var: SvSrc s <- SvSrc { src: _uf_copy(src), kind: [], start: [], stop: [], line: [], col: [], mate: [], cm_line: [], cm_start: [], cm_stop: [], cm_trail: [], lines: 1 };
+    $var: uint64 n <- src.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 1;
+    $var: uint64 ls <- 0;
+    $var: uint64 last_code_line <- 0;
+    $var: $list[uint64] stack <- [];
+    $while (i < n) {
+        $var: uint8 c <- src[i];
+        $if (c == 10) { line <- line + 1; i <- i + 1; ls <- i; $continue; }
+        $if (c == ' ' || c == 9 || c == 13 || c == 12 || c == 11) { i <- i + 1; $continue; }
+        $if (c == '#') {
+            $var: uint64 e <- i;
+            $while (e < n && src[e] != 10) { e <- e + 1; }
+            s.cm_line.push(line); s.cm_start.push(i); s.cm_stop.push(e); s.cm_trail.push(last_code_line == line);
+            i <- e;
+            $continue;
+        }
+        last_code_line <- line;
+        $var: uint64 st <- i;
+        $if (c == '"' || c == 39) {
+            $var: bool three <- i + 2 < n && src[i + 1] == c && src[i + 2] == c;
+            i <- sv_text_end(src, i, c, three);
+            sv_add(&mut s, SV_STR, st, i, line, ls);
+            $var: uint64 k <- st;
+            $while (k < i) { $if (src[k] == 10) { line <- line + 1; ls <- k + 1; } k <- k + 1; }
+            $continue;
+        }
+        $if (sv_word_start(c)) {
+            $while (i < n && sv_word_char(src[i])) { i <- i + 1; }
+            # a prefix letter in front of a quote belongs to the text
+            $if (i < n && (src[i] == '"' || src[i] == 39) && i - st <= 2 && (_uf_alpha(src[st]))) {
+                $var: uint8 q <- src[i];
+                $var: bool three <- i + 2 < n && src[i + 1] == q && src[i + 2] == q;
+                i <- sv_text_end(src, i, q, three);
+                sv_add(&mut s, SV_STR, st, i, line, ls);
+                $var: uint64 k <- st;
+                $while (k < i) { $if (src[k] == 10) { line <- line + 1; ls <- k + 1; } k <- k + 1; }
+                $continue;
+            }
+            sv_add(&mut s, SV_WORD, st, i, line, ls);
+            $continue;
+        }
+        $if (_uf_digit(c)) {
+            $while (i < n && (sv_word_char(src[i]) || (src[i] == '.' && i + 1 < n && _uf_digit(src[i + 1])))) { i <- i + 1; }
+            sv_add(&mut s, SV_NUM, st, i, line, ls);
+            $continue;
+        }
+        $if (c == '(' || c == '[' || c == '{') {
+            stack.push(s.kind.len() as uint64);
+            sv_add(&mut s, SV_OPEN, st, i + 1, line, ls);
+            i <- i + 1;
+            $continue;
+        }
+        $if (c == ')' || c == ']' || c == '}') {
+            $var: uint64 me <- s.kind.len() as uint64;
+            sv_add(&mut s, SV_CLOSE, st, i + 1, line, ls);
+            $if (stack.len() > 0) {
+                $var: uint64 o <- stack[stack.len() as uint64 - 1];
+                $var: uint8 oc <- src[s.start[o]];
+                $if ((oc == '(' && c == ')') || (oc == '[' && c == ']') || (oc == '{' && c == '}')) {
+                    stack.pop();
+                    s.mate[o] <- me;
+                    s.mate[me] <- o;
+                }
+            }
+            i <- i + 1;
+            $continue;
+        }
+        $if (i + 1 < n && sv_two(c, src[i + 1])) { i <- i + 2; } $else { i <- i + 1; }
+        sv_add(&mut s, SV_OP, st, i, line, ls);
+    }
+    s.lines <- line;
+    $ret s;
+}
+
+$fn: sv_n(s: &SvSrc) -> uint64 { $ret s.kind.len() as uint64; }
+$fn: sv_text(s: &SvSrc, i: uint64) -> $list[uint8] {
+    $var: $list[uint8] t <- [];
+    $var: uint64 k <- s.start[i];
+    $while (k < s.stop[i]) { t.push(s.src[k]); k <- k + 1; }
+    $ret t;
+}
+# is unit i the word or operator spelled lit
+$fn: sv_is(s: &SvSrc, i: uint64, lit: str) -> bool {
+    $if (i >= sv_n(s) || s.stop[i] - s.start[i] != lit.len) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < lit.len) { $if (s.src[s.start[i] + k] != lit[k]) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+$fn: sv_same(s: &SvSrc, i: uint64, j: uint64) -> bool {
+    $if (s.stop[i] - s.start[i] != s.stop[j] - s.start[j] || s.kind[i] != s.kind[j]) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < s.stop[i] - s.start[i]) { $if (s.src[s.start[i] + k] != s.src[s.start[j] + k]) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# the units a..b equal the units c..d as text
+$fn: sv_range_same(s: &SvSrc, a: uint64, b: uint64, c: uint64, d: uint64) -> bool {
+    $if (b - a != d - c) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < b - a) { $if (!sv_same(s, a + k, c + k)) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+
+# a statement that is closed by its block: the words that open one
+$fn: sv_compound(s: &SvSrc, i: uint64) -> bool {
+    $if (s.kind[i] != SV_WORD) { $ret false; }
+    $if (sv_is(s, i, "$if") || sv_is(s, i, "$elif") || sv_is(s, i, "$else") || sv_is(s, i, "$while") || sv_is(s, i, "$for") || sv_is(s, i, "$loop") || sv_is(s, i, "$switch")
+        || sv_is(s, i, "$case") || sv_is(s, i, "$match") || sv_is(s, i, "$fn") || sv_is(s, i, "$struct") || sv_is(s, i, "$enum") || sv_is(s, i, "$class")) { $ret true; }
+    $if (sv_is(s, i, "else") && sv_is(s, i + 1, ":")) { $ret true; }
+    $ret false;
+}
+# one past the statement that starts at unit i, inside a block that ends at unit hi
+$fn: sv_stmt_end(s: &SvSrc, i: uint64, hi: uint64) -> uint64 {
+    $var: bool comp <- sv_compound(s, i);
+    $var: uint64 j <- i;
+    $while (j < hi) {
+        $if (s.kind[j] == SV_OPEN) {
+            $if (s.mate[j] == SV_NONE) { $ret hi; }
+            $if (comp && sv_is(s, j, "{")) { $ret s.mate[j] + 1; }
+            j <- s.mate[j] + 1;
+            $continue;
+        }
+        $if (sv_is(s, j, ";")) { $ret j + 1; }
+        j <- j + 1;
+    }
+    $ret hi;
+}
+# the unit of the first "{" of a statement (the block it owns), or SV_NONE
+$fn: sv_block_of(s: &SvSrc, i: uint64, e: uint64) -> uint64 {
+    $var: uint64 j <- i;
+    $while (j < e) {
+        $if (s.kind[j] == SV_OPEN) {
+            $if (sv_is(s, j, "{")) { $ret j; }
+            $if (s.mate[j] == SV_NONE) { $ret SV_NONE; }
+            j <- s.mate[j] + 1;
+            $continue;
+        }
+        j <- j + 1;
+    }
+    $ret SV_NONE;
+}

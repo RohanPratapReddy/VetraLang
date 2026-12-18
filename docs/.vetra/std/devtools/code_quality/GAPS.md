@@ -52,27 +52,21 @@ Built: a port of flake8 7.5 with pycodestyle 2.15 (E1xx..E7xx, W1..W6, all logic
 | source encodings (a coding comment) | built | utf-8, latin-1, ascii, cp1252, iso-8859-15, cp1251; other names and failed decoding read as Latin-1 like flake8 does after a decoding failure |
 | `\w` and `str.isidentifier` for non ASCII text, float key repr in F601 | subset | approximations in `cp.vtra`, `pf_check.vtra` |
 
-## Part `semantic_lint` (converted from pylint)
+## Part `semantic_lint` (the linter for Vetra sources)
 
-Built: message id categories and exit bits, a ten symbol table, eleven option defaults, the evaluation formula, the pragma scanner. Checkers, astroid, plugins, rcfile, parallel runs, pyreverse and symilar are stubs returning `ERR_SEMANTIC_LINT_NOT_IMPLEMENTED`.
+Built: a linter for `.vtra` sources that decides every rule on the text of one source: units with lines and columns, matching brackets, statements and blocks, then the rules below. Checked by `tests/vdk/vlib_run/semantic_lint_test.vtra` (34 cases written from the rule definitions) and by a run over `vlib/stdlib` (about 350 diagnostics; every unused variable and self assignment that were inspected were real). There is no second implementation to compare with, so the rule definitions are the only oracle. The earlier pylint-oriented names of this part (message tables, score, pragma scanner, `semantic_lint_check_paths`, `_tree_parse`, `_load_rcfile`, `_load_plugin`, `_run_parallel`, `_package_diagram`, `_duplicate_scan`) were removed.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| message categories F E W R C I and exit bits 1 2 4 8 16 32 | built | `semantic_lint_msg_bit`, `PYLINT_EXIT_*` |
-| symbols invalid-name, missing-*-docstring, line-too-long, unused-import, unused-variable, broad-exception-caught, undefined-variable, too-many-arguments | subset | `semantic_lint_symbol_find`; about 400 other messages are not tabled |
-| options max-args max-locals max-returns max-branches max-statements max-attributes max-parents max-bool-expr min-public-methods max-line-length max-module-lines | built | `semantic_lint_option_default` |
-| other options (good-names, ignore-patterns, disable, enable, load-plugins, jobs, fail-under, output-format, init-hook, ...) | stub | `semantic_lint_load_rcfile` |
-| score = 10 - (5E+W+R+C)/statements*10 | built | `semantic_lint_score_centi`, hundredths |
-| --fail-under, --fail-on, exit status folding | subset | bits and score built; folding of message lists needs lists |
-| `# pylint: disable=`, `enable=`, `disable-next=`, `skip-file` | built | `semantic_lint_pragma_scan` |
-| `disable-all`, `disable=all`, scoped pragmas, useless-suppression, bad-inline-option | out-of-scope | needs scope tracking over the tree |
-| checkers: basic, classes, design, exceptions, format, imports, logging, refactoring, similarities, spelling, stdlib, strings, typecheck, variables | out-of-scope | needs astroid trees |
-| astroid inference (`infer()`, `nodes`, `manager`, brain plugins) | stub | `semantic_lint_tree_parse` |
-| reporters text, colorized, json, json2, parseable, msvs, github | out-of-scope | needs strings and terminal |
-| plugins (`register(linter)`, `load-plugins`), `--init-hook` | stub | `semantic_lint_load_plugin` |
-| --jobs multiprocessing | stub | `semantic_lint_run_parallel` |
-| pyreverse (UML, dot, puml, mmd), symilar (duplicate-code) | stub | `semantic_lint_package_diagram`, `semantic_lint_duplicate_scan` |
-| --generate-rcfile, --list-msgs, --help-msg, --long-help | out-of-scope | needs strings and terminal |
+| FLOW-L01 `unreachable_code`, FLOW-L04 `switch_no_default` | built | `sv_rules.vtra`; `$ret`, `$break`, `$continue`, `$panic`, `$unreachable` end a block |
+| UNUSED-L01 `unused_variables`, UNUSED-L04 `unused_parameters` | built | a plain `x <- v;` is a write, not a read; names with a leading `_` stay; names in `f"..."` count as reads |
+| BUG-L04 `self_assignment`, BUG-L05 `identical_branches`, BUG-L06 `identical_operands` | built | `a == a`, `a != a`, `a - a` on a name declared float are the NaN tests and are not reported; `a / a` is never reported |
+| IMPORT-L02 `duplicate_import`, SAFE-L03 `hardcoded_secret`, DOC-L01 `missing_docs` | built | missing_docs applies to a function named in an `$export` list of the same file |
+| CPLX-L01 `cyclomatic_complexity`, CPLX-L03 `too_many_arguments`, CPLX-L04 `function_length`, CPLX-L05 `nesting_depth`, CPLX-L06 `file_length` | built | thresholds from `thresholds.*` of the settings or `--max-*` |
+| levels allow, warn, deny, forbid, `--allow/--warn/--deny/--forbid`, `warnings`, settings text, `--deny-warnings`, `--message-format=short|json`, `--list-rules` | built | `sv_main.vtra`; the command `vsem`; exit 0, 2, 9 |
+| NAME-L01..L13 naming rules | not here | `vlint` and `_base/diag/lint_analysis` hold them |
+| FLOW-L02, L03, L05..L14, UNUSED-L02, L03, L05..L08, BUG-L01..L03, L07..L11, SAFE-L01, L02, L04..L07, PERF, DOC-L02, L03, DEAD, DEP, ARCH, IMPORT-L01, L03 | not built | they need names resolved across the module, types, or the whole project |
+| autofix, baselines, SARIF and the other report sinks | not built | the rules report only |
 
 ## Part `security_lint` (converted from bandit)
 

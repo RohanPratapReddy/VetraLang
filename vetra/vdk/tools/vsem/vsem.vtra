@@ -1,0 +1,120 @@
+$lang: 6;
+# ============================================================================
+# vsem: the Vetra source linter of the library devtools/code_quality/semantic_lint, as a command
+#   vsem [-C <folder>] [--allow=R] [--warn=R] [--deny=R] [--forbid=R] [--deny-warnings] [--message-format=short|json] [--max-cyclomatic=N] [--max-arguments=N]
+#        [--max-function-lines=N] [--max-nesting=N] [--max-file-lines=N] [--config=<file>] FILE|FOLDER...
+#   vsem --list-rules
+# The .vtra files of the files and folders named are read first; the rules themselves never touch the disk. R is a rule id (UNUSED-L01) or a lint name (unused_variables), or
+# "warnings" for every rule that is not denied. --config names a settings file (lines `rule = level` and `thresholds.name = N`, see semantic_lint_load_config).
+# Exit: 0 clean, 2 usage or a file that cannot be read, 9 a denied lint fired (with --deny-warnings any lint).
+# ============================================================================
+$import: ../tool_support/host_io::*;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/unused_find/scan;
+$import: ../../vre/vlib/stdlib/devtools/code_quality/semantic_lint/sv_main;
+
+$const: uint64 VS_FILE_LIMIT <- 16777216;
+$const: uint64 VS_DIR_LIMIT <- 100000;
+
+$fn: vs_ends(s: str, suffix: str) -> bool {
+    $if (s.length < suffix.length) { $ret false; }
+    $var: uint64 off <- s.length - suffix.length;
+    $var: uint64 k <- 0;
+    $while (k < suffix.length) { $if (s.byte_at(off + k) != suffix.byte_at(k)) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# the compiler of the day miscompiles == on texts: compare byte by byte
+$fn: vs_eq(a: str, b: str) -> bool {
+    $if (a.length != b.length) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < a.length) { $if (a.byte_at(k) != b.byte_at(k)) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+$fn: vs_walk(root: str, rel: str, names: &mut $list[$list[uint8]], srcs: &mut $list[$list[uint8]], bad: &mut uint64) -> void {
+    $var: str full <- root;
+    $if (rel.length > 0) { full <- h_join(root, rel); }
+    $var: HostStat st <- h_stat(full);
+    $if (st.kind == H_FILE) {
+        $var: $list[uint8] data <- [];
+        $if (h_read_file(full, VS_FILE_LIMIT, &mut data) == H_READ_OK) { names.push(h_bytes(rel)); srcs.push(data); }
+        $else { h_err("cannot read "); h_err(full); h_err("\n"); *bad <- *bad + 1; }
+        $ret;
+    }
+    $if (st.kind != H_DIR) { h_err("no such file or folder: "); h_err(full); h_err("\n"); *bad <- *bad + 1; $ret; }
+    $var: $list[str] entries <- [];
+    $if (!h_list_dir(full, VS_DIR_LIMIT, &mut entries)) { h_err("cannot read the folder "); h_err(full); h_err("\n"); *bad <- *bad + 1; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < entries.len()) {
+        $var: str e <- entries[i];
+        $var: str r <- e;
+        $if (rel.length > 0) { r <- h_join(rel, e); }
+        $var: HostStat es <- h_stat(h_join(root, r));
+        $if (es.kind == H_DIR) {
+            $if (!vs_eq(e, ".git")) { vs_walk(root, r, names, srcs, bad); }
+        } $elif (es.kind == H_FILE && vs_ends(e, ".vtra")) {
+            $var: $list[uint8] data <- [];
+            $if (h_read_file(h_join(root, r), VS_FILE_LIMIT, &mut data) == H_READ_OK) { names.push(h_bytes(r)); srcs.push(data); }
+            $else { h_err("cannot read "); h_err(h_join(root, r)); h_err("\n"); *bad <- *bad + 1; }
+        }
+        i <- i + 1;
+    }
+}
+$fn: vs_opt(a: str, level: str, rule: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _uf_cat(&mut o, a); _uf_cat(&mut o, level); o.push('='); _uf_cat(&mut o, rule);
+    $ret o;
+}
+$fn: vs_num_opt(a: str, v: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    _uf_cat(&mut o, a); _uf_num(&mut o, v);
+    $ret o;
+}
+$fn: h_err_num(v: uint64) -> void {
+    $var: $list[uint8] o <- [];
+    _uf_num(&mut o, v); o.push(10);
+    h_write_fd(2, o.data, o.len());
+}
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: str root <- h_working_folder();
+    $var: $list[$list[uint8]] av <- [_uf_lit("vsem")];
+    $var: $list[str] paths <- [];
+    $var: str config <- "";
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        i <- i + 1;
+        $if (vs_eq(a, "-C") && i < args.len()) { root <- args[i]; i <- i + 1; $continue; }
+        $if (a.length > 9 && a.starts_with("--config=")) { config <- a.slice(9, a.length); $continue; }
+        $if (a.length > 1 && a.byte_at(0) == 45) { av.push(h_bytes(a)); } $else { paths.push(a); }
+    }
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[$list[uint8]] srcs <- [];
+    $var: uint64 bad <- 0;
+    i <- 0;
+    $while (i < paths.len()) { vs_walk(root, paths[i], &mut names, &mut srcs, &mut bad); i <- i + 1; }
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] errs <- [];
+    $if (config.length > 0) {
+        $var: $list[uint8] text <- [];
+        $if (h_read_file(h_join(root, config), VS_FILE_LIMIT, &mut text) != H_READ_OK) { h_err("vsem: cannot read the settings file\n"); $ret 2; }
+        $var: SvCfg c <- sv_cfg_new();
+        $var: uint64 line <- 0;
+        $if (!semantic_lint_load_config(&text, &mut c, &mut line)) { h_err("vsem: the settings file is not understood at line "); h_err_num(line); $ret 2; }
+        # the file's levels reach the run as options that come before the command line's own
+        $var: $list[$list[uint8]] pre <- [_uf_lit("vsem")];
+        $var: uint64 r <- 0;
+        $var: $list[str] lv <- ["allow", "warn", "deny", "forbid"];
+        $while (r < SV_RULES) { pre.push(vs_opt("--", lv[c.level[r]], sv_rule_id(r))); r <- r + 1; }
+        pre.push(vs_num_opt("--max-cyclomatic=", c.cyclomatic)); pre.push(vs_num_opt("--max-arguments=", c.arguments));
+        pre.push(vs_num_opt("--max-function-lines=", c.fn_lines)); pre.push(vs_num_opt("--max-nesting=", c.nesting));
+        pre.push(vs_num_opt("--max-file-lines=", c.file_lines));
+        $var: uint64 q <- 1;
+        $while (q < av.len()) { pre.push(_uf_copy(&av[q])); q <- q + 1; }
+        av <- pre;
+    }
+    $var: int64 rc <- semantic_lint_main(&av, &names, &srcs, &mut out, &mut errs);
+    $if (errs.len() > 0) { h_write_fd(2, errs.data, errs.len()); }
+    h_out_bytes(&out);
+    $if (bad > 0 && rc == 0) { $ret 2; }
+    $ret rc;
+}

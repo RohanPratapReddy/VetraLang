@@ -246,6 +246,8 @@ $export: { style_lint_lower, style_lint_alnum, style_lint_starts_ci, style_lint_
 
 ## PART 3: SEMANTIC LINT (module part `semantic_lint`, converted from pylint)
 
+- **NOTE (as built)**: the built part is the linter for Vetra sources, not a pylint port; it implements the rules listed in `code_quality/GAPS.md` of the rule catalog in [`../core/std-lint-and-analysis-library.md`](../core/std-lint-and-analysis-library.md) section 4, with the command `vsem`. The pylint design below stays as the specification of the Python-side message model and is not built.
+
 - **NOTE**: This specification defines **`$std::devtools::code_quality`**, the converted design of pylint, the Python static code analyser that reports errors, style issues, refactoring hints and a code score using inference over the astroid tree.
 - **NOTE**: pylint is a command line tool (`pylint`, `pyreverse`, `symilar`, `epylint` removed) and a library (`pylint.lint.PyLinter`, checker plugin API). The public surface documented here is its commands, options, message model, pragmas, score and reporters.
 - **NOTE**: All coding conventions strictly adhere to the **`$xxx`** standard (`snake_case`, `$import`/`$export`, `vpi.vtra` facade, status `int64` with registered `ERR_` codes).

@@ -35,18 +35,13 @@ Older helpers `style_lint_lower`, `style_lint_alnum`, `style_lint_starts_ci`, `s
 
 Command line: `vquality style [-C <folder>] [flake8 options] FILE|FOLDER...`.
 
-## Part `semantic_lint` (converted from pylint)
+## Part `semantic_lint` (the linter for Vetra sources)
 
-Part `semantic_lint` of the module `code_quality`; all parts share the facade `vpi.vtra`. `$import: $sd::code_quality;`  (`--root sd=<vetra>/std/devtools`).
+Part `semantic_lint` of the module `code_quality`; all parts share the facade `vpi.vtra`. The part lints `.vtra` sources (the rule catalog of `docs/std/core/std-lint-and-analysis-library.md` section 4); it is not a port of pylint. The command is `vsem` (`vetra/vdk/tools/vsem/vsem.vtra`).
 
+Types: `SvCfg { level (one per rule), cyclomatic, arguments, fn_lines, nesting, file_lines }`, `SvDiag { rule, line, col, text }`.
 
-| Final spelling in the document | Spelling here | Removal condition |
-| :--- | :--- | :--- |
-| `Result[T, E]`, `Message` lists | status `int64` (0 success, else `ERR_SEMANTIC_LINT_*`) and out parameters | generics, lists |
-| score as `float` | hundredths in `uint64` (`score_centi`) | floating point |
-| message symbol strings | letter code and number out parameters | enums with payloads |
-
-Functions: `semantic_lint_eq`, `semantic_lint_starts`, `semantic_lint_find`, `semantic_lint_msg_bit(id, &bit)`, `semantic_lint_symbol_find(name, &letter, &number)`, `semantic_lint_option_default(name, &v)`, `semantic_lint_score_centi(fatal, error, warning, refactor, convention, statements, &score)`, `semantic_lint_count_names`, `semantic_lint_pragma_scan(line, &kind, &names)`, stubs `semantic_lint_check_source`, `semantic_lint_check_paths`, `semantic_lint_tree_parse`, `semantic_lint_load_rcfile`, `semantic_lint_load_plugin`, `semantic_lint_run_parallel`, `semantic_lint_package_diagram`, `semantic_lint_duplicate_scan`.
+Functions: `semantic_lint_check_source(src, &cfg, &out) -> int64` (the diagnostics in the order of the lines), `semantic_lint_load_config(text, &cfg, &bad_line) -> bool` (lines `rule = level` and `thresholds.name = N`), `semantic_lint_main(argv, names, sources, &out, &err) -> int64` (options `--allow=R --warn=R --deny=R --forbid=R --deny-warnings --message-format=short|json --list-rules --max-*`; exit 0, 2, 9), `sv_cfg_new`, `sv_rule_find(name)`, `sv_rule_id/name/group(r)`, `sv_scan(src) -> SvSrc` (units with lines, columns and matching brackets). Levels `SV_LV_ALLOW/WARN/DENY/FORBID`; `SV_RULES` is the number of rules.
 
 ## Part `security_lint` (converted from bandit)
 
