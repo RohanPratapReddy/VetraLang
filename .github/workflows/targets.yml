@@ -306,6 +306,13 @@ jobs:
           path: images
       - name: Run (the images carry their own ad hoc signature; no Apple identity is used)
         run: sh images/run.sh ${{ matrix.target }}
+      - name: Crash reports of the programs that ended on a signal
+        if: failure()
+        run: |
+          sleep 15
+          for f in $(ls -t "$HOME"/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -4); do
+            echo "=== $f"; head -c 6000 "$f"; echo
+          done
 
   seeds_arm64:
     name: seed chains on ARM64
