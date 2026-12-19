@@ -1,0 +1,301 @@
+$lang: 6;
+# memory_line_profile.vtra : a memory profiler (memory_profiler and mprof) over the resident set size that /proc reports.
+#   memory_line_memory_usage(pid, &kib)                  VmRSS of a process (0 as pid: this process)
+#   memory_line_run(args, interval_ms, dat path)         runs a program (args[0], searched on PATH) and samples its memory until it ends, into a mprofile .dat file; the exit status is returned in code
+#   memory_line_show(dat path, &mut out)                 the samples as a table
+#   memory_line_plot(dat path, width, height, &mut out)  an ASCII chart of the samples
+#   memory_line_list(&mut names) / memory_line_clean(&count)   the mprofile_*.dat files of the current folder
+#   memory_line_choose_backend(name)                     "proc" or "posix" (the only backend: /proc)
+# Line by line: the language has no trace hook, so the program marks its lines with memory_line_mark(&mut p, line) and memory_line_show_results(&p, source path, &mut out) prints the table.
+$import: ./errors;
+$import: ./usage;
+$import: ../probe;
+$import: ../../../../tools/tool_support/host_io::*;
+$import: ../../../../tools/tool_support/host_proc::*;
+
+$fn:"memory_line_memory_usage"(uint64 pid, &uint64 kib) -> int64 {
+    $var: uint64 p <- pid;
+    $var: uint64 v <- 0;
+    $if (p == 0) { p <- h_pid() as uint64; }
+    v <- probe_status_kib(p, "VmRSS");
+    $if (v == 0) { $ret ERR_MEMORY_LINE_PROFILER_PARSE_FAILED; }
+    *kib <- v;
+    $ret 0;
+}
+$fn:"memory_line_choose_backend"(&[uint8] name) -> int64 {
+    $var: $list[uint8] n <- probe_copy(name);
+    $if (probe_same(&n, "proc") || probe_same(&n, "posix")) { $ret 0; }
+    $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT;
+}
+# KiB as "%.6f MiB" (the number form of mprofile files)
+$fn:"memory_line_mib6"(&mut $list[uint8] out, uint64 kib) -> void { probe_fixed(out, (kib * 1000000 + 512) // 1024, 6, 0); }
+$fn:"memory_line_run"(&$list[str] args, uint64 interval_ms, &[uint8] dat_path, &int64 code) -> int64 {
+    $var: $list[str] env <- probe_environment();
+    $var: $list[str] argv <- [];
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 kib <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 base <- 0;
+    $var: uint64 t <- 0;
+    $var: int64 pid <- 0;
+    $var: int64 ended <- 0;
+    $var: int64 status <- 0;
+    $if (args.len() == 0 || interval_ms == 0) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    $var: str program <- probe_find_program(args[0], &env);
+    $if (program.len == 0) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    argv.push(program);
+    i <- 1;
+    $while (i < args.len() as uint64) { argv.push(args[i]); i += 1; }
+    probe_text(&mut d, "CMDLINE");
+    i <- 0;
+    $while (i < args.len() as uint64) { d.push(32); probe_text(&mut d, args[i]); i += 1; }
+    d.push(10);
+    pid <- hp_spawn(&argv, &env);
+    $if (pid < 0) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    start <- probe_now_ns();
+    base <- h_now() as uint64;
+    $while (ended == 0) {
+        kib <- probe_status_kib(pid as uint64, "VmRSS");
+        $if (kib > 0) {
+            t <- probe_now_ns() - start;
+            probe_text(&mut d, "MEM "); memory_line_mib6(&mut d, kib); d.push(32);
+            probe_u64(&mut d, base + t // 1000000000); d.push('.'); probe_fixed(&mut d, 10000 + (t // 100000) % 10000, 0, 0);
+            # the leading 1 keeps the four decimals zero padded and is removed here
+            $var: uint64 at <- d.len() as uint64 - 5;
+            $var: uint64 k <- at;
+            $while (k + 1 < d.len() as uint64) { d[k] <- d[k + 1]; k += 1; }
+            d.pop();
+            d.push(10);
+        }
+        ended <- hp_poll(pid, &mut status);
+        $if (ended == 0) { probe_sleep_ns(interval_ms * 1000000); }
+    }
+    *code <- status;
+    $if (!probe_write_file(dat_path, &d)) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    $ret 0;
+}
+# the MEM samples of a .dat file: KiB and nanoseconds since the first sample
+$fn:"memory_line_read"(&[uint8] path, &mut $list[uint64] kib, &mut $list[uint64] at_ms) -> int64 {
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 mib <- 0;
+    $var: uint64 frac <- 0;
+    $var: uint64 scale <- 0;
+    $var: uint64 sec <- 0;
+    $var: uint64 ms <- 0;
+    $var: uint64 first <- 0;
+    $if (!probe_read_file(path, &mut d)) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    $while (i < d.len() as uint64) {
+        $if (i + 4 < d.len() as uint64 && d[i] == 'M' && d[i + 1] == 'E' && d[i + 2] == 'M' && d[i + 3] == ' ') {
+            i <- i + 4;
+            $if (!probe_parse_u64(&d, &i, &mib)) { $ret ERR_MEMORY_LINE_PROFILER_PARSE_FAILED; }
+            frac <- 0; scale <- 1000000;
+            $if (i < d.len() as uint64 && d[i] == '.') {
+                i += 1;
+                $while (i < d.len() as uint64 && d[i] >= '0' && d[i] <= '9') { $if (scale > 1) { scale <- scale // 10; frac <- frac + (d[i] - '0') as uint64 * scale; } i += 1; }
+            }
+            kib.push(((mib * 1000000 + frac) * 1024 + 500000) // 1000000);
+            $if (!probe_parse_u64(&d, &i, &sec)) { $ret ERR_MEMORY_LINE_PROFILER_PARSE_FAILED; }
+            ms <- 0; scale <- 1000;
+            $if (i < d.len() as uint64 && d[i] == '.') {
+                i += 1;
+                $while (i < d.len() as uint64 && d[i] >= '0' && d[i] <= '9') { $if (scale > 1) { scale <- scale // 10; ms <- ms + (d[i] - '0') as uint64 * scale; } i += 1; }
+            }
+            ms <- sec * 1000 + ms;
+            $if (at_ms.len() == 0) { first <- ms; }
+            $if (ms < first) { $ret ERR_MEMORY_LINE_PROFILER_PARSE_FAILED; }
+            at_ms.push(ms - first);
+        }
+        $while (i < d.len() as uint64 && d[i] != 10) { i += 1; }
+        i += 1;
+    }
+    $if (kib.len() == 0) { $ret ERR_MEMORY_LINE_PROFILER_PARSE_FAILED; }
+    $ret 0;
+}
+# KiB as MiB with one decimal and the unit, right aligned
+$fn:"memory_line_mib_text"(&mut $list[uint8] out, uint64 kib, uint64 width) -> void {
+    $var: Arr[uint8:32] t;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    memory_line_format_mib(kib, t[0:32], &n);
+    i <- n; $while (i < width) { out.push(32); i += 1; }
+    i <- 0; $while (i < n) { out.push(t[i]); i += 1; }
+}
+$fn:"memory_line_delta_text"(&mut $list[uint8] out, int64 delta_kib, uint64 width) -> void {
+    $var: $list[uint8] t <- [];
+    $var: uint64 i <- 0;
+    $if (delta_kib < 0) { t.push('-'); memory_line_mib_text(&mut t, (0 - delta_kib) as uint64, 0); } $else { memory_line_mib_text(&mut t, delta_kib as uint64, 0); }
+    i <- t.len() as uint64; $while (i < width) { out.push(32); i += 1; }
+    probe_bytes(out, &t);
+}
+$fn:"memory_line_show"(&[uint8] dat_path, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint64] kib <- [];
+    $var: $list[uint64] at <- [];
+    $var: int64 st <- memory_line_read(dat_path, &mut kib, &mut at);
+    $var: uint64 i <- 0;
+    $var: uint64 peak <- 0;
+    $var: uint64 idx <- 0;
+    $if (st != 0) { $ret st; }
+    probe_text(out, "   time (s)    memory usage     increment\n");
+    $while (i < kib.len() as uint64) {
+        probe_fixed(out, at[i], 3, 11); probe_text(out, "  "); memory_line_mib_text(out, kib[i], 14); probe_text(out, "  ");
+        $if (i == 0) { memory_line_delta_text(out, 0, 12); } $else { memory_line_delta_text(out, memory_line_increment(kib[i - 1], kib[i]), 12); }
+        out.push(10);
+        i += 1;
+    }
+    memory_line_peak(kib[0:kib.len()], &peak, &idx);
+    probe_text(out, "peak "); memory_line_mib_text(out, peak, 0); probe_text(out, " at "); probe_fixed(out, at[idx], 3, 0); probe_text(out, " s\n");
+    $ret 0;
+}
+$fn:"memory_line_plot"(&[uint8] dat_path, uint64 width, uint64 height, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint64] kib <- [];
+    $var: $list[uint64] at <- [];
+    $var: $list[uint64] cols <- [];
+    $var: int64 st <- memory_line_read(dat_path, &mut kib, &mut at);
+    $var: uint64 i <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 span <- 0;
+    $var: uint64 peak <- 0;
+    $var: uint64 idx <- 0;
+    $var: uint64 last <- 0;
+    $if (st != 0) { $ret st; }
+    $if (width < 2 || height < 2 || width > 1000 || height > 200) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    memory_line_peak(kib[0:kib.len()], &peak, &idx);
+    span <- at[at.len() - 1];
+    $while (c < width) { cols.push(0); c += 1; }
+    $while (i < kib.len() as uint64) {
+        c <- 0;
+        $if (span > 0) { c <- at[i] * (width - 1) // span; }
+        $if (kib[i] > cols[c]) { cols[c] <- kib[i]; }
+        i += 1;
+    }
+    # a column without a sample keeps the level of the one before it
+    c <- 0;
+    $while (c < width) { $if (cols[c] == 0) { cols[c] <- last; } last <- cols[c]; c += 1; }
+    r <- height;
+    $while (r > 0) {
+        $if (r == height) { memory_line_mib_text(out, peak, 12); } $else { probe_pad(out, "", 12); }
+        probe_text(out, " |");
+        c <- 0;
+        $while (c < width) {
+            $if (cols[c] * height > (r - 1) * peak) { out.push('#'); } $else { out.push(32); }
+            c += 1;
+        }
+        out.push(10);
+        r -= 1;
+    }
+    probe_pad(out, "0.0 MiB", 12); probe_text(out, " +");
+    c <- 0; $while (c < width) { out.push('-'); c += 1; }
+    probe_text(out, "\n              0"); c <- 1; $while (c + 8 < width) { out.push(32); c += 1; }
+    probe_fixed(out, span, 3, 6); probe_text(out, " s\n");
+    $ret 0;
+}
+$fn:"memory_line_is_profile"(str name) -> bool {
+    $var: str pre <- "mprofile_";
+    $var: uint64 i <- 0;
+    $if (name.len < 13) { $ret false; }
+    $while (i < 9) { $if (name[i] != pre[i]) { $ret false; } i += 1; }
+    $ret name[name.len - 4] == '.' && name[name.len - 3] == 'd' && name[name.len - 2] == 'a' && name[name.len - 1] == 't';
+}
+$fn:"memory_line_list"(&mut $list[str] names) -> int64 {
+    $var: $list[str] all <- [];
+    $var: uint64 i <- 0;
+    $if (!h_list_dir(".", 100000, &mut all)) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    h_sort(&mut all);
+    $while (i < all.len() as uint64) { $if (memory_line_is_profile(all[i])) { names.push(all[i]); } i += 1; }
+    $ret 0;
+}
+$fn:"memory_line_clean"(&uint64 removed) -> int64 {
+    $var: $list[str] names <- [];
+    $var: int64 st <- memory_line_list(&mut names);
+    $var: uint64 i <- 0;
+    *removed <- 0;
+    $if (st != 0) { $ret st; }
+    $while (i < names.len() as uint64) { $if (h_unlink(names[i])) { *removed <- *removed + 1; } i += 1; }
+    $ret 0;
+}
+
+# ---- line by line with explicit marks
+$struct:MemoryLineProfile {
+    $list[uint64] line;
+    $list[uint64] mem;       # KiB at the last occurrence
+    $list[uint64] inc;       # sum of growth attributed to the line (KiB, two's complement)
+    $list[uint64] hits;
+    uint64 previous;         # row of the last mark plus 1
+    uint64 last_kib;
+}
+# the memory used since the last mark belongs to the line marked then; call with the number of the statement about to run
+$fn:"memory_line_mark_kib"(&mut MemoryLineProfile p, uint64 line, uint64 kib) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 row <- 0;
+    $if (line == 0) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    $if (p.previous > 0) {
+        row <- p.previous - 1;
+        p.inc[row] <- wrapping_add(p.inc[row], wrapping_sub(kib, p.last_kib));
+        p.mem[row] <- kib;
+    }
+    row <- p.line.len() as uint64;
+    $while (i < p.line.len() as uint64) { $if (p.line[i] == line) { row <- i; } i += 1; }
+    $if (row == p.line.len() as uint64) { p.line.push(line); p.mem.push(kib); p.inc.push(0); p.hits.push(0); }
+    p.hits[row] <- p.hits[row] + 1;
+    p.previous <- row + 1;
+    p.last_kib <- kib;
+    $ret 0;
+}
+$fn:"memory_line_mark"(&mut MemoryLineProfile p, uint64 line) -> int64 {
+    $var: uint64 kib <- 0;
+    $var: int64 st <- memory_line_memory_usage(0, &kib);
+    $if (st != 0) { $ret st; }
+    $ret memory_line_mark_kib(p, line, kib);
+}
+# closes the last line
+$fn:"memory_line_finish_kib"(&mut MemoryLineProfile p, uint64 kib) -> void {
+    $var: uint64 row <- 0;
+    $if (p.previous == 0) { $ret; }
+    row <- p.previous - 1;
+    p.inc[row] <- wrapping_add(p.inc[row], wrapping_sub(kib, p.last_kib));
+    p.mem[row] <- kib;
+    p.previous <- 0;
+}
+$fn:"memory_line_finish"(&mut MemoryLineProfile p) -> void {
+    $var: uint64 kib <- 0;
+    $if (memory_line_memory_usage(0, &kib) == 0) { memory_line_finish_kib(p, kib); }
+}
+$fn:"memory_line_show_results"(&MemoryLineProfile p, &[uint8] source_path, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] src <- [];
+    $var: bool have <- probe_read_file(source_path, &mut src);
+    $var: uint64 first <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 line <- 1;
+    $var: uint64 row <- 0;
+    $if (p.line.len() == 0) { $ret ERR_MEMORY_LINE_PROFILER_INVALID_ARGUMENT; }
+    first <- p.line[0];
+    $while (i < p.line.len() as uint64) { $if (p.line[i] < first) { first <- p.line[i]; } $if (p.line[i] > last) { last <- p.line[i]; } i += 1; }
+    probe_text(out, "Filename: "); $var: $list[uint8] sp <- probe_copy(source_path); probe_bytes(out, &sp);
+    probe_text(out, "\n\nLine #    Mem usage    Increment  Occurrences   Line Contents\n=============================================================\n");
+    n <- first;
+    $while (n <= last) {
+        row <- 0; i <- 0;
+        $while (i < p.line.len() as uint64) { $if (p.line[i] == n) { row <- i + 1; } i += 1; }
+        probe_fixed(out, n, 0, 6);
+        $if (row > 0) {
+            memory_line_mib_text(out, p.mem[row - 1], 13);
+            memory_line_delta_text(out, p.inc[row - 1] as int64, 13);
+            probe_fixed(out, p.hits[row - 1], 0, 13);
+        } $else { probe_pad(out, "", 39); }
+        probe_text(out, "   ");
+        $if (have) {
+            $while (k < src.len() as uint64 && line < n) { $if (src[k] == 10) { line += 1; } k += 1; }
+            $var: uint64 j <- k;
+            $while (j < src.len() as uint64 && src[j] != 10) { out.push(src[j]); j += 1; }
+        }
+        out.push(10);
+        n += 1;
+    }
+    $ret 0;
+}

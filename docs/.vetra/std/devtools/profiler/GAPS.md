@@ -120,29 +120,18 @@ Statuses: `built` (real logic, tested), `subset` (real logic for part of the beh
 
 ## Part `memory_line` (converted from memory_profiler)
 
-Legacy library. Statuses: `built`, `subset`, `stub`, `out-of-scope`. Small gate: `tests/stdlib/memory_line_profiler`.
+Reads `/proc`. Line profiling uses explicit marks (the language has no trace hook). Checked by `tests/vdk/vlib_run/memory_line_test.vtra`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `memory_usage` (`proc`, `interval`, `timeout`, `timestamps`, `include_children`, `multiprocess`, `max_usage`, `retval`, `stream`, `backend`) | stub | `memory_line_memory_usage`, process reads |
-| `profile` decorator (`precision`, `stream`, `backend`) | stub | `memory_line_profile_function` |
-| `LineProfiler`, `LineProfiler.add_function`, `enable`, `disable`, `__call__` | stub | trace hook |
-| `show_results` | stub | `memory_line_show_results`, text table |
-| `choose_backend`, backends `psutil`, `psutil_pss`, `psutil_uss`, `posix`, `tracemalloc` | stub | `memory_line_choose_backend` |
-| `MemTimer`, `_get_memory`, `_get_child_memory` | stub | sampler process |
-| `TimeStamper`, `timestamp` decorator | stub | `mprof` timing |
-| `CodeMap`, `LineProfiler.code_map` | out-of-scope | record store; `core/profiling_inspection` |
-| `memory_profiler.exec_with_profiler`, `run`, `run_module_with_profiler` | stub | `memory_line_run` |
-| `%mprun`, `%memit`, `load_ext memory_profiler` | out-of-scope | notebook front end |
-| `mprof run`, `--interval`, `--multiprocess`, `--include-children`, `--timestamp`, `--backend`, `--python` | stub | `memory_line_run` |
-| `mprof plot`, `--output`, `--flame`, `--slope`, `--title`, `--window` | stub | `memory_line_plot`, graphics |
-| `mprof list`, `clean`, `rm` | stub | `memory_line_list`, `memory_line_clean`, file listing |
-| `Increment` column | built | `memory_line_increment` |
-| `Mem usage` text, `%6.1f MiB` | subset | `memory_line_format_mib`, no width padding |
-| peak of a series (`max_usage`) | built | `memory_line_peak` |
-| `VmRSS` of `/proc/PID/status` | built | `memory_line_parse_vmrss` |
-| `statm` pages to KiB (posix backend) | built | `memory_line_pages_to_kib` |
-| `.dat` mprofile files (`MEM`, `FUNC`, `CHLD`, `CMDLINE` lines) | out-of-scope | floats, files |
+| `memory_usage(pid)` | subset | one VmRSS reading per call; no children or timestamps options |
+| `mprof run` | built | `memory_line_run(args, interval_ms, dat)`; own `.dat` in mprofile form |
+| `mprof plot` | subset | ASCII chart, `memory_line_plot` |
+| `mprof list`, `clean` | built | `mprofile_*.dat` in the current folder |
+| `profile` decorator, `show_results` | subset | `memory_line_mark` / `memory_line_show_results`, memory_profiler column layout |
+| `choose_backend` | subset | only `proc`/`posix` |
+| Increment, MiB text, peak, VmRSS parse, pages to KiB | built | `usage.vtra` |
+| `tracemalloc`/`psutil` backends, `include_children`, `multiprocess`, decorators, IPython magics, graphical plot | out-of-scope | need hooks, libraries or a display |
 
 ## Part `stack_sampler` (converted from py-spy)
 

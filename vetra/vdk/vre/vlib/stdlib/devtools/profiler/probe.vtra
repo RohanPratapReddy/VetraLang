@@ -89,4 +89,66 @@ $fn:"probe_read_file"(&[uint8] path, &mut $list[uint8] data) -> bool {
 $fn:"probe_write_file"(&[uint8] path, &$list[uint8] data) -> bool {
     $ret h_write_atomic(probe_str(path), data, 420);
 }
+
+# the environment of this process as NAME=value texts (/proc/self/environ)
+$fn:"probe_environment"() -> $list[str] {
+    $var: $list[uint8] data <- [];
+    $var: $list[str] env <- [];
+    $var: uint64 a <- 0;
+    $var: uint64 i <- 0;
+    h_read_file_follow("/proc/self/environ", 1048576, &mut data);
+    $while (i < data.len() as uint64) {
+        $if (data[i] == 0) { $if (i > a) { env.push(h_str_range(&data, a, i)); } a <- i + 1; }
+        i += 1;
+    }
+    $ret env;
+}
+# the program a name runs: the name itself when it holds a slash, else the first executable of that name in a PATH folder; empty when there is none
+$fn:"probe_find_program"(str name, &$list[str] env) -> str {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 a <- 0;
+    $while (k < name.len) { $if (name[k] == '/') { $ret name; } k += 1; }
+    $while (i < env.len() as uint64) {
+        $var: str e <- env[i];
+        $if (e.len > 5 && e[0] == 'P' && e[1] == 'A' && e[2] == 'T' && e[3] == 'H' && e[4] == '=') {
+            a <- 5; k <- 5;
+            $while (k <= e.len) {
+                $if (k == e.len || e[k] == ':') {
+                    $if (k > a) {
+                        $var: str full <- h_join(e[a:k], name);
+                        $if (h_access(full, 1)) { $ret full; }
+                    }
+                    a <- k + 1;
+                }
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+    $ret "";
+}
+# the resident set size in KiB of a process, 0 when it cannot be read
+$fn:"probe_status_kib"(uint64 pid, str key) -> uint64 {
+    $var: $list[uint8] path <- [];
+    $var: $list[uint8] data <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    probe_text(&mut path, "/proc/"); probe_u64(&mut path, pid); probe_text(&mut path, "/status");
+    $if (h_read_file_follow(h_str_range(&path, 0, path.len() as uint64), 65536, &mut data) < 0) { $ret 0; }
+    $while (i < data.len() as uint64) {
+        k <- 0;
+        $while (k < key.len && i + k < data.len() as uint64 && data[i + k] == key[k]) { k += 1; }
+        $if (k == key.len) {
+            i <- i + k;
+            $while (i < data.len() as uint64 && (data[i] == ':' || data[i] == 32 || data[i] == 9)) { i += 1; }
+            probe_parse_u64(&data, &i, &v);
+            $ret v;
+        }
+        $while (i < data.len() as uint64 && data[i] != 10) { i += 1; }
+        i += 1;
+    }
+    $ret 0;
+}
 $export: $all;
