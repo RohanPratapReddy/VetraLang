@@ -30,4 +30,20 @@ $fn: hd_write(fd: int64, data: &$list[uint8]) -> bool {
 }
 $fn: hd_read(fd: int64, out: &mut $list[uint8], max: uint64, timeout_ms: int64) -> int64 { $ret hn_recv(fd, out, max, timeout_ms); }
 $fn: hd_close(fd: int64) -> void { $sys_close(fd); }
+# a connected Unix domain stream socket to path (at most 107 bytes), or -1 (the descriptor works with hn_send, hn_recv and hn_close)
+$fn: hd_connect_unix(path: str, timeout_ms: int64) -> int64 {
+    $if (path.length == 0 || path.length > 107) { $ret 0 - 1; }
+    $var: ptr block <- $sys_mmap(4096) as ptr;
+    $var: uint64 i <- 0;
+    $while (i < 110) { store_u8(block + i, 0); i <- i + 1; }
+    store_u8(block, 1);
+    i <- 0;
+    $while (i < path.length) { store_u8(block + 2 + i, path.byte_at(i)); i <- i + 1; }
+    $var: int64 fd <- $host_socket(1, 1, 0);
+    $if (fd < 0) { $sys_munmap(block, 4096); $ret 0 - 1; }
+    $var: int64 r <- $host_connect(fd, block, 110);
+    $sys_munmap(block, 4096);
+    $if (r < 0) { $sys_close(fd); $ret 0 - 1; }
+    $ret fd;
+}
 $export: $all;

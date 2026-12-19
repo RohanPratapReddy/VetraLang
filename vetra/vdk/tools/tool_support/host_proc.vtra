@@ -1,0 +1,36 @@
+$lang: 6;
+# host_proc.vtra : child processes that are not waited for at once: start one, ask whether it ended, signal it. It lives under tools/ because the process words are host words.
+$import: ./host_io::*;
+
+# starts args[0] (a program path, no search, no shell) with the environment given as NAME=value texts; the pid, or -1
+$fn: hp_spawn(args: &$list[str], env: &$list[str]) -> int64 {
+    $if (args.len() == 0) { $ret 0 - 1; }
+    $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
+    $var: uint64 i <- 0;
+    $while (i < args.len()) { store_i64((block as ptr) + i * 8, h_cstr(args[i]) as int64); i <- i + 1; }
+    store_i64((block as ptr) + args.len() * 8, 0);
+    $var: ptr environment <- (block as ptr) + (args.len() + 1) * 8;
+    i <- 0;
+    $while (i < env.len()) { store_i64(environment + i * 8, h_cstr(env[i]) as int64); i <- i + 1; }
+    store_i64(environment + env.len() * 8, 0);
+    $var: ptr program <- h_cstr(args[0]);
+    $var: int64 child <- $host_fork();
+    $if (child == 0) {
+        $host_execve(program, block as ptr, environment);
+        $sys_exit(127);
+    }
+    $ret child;
+}
+# 1 when the child has ended (code receives the exit status, or 128 + the signal), 0 when it still runs, -1 when it is not a child
+$fn: hp_poll(pid: int64, code: &mut int64) -> int64 {
+    $var: int64 word <- $sys_mmap(4096);
+    $var: int64 got <- $host_wait4(pid, word as ptr, 1, 0);
+    $var: int64 status <- load_u32(word as ptr) as int64;
+    $sys_munmap(word as ptr, 4096);
+    $if (got == 0) { $ret 0; }
+    $if (got != pid) { $ret 0 - 1; }
+    $if ((status & 127) != 0) { *code <- 128 + (status & 127); } $else { *code <- (status >&s 8) & 255; }
+    $ret 1;
+}
+$fn: hp_kill(pid: int64, sig: int64) -> bool { $ret $host_kill(pid, sig) == 0; }
+$export: $all;

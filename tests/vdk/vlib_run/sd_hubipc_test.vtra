@@ -1,0 +1,33 @@
+$lang: 6;
+# sd_hubipc_test.vtra : the hub-ipc client against tests/vdk/vlib_run/data/mock_hubipc.py listening on hubipc_test.sock in the working directory; skipped when that is not running.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/hubipc;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: is(b: &$list[uint8], s: str) -> bool {
+    $if (b.len() != s.length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { $if (b[i] != s.byte_at(i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: main() -> int32 {
+    $var: SdHubIpc ipc <- SdHubIpc { fd: 0 - 1, arena_bytes: 0, timeout_ms: 0 };
+    $if (sd_hub_ipc_connect("hubipc_test.sock", 4096, 1000, &mut ipc) != 0) { say("hub-ipc tests skipped: run tests/vdk/vlib_run/data/mock_hubipc.py hubipc_test.sock\n"); $ret 0; }
+    $var: $list[uint8] reply <- [];
+    check(sd_hub_ipc_call(&mut ipc, "rust", &[97, 98, 99], &mut reply) == 0 && is(&reply, "rust:cba"), "request and reply");
+    check(sd_hub_ipc_call(&mut ipc, "python", &[], &mut reply) == 0 && is(&reply, "python:"), "empty payload");
+    $var: $list[uint8] big <- [];
+    $var: uint64 i <- 0;
+    $while (i < 200000) { big.push((i % 251) as uint8); i <- i + 1; }
+    check(sd_hub_ipc_call(&mut ipc, "go", &big, &mut reply) == 0 && reply.len() == 200003 && reply[3] == big[199999] && reply[200002] == big[0], "large payload both ways");
+    check(sd_hub_ipc_call(&mut ipc, "bad", &[1], &mut reply) == ERR_SD_BAD_ARGUMENT, "error frame");
+    check(sd_hub_ipc_call(&mut ipc, "", &[1], &mut reply) == ERR_SD_BAD_ARGUMENT, "empty plane");
+    $var: uint64 end <- 0;
+    check(sd_hub_ipc_arena_check(&ipc, 1000, 96, &mut end) == 0 && end == 1096 && sd_hub_ipc_arena_check(&ipc, 4000, 97, &mut end) == ERR_SD_BAD_ARGUMENT && sd_hub_ipc_arena_check(&ipc, 5000, 1, &mut end) == ERR_SD_BAD_ARGUMENT, "arena bounds");
+    sd_hub_ipc_close(&mut ipc);
+    check(sd_hub_ipc_call(&mut ipc, "rust", &[1], &mut reply) == ERR_SD_BAD_ARGUMENT, "closed");
+    check(sd_hub_ipc_connect("no-such.sock", 1, 100, &mut ipc) == ERR_SD_BAD_ARGUMENT, "no daemon");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

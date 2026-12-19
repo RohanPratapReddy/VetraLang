@@ -1,0 +1,53 @@
+$lang: 6;
+# hubipc.vtra : the client of the hub-ipc daemon (docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md, section 5): a Unix domain stream socket
+# (default /run/swarm/hub-ipc.sock) carrying frames: u32 big endian length of what follows, then one byte of kind (1 request, 2 reply, 3 error), then for a request
+# a one byte plane tag length, the plane tag (rust, go, python ...) and the payload. The daemon's wire format is not in the document, so this is the format of this
+# module. The memfd arena of the document (zero copy hand over of a file descriptor with SCM_RIGHTS) is not built: payloads are copied through the socket, and
+# sd_hub_ipc_arena_check only does the bounds arithmetic the document's zero_copy_pass_fd returns (offset + len inside the arena).
+#   sd_hub_ipc_connect(path, arena_bytes, timeout_ms, ipc) -> int64      sd_hub_ipc_call(ipc, plane, payload, reply) -> int64      sd_hub_ipc_close(ipc)
+#   sd_hub_ipc_arena_check(ipc, offset, len, end) -> int64
+$import: ./errors;
+$import: ../../../../tools/tool_support/host_net::*;
+$import: ../../../../tools/tool_support/host_dev::*;
+
+$struct: SdHubIpc { int64 fd; uint64 arena_bytes; int64 timeout_ms; }
+$fn: sd_hub_ipc_connect(path: str, arena_bytes: uint64, timeout_ms: int64, ipc: &mut SdHubIpc) -> int64 {
+    ipc.fd <- hd_connect_unix(path, timeout_ms);
+    ipc.arena_bytes <- arena_bytes;
+    ipc.timeout_ms <- timeout_ms;
+    $if (ipc.fd < 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $ret 0;
+}
+$fn: sd_hub_ipc_close(ipc: &mut SdHubIpc) -> void { $if (ipc.fd >= 0) { hn_close(ipc.fd); ipc.fd <- 0 - 1; } }
+$fn: _hi_u32(o: &mut $list[uint8], v: uint64) -> void {
+    o.push(((v >&s 24) & 255) as uint8); o.push(((v >&s 16) & 255) as uint8); o.push(((v >&s 8) & 255) as uint8); o.push((v & 255) as uint8);
+}
+# sends a request for a plane and waits for the reply; the status is 0 with the reply payload, or ERR_SD_BAD_ARGUMENT (the daemon answered kind 3, the connection broke, a frame was too large)
+$fn: sd_hub_ipc_call(ipc: &mut SdHubIpc, plane: str, payload: &$list[uint8], reply: &mut $list[uint8]) -> int64 {
+    *reply <- [];
+    $if (ipc.fd < 0 || plane.length == 0 || plane.length > 255 || payload.len() > 16777216) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: $list[uint8] f <- [];
+    _hi_u32(&mut f, 2 + plane.length + payload.len() as uint64);
+    f.push(1);
+    f.push(plane.length as uint8);
+    $var: uint64 i <- 0;
+    $while (i < plane.length) { f.push(plane.byte_at(i)); i <- i + 1; }
+    i <- 0;
+    $while (i < payload.len()) { f.push(payload[i]); i <- i + 1; }
+    $if (!hn_send(ipc.fd, &f)) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: $list[uint8] buf <- [];
+    $while (buf.len() < 4) { $if (hn_recv(ipc.fd, &mut buf, 4096, ipc.timeout_ms) <= 0) { $ret ERR_SD_BAD_ARGUMENT; } }
+    $var: uint64 n <- ((buf[0] as uint64) <&s 24) | ((buf[1] as uint64) <&s 16) | ((buf[2] as uint64) <&s 8) | (buf[3] as uint64);
+    $if (n < 1 || n > 16777217) { $ret ERR_SD_BAD_ARGUMENT; }
+    $while (buf.len() < 4 + n) { $if (hn_recv(ipc.fd, &mut buf, 65536, ipc.timeout_ms) <= 0) { $ret ERR_SD_BAD_ARGUMENT; } }
+    $if (buf[4] != 2) { $ret ERR_SD_BAD_ARGUMENT; }
+    i <- 5;
+    $while (i < 4 + n) { reply.push(buf[i]); i <- i + 1; }
+    $ret 0;
+}
+$fn: sd_hub_ipc_arena_check(ipc: &SdHubIpc, offset: uint64, len: uint64, end: &mut uint64) -> int64 {
+    $if (len == 0 || offset > ipc.arena_bytes || len > ipc.arena_bytes - offset) { $ret ERR_SD_BAD_ARGUMENT; }
+    *end <- offset + len;
+    $ret 0;
+}
+$export: $all;

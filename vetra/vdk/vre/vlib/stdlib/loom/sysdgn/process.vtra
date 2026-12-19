@@ -1,0 +1,75 @@
+$lang: 6;
+# process.vtra : the local process supervisor of the process control plane (docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md, section 2). It starts the
+# daemons of a node, notices when they end, restarts them by policy with an exponential back off (sd_backoff_ms), and stops them with SIGTERM and then SIGKILL after a grace
+# period. The document's PROCESS-LAYER (PostgreSQL tables, Redis claims, Mongo mirror) is a shared store between nodes and is not built: this supervisor keeps its table in memory.
+# Policies: 0 never restart, 1 restart after a failure (nonzero status or a signal), 2 always restart. A program that ended more than max_restarts times in a row is failed for good.
+#   sd_process_ctl_new() -> SdProcCtl
+#   sd_process_control_start(ctl, name, args, policy, max_restarts, now_ms) -> int64     register and start; 0 or ERR_SD_BAD_ARGUMENT (name taken, spawn failed)
+#   sd_process_tick(ctl, now_ms)         reap, restart, finish stops; call it regularly
+#   sd_process_stop(ctl, name, now_ms, grace_ms) -> int64     SIGTERM now, SIGKILL from a later tick when the grace period has passed
+#   sd_process_state(ctl, name) -> uint64     0 unknown, 1 running, 2 waiting to restart, 3 exited (not restarted), 4 failed for good, 5 stopping, 6 stopped
+$import: ./errors;
+$import: ./template;
+$import: ./components;
+$import: ../../../../tools/tool_support/host_proc::*;
+
+$struct: SdProc { str name; $list[str] args; uint64 policy; uint64 max_restarts; uint64 restarts; int64 pid; uint64 state; uint64 next_start; int64 last_code; uint64 kill_at; bool stop_requested; uint64 base_ms; }
+$struct: SdProcCtl { $list[SdProc] procs; }
+$fn: sd_process_ctl_new() -> SdProcCtl { $ret SdProcCtl { procs: [] }; }
+$fn: _pc_find(c: &SdProcCtl, name: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < c.procs.len()) { $if (_tp_eq(c.procs[i].name, name)) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: sd_process_control_start(c: &mut SdProcCtl, name: str, args: &$list[str], policy: uint64, max_restarts: uint64, now_ms: uint64) -> int64 {
+    $if (args.len() == 0 || policy > 2 || _pc_find(c, name) >= 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: $list[str] none <- [];
+    $var: int64 pid <- hp_spawn(args, &none);
+    $if (pid < 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    c.procs.push(SdProc { name: name, args: args.clone(), policy: policy, max_restarts: max_restarts, restarts: 0, pid: pid, state: 1, next_start: 0, last_code: 0, kill_at: 0, stop_requested: false, base_ms: 100 });
+    $ret 0;
+}
+$fn: sd_process_tick(c: &mut SdProcCtl, now_ms: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.procs.len()) {
+        $if (c.procs[i].state == 1 || c.procs[i].state == 5) {
+            $var: int64 code <- 0;
+            $var: int64 r <- hp_poll(c.procs[i].pid, &mut code);
+            $if (r == 1 || r < 0) {
+                c.procs[i].last_code <- code;
+                c.procs[i].pid <- 0 - 1;
+                $if (c.procs[i].stop_requested) { c.procs[i].state <- 6; }
+                $else {
+                    $var: bool again <- c.procs[i].policy == 2 || (c.procs[i].policy == 1 && code != 0);
+                    $if (!again) { c.procs[i].state <- 3; }
+                    $elif (c.procs[i].restarts >= c.procs[i].max_restarts) { c.procs[i].state <- 4; }
+                    $else {
+                        c.procs[i].state <- 2;
+                        c.procs[i].next_start <- now_ms + sd_backoff_ms(c.procs[i].restarts, c.procs[i].base_ms, 30000);
+                    }
+                }
+            } $elif (c.procs[i].state == 5 && now_ms >= c.procs[i].kill_at) { hp_kill(c.procs[i].pid, 9); }
+        } $elif (c.procs[i].state == 2 && now_ms >= c.procs[i].next_start) {
+            $var: $list[str] none <- [];
+            $var: int64 pid <- hp_spawn(&c.procs[i].args, &none);
+            c.procs[i].restarts <- c.procs[i].restarts + 1;
+            $if (pid < 0) { c.procs[i].state <- 4; } $else { c.procs[i].pid <- pid; c.procs[i].state <- 1; }
+        }
+        i <- i + 1;
+    }
+}
+$fn: sd_process_stop(c: &mut SdProcCtl, name: str, now_ms: uint64, grace_ms: uint64) -> int64 {
+    $var: int64 at <- _pc_find(c, name);
+    $if (at < 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: uint64 i <- at as uint64;
+    c.procs[i].stop_requested <- true;
+    $if (c.procs[i].state == 1) { hp_kill(c.procs[i].pid, 15); c.procs[i].state <- 5; c.procs[i].kill_at <- now_ms + grace_ms; }
+    $elif (c.procs[i].state == 2) { c.procs[i].state <- 6; }
+    $ret 0;
+}
+$fn: sd_process_state(c: &SdProcCtl, name: str) -> uint64 {
+    $var: int64 at <- _pc_find(c, name);
+    $if (at < 0) { $ret 0; }
+    $ret c.procs[at as uint64].state;
+}
+$export: $all;

@@ -1,0 +1,47 @@
+$lang: 6;
+# sd_process_test.vtra : the process supervisor with real child processes (/bin/true, /bin/false, /bin/sleep).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/process;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$import: ../../../vetra/vdk/tools/tool_support/host_net::*;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+# runs the supervisor for n rounds of 30 ms real time, the clock advancing 1000 ms per round
+$fn: spin(c: &mut SdProcCtl, from: uint64, n: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < n) { hn_sleep(30); sd_process_tick(c, from + i * 1000); i <- i + 1; }
+    $ret from + n * 1000;
+}
+$fn: main() -> int32 {
+    $var: SdProcCtl c <- sd_process_ctl_new();
+    $var: uint64 now <- 0;
+    check(sd_process_control_start(&mut c, "ok", &["/bin/true"], 0, 3, now) == 0, "start");
+    check(sd_process_control_start(&mut c, "ok", &["/bin/true"], 0, 3, now) == ERR_SD_BAD_ARGUMENT, "name taken");
+    check(sd_process_control_start(&mut c, "none", &[], 0, 3, now) == ERR_SD_BAD_ARGUMENT, "no program");
+    check(sd_process_state(&c, "ok") == 1 && sd_process_state(&c, "nothing") == 0, "running, unknown");
+    now <- spin(&mut c, now, 4);
+    check(sd_process_state(&c, "ok") == 3 && c.procs[0].last_code == 0, "ended and not restarted");
+    # on failure: restarted with a back off until the budget is used
+    check(sd_process_control_start(&mut c, "bad", &["/bin/false"], 1, 2, now) == 0, "failing program");
+    now <- spin(&mut c, now, 12);
+    check(sd_process_state(&c, "bad") == 4 && c.procs[1].restarts == 2 && c.procs[1].last_code == 1, "failed for good after two restarts");
+    # a missing program ends with 127
+    check(sd_process_control_start(&mut c, "missing", &["/no/such/program"], 1, 0, now) == 0, "missing program");
+    now <- spin(&mut c, now, 4);
+    check(sd_process_state(&c, "missing") == 4 && c.procs[2].last_code == 127, "status 127");
+    # success is not restarted under the on-failure policy but is under always
+    check(sd_process_control_start(&mut c, "once", &["/bin/true"], 1, 5, now) == 0 && sd_process_control_start(&mut c, "again", &["/bin/true"], 2, 2, now) == 0, "policies");
+    now <- spin(&mut c, now, 12);
+    check(sd_process_state(&c, "once") == 3 && c.procs[3].restarts == 0, "on failure does not restart success");
+    check(sd_process_state(&c, "again") == 4 && c.procs[4].restarts == 2, "always restarts until the budget ends");
+    # a long running program, stopped
+    check(sd_process_control_start(&mut c, "sleeper", &["/bin/sleep", "30"], 2, 5, now) == 0, "sleeper");
+    now <- spin(&mut c, now, 3);
+    check(sd_process_state(&c, "sleeper") == 1 && c.procs[5].pid > 0, "still running");
+    check(sd_process_stop(&mut c, "sleeper", now, 5000) == 0 && sd_process_state(&c, "sleeper") == 5, "stopping");
+    now <- spin(&mut c, now, 3);
+    check(sd_process_state(&c, "sleeper") == 6 && c.procs[5].last_code == 143, "ended by SIGTERM, stays stopped");
+    check(sd_process_stop(&mut c, "unknown", now, 1) == ERR_SD_BAD_ARGUMENT, "stop of an unknown name");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}
