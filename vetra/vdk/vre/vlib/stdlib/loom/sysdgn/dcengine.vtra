@@ -1,0 +1,257 @@
+$lang: 6;
+# dcengine.vtra : the DComputeEngine message handler (docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md section 4): the 14 messages of dcompute.v1, the task lease
+# lifecycle of dcompute.vtra (sd_lease_next), epoch fencing, the quorum lease mode (SWIM + HRW electorate) and the four way handoff. It is a state machine that does no input or output:
+# sd_dcompute_handle takes one message and appends the answers to an output list, sd_dcompute_tick moves the clock (heartbeats, lease expiry, takeover), so any transport and the
+# simulated network of the tests can drive it. The message layout (SdDcMsg) is this module's decision; the document names the 14 messages, the modes, the handoff kinds and the fencing rule.
+# Lease mode 3 (quorum): the electorate is the list of node ids given at start. The task's home is the electorate member with the highest HRW score for the task id. A candidate asks the
+# electorate for votes (claim, epoch e); a voter grants when e is above every epoch it has voted for or seen and no other holder has a live lease; a majority of the electorate makes the
+# candidate holder at epoch e. The holder sends heartbeats; a voter that has not heard of a live lease for lease_ttl_ms drops the holder and the next HRW member of the live set claims with epoch + 1.
+# Modes 1 (central) and 2 (shard Raft) need a coordinator service and a Raft log and are not built; they are refused at start.
+# Four way handoff of a running task (planned, failure, steal, gang all use the same exchange): propose (holder to destination), ready (destination to holder), commit (holder to destination with
+# epoch + 1, after which the holder stops), ack (destination to holder). Writes with the old epoch are refused with ERR_FENCED_EPOCH from then on.
+# Task states are those of sd_lease_next (0 idle .. 8 failed) plus 9, a task this node handed off. Message types: 1 submit 2 ack 3 heartbeat 4 checkpoint 5 handoff_propose 6 handoff_ready 7 handoff_commit 8 result 9 error 10 cancel 11 lease_claim 12 lease_vote 13 handshake 14 node_status
+#   sd_dcompute_engine_start(e, node, electorate, mode, lease_ttl_ms) -> int64       sd_dcompute_handle(e, msg, now_ms, out) -> int64      sd_dcompute_tick(e, now_ms, out)
+#   sd_dcompute_propose_handoff(e, task, kind, dst, now_ms, out) -> int64      sd_dcompute_task_state(e, task) -> int64 (-1 unknown)      sd_dcompute_holder(e, task) -> uint64
+$import: ./errors;
+$import: ./dcompute;
+$import: ./hash;
+$import: ./template;
+
+$struct: SdDcMsg { uint64 type; str task; uint64 from; uint64 to; uint64 epoch; uint64 arg; uint64 aux; $list[uint8] data; }
+$struct: SdDcTask {
+    str id; int64 state; uint64 epoch; uint64 holder; uint64 lease_until; uint64 voted_epoch; uint64 claim_epoch; uint64 grants; uint64 denies; $list[uint64] voters;
+    uint64 checkpoint_seq; $list[uint8] checkpoint; $list[uint8] result; uint64 error_code; bool cancelled; uint64 handoff_to; uint64 handoff_kind; uint64 last_hb;
+}
+$struct: SdDcPeer { uint64 node; uint64 load; uint64 status; uint64 seen_ms; }
+$struct: SdDcEngine { uint64 node; $list[uint64] electorate; uint64 mode; uint64 ttl_ms; $list[SdDcTask] tasks; $list[SdDcPeer] peers; uint64 hb_every; }
+$fn: sd_dcompute_engine_start(e: &mut SdDcEngine, node: uint64, electorate: &$list[uint64], mode: uint64, lease_ttl_ms: uint64) -> int64 {
+    $if (node == 0 || electorate.len() == 0 || mode != 3 || lease_ttl_ms < 3) { $ret ERR_SD_BAD_ARGUMENT; }
+    *e <- SdDcEngine { node: node, electorate: electorate.clone(), mode: mode, ttl_ms: lease_ttl_ms, tasks: [], peers: [], hb_every: lease_ttl_ms // 3 };
+    $ret 0;
+}
+$fn: _dc_find(e: &SdDcEngine, id: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < e.tasks.len()) { $if (_tp_eq(e.tasks[i].id, id)) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: _dc_key(id: str) -> uint64 {
+    $var: uint64 h <- 2166136261;
+    $var: uint64 i <- 0;
+    $while (i < id.length) { h <- ((h ^ (id.byte_at(i) as uint64)) * 16777619) % 2147483647; i <- i + 1; }
+    $ret h;
+}
+# the HRW home of a task among the given nodes
+$fn: _dc_home(id: str, nodes: &$list[uint64]) -> uint64 {
+    $if (nodes.len() == 0) { $ret 0; }
+    $ret nodes[sd_hrw_pick(_dc_key(id), nodes[0:nodes.len() as uint64])];
+}
+$fn: _dc_reply(e: &SdDcEngine, type: uint64, task: str, to: uint64, epoch: uint64, arg: uint64, aux: uint64) -> SdDcMsg {
+    $ret SdDcMsg { type: type, task: task, from: e.node, to: to, epoch: epoch, arg: arg, aux: aux, data: [] };
+}
+$fn: _dc_quorum(e: &SdDcEngine) -> uint64 { $ret (e.electorate.len() as uint64) // 2 + 1; }
+$fn: _dc_new_task(e: &mut SdDcEngine, id: str) -> uint64 {
+    e.tasks.push(SdDcTask { id: id, state: 0, epoch: 0, holder: 0, lease_until: 0, voted_epoch: 0, claim_epoch: 0, grants: 0, denies: 0, voters: [], checkpoint_seq: 0, checkpoint: [], result: [], error_code: 0, cancelled: false, handoff_to: 0, handoff_kind: 0, last_hb: 0 });
+    $ret e.tasks.len() as uint64 - 1;
+}
+# starts a claim for the next epoch: the candidate votes for itself and asks the others
+$fn: _dc_claim(e: &mut SdDcEngine, t: uint64, now_ms: uint64, out: &mut $list[SdDcMsg]) -> void {
+    $var: uint64 ep <- e.tasks[t].epoch;
+    $if (e.tasks[t].voted_epoch > ep) { ep <- e.tasks[t].voted_epoch; }
+    ep <- ep + 1;
+    e.tasks[t].claim_epoch <- ep; e.tasks[t].voted_epoch <- ep; e.tasks[t].grants <- 1; e.tasks[t].denies <- 0; e.tasks[t].voters <- [e.node];
+    e.tasks[t].state <- 3; e.tasks[t].lease_until <- now_ms + e.ttl_ms;
+    $var: uint64 i <- 0;
+    $while (i < e.electorate.len()) {
+        $if (e.electorate[i] != e.node) { out.push(_dc_reply(e, 11, e.tasks[t].id, e.electorate[i], ep, 0, 0)); }
+        i <- i + 1;
+    }
+    _dc_check_votes(e, t, now_ms, out);
+}
+$fn: _dc_check_votes(e: &mut SdDcEngine, t: uint64, now_ms: uint64, out: &mut $list[SdDcMsg]) -> void {
+    $if (e.tasks[t].state != 3) { $ret; }
+    $if (e.tasks[t].grants >= _dc_quorum(e)) {
+        e.tasks[t].state <- sd_lease_next(3, 4);
+        e.tasks[t].holder <- e.node; e.tasks[t].epoch <- e.tasks[t].claim_epoch; e.tasks[t].lease_until <- now_ms + e.ttl_ms; e.tasks[t].last_hb <- now_ms;
+        $var: uint64 i <- 0;
+        $while (i < e.electorate.len()) {
+            $if (e.electorate[i] != e.node) { out.push(_dc_reply(e, 3, e.tasks[t].id, e.electorate[i], e.tasks[t].epoch, 0, 0)); }
+            i <- i + 1;
+        }
+    } $elif (e.tasks[t].denies > e.electorate.len() as uint64 - _dc_quorum(e)) {
+        # cannot win this epoch; back to submitted, the tick tries again later
+        e.tasks[t].state <- 1;
+    }
+}
+$fn: _dc_peer(e: &mut SdDcEngine, node: uint64, load: uint64, status: uint64, now_ms: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < e.peers.len()) { $if (e.peers[i].node == node) { e.peers[i].load <- load; e.peers[i].status <- status; e.peers[i].seen_ms <- now_ms; $ret; } i <- i + 1; }
+    e.peers.push(SdDcPeer { node: node, load: load, status: status, seen_ms: now_ms });
+}
+$fn: sd_dcompute_handle(e: &mut SdDcEngine, m: &SdDcMsg, now_ms: uint64, out: &mut $list[SdDcMsg]) -> int64 {
+    $if (!sd_dc_msg_valid(m.type) || m.to != e.node) { $ret ERR_SD_BAD_ARGUMENT; }
+    $if (m.type == 13) {
+        # handshake: aux carries the protocol version (1); the answer carries ours
+        $if (m.aux != 1) { out.push(_dc_reply(e, 9, m.task, m.from, 0, ERR_SD_BAD_ARGUMENT as uint64, 0)); $ret ERR_SD_BAD_ARGUMENT; }
+        _dc_peer(e, m.from, 0, 1, now_ms);
+        out.push(_dc_reply(e, 13, "", m.from, 0, 0, 1));
+        $ret 0;
+    }
+    $if (m.type == 14) { _dc_peer(e, m.from, m.arg, m.aux, now_ms); $ret 0; }
+    $if (m.task.length == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: int64 at <- _dc_find(e, m.task);
+    $if (m.type == 1) {
+        $if (at >= 0) { out.push(_dc_reply(e, 2, m.task, m.from, 0, 0, _dc_home(m.task, &e.electorate))); $ret ERR_SD_BAD_ARGUMENT; }
+        $var: uint64 t <- _dc_new_task(e, m.task);
+        e.tasks[t].state <- sd_lease_next(0, 1);
+        $var: uint64 home <- _dc_home(m.task, &e.electorate);
+        out.push(_dc_reply(e, 2, m.task, m.from, 0, 1, home));
+        # the home node claims the lease; the others only keep the record until a claim or a heartbeat names the holder
+        $if (home == e.node) { _dc_claim(e, t, now_ms, out); }
+        $ret 0;
+    }
+    $if (m.type == 11) {
+        # a claim for a task this node may not know yet
+        $var: uint64 t <- 0;
+        $if (at < 0) { t <- _dc_new_task(e, m.task); e.tasks[t].state <- 1; } $else { t <- at as uint64; }
+        $var: bool live <- e.tasks[t].holder != 0 && e.tasks[t].holder != m.from && e.tasks[t].lease_until > now_ms && e.tasks[t].state == 2;
+        $var: bool grant <- !live && m.epoch > e.tasks[t].voted_epoch && m.epoch > e.tasks[t].epoch;
+        $if (grant) { e.tasks[t].voted_epoch <- m.epoch; }
+        out.push(_dc_reply(e, 12, m.task, m.from, m.epoch, $if (grant) { 1 } $else { 0 }, 0));
+        $ret 0;
+    }
+    $if (at < 0 && m.type == 5) { at <- _dc_new_task(e, m.task) as int64; e.tasks[at as uint64].state <- 1; }
+    $if (at < 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: uint64 t <- at as uint64;
+    $if (m.type == 12) {
+        $if (e.tasks[t].state != 3 || m.epoch != e.tasks[t].claim_epoch) { $ret 0; }
+        $var: uint64 k <- 0;
+        $while (k < e.tasks[t].voters.len()) { $if (e.tasks[t].voters[k] == m.from) { $ret 0; } k <- k + 1; }
+        e.tasks[t].voters.push(m.from);
+        $if (m.arg == 1) { e.tasks[t].grants <- e.tasks[t].grants + 1; } $else { e.tasks[t].denies <- e.tasks[t].denies + 1; }
+        _dc_check_votes(e, t, now_ms, out);
+        $ret 0;
+    }
+    # the writes below carry the epoch of their sender and are fenced against what this node knows
+    $if (m.type == 3) {
+        $if (sd_fence_check(e.tasks[t].epoch, m.epoch) != 0) { out.push(_dc_reply(e, 9, m.task, m.from, e.tasks[t].epoch, ERR_FENCED_EPOCH as uint64, 0)); $ret ERR_FENCED_EPOCH; }
+        $if (m.epoch == e.tasks[t].epoch && e.tasks[t].holder == m.from && e.tasks[t].holder == e.node) { $ret 0; }
+        e.tasks[t].epoch <- m.epoch; e.tasks[t].holder <- m.from; e.tasks[t].lease_until <- now_ms + e.ttl_ms;
+        $if (e.tasks[t].state != 2) { e.tasks[t].state <- 2; }
+        $ret 0;
+    }
+    $if (m.type == 4 || m.type == 8 || m.type == 9) {
+        $if (sd_fence_check(e.tasks[t].epoch, m.epoch) != 0 || (e.tasks[t].holder != 0 && e.tasks[t].holder != m.from)) {
+            out.push(_dc_reply(e, 9, m.task, m.from, e.tasks[t].epoch, ERR_FENCED_EPOCH as uint64, 0));
+            $ret ERR_FENCED_EPOCH;
+        }
+        $if (m.type == 4) {
+            $if (m.arg <= e.tasks[t].checkpoint_seq) { out.push(_dc_reply(e, 2, m.task, m.from, m.epoch, 0, e.tasks[t].checkpoint_seq)); $ret ERR_SD_BAD_ARGUMENT; }
+            $var: int64 s1 <- sd_lease_next(2, 6);
+            $if (e.tasks[t].state == 2 && s1 >= 0) { e.tasks[t].state <- sd_lease_next(s1 as uint64, 7); }
+            e.tasks[t].checkpoint_seq <- m.arg; e.tasks[t].checkpoint <- m.data.clone();
+            out.push(_dc_reply(e, 2, m.task, m.from, m.epoch, 1, m.arg));
+            $ret 0;
+        }
+        $if (m.type == 8) {
+            $var: int64 s2 <- sd_lease_next(e.tasks[t].state as uint64, 12);
+            $if (s2 < 0) { $ret ERR_SD_BAD_ARGUMENT; }
+            e.tasks[t].state <- s2; e.tasks[t].result <- m.data.clone();
+            out.push(_dc_reply(e, 2, m.task, m.from, m.epoch, 1, 0));
+            $ret 0;
+        }
+        $var: int64 s3 <- sd_lease_next(e.tasks[t].state as uint64, 13);
+        $if (s3 < 0) { $ret ERR_SD_BAD_ARGUMENT; }
+        e.tasks[t].state <- s3; e.tasks[t].error_code <- m.arg;
+        out.push(_dc_reply(e, 2, m.task, m.from, m.epoch, 1, 0));
+        $ret 0;
+    }
+    $if (m.type == 10) {
+        e.tasks[t].cancelled <- true;
+        $if (e.tasks[t].state != 7) { e.tasks[t].state <- 8; }
+        $if (e.tasks[t].holder != 0 && e.tasks[t].holder != e.node) { out.push(_dc_reply(e, 10, m.task, e.tasks[t].holder, e.tasks[t].epoch, 0, 0)); }
+        out.push(_dc_reply(e, 2, m.task, m.from, e.tasks[t].epoch, 1, 0));
+        $ret 0;
+    }
+    $if (m.type == 5) {
+        # the destination of a handoff: accept when the proposal is not below what it knows
+        $if (m.epoch < e.tasks[t].epoch) { out.push(_dc_reply(e, 9, m.task, m.from, e.tasks[t].epoch, ERR_FENCED_EPOCH as uint64, 0)); $ret ERR_FENCED_EPOCH; }
+        e.tasks[t].handoff_to <- e.node; e.tasks[t].handoff_kind <- m.aux; e.tasks[t].state <- 6;
+        out.push(_dc_reply(e, 6, m.task, m.from, m.epoch, 1, m.aux));
+        $ret 0;
+    }
+    $if (m.type == 6) {
+        $if (e.tasks[t].state != 5 || e.tasks[t].handoff_to != m.from) { $ret ERR_SD_BAD_ARGUMENT; }
+        e.tasks[t].state <- sd_lease_next(5, 9);
+        out.push(_dc_reply(e, 7, m.task, m.from, e.tasks[t].epoch + 1, 0, e.tasks[t].handoff_kind));
+        $ret 0;
+    }
+    $if (m.type == 7) {
+        $if (m.epoch <= e.tasks[t].epoch || e.tasks[t].state != 6) { out.push(_dc_reply(e, 9, m.task, m.from, e.tasks[t].epoch, ERR_FENCED_EPOCH as uint64, 0)); $ret ERR_FENCED_EPOCH; }
+        e.tasks[t].epoch <- m.epoch; e.tasks[t].voted_epoch <- m.epoch; e.tasks[t].holder <- e.node; e.tasks[t].state <- 2; e.tasks[t].lease_until <- now_ms + e.ttl_ms; e.tasks[t].last_hb <- now_ms;
+        out.push(_dc_reply(e, 2, m.task, m.from, m.epoch, 1, m.epoch));
+        $var: uint64 i <- 0;
+        $while (i < e.electorate.len()) { $if (e.electorate[i] != e.node && e.electorate[i] != m.from) { out.push(_dc_reply(e, 3, m.task, e.electorate[i], m.epoch, 0, 0)); } i <- i + 1; }
+        $ret 0;
+    }
+    $if (m.type == 2) {
+        # the acknowledgement of a handoff commit: the old holder lets go
+        $if (e.tasks[t].state == 6 && e.tasks[t].handoff_to == m.from && m.aux == e.tasks[t].epoch + 1) {
+            e.tasks[t].state <- sd_lease_next(6, 10);
+            e.tasks[t].epoch <- m.aux; e.tasks[t].holder <- m.from; e.tasks[t].handoff_to <- 0;
+            e.tasks[t].state <- 9;
+        }
+        $ret 0;
+    }
+    $ret 0;
+}
+# the holder starts a handoff: kind 1 planned, 2 failure, 3 steal, 4 gang
+$fn: sd_dcompute_propose_handoff(e: &mut SdDcEngine, task: str, kind: uint64, dst: uint64, now_ms: uint64, out: &mut $list[SdDcMsg]) -> int64 {
+    $var: int64 at <- _dc_find(e, task);
+    $if (at < 0 || kind < 1 || kind > 4 || dst == e.node || dst == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: uint64 t <- at as uint64;
+    $if (e.tasks[t].state != 2 || e.tasks[t].holder != e.node) { $ret ERR_SD_BAD_ARGUMENT; }
+    e.tasks[t].state <- sd_lease_next(2, 8);
+    e.tasks[t].handoff_to <- dst; e.tasks[t].handoff_kind <- kind;
+    out.push(_dc_reply(e, 5, task, dst, e.tasks[t].epoch + 1, 0, kind));
+    $ret 0;
+}
+$fn: sd_dcompute_tick(e: &mut SdDcEngine, now_ms: uint64, out: &mut $list[SdDcMsg]) -> void {
+    $var: uint64 t <- 0;
+    $while (t < e.tasks.len()) {
+        $var: int64 st <- e.tasks[t].state;
+        $if (st == 2 && e.tasks[t].holder == e.node) {
+            $if (now_ms >= e.tasks[t].last_hb + e.hb_every) {
+                e.tasks[t].last_hb <- now_ms; e.tasks[t].lease_until <- now_ms + e.ttl_ms;
+                $var: uint64 i <- 0;
+                $while (i < e.electorate.len()) { $if (e.electorate[i] != e.node) { out.push(_dc_reply(e, 3, e.tasks[t].id, e.electorate[i], e.tasks[t].epoch, 0, 0)); } i <- i + 1; }
+            }
+        } $elif (st == 2 && e.tasks[t].holder != e.node && now_ms >= e.tasks[t].lease_until) {
+            # the holder went quiet: the lease expired, elect again; the HRW home among the nodes that are not the lost holder claims
+            e.tasks[t].state <- sd_lease_next(2, 11);
+            $var: uint64 lost <- e.tasks[t].holder;
+            e.tasks[t].holder <- 0;
+            $var: $list[uint64] rest <- [];
+            $var: uint64 i2 <- 0;
+            $while (i2 < e.electorate.len()) { $if (e.electorate[i2] != lost) { rest.push(e.electorate[i2]); } i2 <- i2 + 1; }
+            $if (_dc_home(e.tasks[t].id, &rest) == e.node) { _dc_claim(e, t, now_ms, out); }
+            $else { e.tasks[t].lease_until <- now_ms + e.ttl_ms * 2; }
+        } $elif (st == 3 && now_ms >= e.tasks[t].lease_until) {
+            # an election that did not finish: the home tries again with a higher epoch, the others wait for it or take over when the home is quiet too
+            _dc_claim(e, t, now_ms, out);
+        } $elif (st == 1 && e.tasks[t].holder == 0 && now_ms >= e.tasks[t].lease_until && _dc_home(e.tasks[t].id, &e.electorate) == e.node) {
+            _dc_claim(e, t, now_ms, out);
+        }
+        t <- t + 1;
+    }
+}
+$fn: sd_dcompute_task_state(e: &SdDcEngine, task: str) -> int64 {
+    $var: int64 at <- _dc_find(e, task);
+    $if (at < 0) { $ret 0 - 1; }
+    $ret e.tasks[at as uint64].state;
+}
+$fn: sd_dcompute_holder(e: &SdDcEngine, task: str) -> uint64 {
+    $var: int64 at <- _dc_find(e, task);
+    $if (at < 0) { $ret 0; }
+    $ret e.tasks[at as uint64].holder;
+}
+$export: $all;

@@ -1,0 +1,84 @@
+$lang: 6;
+# sd_fabric_test.vtra : the fabric frame engine. The first frame is compared byte for byte with one built, and signed with HMAC-SHA-256, by an independent Python script.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/fabric;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: bytes_of(s: str) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < s.length) { o.push(s.byte_at(i)); i <- i + 1; } $ret o; }
+$fn: hexval(c: uint8) -> uint64 { $if (c >= 97) { $ret (c - 87) as uint64; } $ret (c - 48) as uint64; }
+$fn: from_hex(s: str) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i + 1 < s.length) { o.push((hexval(s.byte_at(i)) * 16 + hexval(s.byte_at(i + 1))) as uint8); i <- i + 2; } $ret o; }
+$fn: same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: main() -> int32 {
+    $var: $list[uint8] key <- bytes_of("fabric-key-1");
+    $var: SdFabric a <- SdFabric { node_hash: 0, key: [], wall: 0, logical: 0, seq: 0, max_drift_ms: 0, skew_ms: 0, seen_node: [], seen_seq: [], seen_at: [] };
+    check(sd_fabric_engine_start(&mut a, 0, &key) == ERR_SD_BAD_ARGUMENT && sd_fabric_engine_start(&mut a, 51966, &key) == 0, "engine start");
+    $var: $list[uint8] payload <- bytes_of("hello fabric");
+    $var: $list[uint8] fr <- [];
+    check(sd_fabric_encode(&mut a, 0, 77, 1, 5, &payload, 1000000, &mut fr) == 0, "encode");
+    $var: $list[uint8] want <- from_hex("53570104001d0000000c00000000000f4240000000000000cafe1000000000000000010105004d68656c6c6f20666162726963" + "88d76d2f015153139671a311db37668162b3184e18efe92ef9e4537594df7a5a");
+    check(same(&fr, &want), "frame and signature equal the Python ones");
+    $var: SdFabric b <- SdFabric { node_hash: 0, key: [], wall: 0, logical: 0, seq: 0, max_drift_ms: 0, skew_ms: 0, seen_node: [], seen_seq: [], seen_at: [] };
+    sd_fabric_engine_start(&mut b, 777, &key);
+    $var: SdFabricMsg m <- SdFabricMsg { flags: 0, hlc_wall: 0, hlc_logical: 0, origin: 0, hop: 0, seq: 0, src: 0, dst: 0, kind: 0, body: [] };
+    check(sd_fabric_receive(&mut b, &fr, 1000100, &mut m) == 0 && m.kind == 77 && m.src == 1 && m.dst == 5 && m.origin == 51966 && m.hop == 16 && m.seq == 1 && same(&m.body, &payload) && (m.flags & 4) != 0, "receive");
+    check(sd_fabric_receive(&mut b, &fr, 1000200, &mut m) == 1, "the same frame again is a duplicate");
+    # clock: receiving moves the clock past the sender's
+    check(b.wall == 1000200 && b.logical == 0, "clock after receive follows the local time");
+    # tampering
+    $var: $list[uint8] t1 <- from_hex("53570104001d0000000c00000000000f4240000000000000cafe1000000000000000010105004d68656c6c6f20666162726964" + "88d76d2f015153139671a311db37668162b3184e18efe92ef9e4537594df7a5a");
+    check(sd_fabric_receive(&mut b, &t1, 1000100, &mut m) == ERR_UNAUTHENTICATED, "a changed body fails the signature");
+    $var: SdFabric c <- SdFabric { node_hash: 0, key: [], wall: 0, logical: 0, seq: 0, max_drift_ms: 0, skew_ms: 0, seen_node: [], seen_seq: [], seen_at: [] };
+    sd_fabric_engine_start(&mut c, 9, &bytes_of("other-key"));
+    check(sd_fabric_receive(&mut c, &fr, 1000100, &mut m) == ERR_UNAUTHENTICATED, "another key fails");
+    # replay and drift
+    $var: SdFabric d <- SdFabric { node_hash: 0, key: [], wall: 0, logical: 0, seq: 0, max_drift_ms: 0, skew_ms: 0, seen_node: [], seen_seq: [], seen_at: [] };
+    sd_fabric_engine_start(&mut d, 5, &key);
+    check(sd_fabric_receive(&mut d, &fr, 1031000, &mut m) == ERR_REPLAY_SKEW, "31 s old");
+    check(sd_fabric_receive(&mut d, &fr, 1029000, &mut m) == 0, "29 s old passes");
+    $var: $list[uint8] fut <- [];
+    sd_fabric_encode(&mut a, 0, 1, 2, 3, &payload, 1010000, &mut fut);
+    check(sd_fabric_receive(&mut d, &fut, 1009000, &mut m) == ERR_HLC_DRIFT_BOUND, "a clock one second ahead breaks the 500 ms bound");
+    $var: $list[uint8] near <- [];
+    sd_fabric_encode(&mut a, 0, 1, 2, 3, &payload, 1010400, &mut near);
+    check(sd_fabric_receive(&mut d, &near, 1010000, &mut m) == 0, "400 ms ahead is inside the bound");
+    # two frames in the same millisecond order by the logical counter
+    $var: $list[uint8] f1 <- []; $var: $list[uint8] f2 <- [];
+    sd_fabric_encode(&mut a, 0, 1, 2, 3, &payload, 1020000, &mut f1);
+    sd_fabric_encode(&mut a, 0, 1, 2, 3, &payload, 1020000, &mut f2);
+    $var: SdFabricMsg m1 <- SdFabricMsg { flags: 0, hlc_wall: 0, hlc_logical: 0, origin: 0, hop: 0, seq: 0, src: 0, dst: 0, kind: 0, body: [] };
+    $var: SdFabricMsg m2 <- SdFabricMsg { flags: 0, hlc_wall: 0, hlc_logical: 0, origin: 0, hop: 0, seq: 0, src: 0, dst: 0, kind: 0, body: [] };
+    sd_fabric_receive(&mut d, &f1, 1020000, &mut m1); sd_fabric_receive(&mut d, &f2, 1020000, &mut m2);
+    check(m1.hlc_wall == m2.hlc_wall && m2.hlc_logical == m1.hlc_logical + 1 && m2.seq == m1.seq + 1, "logical counter orders events in one millisecond");
+    # framing errors
+    $var: $list[uint8] cut <- [];
+    $var: uint64 i <- 0;
+    $while (i < 30) { cut.push(fr[i]); i <- i + 1; }
+    check(sd_fabric_receive(&mut d, &cut, 1000100, &mut m) == ERR_SD_BAD_ARGUMENT, "truncated frame");
+    check(sd_fabric_encode(&mut a, 0, 1, 0, 3, &payload, 1, &mut fut) == ERR_SD_BAD_ARGUMENT && sd_fabric_encode(&mut a, 0, 1, 1, 10, &payload, 1, &mut fut) == ERR_SD_BAD_ARGUMENT, "class codes are 1 to 9");
+    # forwarding: the hop count falls and the frame stays valid and signed; at zero it is refused
+    $var: $list[uint8] fw <- [];
+    check(sd_fabric_forward(&mut b, &m, 1000300, &mut fw) == 0, "forward");
+    $var: SdFabricMsg mf <- SdFabricMsg { flags: 0, hlc_wall: 0, hlc_logical: 0, origin: 0, hop: 0, seq: 0, src: 0, dst: 0, kind: 0, body: [] };
+    $var: SdFabric e <- SdFabric { node_hash: 0, key: [], wall: 0, logical: 0, seq: 0, max_drift_ms: 0, skew_ms: 0, seen_node: [], seen_seq: [], seen_at: [] };
+    sd_fabric_engine_start(&mut e, 6, &key);
+    check(sd_fabric_receive(&mut e, &fw, 1010400, &mut mf) == 0 && mf.hop == 15 && mf.origin == 51966 && mf.seq == m.seq, "forwarded frame verifies, hop 15, same origin and sequence");
+    mf.hop <- 0;
+    check(sd_fabric_forward(&mut e, &mf, 1000400, &mut fw) == ERR_HOP_LIMIT_EXCEEDED, "no forwarding at hop zero");
+    # without a key frames are unsigned and are accepted unsigned
+    $var: SdFabric u <- SdFabric { node_hash: 0, key: [], wall: 0, logical: 0, seq: 0, max_drift_ms: 0, skew_ms: 0, seen_node: [], seen_seq: [], seen_at: [] };
+    sd_fabric_engine_start(&mut u, 3, &[]);
+    $var: $list[uint8] uf <- [];
+    sd_fabric_encode(&mut u, 0, 5, 9, 9, &payload, 5000, &mut uf);
+    check(uf.len() == 10 + 29 + 12 && sd_fabric_receive(&mut e, &uf, 5000, &mut m) == ERR_UNAUTHENTICATED, "a keyed engine refuses an unsigned frame");
+    $var: SdFabric v <- SdFabric { node_hash: 0, key: [], wall: 0, logical: 0, seq: 0, max_drift_ms: 0, skew_ms: 0, seen_node: [], seen_seq: [], seen_at: [] };
+    sd_fabric_engine_start(&mut v, 4, &[]);
+    check(sd_fabric_receive(&mut v, &uf, 5000, &mut m) == 0 && m.dst == 9, "an unkeyed engine accepts it");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

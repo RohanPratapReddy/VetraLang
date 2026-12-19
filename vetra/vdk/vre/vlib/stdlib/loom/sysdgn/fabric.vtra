@@ -1,0 +1,133 @@
+$lang: 6;
+# fabric.vtra : the frame engine of the swarm fabric (SwarmFabricEngine, docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md section 3): builds and checks L3 frames
+# with a hybrid logical clock, drift and replay bounds, duplicate suppression, a hop limit and an optional HMAC-SHA-256 signature.
+# Frame: the 10 byte header of dcompute.vtra (magic SW, version 1, flags, header length, body length), then the header section of 29 bytes
+#   hlc wall ms u64, hlc logical u32, origin node hash u32, hop u8, sequence u64, source class u8, destination class u8, kind u16     (all big endian)
+# then the body, then, when FLAG_SIGNED is set, 32 bytes of HMAC-SHA-256 over everything before them under the engine key. The document gives the 10 byte header, the flag names, the
+# hop limit 16, the drift bound 500 ms, the replay skew of 30 s and the nine entity classes; the header section layout and the signature are decisions of this module.
+# Receive checks, in order: framing, class codes 1..9, signature (when the engine has a key, an unsigned frame is refused with ERR_UNAUTHENTICATED), replay skew of the wall clock, drift bound of
+# the logical clock, duplicates of (origin, sequence) inside the replay window. Compression flags are carried but not applied (bodies are opaque to this engine).
+#   sd_fabric_engine_start(f, node_hash, key) -> int64    sd_fabric_encode(f, flags, kind, src, dst, payload, now_ms, out) -> int64
+#   sd_fabric_receive(f, frame, now_ms, msg) -> int64     0 accepted, 1 duplicate; negative codes of errors.vtra otherwise
+#   sd_fabric_forward(f, msg, now_ms, out) -> int64       the same frame with one hop less (a signed frame is signed again); ERR_HOP_LIMIT_EXCEEDED at zero
+$import: ./errors;
+$import: ./dcompute;
+$import: ./hash;
+$import: ../../../_base/crypto/fixed/mac_derive;
+
+$const: uint64 FAB_SECTION <- 29;
+$struct: SdFabric { uint32 node_hash; $list[uint8] key; uint64 wall; uint64 logical; uint64 seq; uint64 max_drift_ms; uint64 skew_ms; $list[uint64] seen_node; $list[uint64] seen_seq; $list[uint64] seen_at; }
+$struct: SdFabricMsg { uint64 flags; uint64 hlc_wall; uint64 hlc_logical; uint64 origin; uint64 hop; uint64 seq; uint64 src; uint64 dst; uint64 kind; $list[uint8] body; }
+$fn: sd_fabric_engine_start(f: &mut SdFabric, node_hash: uint64, key: &$list[uint8]) -> int64 {
+    $if (node_hash == 0 || node_hash > 4294967295) { $ret ERR_SD_BAD_ARGUMENT; }
+    *f <- SdFabric { node_hash: node_hash as uint32, key: key.clone(), wall: 0, logical: 0, seq: 0, max_drift_ms: 500, skew_ms: SD_REPLAY_WINDOW_MS, seen_node: [], seen_seq: [], seen_at: [] };
+    $ret 0;
+}
+# the HLC of a local event or a send
+$fn: _fb_tick(f: &mut SdFabric, now_ms: uint64) -> void {
+    $if (now_ms > f.wall) { f.wall <- now_ms; f.logical <- 0; } $else { f.logical <- f.logical + 1; }
+}
+$fn: _fb_put(o: &mut $list[uint8], v: uint64, n: uint64) -> void {
+    $var: uint64 i <- n;
+    $while (i > 0) { i <- i - 1; o.push(((v >&s (i * 8)) & 255) as uint8); }
+}
+$fn: _fb_get(b: &$list[uint8], at: uint64, n: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- (v <&s 8) | (b[at + i] as uint64); i <- i + 1; }
+    $ret v;
+}
+$fn: _fb_sign(key: &$list[uint8], frame: &$list[uint8], out: &mut $list[uint8]) -> void {
+    $var: Arr[uint8:32] t;
+    crypto_hmac_sha256(key[0:key.len() as uint64], frame[0:frame.len() as uint64], t[0:32]);
+    $var: uint64 i <- 0;
+    $while (i < 32) { out.push(t[i]); i <- i + 1; }
+}
+$fn: _fb_build(f: &SdFabric, flags: uint64, wall: uint64, logical: uint64, origin: uint64, hop: uint64, seq: uint64, src: uint64, dst: uint64, kind: uint64, body: &$list[uint8], out: &mut $list[uint8]) -> int64 {
+    $var: Arr[uint8:10] h;
+    $var: uint64 fl <- flags;
+    $if (f.key.len() > 0) { fl <- fl | FLAG_SIGNED; }
+    $if (sd_frame_write(h[0:10], fl, FAB_SECTION, body.len() as uint64) != 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    *out <- [];
+    $var: uint64 i <- 0;
+    $while (i < 10) { out.push(h[i]); i <- i + 1; }
+    _fb_put(out, wall, 8); _fb_put(out, logical, 4); _fb_put(out, origin, 4); _fb_put(out, hop, 1); _fb_put(out, seq, 8); _fb_put(out, src, 1); _fb_put(out, dst, 1); _fb_put(out, kind, 2);
+    i <- 0;
+    $while (i < body.len()) { out.push(body[i]); i <- i + 1; }
+    $if (f.key.len() > 0) {
+        $var: $list[uint8] sig <- [];
+        _fb_sign(&f.key, out, &mut sig);
+        i <- 0;
+        $while (i < 32) { out.push(sig[i]); i <- i + 1; }
+    }
+    $ret 0;
+}
+$fn: sd_fabric_encode(f: &mut SdFabric, flags: uint64, kind: uint64, src: uint64, dst: uint64, payload: &$list[uint8], now_ms: uint64, out: &mut $list[uint8]) -> int64 {
+    $if (src < 1 || src > 9 || dst < 1 || dst > 9 || kind > 65535 || payload.len() > 16777216) { $ret ERR_SD_BAD_ARGUMENT; }
+    _fb_tick(f, now_ms);
+    f.seq <- f.seq + 1;
+    $ret _fb_build(f, flags & 127, f.wall, f.logical, f.node_hash as uint64, SD_HOP_LIMIT, f.seq, src, dst, kind, payload, out);
+}
+$fn: sd_fabric_receive(f: &mut SdFabric, frame: &$list[uint8], now_ms: uint64, msg: &mut SdFabricMsg) -> int64 {
+    $if (frame.len() < 10 + FAB_SECTION) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: Arr[uint64:3] hd;
+    $if (sd_frame_read(frame[0:10], hd[0:3]) != 0 || hd[1] != FAB_SECTION) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: uint64 signed <- hd[0] & FLAG_SIGNED;
+    $var: uint64 need <- 10 + hd[1] + hd[2];
+    $if (signed != 0) { need <- need + 32; }
+    $if (frame.len() as uint64 != need) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: uint64 end <- need;
+    $if (signed != 0) { end <- need - 32; }
+    $var: uint64 o <- 10;
+    $var: uint64 wall <- _fb_get(frame, o, 8); $var: uint64 logical <- _fb_get(frame, o + 8, 4); $var: uint64 origin <- _fb_get(frame, o + 12, 4);
+    $var: uint64 hop <- _fb_get(frame, o + 16, 1); $var: uint64 seq <- _fb_get(frame, o + 17, 8); $var: uint64 src <- _fb_get(frame, o + 25, 1); $var: uint64 dst <- _fb_get(frame, o + 26, 1); $var: uint64 kind <- _fb_get(frame, o + 27, 2);
+    $if (src < 1 || src > 9 || dst < 1 || dst > 9) { $ret ERR_SD_BAD_ARGUMENT; }
+    $if (f.key.len() > 0) {
+        $if (signed == 0) { $ret ERR_UNAUTHENTICATED; }
+        $var: $list[uint8] signed_part <- [];
+        $var: uint64 i <- 0;
+        $while (i < end) { signed_part.push(frame[i]); i <- i + 1; }
+        $var: $list[uint8] want <- [];
+        _fb_sign(&f.key, &signed_part, &mut want);
+        $var: uint64 diff <- 0;
+        i <- 0;
+        $while (i < 32) { diff <- diff | ((want[i] ^ frame[end + i]) as uint64); i <- i + 1; }
+        $if (diff != 0) { $ret ERR_UNAUTHENTICATED; }
+    }
+    $if (sd_replay_check(now_ms, wall) != 0) { $ret ERR_REPLAY_SKEW; }
+    $if (wall > now_ms + f.max_drift_ms) { $ret ERR_HLC_DRIFT_BOUND; }
+    # merge the remote clock: the largest wall wins, and the logical part counts events inside one wall value
+    $var: uint64 w <- now_ms;
+    $if (f.wall > w) { w <- f.wall; }
+    $if (wall > w) { w <- wall; }
+    $var: uint64 l <- 0;
+    $if (w == f.wall && w == wall) { l <- f.logical; $if (logical > l) { l <- logical; } l <- l + 1; }
+    $elif (w == f.wall) { l <- f.logical + 1; }
+    $elif (w == wall) { l <- logical + 1; }
+    f.wall <- w; f.logical <- l;
+    # duplicates inside the window: forget the old ones first
+    $var: $list[uint64] sn <- []; $var: $list[uint64] ss <- []; $var: $list[uint64] sa <- [];
+    $var: uint64 k <- 0;
+    $var: bool dup <- false;
+    $while (k < f.seen_node.len()) {
+        $if (now_ms < f.seen_at[k] + f.skew_ms * 2) {
+            sn.push(f.seen_node[k]); ss.push(f.seen_seq[k]); sa.push(f.seen_at[k]);
+            $if (f.seen_node[k] == origin && f.seen_seq[k] == seq) { dup <- true; }
+        }
+        k <- k + 1;
+    }
+    $if (!dup) { sn.push(origin); ss.push(seq); sa.push(now_ms); }
+    f.seen_node <- sn; f.seen_seq <- ss; f.seen_at <- sa;
+    msg.flags <- hd[0]; msg.hlc_wall <- wall; msg.hlc_logical <- logical; msg.origin <- origin; msg.hop <- hop; msg.seq <- seq; msg.src <- src; msg.dst <- dst; msg.kind <- kind;
+    msg.body <- [];
+    k <- 10 + FAB_SECTION;
+    $while (k < end) { msg.body.push(frame[k]); k <- k + 1; }
+    $if (dup) { $ret 1; }
+    $ret 0;
+}
+$fn: sd_fabric_forward(f: &mut SdFabric, msg: &SdFabricMsg, now_ms: uint64, out: &mut $list[uint8]) -> int64 {
+    $if (sd_hop_next(msg.hop) != 0) { $ret ERR_HOP_LIMIT_EXCEEDED; }
+    _fb_tick(f, now_ms);
+    $ret _fb_build(f, msg.flags & 127, msg.hlc_wall, msg.hlc_logical, msg.origin, msg.hop - 1, msg.seq, msg.src, msg.dst, msg.kind, &msg.body, out);
+}
+$export: $all;

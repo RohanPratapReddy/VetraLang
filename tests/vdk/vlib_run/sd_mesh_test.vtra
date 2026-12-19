@@ -1,0 +1,102 @@
+$lang: 6;
+# sd_mesh_test.vtra : the SWIM membership engine on a simulated network (messages are delivered one step later, links and nodes can be cut).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/mesh;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$struct: Net { $list[SdMesh] nodes; $list[bool] down; $list[SdMeshMsg] flight; uint64 cut_a; uint64 cut_b; uint64 iso; uint64 delivered; }
+$fn: cluster(n: uint64) -> Net {
+    $var: Net net <- Net { nodes: [], down: [], flight: [], cut_a: 0, cut_b: 0, iso: 0, delivered: 0 };
+    $var: uint64 i <- 1;
+    $while (i <= n) {
+        $var: SdMesh m <- sd_mesh_new(i, 100, 1000, 3);
+        $var: uint64 j <- 1;
+        $while (j <= n) { sd_mesh_add(&mut m, j); j <- j + 1; }
+        net.nodes.push(m); net.down.push(false);
+        i <- i + 1;
+    }
+    $ret net;
+}
+$fn: blocked(net: &Net, a: uint64, b: uint64) -> bool {
+    $if (net.down[a - 1] || net.down[b - 1]) { $ret true; }
+    $if (net.iso != 0 && (a == net.iso || b == net.iso)) { $ret true; }
+    $if ((a == net.cut_a && b == net.cut_b) || (a == net.cut_b && b == net.cut_a)) { $ret true; }
+    $ret false;
+}
+# runs steps of 50 ms from `now`; returns the new time
+$fn: run(net: &mut Net, now: uint64, steps: uint64) -> uint64 {
+    $var: uint64 s <- 0;
+    $while (s < steps) {
+        now <- now + 50;
+        # deliver what was sent last step; what is sent now is delivered next step
+        $var: $list[SdMeshMsg] out <- [];
+        $var: uint64 k <- 0;
+        $while (k < net.flight.len()) {
+            $if (!blocked(net, net.flight[k].from, net.flight[k].to)) { sd_mesh_receive(&mut net.nodes[net.flight[k].to - 1], &net.flight[k], now, &mut out); net.delivered <- net.delivered + 1; }
+            k <- k + 1;
+        }
+        $var: uint64 n <- 0;
+        $while (n < net.nodes.len()) { $if (!net.down[n]) { sd_mesh_tick(&mut net.nodes[n], now, &mut out); } n <- n + 1; }
+        net.flight <- out;
+        s <- s + 1;
+    }
+    $ret now;
+}
+$fn: all_see(net: &Net, who: uint64, state: uint64) -> bool {
+    $var: uint64 n <- 0;
+    $while (n < net.nodes.len()) {
+        $if (!net.down[n] && (n + 1) != who && sd_mesh_state(&net.nodes[n], who) != state) { $ret false; }
+        n <- n + 1;
+    }
+    $ret true;
+}
+$fn: main() -> int32 {
+    $var: Net net <- cluster(6);
+    $var: uint64 now <- run(&mut net, 0, 100);
+    check(all_see(&net, 1, 1) && all_see(&net, 6, 1), "a healthy cluster stays alive");
+    # node 6 stops: everyone finds out
+    net.down[5] <- true;
+    now <- run(&mut net, now, 160);
+    check(all_see(&net, 6, 3), "a stopped node is declared dead everywhere");
+    check(all_see(&net, 2, 1), "and the others are still alive");
+    # a node cut off for a short time is suspected but comes back by raising its incarnation
+    net.iso <- 3;
+    now <- run(&mut net, now, 14);
+    $var: bool anysus <- false;
+    $var: uint64 n <- 0;
+    $while (n < 6) { $if (n != 2 && sd_mesh_state(&net.nodes[n], 3) == 2) { anysus <- true; } n <- n + 1; }
+    check(anysus, "an isolated node is suspected");
+    net.iso <- 0;
+    now <- run(&mut net, now, 160);
+    check(all_see(&net, 3, 1) && net.nodes[2].incarnation > 0, "the suspect refutes and is alive again");
+    # a broken direct link between two live nodes: the indirect probe keeps both alive
+    net.cut_a <- 1; net.cut_b <- 2;
+    now <- run(&mut net, now, 300);
+    check(sd_mesh_state(&net.nodes[0], 2) != 3 && sd_mesh_state(&net.nodes[1], 1) != 3, "indirect probing keeps nodes alive across a broken link");
+    # members learn of a node they did not know by gossip
+    $var: SdMesh lone <- sd_mesh_new(1, 100, 1000, 3);
+    $var: SdMeshMsg hello <- SdMeshMsg { kind: 1, from: 9, to: 1, target: 1, seq: 1, updates: [SdMeshUpdate { id: 9, state: 1, incarnation: 0 }, SdMeshUpdate { id: 8, state: 2, incarnation: 4 }] };
+    $var: $list[SdMeshMsg] out <- [];
+    sd_mesh_receive(&mut lone, &hello, 10, &mut out);
+    check(sd_mesh_state(&lone, 9) == 1 && sd_mesh_state(&lone, 8) == 2 && out.len() == 1 && out[0].kind == 2, "gossip adds members and a ping is answered");
+    # the SWIM precedence rules
+    $var: SdMeshMsg u1 <- SdMeshMsg { kind: 2, from: 9, to: 1, target: 1, seq: 0, updates: [SdMeshUpdate { id: 8, state: 1, incarnation: 4 }] };
+    sd_mesh_receive(&mut lone, &u1, 20, &mut out);
+    check(sd_mesh_state(&lone, 8) == 2, "alive with the same incarnation does not clear a suspicion");
+    $var: SdMeshMsg u2 <- SdMeshMsg { kind: 2, from: 9, to: 1, target: 1, seq: 0, updates: [SdMeshUpdate { id: 8, state: 1, incarnation: 5 }] };
+    sd_mesh_receive(&mut lone, &u2, 30, &mut out);
+    check(sd_mesh_state(&lone, 8) == 1, "alive with a higher incarnation clears it");
+    $var: SdMeshMsg u3 <- SdMeshMsg { kind: 2, from: 9, to: 1, target: 1, seq: 0, updates: [SdMeshUpdate { id: 8, state: 3, incarnation: 5 }] };
+    sd_mesh_receive(&mut lone, &u3, 40, &mut out);
+    $var: SdMeshMsg u4 <- SdMeshMsg { kind: 2, from: 9, to: 1, target: 1, seq: 0, updates: [SdMeshUpdate { id: 8, state: 1, incarnation: 9 }] };
+    sd_mesh_receive(&mut lone, &u4, 50, &mut out);
+    check(sd_mesh_state(&lone, 8) == 3, "dead is final");
+    $var: SdMeshMsg me <- SdMeshMsg { kind: 2, from: 9, to: 1, target: 1, seq: 0, updates: [SdMeshUpdate { id: 1, state: 2, incarnation: 0 }] };
+    sd_mesh_receive(&mut lone, &me, 60, &mut out);
+    check(lone.incarnation == 1, "suspicion about itself raises the incarnation");
+    $var: SdMesh eng <- sd_mesh_new(0, 1, 1, 1);
+    check(sd_mesh_engine_start(&mut eng, 0, &[1]) == ERR_SD_BAD_ARGUMENT && sd_mesh_engine_start(&mut eng, 7, &[1, 2, 7]) == 0 && eng.members.len() == 2, "engine start");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

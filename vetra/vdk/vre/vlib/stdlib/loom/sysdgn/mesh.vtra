@@ -1,0 +1,192 @@
+$lang: 6;
+# mesh.vtra : the membership engine of the system design mesh (SystemDesignMeshEngine, docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md: the SWIM + HRW electorate of the
+# quorum lease mode, and the node lifecycle ACTIVE, SUSPECT, EVICTED of fsm.vtra). It is a SWIM failure detector with infection style dissemination, written as a state machine that
+# does no input or output: the caller moves the messages (SdMeshMsg) between engines, which makes it testable with a simulated network and usable over any transport.
+#   Each protocol period one member is probed with a ping; when no ack comes within ack_ms, up to k other members are asked to probe it (ping_req); when that fails too the member is
+#   suspected; a suspect that is not heard from within suspect_ms is declared dead. A suspect that hears of its own suspicion raises its incarnation and refutes it.
+#   Updates carry (member, state, incarnation) and are merged with the SWIM precedence: alive(i) beats alive(j) and suspect(j) for i > j; suspect(i) beats alive(j) for i >= j and suspect(j) for i > j;
+#   dead beats everything and is final for that incarnation. Updates ride on every message, each sent a number of times about 3 * log2(n + 1) (the retransmit limit).
+# message kinds: 1 ping, 2 ack, 3 ping_req (asks the receiver to probe target), 4 indirect ack (the probed target answered the helper, relayed to the origin)
+# member states: 1 alive, 2 suspect, 3 dead
+#   sd_mesh_new(self_id, ack_ms, suspect_ms, helpers) -> SdMesh        sd_mesh_add(m, id)        sd_mesh_tick(m, now_ms, out)        sd_mesh_receive(m, msg, now_ms, out)
+#   sd_mesh_state(m, id) -> uint64 (0 unknown)       sd_mesh_alive_ids(m, ids)       sd_mesh_engine_start(m, self_id, seeds) -> int64
+$import: ./errors;
+$import: ./hash;
+
+$struct: SdMember { uint64 id; uint64 state; uint64 incarnation; uint64 since_ms; uint64 sends_left; }
+$struct: SdMeshUpdate { uint64 id; uint64 state; uint64 incarnation; }
+$struct: SdMeshMsg { uint64 kind; uint64 from; uint64 to; uint64 target; uint64 seq; $list[SdMeshUpdate] updates; }
+$struct: SdMesh {
+    uint64 self_id; uint64 incarnation; $list[SdMember] members; uint64 ack_ms; uint64 suspect_ms; uint64 helpers; uint64 seq;
+    uint64 probe_target; uint64 probe_seq; uint64 probe_at; uint64 probe_phase; $list[uint64] order; uint64 order_at; uint64 rng;
+}
+$fn: sd_mesh_new(self_id: uint64, ack_ms: uint64, suspect_ms: uint64, helpers: uint64) -> SdMesh {
+    $ret SdMesh { self_id: self_id, incarnation: 0, members: [], ack_ms: ack_ms, suspect_ms: suspect_ms, helpers: helpers, seq: 0, probe_target: 0, probe_seq: 0, probe_at: 0, probe_phase: 0, order: [], order_at: 0, rng: sd_mix(self_id) };
+}
+$fn: _me_find(m: &SdMesh, id: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < m.members.len()) { $if (m.members[i].id == id) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: _me_limit(m: &SdMesh) -> uint64 {
+    $var: uint64 n <- m.members.len() as uint64 + 1;
+    $var: uint64 l <- 0;
+    $while ((1 <&s l) <= n) { l <- l + 1; }
+    $ret 3 * l;
+}
+$fn: _me_next(m: &mut SdMesh) -> uint64 { m.rng <- sd_mix(m.rng); $ret m.rng; }
+$fn: sd_mesh_add(m: &mut SdMesh, id: uint64) -> void {
+    $if (id == m.self_id || _me_find(m, id) >= 0) { $ret; }
+    m.members.push(SdMember { id: id, state: 1, incarnation: 0, since_ms: 0, sends_left: _me_limit(m) });
+}
+$fn: sd_mesh_engine_start(m: &mut SdMesh, self_id: uint64, seeds: &$list[uint64]) -> int64 {
+    $if (self_id == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    *m <- sd_mesh_new(self_id, 200, 2000, 3);
+    $var: uint64 i <- 0;
+    $while (i < seeds.len()) { sd_mesh_add(m, seeds[i]); i <- i + 1; }
+    $ret 0;
+}
+$fn: sd_mesh_state(m: &SdMesh, id: uint64) -> uint64 {
+    $if (id == m.self_id) { $ret 1; }
+    $var: int64 at <- _me_find(m, id);
+    $if (at < 0) { $ret 0; }
+    $ret m.members[at as uint64].state;
+}
+$fn: sd_mesh_alive_ids(m: &SdMesh, ids: &mut $list[uint64]) -> void {
+    *ids <- [m.self_id];
+    $var: uint64 i <- 0;
+    $while (i < m.members.len()) { $if (m.members[i].state != 3) { ids.push(m.members[i].id); } i <- i + 1; }
+}
+# merges one update by the SWIM precedence; true when it changed what this engine knows
+$fn: _me_merge(m: &mut SdMesh, u: &SdMeshUpdate, now_ms: uint64) -> bool {
+    $if (u.id == m.self_id) {
+        # about this node: a suspicion or a death notice is refuted with a higher incarnation
+        $if (u.state != 1 && u.incarnation >= m.incarnation) { m.incarnation <- u.incarnation + 1; $ret true; }
+        $ret false;
+    }
+    $var: int64 at <- _me_find(m, u.id);
+    $if (at < 0) {
+        m.members.push(SdMember { id: u.id, state: u.state, incarnation: u.incarnation, since_ms: now_ms, sends_left: _me_limit(m) });
+        $ret true;
+    }
+    $var: uint64 i <- at as uint64;
+    $var: bool win <- false;
+    $if (m.members[i].state == 3 && m.members[i].incarnation >= u.incarnation) { win <- false; }
+    $elif (u.state == 3) { win <- true; }
+    $elif (u.state == 1) { win <- u.incarnation > m.members[i].incarnation && m.members[i].state != 3; }
+    $else { win <- (m.members[i].state == 1 && u.incarnation >= m.members[i].incarnation) || (m.members[i].state == 2 && u.incarnation > m.members[i].incarnation); }
+    $if (!win) { $ret false; }
+    m.members[i].state <- u.state; m.members[i].incarnation <- u.incarnation; m.members[i].since_ms <- now_ms; m.members[i].sends_left <- _me_limit(m);
+    $ret true;
+}
+# up to 6 updates that still have sends left, always including this node's own alive record when its incarnation was raised
+$fn: _me_updates(m: &mut SdMesh) -> $list[SdMeshUpdate] {
+    $var: $list[SdMeshUpdate] o <- [];
+    o.push(SdMeshUpdate { id: m.self_id, state: 1, incarnation: m.incarnation });
+    $var: uint64 i <- 0;
+    $while (i < m.members.len() && o.len() < 7) {
+        $if (m.members[i].sends_left > 0) {
+            o.push(SdMeshUpdate { id: m.members[i].id, state: m.members[i].state, incarnation: m.members[i].incarnation });
+            m.members[i].sends_left <- m.members[i].sends_left - 1;
+        }
+        i <- i + 1;
+    }
+    $ret o;
+}
+$fn: _me_msg(m: &mut SdMesh, kind: uint64, to: uint64, target: uint64, seq: uint64) -> SdMeshMsg {
+    $var: SdMeshMsg r <- SdMeshMsg { kind: kind, from: m.self_id, to: to, target: target, seq: seq, updates: _me_updates(m) };
+    # a suspect always hears of the suspicion against it, whatever the retransmit budget says, so that it can refute it
+    $var: int64 at <- _me_find(m, to);
+    $if (at >= 0 && m.members[at as uint64].state == 2) { r.updates.push(SdMeshUpdate { id: to, state: 2, incarnation: m.members[at as uint64].incarnation }); }
+    $ret r;
+}
+# the next member to probe: a shuffled round, so each member is probed once per round of n periods
+$fn: _me_pick(m: &mut SdMesh) -> uint64 {
+    $if (m.order_at >= m.order.len() as uint64) {
+        m.order <- [];
+        $var: uint64 i <- 0;
+        $while (i < m.members.len()) { $if (m.members[i].state != 3) { m.order.push(m.members[i].id); } i <- i + 1; }
+        $var: uint64 k <- m.order.len() as uint64;
+        $while (k > 1) {
+            $var: uint64 j <- _me_next(m) % k;
+            $var: uint64 t <- m.order[k - 1]; m.order[k - 1] <- m.order[j]; m.order[j] <- t;
+            k <- k - 1;
+        }
+        m.order_at <- 0;
+    }
+    $while (m.order_at < m.order.len() as uint64) {
+        $var: uint64 id <- m.order[m.order_at];
+        m.order_at <- m.order_at + 1;
+        $if (sd_mesh_state(m, id) != 0 && sd_mesh_state(m, id) != 3) { $ret id; }
+    }
+    $ret 0;
+}
+# one protocol step: call once per period (and as often as wanted in between; it only acts on the clock). Messages to send are appended to out.
+$fn: sd_mesh_tick(m: &mut SdMesh, now_ms: uint64, out: &mut $list[SdMeshMsg]) -> void {
+    # suspects that were not heard from become dead
+    $var: uint64 i <- 0;
+    $while (i < m.members.len()) {
+        $if (m.members[i].state == 2 && now_ms >= m.members[i].since_ms + m.suspect_ms) {
+            m.members[i].state <- 3; m.members[i].since_ms <- now_ms; m.members[i].sends_left <- _me_limit(m);
+        }
+        i <- i + 1;
+    }
+    $if (m.probe_phase == 1 && now_ms >= m.probe_at + m.ack_ms) {
+        # no direct ack: ask helpers to probe the target
+        $var: uint64 asked <- 0;
+        $var: uint64 tries <- 0;
+        $while (asked < m.helpers && tries < m.members.len() as uint64 * 2) {
+            tries <- tries + 1;
+            $if (m.members.len() == 0) { $break; }
+            $var: uint64 h <- m.members[_me_next(m) % m.members.len() as uint64].id;
+            $if (h != m.probe_target && sd_mesh_state(m, h) == 1) { out.push(_me_msg(m, 3, h, m.probe_target, m.probe_seq)); asked <- asked + 1; }
+        }
+        m.probe_phase <- 2;
+        m.probe_at <- now_ms;
+    } $elif (m.probe_phase == 2 && now_ms >= m.probe_at + m.ack_ms) {
+        # nobody could reach it: suspect
+        $var: int64 at <- _me_find(m, m.probe_target);
+        $if (at >= 0 && m.members[at as uint64].state == 1) {
+            m.members[at as uint64].state <- 2; m.members[at as uint64].since_ms <- now_ms; m.members[at as uint64].sends_left <- _me_limit(m);
+        }
+        m.probe_phase <- 0;
+    }
+    $if (m.probe_phase == 0 && now_ms >= m.probe_at + m.ack_ms) {
+        $var: uint64 t <- _me_pick(m);
+        $if (t != 0) {
+            m.seq <- m.seq + 1;
+            m.probe_target <- t; m.probe_seq <- m.seq; m.probe_at <- now_ms; m.probe_phase <- 1;
+            out.push(_me_msg(m, 1, t, t, m.seq));
+        }
+    }
+}
+$fn: sd_mesh_receive(m: &mut SdMesh, msg: &SdMeshMsg, now_ms: uint64, out: &mut $list[SdMeshMsg]) -> void {
+    $if (msg.to != m.self_id) { $ret; }
+    $var: uint64 i <- 0;
+    $while (i < msg.updates.len()) { _me_merge(m, &msg.updates[i], now_ms); i <- i + 1; }
+    # a message from a member is proof that it lives (at its incarnation): a suspect that talks is alive again once the update says so, so only the update decides
+    $if (msg.kind == 1) { out.push(_me_msg(m, 2, msg.from, msg.from, msg.seq)); }
+    $elif (msg.kind == 3) {
+        # probe the target on behalf of the asker; the target's ack is relayed by the receive of kind 2 below through relay_to bookkeeping in the seq
+        out.push(SdMeshMsg { kind: 5, from: m.self_id, to: msg.target, target: msg.from, seq: msg.seq, updates: _me_updates(m) });
+    }
+    $elif (msg.kind == 5) {
+        # a probe on behalf of another member: answer the helper, which forwards it to the asker
+        out.push(SdMeshMsg { kind: 6, from: m.self_id, to: msg.from, target: msg.target, seq: msg.seq, updates: _me_updates(m) });
+    }
+    $elif (msg.kind == 6) {
+        # the target answered a probe made on behalf of msg.target: relay as an indirect ack
+        out.push(SdMeshMsg { kind: 4, from: m.self_id, to: msg.target, target: msg.from, seq: msg.seq, updates: _me_updates(m) });
+    }
+    $elif (msg.kind == 2 || msg.kind == 4) {
+        $if (m.probe_phase != 0 && msg.seq == m.probe_seq && (msg.from == m.probe_target || msg.target == m.probe_target)) {
+            m.probe_phase <- 0;
+            # the probed member answered: it is alive at least at its current incarnation
+            $var: int64 at <- _me_find(m, m.probe_target);
+            $if (at >= 0 && m.members[at as uint64].state == 2 && msg.kind == 2) {
+                # a direct answer clears the suspicion only through an incarnation raise carried in the updates; nothing to do here
+            }
+        }
+    }
+}
+$export: $all;

@@ -20,7 +20,10 @@
 | hub-ipc | subset | `hubipc.vtra`: framed requests over a Unix socket (wire format of this module, tested against a Python mock); no memfd or SCM_RIGHTS descriptor passing |
 | etcd lease | subset | `etcd.vtra`: grant, exclusive take by transaction, keepalive, revoke, read, over the JSON gateway on plain HTTP; no TLS, auth, watches. Tested only against a Python mock of the gateway (no etcd on this machine) |
 | message broker | subset | `broker.vtra`: NATS core protocol client, JetStream style publish acknowledgement, queue groups, wildcard subscriptions, jump hash partitions; Kafka, TLS, auth, headers, stream management not built. Tested only against a Python mock of the NATS text protocol. `sd_mix` and `sd_jump_hash` in `hash.vtra` trapped on overflow and now wrap |
-| mesh, fabric and dcompute engines | blocked | still `stubs.vtra` answering ERR_SD_NOT_IMPLEMENTED |
+| mesh membership | subset | `mesh.vtra`: SWIM failure detector (ping, ping-req, suspicion, incarnation refutation, infection style updates) as a state machine with no I/O; tested on a simulated network; dead is final for an id; no encryption of gossip, no anti-entropy full sync |
+| fabric frames | subset | `fabric.vtra`: 10 byte header plus a 29 byte section (layout chosen here), HLC, 500 ms drift and 30 s replay bounds, duplicate window, hop limit, HMAC-SHA-256 signature (tested against an independent Python HMAC); compression flags are carried, not applied; no Ed25519 |
+| dcompute engine | subset | `dcengine.vtra`: all 14 messages, quorum lease mode (HRW home, majority votes, heartbeats, expiry and takeover), fencing, four way handoff, checkpoint, result, error, cancel; message layout chosen here; central and shard Raft modes refused; no CRIU or cuda-checkpoint, no fat binary execution; tested on a simulated network |
+| stubs | none left | `stubs.vtra` is removed; no entry answers ERR_SD_NOT_IMPLEMENTED any more |
 
 ## Container adapters (part `container`)
 

@@ -1,0 +1,140 @@
+$lang: 6;
+# sd_dcompute_test.vtra : the DCompute engine, three nodes on a simulated network (messages arrive one step later; nodes can be stopped); node ids 1..3, the client is node 100.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/dcengine;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$struct: Net { $list[SdDcEngine] nodes; $list[bool] down; $list[SdDcMsg] flight; uint64 client_acks; uint64 client_errors; uint64 last_err_arg; uint64 last_ack_aux; }
+$fn: blank(n: uint64) -> SdDcEngine { $var: SdDcEngine e <- SdDcEngine { node: 0, electorate: [], mode: 0, ttl_ms: 0, tasks: [], peers: [], hb_every: 0 }; sd_dcompute_engine_start(&mut e, n, &[1, 2, 3], 3, 300); $ret e; }
+$fn: cluster() -> Net { $ret Net { nodes: [blank(1), blank(2), blank(3)], down: [false, false, false], flight: [], client_acks: 0, client_errors: 0, last_err_arg: 0, last_ack_aux: 0 }; }
+$fn: msg(type: uint64, task: str, from: uint64, to: uint64, epoch: uint64, arg: uint64, aux: uint64) -> SdDcMsg { $ret SdDcMsg { type: type, task: task, from: from, to: to, epoch: epoch, arg: arg, aux: aux, data: [] }; }
+$fn: run(net: &mut Net, now: uint64, steps: uint64) -> uint64 {
+    $var: uint64 s <- 0;
+    $while (s < steps) {
+        now <- now + 20;
+        $var: $list[SdDcMsg] out <- [];
+        $var: uint64 k <- 0;
+        $while (k < net.flight.len()) {
+            $var: uint64 to <- net.flight[k].to;
+            $if (to == 100) {
+                $if (net.flight[k].type == 2) { net.client_acks <- net.client_acks + 1; net.last_ack_aux <- net.flight[k].aux; }
+                $if (net.flight[k].type == 9) { net.client_errors <- net.client_errors + 1; net.last_err_arg <- net.flight[k].arg; }
+            } $elif (to >= 1 && to <= 3 && !net.down[to - 1] && !(net.flight[k].from >= 1 && net.flight[k].from <= 3 && net.down[net.flight[k].from - 1])) {
+                sd_dcompute_handle(&mut net.nodes[to - 1], &net.flight[k], now, &mut out);
+            }
+            k <- k + 1;
+        }
+        $var: uint64 n <- 0;
+        $while (n < 3) { $if (!net.down[n]) { sd_dcompute_tick(&mut net.nodes[n], now, &mut out); } n <- n + 1; }
+        net.flight <- out;
+        s <- s + 1;
+    }
+    $ret now;
+}
+$fn: send(net: &mut Net, m: SdDcMsg) -> void { net.flight.push(m); }
+$fn: main() -> int32 {
+    $var: Net net <- cluster();
+    $var: uint64 now <- 0;
+    # the home of a task is the same on every node
+    $var: uint64 home <- sd_dcompute_holder(&net.nodes[0], "x");
+    $var: $list[uint64] el <- [1, 2, 3];
+    home <- _dc_home("job-a", &el);
+    check(home >= 1 && home <= 3 && _dc_home("job-a", &el) == home, "the HRW home is stable");
+    send(&mut net, msg(1, "job-a", 100, home, 0, 0, 0));
+    now <- run(&mut net, now, 10);
+    check(net.client_acks == 1 && net.last_ack_aux == home, "submit is acknowledged and names the home");
+    check(sd_dcompute_holder(&net.nodes[home - 1], "job-a") == home && sd_dcompute_task_state(&net.nodes[home - 1], "job-a") == 2, "the home won the quorum and runs the task");
+    $var: uint64 ep1 <- net.nodes[home - 1].tasks[0].epoch;
+    check(ep1 == 1, "first lease epoch is 1");
+    $var: uint64 other <- 1;
+    $if (other == home) { other <- 2; }
+    check(sd_dcompute_holder(&net.nodes[other - 1], "job-a") == home && net.nodes[other - 1].tasks[0].epoch == 1, "the other nodes learned the holder from the heartbeat");
+    send(&mut net, msg(1, "job-a", 100, home, 0, 0, 0));
+    now <- run(&mut net, now, 2);
+    check(net.client_acks == 2 && net.last_ack_aux == home, "a second submit of the same task is refused");
+    # the lease is kept by heartbeats well past the ttl
+    now <- run(&mut net, now, 60);
+    check(sd_dcompute_holder(&net.nodes[other - 1], "job-a") == home && sd_dcompute_task_state(&net.nodes[other - 1], "job-a") == 2, "heartbeats keep the lease for 1.2 s with a 300 ms ttl");
+    # checkpoints: the holder commits, a lower sequence and a stranger are refused
+    $var: uint64 rcv <- 1;
+    $while (rcv <= 3) {
+        $var: SdDcMsg ck <- msg(4, "job-a", home, rcv, 1, 1, 0);
+        ck.data.push(7); ck.data.push(8);
+        send(&mut net, ck);
+        rcv <- rcv + 1;
+    }
+    now <- run(&mut net, now, 3);
+    check(net.nodes[home - 1].tasks[0].checkpoint_seq == 1 && net.nodes[home - 1].tasks[0].checkpoint.len() == 2 && net.nodes[home - 1].tasks[0].state == 2, "checkpoint committed");
+    $var: uint64 errs <- net.client_errors;
+    send(&mut net, msg(4, "job-a", 100, home, 1, 2, 0));
+    now <- run(&mut net, now, 3);
+    check(net.client_errors == errs + 1 && net.last_err_arg == ERR_FENCED_EPOCH as uint64 && net.nodes[home - 1].tasks[0].checkpoint_seq == 1, "a checkpoint from a stranger is refused");
+    # the holder stops: another node takes over at a higher epoch
+    net.down[home - 1] <- true;
+    now <- run(&mut net, now, 60);
+    $var: uint64 nh <- sd_dcompute_holder(&net.nodes[other - 1], "job-a");
+    check(nh != home && nh != 0, "a new holder after the old one went quiet");
+    check(sd_dcompute_holder(&net.nodes[nh - 1], "job-a") == nh && net.nodes[nh - 1].tasks[0].epoch >= 2, "the new holder has a higher epoch");
+    # the old holder comes back and still believes in epoch 1: its heartbeat and checkpoint are fenced
+    net.down[home - 1] <- false;
+    errs <- net.client_errors;
+    $var: uint64 newep <- net.nodes[nh - 1].tasks[0].epoch;
+    send(&mut net, msg(3, "job-a", home, nh, 1, 0, 0));
+    now <- run(&mut net, now, 2);
+    $var: SdDcMsg late <- msg(4, "job-a", home, nh, 1, 9, 0);
+    send(&mut net, late);
+    now <- run(&mut net, now, 2);
+    check(net.nodes[nh - 1].tasks[0].holder == nh && net.nodes[nh - 1].tasks[0].epoch == newep && net.nodes[nh - 1].tasks[0].checkpoint_seq == 1, "the stale holder cannot write");
+    # a planned four way handoff from the new holder to the third node
+    $var: uint64 dst <- 1;
+    $while (dst == nh) { dst <- dst + 1; }
+    $var: $list[SdDcMsg] hout <- [];
+    check(sd_dcompute_propose_handoff(&mut net.nodes[nh - 1], "job-a", 1, dst, now, &mut hout) == 0 && sd_dcompute_task_state(&net.nodes[nh - 1], "job-a") == 5, "propose");
+    net.flight <- hout;
+    now <- run(&mut net, now, 6);
+    check(sd_dcompute_holder(&net.nodes[dst - 1], "job-a") == dst && net.nodes[dst - 1].tasks[0].epoch == newep + 1 && sd_dcompute_task_state(&net.nodes[dst - 1], "job-a") == 2, "the destination is the holder at epoch + 1");
+    check(sd_dcompute_task_state(&net.nodes[nh - 1], "job-a") == 9 && net.nodes[nh - 1].tasks[0].holder == dst, "the old holder let go");
+    send(&mut net, msg(4, "job-a", nh, dst, newep, 5, 0));
+    now <- run(&mut net, now, 3);
+    check(net.nodes[dst - 1].tasks[0].checkpoint_seq == 1, "a write from the old holder with the old epoch is fenced");
+    $var: $list[SdDcMsg] hout2 <- [];
+    check(sd_dcompute_propose_handoff(&mut net.nodes[nh - 1], "job-a", 1, dst, now, &mut hout2) == ERR_SD_BAD_ARGUMENT, "a node that is not the holder cannot hand off");
+    # result and error
+    send(&mut net, msg(8, "job-a", dst, dst, newep + 1, 0, 0));
+    now <- run(&mut net, now, 3);
+    check(sd_dcompute_task_state(&net.nodes[dst - 1], "job-a") == 7, "result makes the task succeed");
+    # a second task: error then cancel
+    $var: uint64 h2 <- _dc_home("job-b", &el);
+    send(&mut net, msg(1, "job-b", 100, h2, 0, 0, 0));
+    now <- run(&mut net, now, 10);
+    check(sd_dcompute_task_state(&net.nodes[h2 - 1], "job-b") == 2, "second task runs");
+    $var: uint64 ib <- _dc_find(&net.nodes[h2 - 1], "job-b") as uint64;
+    send(&mut net, msg(9, "job-b", h2, h2, net.nodes[h2 - 1].tasks[ib].epoch, 42, 0));
+    now <- run(&mut net, now, 3);
+    check(sd_dcompute_task_state(&net.nodes[h2 - 1], "job-b") == 8 && net.nodes[h2 - 1].tasks[ib].error_code == 42, "error fails the task");
+    $var: uint64 h3 <- _dc_home("job-c", &el);
+    send(&mut net, msg(1, "job-c", 100, h3, 0, 0, 0));
+    now <- run(&mut net, now, 10);
+    send(&mut net, msg(10, "job-c", 100, h3, 0, 0, 0));
+    now <- run(&mut net, now, 3);
+    check(net.nodes[h3 - 1].tasks[_dc_find(&net.nodes[h3 - 1], "job-c") as uint64].cancelled && sd_dcompute_task_state(&net.nodes[h3 - 1], "job-c") == 8, "cancel");
+    # a vote is refused when a claim does not exceed the epoch already voted for, and two candidates cannot both win one epoch
+    $var: SdDcEngine v <- blank(1);
+    $var: $list[SdDcMsg] vo <- [];
+    sd_dcompute_handle(&mut v, &msg(11, "t", 2, 1, 5, 0, 0), 10, &mut vo);
+    sd_dcompute_handle(&mut v, &msg(11, "t", 3, 1, 5, 0, 0), 11, &mut vo);
+    sd_dcompute_handle(&mut v, &msg(11, "t", 3, 1, 6, 0, 0), 12, &mut vo);
+    check(vo.len() == 3 && vo[0].arg == 1 && vo[1].arg == 0 && vo[2].arg == 1, "one vote per epoch");
+    # handshake and node status
+    $var: $list[SdDcMsg] ho <- [];
+    check(sd_dcompute_handle(&mut v, &msg(13, "", 2, 1, 0, 0, 1), 20, &mut ho) == 0 && ho.len() == 1 && ho[0].type == 13, "handshake");
+    check(sd_dcompute_handle(&mut v, &msg(13, "", 3, 1, 0, 0, 2), 21, &mut ho) == ERR_SD_BAD_ARGUMENT && ho[1].type == 9, "a different protocol version is refused");
+    sd_dcompute_handle(&mut v, &msg(14, "", 2, 1, 0, 77, 3), 30, &mut ho);
+    check(v.peers.len() == 1 && v.peers[0].load == 77 && v.peers[0].status == 3, "node status is recorded");
+    check(sd_dcompute_handle(&mut v, &msg(1, "z", 9, 4, 0, 0, 0), 1, &mut ho) == ERR_SD_BAD_ARGUMENT && sd_dcompute_handle(&mut v, &msg(15, "z", 9, 1, 0, 0, 0), 1, &mut ho) == ERR_SD_BAD_ARGUMENT, "wrong addressee and unknown type");
+    $var: SdDcEngine w <- blank(1);
+    check(sd_dcompute_engine_start(&mut w, 1, &[1], 1, 300) == ERR_SD_BAD_ARGUMENT && sd_dcompute_engine_start(&mut w, 0, &[1], 3, 300) == ERR_SD_BAD_ARGUMENT, "central and raft modes are refused");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}
