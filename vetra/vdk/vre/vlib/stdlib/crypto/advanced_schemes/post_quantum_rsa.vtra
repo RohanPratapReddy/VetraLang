@@ -1,0 +1,485 @@
+$lang: 6;
+# post_quantum_rsa.vtra : the classical public key operations beside the post quantum ones: RSA key generation, OAEP (RFC 8017) encryption and decryption,
+# PSS signing and verification with e = 65537, and FIPS 186 DSA verification.
+# Secret exponents go through a fixed window Montgomery ladder whose memory accesses and branches do not depend on the exponent; key generation
+# rejects candidates in variable time (only rejected numbers are affected).
+#   pq_rsa_keygen(&mut key, bits)                                   bits 2048, 3072 or 4096
+#   pq_rsa_oaep_encrypt(n, hash, label, message, &mut out)          out as long as n
+#   pq_rsa_oaep_decrypt(&key, hash, label, cipher, &mut out, &len)
+#   pq_rsa_pss_sign(&key, hash, digest, &mut signature)             salt as long as the digest
+#   pq_rsa_pss_verify(n, hash, digest, signature)
+#   pq_dsa_verify(p, q, g, y, digest, r, s)                         big endian numbers
+$import: ./post_quantum_errors;
+$import: ../primitives/number/rsa;
+$import: ../primitives/hash/alg;
+$import: ../primitives/hash/errors;
+$import: ../../../_base/crypto/secrets;
+
+$const: uint64 PQ_RSA_E <- 65537;
+
+$struct:PqRsaKey {
+    uint64 bytes;             # length of n and d
+    Arr[uint8:512] n;
+    Arr[uint8:512] d;
+    Arr[uint8:256] p;
+    Arr[uint8:256] q;
+}
+
+# Montgomery constants of an odd big endian modulus
+$fn:"pq_mont_init"(&mut RsaModulus n, &[uint8] modulus) -> bool {
+    $var: uint64 len <- (modulus.len() + 3) // 4;
+    $var: uint64 i <- 0;
+    $var: uint64 inv <- 0;
+    $if (len == 0 || len > 128 || (modulus[modulus.len() - 1] & 1) == 0) { $ret false; }
+    n.len <- len;
+    rsa_load(n.m[0:len], modulus);
+    inv <- n.m[0];
+    $while (i < 5) { inv <- (inv *% (2 -% (n.m[0] *% inv))) & 0xFFFFFFFF; i += 1; }
+    n.inv <- (0x100000000 - inv) & 0xFFFFFFFF;
+    $ret true;
+}
+# 2^(64 len) modulo the modulus
+$fn:"pq_mont_r2"(&mut [uint64] r2, &RsaModulus n) {
+    $var: uint64 i <- 0;
+    $while (i < n.len) { r2[i] <- 0; i += 1; }
+    r2[0] <- 1;
+    i <- 0;
+    $while (i < 64 * n.len) { rsa_double(r2[0:n.len], n); i += 1; }
+}
+# out <- a b / 2^(32 len) without a secret dependent branch
+$fn:"pq_mont_mul"(&mut [uint64] out, &[uint64] a, &[uint64] b, &RsaModulus n) {
+    $var: Arr[uint64:130] t;
+    $var: Arr[uint64:128] u2;
+    $var: uint64 len <- n.len;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 carry <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 borrow <- 0;
+    $var: uint64 keep <- 0;
+    $while (j < len + 2) { t[j] <- 0; j += 1; }
+    $while (i < len) {
+        w <- b[i]; carry <- 0; j <- 0;
+        $while (j < len) { s <- t[j] + a[j] * w + carry; t[j] <- s & 0xFFFFFFFF; carry <- s >&s 32; j += 1; }
+        s <- t[len] + carry; t[len] <- s & 0xFFFFFFFF; t[len + 1] <- s >&s 32;
+        u <- (t[0] * n.inv) & 0xFFFFFFFF;
+        s <- t[0] + u * n.m[0]; carry <- s >&s 32; j <- 1;
+        $while (j < len) { s <- t[j] + u * n.m[j] + carry; t[j - 1] <- s & 0xFFFFFFFF; carry <- s >&s 32; j += 1; }
+        s <- t[len] + carry; t[len - 1] <- s & 0xFFFFFFFF; t[len] <- t[len + 1] + (s >&s 32);
+        i += 1;
+    }
+    j <- 0;
+    $while (j < len) { s <- (t[j] + 0x100000000) - n.m[j] - borrow; u2[j] <- s & 0xFFFFFFFF; borrow <- 1 - (s >&s 32); j += 1; }
+    # keep t only when it was below the modulus: no carry limb and the subtraction borrowed
+    keep <- 0 -% (borrow & (1 - t[len]));
+    j <- 0;
+    $while (j < len) { out[j] <- (t[j] & keep) | (u2[j] & ~keep); j += 1; }
+}
+# out <- base ^ exp modulo the modulus (base below it, exp big endian)
+$fn:"pq_mont_exp"(&mut [uint64] out, &[uint64] base, &[uint8] exp, &RsaModulus n) {
+    $var: Arr[uint64:2048] table;
+    $var: Arr[uint64:128] r2;
+    $var: Arr[uint64:128] acc;
+    $var: Arr[uint64:128] pick;
+    $var: Arr[uint64:128] unit;
+    $var: uint64 len <- n.len;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 half <- 0;
+    $var: uint64 mask <- 0;
+    pq_mont_r2(r2[0:len], n);
+    $while (i < len) { unit[i] <- 0; i += 1; }
+    unit[0] <- 1;
+    pq_mont_mul(table[0:len], unit[0:len], r2[0:len], n);
+    pq_mont_mul(table[len:2 * len], base, r2[0:len], n);
+    k <- 2;
+    $while (k < 16) { pq_mont_mul(table[k * len:(k + 1) * len], table[(k - 1) * len:k * len], table[len:2 * len], n); k += 1; }
+    i <- 0; $while (i < len) { acc[i] <- table[i]; i += 1; }
+    i <- 0;
+    $while (i < exp.len() * 2) {
+        half <- 0; $while (half < 4) { pq_mont_mul(acc[0:len], acc[0:len], acc[0:len], n); half += 1; }
+        w <- exp[i // 2] as uint64;
+        $if (i % 2 == 0) { w <- w >&s 4; } $else { w <- w & 15; }
+        j <- 0; $while (j < len) { pick[j] <- 0; j += 1; }
+        k <- 0;
+        $while (k < 16) {
+            mask <- 0 -% (((k ^ w) -% 1) >&s 63);
+            j <- 0; $while (j < len) { pick[j] <- pick[j] | (table[k * len + j] & mask); j += 1; }
+            k += 1;
+        }
+        pq_mont_mul(acc[0:len], acc[0:len], pick[0:len], n);
+        i += 1;
+    }
+    pq_mont_mul(out, acc[0:len], unit[0:len], n);
+}
+$fn:"pq_limbs_to_be"(&mut [uint8] out, &[uint64] a) {
+    $var: uint64 i <- 0;
+    $while (i < out.len()) {
+        $if (i // 4 < a.len()) { out[out.len() - 1 - i] <- ((a[i // 4] >&s ((i % 4) * 8)) & 0xFF) as uint8; } $else { out[out.len() - 1 - i] <- 0; }
+        i += 1;
+    }
+}
+# out <- input ^ exp modulo modulus; false when the modulus is unusable or the input is not below it
+$fn:"pq_rsa_power"(&[uint8] modulus, &[uint8] exp, &[uint8] input, &mut [uint8] out) -> bool {
+    $var: RsaModulus n;
+    $var: Arr[uint64:128] x;
+    $var: Arr[uint64:128] y;
+    $if (input.len() != modulus.len() || out.len() != modulus.len() || !pq_mont_init(&mut n, modulus)) { $ret false; }
+    rsa_load(x[0:n.len], input);
+    $if (!rsa_below(x[0:n.len], n.m[0:n.len])) { $ret false; }
+    pq_mont_exp(y[0:n.len], x[0:n.len], exp, &n);
+    pq_limbs_to_be(out, y[0:n.len]);
+    $ret true;
+}
+
+# ---- key generation
+$fn:"pq_rem_small"(&[uint8] be, uint64 m) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 r <- 0;
+    $while (i < be.len()) { r <- (r * 256 + be[i] as uint64) % m; i += 1; }
+    $ret r;
+}
+$fn:"pq_no_small_factor"(&[uint8] be) -> bool {
+    $var: uint64 p <- 3;
+    $var: uint64 d <- 0;
+    $var: bool prime <- false;
+    $while (p < 4000) {
+        prime <- true; d <- 3;
+        $while (d * d <= p && prime) { $if (p % d == 0) { prime <- false; } d += 2; }
+        $if (prime && pq_rem_small(be, p) == 0) { $ret false; }
+        p += 2;
+    }
+    $ret true;
+}
+$fn:"pq_limbs_equal"(&[uint64] a, &[uint64] b) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# Miller-Rabin with `rounds` random bases; the candidate is odd and its top byte is at least 0xC0
+$fn:"pq_probable_prime"(&[uint8] be, uint64 rounds, &int64 status) -> bool {
+    $var: RsaModulus n;
+    $var: Arr[uint8:256] d;
+    $var: Arr[uint8:256] base;
+    $var: Arr[uint64:128] a;
+    $var: Arr[uint64:128] x;
+    $var: Arr[uint64:128] minus;
+    $var: Arr[uint64:128] one;
+    $var: Arr[uint64:128] r2;
+    $var: Arr[uint64:128] xm;
+    $var: uint64 k <- be.len();
+    $var: uint64 s <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 round <- 0;
+    $var: uint64 carry <- 0;
+    $var: bool ok <- false;
+    *status <- 0;
+    $if (!pq_mont_init(&mut n, be)) { $ret false; }
+    pq_mont_r2(r2[0:n.len], &n);
+    $while (i < k) { d[i] <- be[i]; i += 1; }
+    d[k - 1] <- d[k - 1] - 1;
+    rsa_load(minus[0:n.len], d[0:k]);
+    i <- 0; $while (i < n.len) { one[i] <- 0; i += 1; }
+    one[0] <- 1;
+    # n - 1 = 2^s d
+    $while ((d[k - 1] & 1) == 0) {
+        i <- 0; carry <- 0;
+        $while (i < k) { $var: uint64 v <- d[i] as uint64; d[i] <- ((v >&s 1) | (carry <&s 7)) as uint8; carry <- v & 1; i += 1; }
+        s += 1;
+    }
+    $while (round < rounds) {
+        *status <- secrets_token_bytes(base[0:k]);
+        $if (*status != 0) { $ret false; }
+        base[0] <- ((base[0] as uint64) & 0x7F) as uint8;
+        base[k - 1] <- base[k - 1] | 2;
+        rsa_load(a[0:n.len], base[0:k]);
+        pq_mont_exp(x[0:n.len], a[0:n.len], d[0:k], &n);
+        ok <- pq_limbs_equal(x[0:n.len], one[0:n.len]) || pq_limbs_equal(x[0:n.len], minus[0:n.len]);
+        i <- 1;
+        $while (!ok && i < s) {
+            pq_mont_mul(xm[0:n.len], x[0:n.len], x[0:n.len], &n);
+            pq_mont_mul(x[0:n.len], xm[0:n.len], r2[0:n.len], &n);
+            ok <- pq_limbs_equal(x[0:n.len], minus[0:n.len]);
+            i += 1;
+        }
+        $if (!ok) { $ret false; }
+        round += 1;
+    }
+    $ret true;
+}
+$fn:"pq_rsa_prime"(&mut [uint8] out) -> int64 {
+    $var: int64 st <- 0;
+    $var: uint64 tries <- 0;
+    $while (tries < 100000) {
+        st <- secrets_token_bytes(out);
+        $if (st != 0) { $ret st; }
+        out[0] <- out[0] | 0xC0;
+        out[out.len() - 1] <- out[out.len() - 1] | 1;
+        # e must be coprime to p - 1
+        $if (pq_rem_small(out, PQ_RSA_E) != 1 && pq_no_small_factor(out) && pq_probable_prime(out, 32, &st)) { $ret 0; }
+        $if (st != 0) { $ret st; }
+        tries += 1;
+    }
+    $ret ERR_PQ_SIGN_LOOP_EXHAUSTED;
+}
+$fn:"pq_rsa_keygen"(&mut PqRsaKey key, uint64 bits) -> int64 {
+    $var: Arr[uint64:64] p;
+    $var: Arr[uint64:64] q;
+    $var: Arr[uint64:130] phi;
+    $var: Arr[uint64:130] d;
+    $var: uint64 half <- bits / 16;
+    $var: uint64 limbs <- bits / 64;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 carry <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 inv <- 1;
+    $var: uint64 b <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $if (bits != 2048 && bits != 3072 && bits != 4096) { $ret ERR_PQ_RSA_KEY_TOO_SMALL; }
+    st <- pq_rsa_prime(key.p[0:half]);
+    $if (st != 0) { $ret st; }
+    st <- pq_rsa_prime(key.q[0:half]);
+    $if (st != 0) { $ret st; }
+    rsa_load(p[0:limbs], key.p[0:half]);
+    rsa_load(q[0:limbs], key.q[0:half]);
+    $if (pq_limbs_equal(p[0:limbs], q[0:limbs])) { $ret ERR_PQ_SIGN_LOOP_EXHAUSTED; }
+    # n = p q
+    $while (i < 2 * limbs + 2) { phi[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < limbs) {
+        carry <- 0; j <- 0;
+        $while (j < limbs) { s <- phi[i + j] + p[i] * q[j] + carry; phi[i + j] <- s & 0xFFFFFFFF; carry <- s >&s 32; j += 1; }
+        phi[i + limbs] <- carry;
+        i += 1;
+    }
+    key.bytes <- bits / 8;
+    pq_limbs_to_be(key.n[0:key.bytes], phi[0:2 * limbs]);
+    # phi = (p - 1)(q - 1) = n - p - q + 1; p and q are odd
+    carry <- 0; i <- 0;
+    $while (i < 2 * limbs) {
+        s <- 0; $if (i < limbs) { s <- p[i] + q[i]; }
+        s <- s + carry;
+        $if (i == 0) { s <- s - 1; }
+        $var: uint64 have <- phi[i] + 0x200000000;
+        r <- have - s;
+        phi[i] <- r & 0xFFFFFFFF;
+        carry <- 2 - (r >&s 32);
+        i += 1;
+    }
+    # d = (1 + k phi) / e with k = -1/phi modulo e
+    r <- 0; i <- 2 * limbs;
+    $while (i > 0) { i -= 1; r <- ((r <&s 32) + phi[i]) % PQ_RSA_E; }
+    $if (r == 0) { $ret ERR_PQ_SIGN_LOOP_EXHAUSTED; }
+    b <- r; e <- PQ_RSA_E - 2;
+    $while (e > 0) { $if ((e & 1) == 1) { inv <- inv * b % PQ_RSA_E; } b <- b * b % PQ_RSA_E; e <- e >&s 1; }
+    k <- PQ_RSA_E - inv;
+    carry <- 1; i <- 0;
+    $while (i < 2 * limbs) { s <- phi[i] * k + carry; d[i] <- s & 0xFFFFFFFF; carry <- s >&s 32; i += 1; }
+    d[2 * limbs] <- carry;
+    r <- 0; i <- 2 * limbs + 1;
+    $while (i > 0) { i -= 1; s <- (r <&s 32) + d[i]; d[i] <- s // PQ_RSA_E; r <- s % PQ_RSA_E; }
+    $if (r != 0) { $ret ERR_PQ_RSA_FAULT_DETECTED; }
+    pq_limbs_to_be(key.d[0:key.bytes], d[0:2 * limbs]);
+    $ret 0;
+}
+
+# ---- OAEP and PSS
+$fn:"pq_digest2"(HashAlg a, &[uint8] one, &[uint8] two, &[uint8] three, &mut [uint8] out) -> bool {
+    $var: HashCtx c;
+    $var: Arr[uint8:64] block;
+    $var: uint64 i <- 0;
+    $if (hash_ctx_init(&mut c, a) != 0) { $ret false; }
+    hash_ctx_update(&mut c, one);
+    hash_ctx_update(&mut c, two);
+    hash_ctx_update(&mut c, three);
+    hash_ctx_final(&mut c, block[0:64]);
+    $while (i < out.len()) { out[i] <- block[i]; i += 1; }
+    $ret true;
+}
+$fn:"pq_public_exponent"(&mut [uint8] e) { e[0] <- 1; e[1] <- 0; e[2] <- 1; }
+$fn:"pq_rsa_oaep_encrypt"(&[uint8] modulus, HashAlg a, &[uint8] label, &[uint8] message, &mut [uint8] out) -> int64 {
+    $var: Arr[uint8:512] em;
+    $var: Arr[uint8:3] e;
+    $var: uint64 k <- modulus.len();
+    $var: uint64 h <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (rsa_hash_id(a) == 0 || out.len() != k) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $if (k < 256 || k > 512 || modulus[0] == 0) { $ret ERR_PQ_RSA_KEY_TOO_SMALL; }
+    h <- hash_alg_digest_len(a);
+    $if (message.len() > k - 2 * h - 2) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $while (i < k) { em[i] <- 0; i += 1; }
+    st <- secrets_token_bytes(em[1:1 + h]);
+    $if (st != 0) { $ret st; }
+    $if (!pq_digest2(a, label, "", "", em[1 + h:1 + 2 * h])) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    em[k - message.len() - 1] <- 1;
+    i <- 0; $while (i < message.len()) { em[k - message.len() + i] <- message[i]; i += 1; }
+    rsa_mgf1_xor(a, em[1:1 + h], em[1 + h:k]);
+    rsa_mgf1_xor(a, em[1 + h:k], em[1:1 + h]);
+    pq_public_exponent(e[0:3]);
+    $if (!pq_rsa_power(modulus, e[0:3], em[0:k], out)) { $ret ERR_PQ_MALFORMED_KEY; }
+    $ret 0;
+}
+# every padding failure gives the same status, and the checks do not stop early
+$fn:"pq_rsa_oaep_decrypt"(&PqRsaKey key, HashAlg a, &[uint8] label, &[uint8] cipher, &mut [uint8] out, &uint64 len) -> int64 {
+    $var: Arr[uint8:512] em;
+    $var: Arr[uint8:64] lhash;
+    $var: uint64 k <- key.bytes;
+    $var: uint64 h <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 bad <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 one <- 0;
+    $var: uint64 v <- 0;
+    *len <- 0;
+    $if (rsa_hash_id(a) == 0 || cipher.len() != k || k < 256 || k > 512) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    h <- hash_alg_digest_len(a);
+    $if (!pq_rsa_power(key.n[0:k], key.d[0:k], cipher, em[0:k])) { $ret ERR_PQ_HPKE_OPEN_FAILED; }
+    rsa_mgf1_xor(a, em[1 + h:k], em[1:1 + h]);
+    rsa_mgf1_xor(a, em[1:1 + h], em[1 + h:k]);
+    $if (!pq_digest2(a, label, "", "", lhash[0:h])) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    bad <- em[0] as uint64;
+    $while (i < h) { bad <- bad | ((em[1 + h + i] ^ lhash[i]) as uint64); i += 1; }
+    i <- 1 + 2 * h;
+    $while (i < k) {
+        v <- em[i] as uint64;
+        one <- ((v ^ 1) -% 1) >&s 63;
+        $var: uint64 take <- one & (1 - found);
+        start <- start | ((i + 1) *% take);
+        # before the 01 every byte is zero
+        bad <- bad | ((1 - found) *% (1 - one) *% v);
+        found <- found | one;
+        i += 1;
+    }
+    $if (bad != 0 || found == 0 || out.len() < k - start) { $ret ERR_PQ_HPKE_OPEN_FAILED; }
+    i <- start; $while (i < k) { out[i - start] <- em[i]; i += 1; }
+    *len <- k - start;
+    $ret 0;
+}
+$fn:"pq_rsa_pss_sign"(&PqRsaKey key, HashAlg a, &[uint8] digest, &mut [uint8] signature) -> int64 {
+    $var: Arr[uint8:512] em;
+    $var: Arr[uint8:64] salt;
+    $var: Arr[uint8:8] zeros;
+    $var: Arr[uint8:3] e;
+    $var: uint64 k <- key.bytes;
+    $var: uint64 h <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 db <- 0;
+    $var: int64 st <- 0;
+    $if (rsa_hash_id(a) == 0 || signature.len() != k || k < 256 || k > 512) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    h <- hash_alg_digest_len(a);
+    $if (digest.len() != h) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    st <- secrets_token_bytes(salt[0:h]);
+    $if (st != 0) { $ret st; }
+    $while (i < 8) { zeros[i] <- 0; i += 1; }
+    i <- 0; $while (i < k) { em[i] <- 0; i += 1; }
+    db <- k - h - 1;
+    $if (!pq_digest2(a, zeros[0:8], digest, salt[0:h], em[db:db + h])) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    em[k - 1] <- 0xBC;
+    em[db - h - 1] <- 1;
+    i <- 0; $while (i < h) { em[db - h + i] <- salt[i]; i += 1; }
+    rsa_mgf1_xor(a, em[db:db + h], em[0:db]);
+    # the modulus has its top bit set, so emBits is 8k - 1
+    em[0] <- ((em[0] as uint64) & 0x7F) as uint8;
+    $if (!pq_rsa_power(key.n[0:k], key.d[0:k], em[0:k], signature)) { $ret ERR_PQ_MALFORMED_KEY; }
+    pq_public_exponent(e[0:3]);
+    $if (rsa_pss_verify(key.n[0:k], e[0:3], a, digest, signature, h) != 0) {
+        i <- 0; $while (i < k) { signature[i] <- 0; i += 1; }
+        $ret ERR_PQ_RSA_FAULT_DETECTED;
+    }
+    $ret 0;
+}
+$fn:"pq_rsa_pss_verify"(&[uint8] modulus, HashAlg a, &[uint8] digest, &[uint8] signature) -> int64 {
+    $var: Arr[uint8:3] e;
+    $if (rsa_hash_id(a) == 0) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    pq_public_exponent(e[0:3]);
+    $if (rsa_pss_verify(modulus, e[0:3], a, digest, signature, hash_alg_digest_len(a)) != 0) { $ret ERR_PQ_INVALID_SIGNATURE; }
+    $ret 0;
+}
+
+# ---- DSA
+# a b modulo the modulus, for a, b below it
+$fn:"pq_mod_mul"(&mut [uint64] out, &[uint64] a, &[uint64] b, &[uint64] r2, &RsaModulus n) {
+    $var: Arr[uint64:128] t;
+    pq_mont_mul(t[0:n.len], a, b, n);
+    pq_mont_mul(out, t[0:n.len], r2, n);
+}
+$fn:"pq_dsa_verify"(&[uint8] p, &[uint8] q, &[uint8] g, &[uint8] y, &[uint8] digest, &[uint8] r, &[uint8] s) -> int64 {
+    $var: RsaModulus np;
+    $var: RsaModulus nq;
+    $var: Arr[uint64:128] gv;
+    $var: Arr[uint64:128] yv;
+    $var: Arr[uint64:128] a;
+    $var: Arr[uint64:128] b;
+    $var: Arr[uint64:128] v;
+    $var: Arr[uint64:128] r2p;
+    $var: Arr[uint64:128] rv;
+    $var: Arr[uint64:128] sv;
+    $var: Arr[uint64:128] z;
+    $var: Arr[uint64:128] w;
+    $var: Arr[uint64:128] r2q;
+    $var: Arr[uint8:32] qm;
+    $var: Arr[uint8:32] u1;
+    $var: Arr[uint8:32] u2;
+    $var: uint64 pl <- p.len();
+    $var: uint64 ql <- q.len();
+    $var: uint64 i <- 0;
+    $var: uint64 bit <- 0;
+    $var: uint64 zl <- 0;
+    $var: uint64 nonzero <- 0;
+    $if ((pl != 256 && pl != 384) || (ql != 28 && ql != 32) || p[0] < 128 || q[0] < 128) { $ret ERR_PQ_MALFORMED_KEY; }
+    $if (g.len() != pl || y.len() != pl || r.len() != ql || s.len() != ql) { $ret ERR_PQ_INVALID_PARAM_SIZE; }
+    $if (!pq_mont_init(&mut np, p) || !pq_mont_init(&mut nq, q)) { $ret ERR_PQ_MALFORMED_KEY; }
+    rsa_load(gv[0:np.len], g);
+    rsa_load(yv[0:np.len], y);
+    $if (!rsa_below(gv[0:np.len], np.m[0:np.len]) || !rsa_below(yv[0:np.len], np.m[0:np.len])) { $ret ERR_PQ_MALFORMED_KEY; }
+    rsa_load(rv[0:nq.len], r);
+    rsa_load(sv[0:nq.len], s);
+    $if (!rsa_below(rv[0:nq.len], nq.m[0:nq.len]) || !rsa_below(sv[0:nq.len], nq.m[0:nq.len])) { $ret ERR_PQ_INVALID_SIGNATURE; }
+    $while (i < nq.len) { nonzero <- nonzero | rv[i]; i += 1; }
+    $if (nonzero == 0) { $ret ERR_PQ_INVALID_SIGNATURE; }
+    i <- 0; nonzero <- 0; $while (i < nq.len) { nonzero <- nonzero | sv[i]; i += 1; }
+    $if (nonzero == 0) { $ret ERR_PQ_INVALID_SIGNATURE; }
+    # z: the leftmost bytes of the digest, reduced once
+    zl <- digest.len(); $if (zl > ql) { zl <- ql; }
+    rsa_load(z[0:nq.len], digest[0:zl]);
+    $if (!rsa_below(z[0:nq.len], nq.m[0:nq.len])) { rsa_reduce_once(z[0:nq.len], nq.m[0:nq.len]); }
+    # w = s^(q - 2)
+    i <- 0; $while (i < ql) { qm[i] <- q[i]; i += 1; }
+    qm[ql - 1] <- qm[ql - 1] - 2;
+    pq_mont_exp(w[0:nq.len], sv[0:nq.len], qm[0:ql], &nq);
+    pq_mont_r2(r2q[0:nq.len], &nq);
+    pq_mod_mul(a[0:nq.len], z[0:nq.len], w[0:nq.len], r2q[0:nq.len], &nq);
+    pq_mod_mul(b[0:nq.len], rv[0:nq.len], w[0:nq.len], r2q[0:nq.len], &nq);
+    pq_limbs_to_be(u1[0:ql], a[0:nq.len]);
+    pq_limbs_to_be(u2[0:ql], b[0:nq.len]);
+    pq_mont_exp(a[0:np.len], gv[0:np.len], u1[0:ql], &np);
+    pq_mont_exp(b[0:np.len], yv[0:np.len], u2[0:ql], &np);
+    pq_mont_r2(r2p[0:np.len], &np);
+    pq_mod_mul(v[0:np.len], a[0:np.len], b[0:np.len], r2p[0:np.len], &np);
+    # v modulo q, one bit at a time
+    i <- 0; $while (i < nq.len) { w[i] <- 0; i += 1; }
+    i <- np.len * 32;
+    $while (i > 0) {
+        i -= 1;
+        rsa_double(w[0:nq.len], &nq);
+        bit <- (v[i // 32] >&s (i % 32)) & 1;
+        $if (bit == 1) {
+            w[0] <- w[0] + 1;
+            $var: uint64 j <- 0;
+            $while (j < nq.len && w[j] > 0xFFFFFFFF) { w[j] <- w[j] & 0xFFFFFFFF; j += 1; $if (j < nq.len) { w[j] <- w[j] + 1; } }
+            $if (!rsa_below(w[0:nq.len], nq.m[0:nq.len])) { rsa_reduce_once(w[0:nq.len], nq.m[0:nq.len]); }
+        }
+    }
+    $if (!pq_limbs_equal(w[0:nq.len], rv[0:nq.len])) { $ret ERR_PQ_INVALID_SIGNATURE; }
+    $ret 0;
+}

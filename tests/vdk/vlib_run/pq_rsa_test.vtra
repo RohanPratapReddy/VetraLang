@@ -1,0 +1,43 @@
+$lang: 6;
+# pq_rsa_test.vtra : RSA key generation, OAEP and PSS round trips and tampering, DSA verification of a vector read from dsa.bin; writes rsa.bin (n d p q signature digest ciphertext) for data/pq_rsa_check.py.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/crypto/advanced_schemes/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/hash/alg;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: add(out: &mut $list[uint8], b: &[uint8]) -> void { $var: uint64 i <- 0; $while (i < b.len()) { out.push(b[i]); i += 1; } }
+$fn: main() -> int32 {
+    $var: PqRsaKey key;
+    $var: Arr[uint8:32] digest;
+    $var: Arr[uint8:256] sig;
+    $var: Arr[uint8:256] ct;
+    $var: Arr[uint8:256] pt;
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    $var: $list[uint8] d <- [];
+    $var: $list[uint8] out <- [];
+    $var: str msg <- "attack at dawn";
+    $while (i < 32) { digest[i] <- (i * 7 + 3) as uint8; i += 1; }
+    $if (pq_rsa_keygen(&mut key, 1024) != ERR_PQ_RSA_KEY_TOO_SMALL) { $ret 1; }
+    $if (pq_rsa_keygen(&mut key, 2048) != 0 || key.bytes != 256) { $ret 2; }
+    $if (pq_rsa_pss_sign(&key, HashAlg::Sha256, digest[0:32], sig[0:256]) != 0) { $ret 3; }
+    $if (pq_rsa_pss_verify(key.n[0:256], HashAlg::Sha256, digest[0:32], sig[0:256]) != 0) { $ret 4; }
+    sig[100] <- sig[100] ^ 1;
+    $if (pq_rsa_pss_verify(key.n[0:256], HashAlg::Sha256, digest[0:32], sig[0:256]) == 0) { $ret 5; }
+    sig[100] <- sig[100] ^ 1;
+    $if (pq_rsa_oaep_encrypt(key.n[0:256], HashAlg::Sha256, "lbl", msg, ct[0:256]) != 0) { $ret 6; }
+    $if (pq_rsa_oaep_decrypt(&key, HashAlg::Sha256, "lbl", ct[0:256], pt[0:256], &len) != 0 || len != msg.len) { $ret 7; }
+    i <- 0; $while (i < len) { $if (pt[i] != msg[i]) { $ret 8; } i += 1; }
+    $if (pq_rsa_oaep_decrypt(&key, HashAlg::Sha256, "other", ct[0:256], pt[0:256], &len) != ERR_PQ_HPKE_OPEN_FAILED) { $ret 9; }
+    ct[5] <- ct[5] ^ 1;
+    $if (pq_rsa_oaep_decrypt(&key, HashAlg::Sha256, "lbl", ct[0:256], pt[0:256], &len) == 0) { $ret 10; }
+    ct[5] <- ct[5] ^ 1;
+    add(&mut out, key.n[0:256]); add(&mut out, key.d[0:256]); add(&mut out, key.p[0:128]); add(&mut out, key.q[0:128]);
+    add(&mut out, sig[0:256]); add(&mut out, digest[0:32]); add(&mut out, ct[0:256]);
+    $if (!h_write_atomic("rsa.bin", &out, 384)) { $ret 11; }
+    # p(256) q(32) g(256) y(256) digest(32) r(32) s(32)
+    $if (h_read_file_follow("dsa.bin", 4096, &mut d) < 0 || d.len() != 896) { $ret 12; }
+    $var: int64 st <- pq_dsa_verify(d[0:256], d[256:288], d[288:544], d[544:800], d[800:832], d[832:864], d[864:896]);
+    $if (st != 0) { $ret 13; }
+    d[810] <- d[810] ^ 4;
+    $if (pq_dsa_verify(d[0:256], d[256:288], d[288:544], d[544:800], d[800:832], d[832:864], d[864:896]) != ERR_PQ_INVALID_SIGNATURE) { $ret 14; }
+    $ret 0;
+}
