@@ -1,6 +1,8 @@
 $lang: 6;
 # http_h2_proxy_test.vtra : an HTTP client program for data/http_h2_proxy_check.py, which runs the servers and proxies.
-#   test KIND URL PROXY CA METHOD BODY_BYTES COUNT       KIND h1 or h2; PROXY a proxy URL, "-" for none or "env"
+#   test KIND URL PROXY CA METHOD BODY_BYTES COUNT       KIND h1, h2, client or stream; PROXY a proxy URL, "-" for none or "env"
+# client fetches every URL of a comma separated list in turn on one HcClient; stream writes the body in pieces of 10000 bytes (length unannounced) and reads
+# the response in pieces, COUNT times
 # For each request it prints "status=N len=N sum=N x=<x-test header>"; an h2 run opens all COUNT streams before reading any. A failure prints
 # "error=NAME" (and "retry" when the peer did not process the stream) and ends with status 1.
 $import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/common;
@@ -9,6 +11,7 @@ $import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/transport;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/proxy;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/h2::*;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/h2_session;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/client;
 $import: ../../../vetra/vdk/tools/tool_support/host_io::*;
 
 $static: Arr[uint8:4194304] response;
@@ -37,6 +40,24 @@ $fn: line(status: uint64, body: &[uint8], x: &$list[uint8]) -> void {
     text(&mut o, " x="); i <- 0; $while (i < x.len()) { o.push(x[i]); i += 1; }
     o.push(10); say(&o);
 }
+$fn: field(headers: &mut $list[PackField], name: str, value: str) -> void {
+    $var: $list[uint8] n <- []; text(&mut n, name);
+    $var: $list[uint8] v <- []; text(&mut v, value);
+    headers.push(PackField { name: n, value: v, sensitive: false });
+}
+$fn: report(reply: &HcReply, c: &HcClient) -> void {
+    $var: $list[uint8] o <- [];
+    $var: $list[uint8] x <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $while (i < reply.body.len()) { sum <- (sum * 31 + reply.body[i] as uint64) % 1000000007; i += 1; }
+    hc_reply_header(reply, "x-test", &mut x);
+    text(&mut o, "status="); number(&mut o, reply.status); text(&mut o, " len="); number(&mut o, reply.body.len()); text(&mut o, " sum="); number(&mut o, sum);
+    text(&mut o, " x="); i <- 0; $while (i < x.len()) { o.push(x[i]); i += 1; }
+    text(&mut o, " v="); number(&mut o, reply.protocol); text(&mut o, " tries="); number(&mut o, reply.attempts);
+    text(&mut o, " conns="); number(&mut o, c.connections); text(&mut o, " joins="); number(&mut o, c.joins);
+    o.push(10); say(&o);
+}
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] environment <- h_environment(argc, argv);
@@ -59,6 +80,56 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (same(args[3], "env")) { st <- hc_proxy_from_env(url, &environment, &p, &proxied); $if (st != 0) { $ret failed(st, false); } }
     $elif (!same(args[3], "-")) { st <- hc_proxy_parse(args[3], &p); $if (st != 0) { $ret failed(st, false); } proxied <- true; }
     s.open <- 0; s.want_h2 <- 0;
+    $if (same(args[1], "client") || same(args[1], "stream")) {
+        $var: HcClient c;
+        $var: HcReply reply;
+        $var: $list[PackField] fields <- [];
+        hc_client_init(&mut c);
+        $if (proxied) { hc_client_proxy(&mut c, &p); }
+        field(&mut fields, "x-client", "vetra");
+        $var: $list[uint8] method <- []; text(&mut method, args[5]);
+        $if (same(args[1], "client")) {
+            i <- 0;
+            $while (i < url.len) {
+                $var: $list[uint8] one <- [];
+                $while (i < url.len && url[i] != ',') { one.push(url[i]); i += 1; }
+                i += 1;
+                st <- hc_client_fetch(&mut c, method[0:method.len()], one[0:one.len()], &fields, body[0:body.len()], &mut reply, anchors[0:an], anchors[0:an], 10000);
+                $if (st != 0) { $ret failed(st, false); }
+                report(&reply, &c);
+            }
+        } $else {
+            $var: $list[uint8] u <- []; text(&mut u, url);
+            $var: uint64 round <- 0;
+            $while (round < count) {
+                $var: bool done <- false;
+                $var: uint64 pieces <- 0;
+                st <- hc_client_open(&mut c, method[0:method.len()], u[0:u.len()], &fields, 0 - 1, anchors[0:an], anchors[0:an], 10000);
+                $var: uint64 at <- 0;
+                $while (st == 0 && at < body.len()) {
+                    $var: uint64 take <- body.len() - at;
+                    $if (take > 10000) { take <- 10000; }
+                    st <- hc_client_write(&mut c, body[at:at + take], 10000);
+                    at += take;
+                }
+                $if (st == 0) { st <- hc_client_finish(&mut c, 10000); }
+                hc_reply_release(&mut reply);
+                $if (st == 0) { st <- hc_client_response(&mut c, &mut reply, 10000); }
+                $while (st == 0 && !done) {
+                    st <- hc_client_read(&mut c, &mut reply.body, &mut done, 10000);
+                    pieces += 1;
+                }
+                $if (st != 0) { $ret failed(st, false); }
+                reply.attempts <- 1;
+                $if (reply.body.len() > 100000 && pieces < 3) { $ret 3; }
+                report(&reply, &c);
+                round += 1;
+            }
+        }
+        hc_reply_release(&mut reply);
+        hc_client_close(&mut c);
+        $ret 0;
+    }
     $if (same(args[1], "h2")) {
         $var: H2Conn c;
         $var: $list[uint32] ids <- [];
@@ -124,6 +195,11 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         hc_hdr_init(&rh, ritems[0:64], rarena[0:65536]);
         st <- hc_response_parse_head(response[0:got], true, &rh, &r);
         $if (st != 0) { $ret failed(st, false); }
+        $if (r.status == 407 && proxied && s.forward == 1 && s.auth_len == 0) {
+            st <- hc_proxy_authorize(&s, &p);
+            $if (st != 0) { $ret failed(st, false); }
+            $continue;
+        }
         st <- hc_response_body(response[0:got], method, decoded[0:4194304], &bn);
         $if (st != 0) { $ret failed(st, false); }
         $var: $list[uint8] x <- [];

@@ -7,6 +7,9 @@ $lang: 6;
 #   h2_done(&c, id), h2_result(&c, id) -> int64, h2_status(&c, id), h2_header(&c, id, name, &mut out), h2_body(&c, id, &mut out)
 #   h2_retryable(&c, id)                             the peer did not process the request (REFUSED_STREAM, or above the last id of a GOAWAY)
 #   h2_cancel(&mut c, id), h2_ping(&mut c, data8), h2_shutdown(&mut c)
+#   h2_request_start(...) then h2_send(&mut c, id, data, end)      a request body written in pieces; h2_pending(&c, id) is what the windows still hold back
+#   h2_stream_manual(&mut c, id), h2_read_body(&mut c, id, &mut out)    a response body read in pieces: the peer gets window credit only for what was read
+#   h2_set_priority(&mut c, id, urgency, incremental)              RFC 9218: PRIORITY_UPDATE to the peer, and this side sends bodies in the same order
 # Response headers are checked as section 8 requires; authorization, cookie and proxy-authorization are sent never-indexed. Trailers are appended to the
 # headers. Server push is disabled and a PUSH_PROMISE is a protocol error. Abuse limits close with ENHANCE_YOUR_CALM.
 $import: ../../header_packing/blocks::*;
@@ -50,6 +53,11 @@ $struct: H2Stream {
     uint64 sent;
     uint64 expected;               # content-length of the response, H2_NO_CODE when absent
     bool head_request;
+    bool more;                     # h2_send will add to the request body
+    bool manual;                   # window credit is returned by h2_read_body
+    uint64 received;               # body bytes of the response so far
+    uint64 urgency;                # 0 first .. 7 last, 3 by default
+    bool incremental;
 }
 $struct: H2Conn {
     PackTable enc;
@@ -76,6 +84,7 @@ $struct: H2Conn {
     uint32 block_stream;
     bool block_end_stream;
     uint64 block_frames;
+    uint64 last_served;            # round robin among incremental streams
     # abuse counters
     uint64 peer_resets;
     uint64 empty_data;
@@ -170,11 +179,12 @@ $fn: h2_init(c: &mut H2Conn) -> void {
     c.next_id <- 1; c.peer_frame <- 16384; c.peer_window <- 65535; c.peer_streams <- 100;
     c.send_window <- 65535; c.recv_window <- H2_CONN_WINDOW; c.consumed <- 0;
     c.got_settings <- false; c.settings_acked <- false; c.goaway_received <- false; c.goaway_last <- 0; c.goaway_code <- 0; c.dead <- false;
-    c.ping_answers <- 0; c.block_stream <- 0; c.block_frames <- 0; c.peer_resets <- 0; c.empty_data <- 0;
+    c.ping_answers <- 0; c.last_served <- 0; c.block_stream <- 0; c.block_frames <- 0; c.peer_resets <- 0; c.empty_data <- 0;
     h2_put(&mut c.output, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
     p.push(0); p.push(2); h2_word(&mut p, 0);
     p.push(0); p.push(4); h2_word(&mut p, H2_STREAM_WINDOW as uint64);
     p.push(0); p.push(6); h2_word(&mut p, H2_HEADER_LIMIT);
+    p.push(0); p.push(9); h2_word(&mut p, 1);
     h2_frame(c, 4, 0, 0, p[0:p.len()]);
     h2_window_update(c, 0, (H2_CONN_WINDOW - 65535) as uint64);
 }
@@ -185,28 +195,51 @@ $fn: h2_open_count(c: &H2Conn) -> uint64 {
     $while (i < c.streams.len()) { $if (!c.streams[i].remote_closed && c.streams[i].reset == H2_NO_CODE && !c.streams[i].refused && c.streams[i].failure == 0) { n += 1; } i += 1; }
     $ret n;
 }
-# sends as much request body as the windows allow
-$fn: h2_flush_bodies(c: &mut H2Conn) -> void {
+$fn: h2_sendable(c: &H2Conn, i: uint64) -> bool {
+    $if (c.streams[i].local_closed || c.streams[i].reset != H2_NO_CODE || c.streams[i].refused || c.streams[i].failure != 0) { $ret false; }
+    # the end of a finished body needs no window
+    $if (c.streams[i].pending.len() == c.streams[i].sent) { $ret !c.streams[i].more; }
+    $ret c.send_window > 0 && c.streams[i].send_window > 0;
+}
+# the stream to serve: the most urgent; at equal urgency the ones that are not incremental first, in order, the incremental ones in turn
+$fn: h2_next_stream(c: &H2Conn) -> uint64 {
     $var: uint64 i <- 0;
+    $var: uint64 best <- c.streams.len();
+    $var: uint64 best_key <- 0xFFFFFFFFFFFFFFFF;
     $while (i < c.streams.len()) {
-        $while (!c.streams[i].local_closed && c.streams[i].reset == H2_NO_CODE && !c.streams[i].refused) {
-            $var: uint64 left <- c.streams[i].pending.len() - c.streams[i].sent;
-            $var: uint64 n <- left;
-            $if (n > c.peer_frame) { n <- c.peer_frame; }
-            $if (c.send_window <= 0 || c.streams[i].send_window <= 0) { $break; }
-            $if (n > c.send_window as uint64) { n <- c.send_window as uint64; }
-            $if (n > c.streams[i].send_window as uint64) { n <- c.streams[i].send_window as uint64; }
-            $var: $list[uint8] part <- [];
-            $var: uint64 k <- 0;
-            $while (k < n) { part.push(c.streams[i].pending[c.streams[i].sent + k]); k += 1; }
-            $var: uint64 flags <- 0;
-            $if (n == left) { flags <- 1; c.streams[i].local_closed <- true; }
-            h2_frame(c, 0, flags, c.streams[i].id, part[0:part.len()]);
-            c.streams[i].sent <- c.streams[i].sent + n;
-            c.send_window <- c.send_window - n as int64;
-            c.streams[i].send_window <- c.streams[i].send_window - n as int64;
+        $if (h2_sendable(c, i)) {
+            $var: uint64 turn <- c.streams[i].id as uint64;
+            $var: uint64 class <- c.streams[i].urgency * 2;
+            $if (c.streams[i].incremental) { class <- class + 1; $if (turn <= c.last_served) { turn <- turn + 0x100000000; } }
+            $var: uint64 key <- (class <&s 40) + turn;
+            $if (key < best_key) { best_key <- key; best <- i; }
         }
         i += 1;
+    }
+    $ret best;
+}
+# sends as much request body as the windows allow, one frame at a time in priority order
+$fn: h2_flush_bodies(c: &mut H2Conn) -> void {
+    $loop {
+        $var: uint64 i <- h2_next_stream(c);
+        $if (i == c.streams.len()) { $break; }
+        $var: uint64 left <- c.streams[i].pending.len() - c.streams[i].sent;
+        $var: uint64 n <- left;
+        $if (n > c.peer_frame) { n <- c.peer_frame; }
+        $if (n > 0 && n > c.send_window as uint64) { n <- c.send_window as uint64; }
+        $if (n > 0 && n > c.streams[i].send_window as uint64) { n <- c.streams[i].send_window as uint64; }
+        $var: $list[uint8] part <- [];
+        $var: uint64 k <- 0;
+        $while (k < n) { part.push(c.streams[i].pending[c.streams[i].sent + k]); k += 1; }
+        $var: uint64 flags <- 0;
+        $if (n == left && !c.streams[i].more) { flags <- 1; c.streams[i].local_closed <- true; }
+        h2_frame(c, 0, flags, c.streams[i].id, part[0:part.len()]);
+        c.streams[i].sent <- c.streams[i].sent + n;
+        c.send_window <- c.send_window - n as int64;
+        c.streams[i].send_window <- c.streams[i].send_window - n as int64;
+        $if (c.streams[i].incremental) { c.last_served <- c.streams[i].id as uint64; }
+        # what was sent is not needed again
+        $if (c.streams[i].sent == c.streams[i].pending.len()) { c.streams[i].pending.release(); c.streams[i].sent <- 0; }
     }
 }
 $fn: h2_lower_ok(name: &$list[uint8]) -> bool {
@@ -229,7 +262,7 @@ $fn: h2_field(out: &mut $list[PackField], name: &[uint8], value: &[uint8]) -> vo
     out.push(PackField { name: n, value: h2_copy(value), sensitive: secret });
 }
 # headers: the request fields other than the pseudo fields, names in lower case; `host` is left out in favour of :authority
-$fn: h2_request(c: &mut H2Conn, method: &[uint8], scheme: &[uint8], authority: &[uint8], path: &[uint8], headers: &$list[PackField], body: &[uint8], id: &mut uint32) -> int64 {
+$fn: h2_open_stream(c: &mut H2Conn, method: &[uint8], scheme: &[uint8], authority: &[uint8], path: &[uint8], headers: &$list[PackField], body: &[uint8], more: bool, id: &mut uint32) -> int64 {
     $var: $list[PackField] fields <- [];
     $var: uint64 i <- 0;
     *id <- 0;
@@ -252,7 +285,8 @@ $fn: h2_request(c: &mut H2Conn, method: &[uint8], scheme: &[uint8], authority: &
     st.send_window <- c.peer_window; st.recv_window <- H2_STREAM_WINDOW; st.consumed <- 0; st.sent <- 0; st.expected <- H2_NO_CODE;
     st.head_request <- method.len() == 4 && method[0] == 'H' && method[1] == 'E' && method[2] == 'A' && method[3] == 'D';
     st.pending <- h2_copy(body);
-    $var: bool end <- body.len() == 0;
+    st.more <- more; st.manual <- false; st.received <- 0; st.urgency <- 3; st.incremental <- false;
+    $var: bool end <- body.len() == 0 && !more;
     st.local_closed <- end;
     c.streams.push(st);
     # HEADERS and as many CONTINUATION frames as the block needs
@@ -273,6 +307,54 @@ $fn: h2_request(c: &mut H2Conn, method: &[uint8], scheme: &[uint8], authority: &
     h2_flush_bodies(c);
     *id <- sid;
     $ret 0;
+}
+$fn: h2_request(c: &mut H2Conn, method: &[uint8], scheme: &[uint8], authority: &[uint8], path: &[uint8], headers: &$list[PackField], body: &[uint8], id: &mut uint32) -> int64 {
+    $ret h2_open_stream(c, method, scheme, authority, path, headers, body, false, id);
+}
+# the header block only; h2_send gives the body
+$fn: h2_request_start(c: &mut H2Conn, method: &[uint8], scheme: &[uint8], authority: &[uint8], path: &[uint8], headers: &$list[PackField], id: &mut uint32) -> int64 {
+    $var: $list[uint8] none <- [];
+    $ret h2_open_stream(c, method, scheme, authority, path, headers, none[0:0], true, id);
+}
+$fn: h2_send(c: &mut H2Conn, id: uint32, data: &[uint8], end: bool) -> int64 {
+    $var: uint64 i <- h2_find(c, id);
+    $var: uint64 k <- 0;
+    $if (i == c.streams.len() || !c.streams[i].more) { $ret ERR_HTTP_PROTOCOL; }
+    $if (c.dead || c.streams[i].refused) { $ret ERR_HTTP_H2_GOAWAY; }
+    $if (c.streams[i].reset != H2_NO_CODE || c.streams[i].failure != 0) { $ret ERR_HTTP_H2_RST_STREAM; }
+    $while (k < data.len()) { c.streams[i].pending.push(data[k]); k += 1; }
+    $if (end) { c.streams[i].more <- false; }
+    h2_flush_bodies(c);
+    $ret 0;
+}
+$fn: h2_pending(c: &H2Conn, id: uint32) -> uint64 {
+    $var: uint64 i <- h2_find(c, id);
+    $if (i == c.streams.len()) { $ret 0; }
+    $ret c.streams[i].pending.len() - c.streams[i].sent;
+}
+$fn: h2_stream_manual(c: &mut H2Conn, id: uint32) -> void {
+    $var: uint64 i <- h2_find(c, id);
+    $if (i < c.streams.len()) { c.streams[i].manual <- true; }
+}
+# moves the body bytes received so far into out
+$fn: h2_read_body(c: &mut H2Conn, id: uint32, out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- h2_find(c, id);
+    $var: uint64 k <- 0;
+    $if (i == c.streams.len()) { $ret; }
+    $var: uint64 n <- c.streams[i].body.len();
+    $while (k < n) { out.push(c.streams[i].body[k]); k += 1; }
+    c.streams[i].body.release();
+    $if (c.streams[i].manual) { h2_credit(c, i, n); }
+}
+$fn: h2_set_priority(c: &mut H2Conn, id: uint32, urgency: uint64, incremental: bool) -> void {
+    $var: uint64 i <- h2_find(c, id);
+    $var: $list[uint8] p <- [];
+    $if (i == c.streams.len() || urgency > 7) { $ret; }
+    c.streams[i].urgency <- urgency; c.streams[i].incremental <- incremental;
+    h2_word(&mut p, id as uint64);
+    p.push('u'); p.push('='); p.push('0' + urgency as uint8);
+    $if (incremental) { p.push(','); p.push(' '); p.push('i'); }
+    h2_frame(c, 16, 0, 0, p[0:p.len()]);
 }
 
 $fn: h2_stream_fault(c: &mut H2Conn, i: uint64, code: uint64, failure: int64) -> void {
@@ -325,7 +407,7 @@ $fn: h2_accept_headers(c: &mut H2Conn, i: uint64, fields: &$list[PackField], end
 $fn: h2_end_remote(c: &mut H2Conn, i: uint64) -> void {
     c.streams[i].remote_closed <- true;
     $if (c.streams[i].failure == 0 && c.streams[i].expected != H2_NO_CODE && !c.streams[i].head_request && c.streams[i].status != 304
-        && c.streams[i].expected != c.streams[i].body.len()) { c.streams[i].failure <- ERR_HTTP_PROTOCOL; }
+        && c.streams[i].expected != c.streams[i].received) { c.streams[i].failure <- ERR_HTTP_PROTOCOL; }
 }
 # the assembled block is always decoded, so that the table stays in step, even for a stream that is gone
 $fn: h2_finish_block(c: &mut H2Conn) -> int64 {
@@ -377,6 +459,15 @@ $fn: h2_settings(c: &mut H2Conn, p: &$list[uint8], flags: uint64) -> int64 {
     h2_frame(c, 4, 1, 0, none[0:0]);
     $ret 0;
 }
+# returns window credit for n consumed bytes of stream i once it is worth a frame
+$fn: h2_credit(c: &mut H2Conn, i: uint64, n: uint64) -> void {
+    c.streams[i].consumed <- c.streams[i].consumed + n;
+    $if (!c.streams[i].remote_closed && c.streams[i].consumed >= (H2_STREAM_WINDOW // 4) as uint64) {
+        h2_window_update(c, c.streams[i].id, c.streams[i].consumed);
+        c.streams[i].recv_window <- c.streams[i].recv_window + c.streams[i].consumed as int64;
+        c.streams[i].consumed <- 0;
+    }
+}
 $fn: h2_data(c: &mut H2Conn, i: uint64, p: &$list[uint8], flags: uint64) -> int64 {
     $var: uint64 n <- p.len();
     $var: uint64 from <- 0;
@@ -399,13 +490,11 @@ $fn: h2_data(c: &mut H2Conn, i: uint64, p: &$list[uint8], flags: uint64) -> int6
     $if (c.streams[i].body.len() + (to - from) > H2_BODY_LIMIT) { h2_stream_fault(c, i, H2_CANCEL, ERR_HTTP_BODY_TOO_LARGE); $ret 0; }
     $var: uint64 k <- from;
     $while (k < to) { c.streams[i].body.push(p[k]); k += 1; }
+    c.streams[i].received <- c.streams[i].received + (to - from);
     $if ((flags & 1) != 0) { h2_end_remote(c, i); $ret 0; }
-    c.streams[i].consumed <- c.streams[i].consumed + n;
-    $if (c.streams[i].consumed >= (H2_STREAM_WINDOW // 4) as uint64) {
-        h2_window_update(c, c.streams[i].id, c.streams[i].consumed);
-        c.streams[i].recv_window <- c.streams[i].recv_window + c.streams[i].consumed as int64;
-        c.streams[i].consumed <- 0;
-    }
+    $var: uint64 used <- n;
+    $if (c.streams[i].manual) { used <- n - (to - from); }
+    h2_credit(c, i, used);
     $ret 0;
 }
 $fn: h2_dispatch(c: &mut H2Conn, kind: uint64, flags: uint64, id: uint32, p: &$list[uint8]) -> int64 {
@@ -540,6 +629,16 @@ $fn: h2_result(c: &H2Conn, id: uint32) -> int64 {
 $fn: h2_retryable(c: &H2Conn, id: uint32) -> bool { $var: uint64 i <- h2_find(c, id); $if (i == c.streams.len()) { $ret false; } $ret c.streams[i].refused; }
 $fn: h2_reset_code(c: &H2Conn, id: uint32) -> uint64 { $var: uint64 i <- h2_find(c, id); $if (i == c.streams.len()) { $ret H2_NO_CODE; } $ret c.streams[i].reset; }
 $fn: h2_status(c: &H2Conn, id: uint32) -> uint64 { $var: uint64 i <- h2_find(c, id); $if (i == c.streams.len()) { $ret 0; } $ret c.streams[i].status; }
+# appends all response headers (and trailers) to out
+$fn: h2_headers(c: &H2Conn, id: uint32, out: &mut $list[PackField]) -> void {
+    $var: uint64 i <- h2_find(c, id);
+    $var: uint64 k <- 0;
+    $if (i == c.streams.len()) { $ret; }
+    $while (k < c.streams[i].headers.len()) {
+        h2_field(out, c.streams[i].headers[k].name[0:c.streams[i].headers[k].name.len()], c.streams[i].headers[k].value[0:c.streams[i].headers[k].value.len()]);
+        k += 1;
+    }
+}
 # the first value of a response header (name in lower case); false when absent
 $fn: h2_header(c: &H2Conn, id: uint32, name: str, out: &mut $list[uint8]) -> bool {
     $var: uint64 i <- h2_find(c, id);

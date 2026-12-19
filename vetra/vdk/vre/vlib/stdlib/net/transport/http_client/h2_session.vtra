@@ -45,24 +45,64 @@ $fn:"hc_h2_open_via"(&[uint8] url, &HcProxy p, bool block_private, &HcSession s,
     $if (st != 0) { s.want_h2 <- 0; $ret st; }
     $ret hc_h2_start(s, c, hc_url_is_secure(&u), timeout_ms);
 }
-$fn:"hc_h2_run"(&HcSession s, &mut H2Conn c, uint32 id, int64 timeout_ms) -> int64 {
+# sends what is queued, then reads once and feeds it
+$fn:"hc_h2_step"(&HcSession s, &mut H2Conn c, int64 timeout_ms) -> int64 {
     $var: Arr[uint8:16384] buf;
     $var: uint64 n <- 0;
+    $var: int64 st <- hc_h2_flush(s, c, timeout_ms);
+    $if (st != 0) { $ret st; }
+    st <- hc_read_some(s, buf[0:16384], &n, timeout_ms);
+    $if (st != 0) { $ret st; }
+    $if (n == 0) { $ret ERR_HTTP_PROTOCOL; }
+    st <- h2_feed(c, buf[0:n]);
+    $if (st != 0) { hc_h2_flush(s, c, timeout_ms); }
+    $ret st;
+}
+$fn:"hc_h2_run"(&HcSession s, &mut H2Conn c, uint32 id, int64 timeout_ms) -> int64 {
     $var: int64 st <- 0;
-    $var: int64 fed <- 0;
     $while (!h2_done(c, id)) {
-        st <- hc_h2_flush(s, c, timeout_ms);
+        st <- hc_h2_step(s, c, timeout_ms);
+        $if (st == ERR_HTTP_PROTOCOL && !c.dead) { $break; }
         $if (st != 0) { $ret st; }
-        st <- hc_read_some(s, buf[0:16384], &n, timeout_ms);
-        $if (st != 0) { $ret st; }
-        $if (n == 0) { $break; }
-        fed <- h2_feed(c, buf[0:n]);
-        $if (fed != 0) { hc_h2_flush(s, c, timeout_ms); $ret fed; }
     }
     st <- hc_h2_flush(s, c, timeout_ms);
     $var: int64 result <- h2_result(c, id);
     $if (result != 0) { $ret result; }
     $ret st;
+}
+# waits for the final response headers of a stream
+$fn:"hc_h2_wait_headers"(&HcSession s, &mut H2Conn c, uint32 id, int64 timeout_ms) -> int64 {
+    $while (h2_status(c, id) == 0) {
+        $if (h2_done(c, id)) { $ret h2_result(c, id); }
+        $var: int64 st <- hc_h2_step(s, c, timeout_ms);
+        $if (st != 0 && !h2_done(c, id)) { $ret st; }
+    }
+    $ret hc_h2_flush(s, c, timeout_ms);
+}
+# a piece of a request body; returns once the windows let all but a little of it out
+$fn:"hc_h2_send"(&HcSession s, &mut H2Conn c, uint32 id, &[uint8] data, bool end, int64 timeout_ms) -> int64 {
+    $var: int64 st <- h2_send(c, id, data, end);
+    $if (st != 0) { $ret st; }
+    st <- hc_h2_flush(s, c, timeout_ms);
+    $while (st == 0 && (h2_pending(c, id) > 262144 || (end && h2_pending(c, id) > 0))) {
+        $if (h2_done(c, id)) { $ret h2_result(c, id); }
+        st <- hc_h2_step(s, c, timeout_ms);
+    }
+    $ret st;
+}
+# the next piece of a response body; *done with the last one
+$fn:"hc_h2_read_some"(&HcSession s, &mut H2Conn c, uint32 id, &mut $list[uint8] out, &bool done, int64 timeout_ms) -> int64 {
+    $var: uint64 before <- out.len();
+    $var: int64 st <- 0;
+    *done <- false;
+    $loop {
+        h2_read_body(c, id, out);
+        $if (h2_done(c, id)) { *done <- true; st <- h2_result(c, id); $if (st == 0) { st <- hc_h2_flush(s, c, timeout_ms); } $ret st; }
+        $if (out.len() > before) { $ret hc_h2_flush(s, c, timeout_ms); }
+        st <- hc_h2_step(s, c, timeout_ms);
+        $if (st != 0 && !h2_done(c, id)) { $ret st; }
+    }
+    $ret 0;
 }
 $fn:"hc_h2_close"(&HcSession s, &mut H2Conn c) {
     h2_shutdown(c);

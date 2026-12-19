@@ -10,6 +10,9 @@ def checksum(data):
         s = (s * 31 + b) % 1000000007
     return s
 
+def cline(body, x="", v=2, tries=1, conns=1, joins=0, status=200):
+    return "status=%d len=%d sum=%d x=%s v=%d tries=%d conns=%d joins=%d\n" % (status, len(body), checksum(body), x, v, tries, conns, joins)
+
 def line(body, x=""):
     return "status=200 len=%d sum=%d x=%s\n" % (len(body), checksum(body), x)
 
@@ -76,9 +79,9 @@ with tempfile.TemporaryDirectory() as d:
             return "%s://%s127.0.0.1:%d" % (scheme, user, port[name])
         creds = "user:p%40ss@"
         run("forward", "h1", h1 + "/f", px("proxy"), want=line(b"hello /f", "GET /f"), log="http GET " + h1 + "/f -")
-        run("forward auth", "h1", h1 + "/f", px("auth_proxy", user=creds), want=line(b"hello /f", "GET /f"), log="auth GET " + h1 + "/f Basic ")
+        run("forward auth", "h1", h1 + "/f", px("auth_proxy", user=creds), want=line(b"hello /f", "GET /f"), log="auth GET " + h1 + "/f -\nauth GET " + h1 + "/f Basic ")
         run("connect", "h1", h1s + "/c", px("proxy"), want=line(b"hello /c", "GET /c"), log="http CONNECT localhost:%d -" % port["h1s"])
-        run("connect auth", "h1", h1s + "/c", px("auth_proxy", user=creds), want=line(b"hello /c", "GET /c"), log="auth CONNECT")
+        run("connect auth", "h1", h1s + "/c", px("auth_proxy", user=creds), want=line(b"hello /c", "GET /c"), log="auth CONNECT localhost:%d -\nauth CONNECT localhost:%d Basic " % (port["h1s"], port["h1s"]))
         run("connect without credentials", "h1", h1s + "/c", px("auth_proxy"), error="ERR_HTTP_AUTH_FAILED")
         run("h2 via connect", "h2", h2s + "/big", px("proxy"), count=2, want=line(big, "GET " + auth) * 2, log="http CONNECT localhost:")
         run("h2c via connect", "h2", h2c + "/a", px("proxy"), want=line(b"hello /a", "GET " + auth), log="http CONNECT 127.0.0.1:")
@@ -87,6 +90,40 @@ with tempfile.TemporaryDirectory() as d:
         run("https proxy tls in tls post", "h1", h1s + "/echo", px("tls_proxy", "https"), method="POST", size=200000, want=line(body, "POST /echo"), log="https CONNECT")
         run("h2 in tls in tls", "h2", h2s + "/big", px("tls_proxy", "https"), count=2, want=line(big, "GET " + auth) * 2, log="https CONNECT")
         run("h2 post in tls in tls", "h2", h2s + "/echo", px("tls_proxy", "https"), method="POST", size=200000, want=line(body, "POST " + auth), log="https CONNECT")
+
+        # the client: protocol selection, reuse, retries
+        dual, plain = "https://localhost:%d" % port["dual"], "http://127.0.0.1:%d" % port["plain"]
+        dual_ip = "https://127.0.0.1:%d" % port["dual"]
+        get = "GET vetra"
+        for label, base, v in (("h2", dual, 2), ("h1", plain, 1)):
+            v = 11 if v == 1 else 2
+            run("client %s reuse" % label, "client", ",".join([base + "/a", base + "/b"]), want=cline(b"hello /a", get, v) + cline(b"hello /b", get, v))
+            run("client %s post" % label, "client", base + "/e", method="POST", size=200000, want=cline(body, "POST vetra", v))
+            run("client %s big" % label, "client", base + "/big", want=cline(big, "GET", v))
+            run("client %s flaky" % label, "client", base + "/flaky?" + label, want=cline(b"hello /flaky", get, v, tries=3))
+            run("client %s gives up" % label, "client", base + "/always503?" + label, want=cline(b"busy", "", v, tries=4, status=503))
+            run("client %s post not repeated" % label, "client", base + "/always503?p" + label, method="POST", size=3, want=cline(b"busy", "", v, status=503))
+            run("client %s stream" % label, "stream", base + "/e", method="POST", size=3000000, count=2,
+                want=cline(bytes((i * 7 + 1) % 256 for i in range(3000000)), "POST vetra", v) * 2)
+            run("client %s early answer" % label, "client", base + "/early-answer", method="POST", size=2000000, want=cline(b"refused", "no", v, status=403))
+        run("client h1 only server", "client", "https://localhost:%d/s" % port["h1s"], want="status=200 len=8 sum=%d x=GET /s v=11 tries=1 conns=1 joins=0\n" % checksum(b"hello /s"))
+        run("client refused stream", "client", dual + "/refuse-once?a", method="POST", size=5, want=cline(body[:5], "POST vetra", tries=2, conns=2))
+        run("client falls back to 1.1", "client", ",".join([dual + "/need11", dual + "/need11"]), want=cline(b"hello /need11", get, 11, tries=2, conns=2) + cline(b"hello /need11", get, 11, conns=2))
+        run("client joins hosts", "client", ",".join([dual_ip + "/a", dual + "/b", dual_ip + "/c"]),
+            want=cline(b"hello /a", get) + cline(b"hello /b", get, joins=1) + cline(b"hello /c", get, joins=1))
+        run("client misdirected", "client", ",".join([dual_ip + "/a", dual + "/misdirect", dual + "/b"]),
+            want=cline(b"hello /a", get) + cline(b"hello /misdirect", get, tries=2, conns=2, joins=1) + cline(b"hello /b", get, conns=2, joins=1))
+        run("client dropped connection", "client", ",".join([plain + "/then-drop", plain + "/b"]),
+            want=cline(b"hello /then-drop", get, 11) + cline(b"hello /b", get, 11, tries=2, conns=2))
+        run("client forward auth", "client", ",".join([h1 + "/f", h1 + "/g"]), px("auth_proxy", user=creds),
+            want=cline(b"hello /f", "GET /f", 11, tries=2) + cline(b"hello /g", "GET /g", 11))
+        run("client forward auth post", "client", h1 + "/echo", px("auth_proxy", user=creds), method="POST", size=200000, want=cline(body, "POST /echo", 11, tries=2))
+        run("client through connect", "client", ",".join([dual + "/a", dual + "/b"]), px("auth_proxy", user=creds),
+            want=cline(b"hello /a", get) + cline(b"hello /b", get), log="auth CONNECT localhost:%d Basic" % port["dual"])
+        run("client through socks", "client", dual + "/a", px("socks", "socks5h"), want=cline(b"hello /a", get), log="socks5 name")
+        run("client through https proxy stream", "stream", dual + "/e", px("tls_proxy", "https"), method="POST", size=1000000,
+            want=cline(bytes((i * 7 + 1) % 256 for i in range(1000000)), "POST vetra"), log="https CONNECT")
+        run("client nothing listens", "client", "http://127.0.0.1:1/", error="error=")
 
         name = "http://localhost:%d" % port["h1"]
         for scheme, seen in (("socks4", "socks4 ip 127.0.0.1"), ("socks4a", "socks4 name localhost"), ("socks5", "socks5 ip 127.0.0.1"), ("socks5h", "socks5 name localhost")):

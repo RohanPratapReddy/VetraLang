@@ -6,6 +6,34 @@ const key = fs.readFileSync(dir + '/key.pem'), cert = fs.readFileSync(dir + '/ce
 const log = (s) => fs.appendFileSync(dir + '/proxy.log', s + '\n');
 const big = Buffer.alloc(3000000); for (let i = 0; i < big.length; i++) big[i] = (i * 13 + 5) % 256;
 
+const seen = {};
+const count = (key) => (seen[key] = (seen[key] || 0) + 1);
+// HTTP/2 and HTTP/1.1 on one port, for the client tests
+function both(req, res) {
+  const url = new URL(req.url, 'https://x'), path = url.pathname, key = url.search;
+  const h2 = req.httpVersion === '2.0';
+  if (!h2 && req.socket.dropNext) return req.socket.destroy();
+  if (h2) {
+    const s = req.stream.session;
+    s.first = s.first || req.headers[':authority'];
+    if (path === '/misdirect' && s.first !== req.headers[':authority']) { res.writeHead(421); return res.end(); }
+    if (path === '/need11') return req.stream.close(13);
+    if (path === '/refuse-once' && count('refuse' + key) === 1) return req.stream.close(http2.constants.NGHTTP2_REFUSED_STREAM);
+  }
+  if (path === '/flaky' && count('flaky' + key) <= 2) { res.writeHead(503, { 'retry-after': '0' }); return res.end('busy'); }
+  if (path === '/always503') { count('always' + key); res.writeHead(503, { 'retry-after': '0' }); return res.end('busy'); }
+  if (path === '/big') { res.writeHead(200, { 'x-test': req.method }); return res.end(big); }
+  if (path === '/early-answer') { res.writeHead(403, { 'x-test': 'no' }); return res.end('refused'); }
+  const chunks = [];
+  req.on('data', (c) => chunks.push(c));
+  req.on('end', () => {
+    const body = Buffer.concat(chunks);
+    res.writeHead(200, { 'x-test': req.method + ' ' + (req.headers['x-client'] || '-') });
+    res.end(body.length ? body : 'hello ' + path);
+    // a kept connection that goes away without saying so
+    if (path === '/then-drop') req.socket.dropNext = true;
+  });
+}
 function h2handler(stream, headers) {
   const path = headers[':path'];
   stream.on('error', () => {});
@@ -54,9 +82,13 @@ function tunnel(name, needAuth) {
     up.on('error', () => socket.destroy());
   };
 }
-function forward(name) {
+function forward(name, needAuth) {
   return (req, res) => {
     log(name + ' ' + req.method + ' ' + req.url + ' ' + (req.headers['proxy-authorization'] || '-'));
+    if (needAuth && req.headers['proxy-authorization'] !== want) {
+      req.resume();
+      return req.on('end', () => { res.writeHead(407, { 'proxy-authenticate': 'Basic realm="x"', 'content-length': '0' }); res.end(); });
+    }
     const u = new URL(req.url);
     const headers = Object.assign({}, req.headers); delete headers['proxy-authorization'];
     const up = http.request({ host: u.hostname, port: u.port, path: u.pathname + u.search, method: req.method, headers }, (r) => { res.writeHead(r.statusCode, r.headers); r.pipe(res); });
@@ -115,12 +147,14 @@ function socks(auth) {
 }
 
 const servers = {
+  dual: http2.createSecureServer({ key, cert, allowHTTP1: true }, both),
+  plain: http.createServer(both),
   h2c: http2.createServer().on('stream', h2handler),
   h2s: http2.createSecureServer({ key, cert, allowHTTP1: false }).on('stream', h2handler),
   h1: http.createServer(h1handler),
   h1s: https.createServer({ key, cert }, h1handler),
   proxy: http.createServer(forward('http')).on('connect', tunnel('http', false)),
-  auth_proxy: http.createServer(forward('auth')).on('connect', tunnel('auth', true)),
+  auth_proxy: http.createServer(forward('auth', true)).on('connect', tunnel('auth', true)),
   tls_proxy: https.createServer({ key, cert, ciphers: 'TLS_CHACHA20_POLY1305_SHA256' }, forward('https')).on('connect', tunnel('https', false)),
   socks: socks(false),
   socks_auth: socks(true),

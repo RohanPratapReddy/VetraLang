@@ -16,6 +16,7 @@ $lang: 6;
 #   the first (one such nested session at a time).
 #   Not built: HTTP/3 (hc_h3_open): see docs/.vetra/std/net/net/GAPS.md.
 $import: ../../../crypto/secure_transport/session;
+$import: ../../../crypto/secure_transport/certificate;
 $import: ../../../crypto/primitives;
 $import: ../../../../_base/encoding/codec/baseenc;
 $import: ../common;
@@ -57,7 +58,7 @@ $static: TlsConn hc_tls_inner;
 $static: Arr[uint8:16384] hc_inner_in;
 $static: Arr[uint64:2] hc_inner_pend;        # the part of hc_inner_in not yet given to the inner connection
 $static: Arr[uint8:16384] hc_inner_out;
-$static: Arr[uint8:3] hc_alpn_h2;
+$static: Arr[uint8:12] hc_alpn_h2;
 
 # ---- TLS inside TLS: the inner connection works over memory buffers, the outer one carries them
 $fn:"hc_inner_flush"(&HcSession s, int64 timeout_ms) -> int64 {
@@ -135,7 +136,14 @@ $fn:"hc_tls_prepare"(&HcSession s, &TlsConn c, &[uint8] server_name, &[uint8] an
     tls_conn_init(c, 0);
     tls_conn_set_server_name(c, server_name);
     tls_conn_set_anchors(c, anchors);
-    $if (s.want_h2 == 1) { hc_alpn_h2[0] <- 2; hc_alpn_h2[1] <- 'h'; hc_alpn_h2[2] <- '2'; tls_conn_set_alpn(c, hc_alpn_h2[0:3]); }
+    # 1: h2 only, 2: h2 or http/1.1
+    $if (s.want_h2 != 0) {
+        hc_alpn_h2[0] <- 2; hc_alpn_h2[1] <- 'h'; hc_alpn_h2[2] <- '2'; hc_alpn_h2[3] <- 8;
+        $var: str one <- "http/1.1";
+        $var: uint64 i <- 0;
+        $while (i < 8) { hc_alpn_h2[4 + i] <- one[i]; i += 1; }
+        $if (s.want_h2 == 2) { tls_conn_set_alpn(c, hc_alpn_h2[0:12]); } $else { tls_conn_set_alpn(c, hc_alpn_h2[0:3]); }
+    }
     $ret;
 }
 # TLS to server_name over the open session; inside the TLS of the proxy when the session is already secure
@@ -166,6 +174,12 @@ $fn:"hc_tls_handshake"(&HcSession s, &[uint8] server_name, &[uint8] anchors, int
 $fn:"hc_alpn_is_h2"(&HcSession s) -> bool {
     $if (s.nested == 1) { $ret hc_tls_inner.alpn_len == 2 && hc_tls_inner.alpn_selected[0] == 'h' && hc_tls_inner.alpn_selected[1] == '2'; }
     $ret s.secure == 1 && hc_tls_slot.alpn_len == 2 && hc_tls_slot.alpn_selected[0] == 'h' && hc_tls_slot.alpn_selected[1] == '2';
+}
+
+# true when the certificate of the innermost TLS connection is also good for name (connection reuse across host names, RFC 9113 9.1.1)
+$fn:"hc_cert_covers"(&HcSession s, &[uint8] name) -> bool {
+    $if (s.nested == 1) { $ret x509_host_match(hc_tls_inner.peer_chain[0:hc_tls_inner.peer_leaf_len], name) == 0; }
+    $ret s.secure == 1 && hc_tls_slot.peer_leaf_len > 0 && x509_host_match(hc_tls_slot.peer_chain[0:hc_tls_slot.peer_leaf_len], name) == 0;
 }
 
 # opens the TCP connection to host:port and keeps the host name of the session

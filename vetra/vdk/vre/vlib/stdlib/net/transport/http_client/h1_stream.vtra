@@ -1,0 +1,224 @@
+$lang: 6;
+# h1_stream.vtra : one HTTP/1.1 exchange over a session with bodies of any size read and written in pieces.
+#   hc_h1_begin(&s, &mut x, method, target, host, &headers, length, authorization, timeout_ms)     length of the request body; 0 - 1: chunked
+#   hc_h1_write(&s, &mut x, data, timeout_ms), hc_h1_finish(&s, &mut x, timeout_ms)
+#   hc_h1_head(&s, &mut x, timeout_ms)          x.status and x.headers (names in lower case); interim responses are skipped
+#   hc_h1_read(&s, &mut x, &mut out, timeout_ms)   appends the next piece of the decoded body; x.done at the end, x.keep when the connection may be used again
+#   hc_h1_release(&mut x)
+$import: ../../header_packing/blocks::*;
+$import: ../bytes;
+$import: ./common;
+$import: ./headers;
+$import: ./message;
+$import: ./transport;
+
+$struct: HcH1 {
+    Arr[uint8:32768] buf;
+    uint64 start;
+    uint64 end;
+    uint64 status;
+    $list[PackField] headers;
+    uint64 kind;                 # body framing of the response
+    uint64 left;                 # bytes left of the body or of the chunk
+    uint64 part;                 # chunked: 0 size line, 1 data, 2 the line end after data, 3 trailers
+    bool done;
+    bool keep;
+    bool chunked_out;
+    bool head_request;
+    uint64 out_left;
+    bool answered;               # at least one byte of the response arrived
+}
+
+$fn: h1_text(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i += 1; } }
+$fn: h1_bytes(o: &mut $list[uint8], s: &[uint8]) -> void { $var: uint64 i <- 0; $while (i < s.len()) { o.push(s[i]); i += 1; } }
+$fn: h1_dec(o: &mut $list[uint8], v: uint64) -> void { $if (v >= 10) { h1_dec(o, v // 10); } o.push('0' + (v % 10) as uint8); }
+$fn: h1_is(a: &[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len) { $ret false; }
+    $while (i < b.len) { $var: uint8 c <- a[i]; $if (c >= 'A' && c <= 'Z') { c <- c + 32; } $if (c != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: h1_clean(s: &[uint8], token: bool) -> bool {
+    $var: uint64 i <- 0;
+    $if (token && s.len() == 0) { $ret false; }
+    $while (i < s.len()) { $if (s[i] == 13 || s[i] == 10 || s[i] == 0 || (token && (s[i] <= 32 || s[i] == ':' || s[i] >= 127))) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: hc_h1_release(x: &mut HcH1) -> void { pack_release_fields(&mut x.headers); }
+
+$fn: hc_h1_begin(s: &mut HcSession, x: &mut HcH1, method: &[uint8], target: &[uint8], host: &[uint8], headers: &$list[PackField], length: int64, authorization: &[uint8], timeout_ms: int64) -> int64 {
+    $var: $list[uint8] head <- [];
+    $var: uint64 i <- 0;
+    hc_h1_release(x);
+    x.start <- 0; x.end <- 0; x.status <- 0; x.kind <- 0; x.left <- 0; x.part <- 0; x.done <- false; x.keep <- true; x.answered <- false;
+    x.head_request <- h1_is(method, "head");
+    x.chunked_out <- length < 0; x.out_left <- 0;
+    $if (length > 0) { x.out_left <- length as uint64; }
+    $if (!h1_clean(method, true) || !h1_clean(target, true) && target.len() == 0) { $ret ERR_HTTP_INVALID_URL; }
+    $while (i < target.len()) { $if (target[i] <= 32) { $ret ERR_HTTP_INVALID_URL; } i += 1; }
+    h1_bytes(&mut head, method); head.push(' '); h1_bytes(&mut head, target); h1_text(&mut head, " HTTP/1.1\r\nHost: "); h1_bytes(&mut head, host); h1_text(&mut head, "\r\n");
+    i <- 0;
+    $while (i < headers.len()) {
+        $if (!h1_clean(headers[i].name[0:headers[i].name.len()], true) || !h1_clean(headers[i].value[0:headers[i].value.len()], false)) { $ret ERR_HTTP_INVALID_HEADER; }
+        $var: &[uint8] n <- headers[i].name[0:headers[i].name.len()];
+        $if (!h1_is(n, "host") && !h1_is(n, "content-length") && !h1_is(n, "transfer-encoding")) {
+            h1_bytes(&mut head, n); h1_text(&mut head, ": "); h1_bytes(&mut head, headers[i].value[0:headers[i].value.len()]); h1_text(&mut head, "\r\n");
+        }
+        i += 1;
+    }
+    $if (authorization.len() > 0) { h1_text(&mut head, "Proxy-Authorization: "); h1_bytes(&mut head, authorization); h1_text(&mut head, "\r\n"); }
+    $if (length < 0) { h1_text(&mut head, "Transfer-Encoding: chunked\r\n"); }
+    $elif (length > 0 || h1_is(method, "post") || h1_is(method, "put") || h1_is(method, "patch")) { h1_text(&mut head, "Content-Length: "); h1_dec(&mut head, length as uint64); h1_text(&mut head, "\r\n"); }
+    h1_text(&mut head, "\r\n");
+    $ret hc_write_all(s, head[0:head.len()], timeout_ms);
+}
+$fn: hc_h1_write(s: &mut HcSession, x: &mut HcH1, data: &[uint8], timeout_ms: int64) -> int64 {
+    $if (data.len() == 0) { $ret 0; }
+    $if (!x.chunked_out) {
+        $if (data.len() > x.out_left) { $ret ERR_HTTP_PROTOCOL; }
+        x.out_left <- x.out_left - data.len();
+        $ret hc_write_all(s, data, timeout_ms);
+    }
+    $var: $list[uint8] frame <- [];
+    $var: uint64 n <- data.len();
+    $var: uint64 shift <- 60;
+    $var: bool started <- false;
+    $loop {
+        $var: uint64 digit <- (n >&s shift) & 15;
+        $if (digit != 0 || started || shift == 0) { started <- true; $if (digit < 10) { frame.push('0' + digit as uint8); } $else { frame.push('a' + (digit - 10) as uint8); } }
+        $if (shift == 0) { $break; }
+        shift <- shift - 4;
+    }
+    h1_text(&mut frame, "\r\n"); h1_bytes(&mut frame, data); h1_text(&mut frame, "\r\n");
+    $ret hc_write_all(s, frame[0:frame.len()], timeout_ms);
+}
+$fn: hc_h1_finish(s: &mut HcSession, x: &mut HcH1, timeout_ms: int64) -> int64 {
+    $if (!x.chunked_out) { $if (x.out_left != 0) { $ret ERR_HTTP_PROTOCOL; } $ret 0; }
+    x.chunked_out <- false;
+    $var: $list[uint8] last <- [];
+    h1_text(&mut last, "0\r\n\r\n");
+    $ret hc_write_all(s, last[0:last.len()], timeout_ms);
+}
+
+# reads more into the buffer; *n is 0 at the end of the connection
+$fn: h1_fill(s: &mut HcSession, x: &mut HcH1, n: &mut uint64, timeout_ms: int64) -> int64 {
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (x.start > 0) {
+        $while (x.start + i < x.end) { x.buf[i] <- x.buf[x.start + i]; i += 1; }
+        x.end <- i; x.start <- 0;
+    }
+    $if (x.end >= 32768) { $ret ERR_HTTP_HEADER_TOO_LARGE; }
+    $var: uint64 got <- 0;
+    $var: int64 st <- hc_read_some(s, x.buf[x.end:32768], &got, timeout_ms);
+    $if (st != 0) { $ret st; }
+    x.end <- x.end + got;
+    $if (got > 0) { x.answered <- true; }
+    *n <- got;
+    $ret 0;
+}
+$fn: hc_h1_head(s: &mut HcSession, x: &mut HcH1, timeout_ms: int64) -> int64 {
+    $var: Arr[HcHeader:64] items;
+    $var: Arr[uint8:8192] arena;
+    $var: HcHeaders h;
+    $var: HcResponse r;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $loop {
+        hc_hdr_init(&h, items[0:64], arena[0:8192]);
+        st <- HC_NEED_MORE;
+        $if (x.end > x.start) { st <- hc_response_parse_head(x.buf[x.start:x.end], true, &h, &r); }
+        $if (st == HC_NEED_MORE) {
+            st <- h1_fill(s, x, &mut n, timeout_ms);
+            $if (st != 0) { $ret st; }
+            $if (n == 0) { $ret ERR_HTTP_PROTOCOL; }
+            $continue;
+        }
+        $if (st != 0) { $ret st; }
+        x.start <- x.start + r.head_len;
+        $if (r.status >= 100 && r.status < 200 && r.status != 101) { $continue; }
+        $break;
+    }
+    x.status <- r.status;
+    $var: uint64 method <- HC_GET;
+    $if (x.head_request) { method <- HC_HEAD; }
+    $var: uint64 length <- 0;
+    st <- hc_body_framing(method, r.status, &h, true, &x.kind, &length);
+    $if (st != 0) { $ret st; }
+    x.left <- length;
+    x.keep <- r.minor == 1 && x.kind != HC_BODY_UNTIL_CLOSE && r.status != 101;
+    $while (i < h.count) {
+        $if (h.items[i].live != 0) {
+            $var: $list[uint8] name <- [];
+            $var: $list[uint8] value <- [];
+            $var: &[uint8] hn <- hc_hdr_name(&h, i);
+            $var: uint64 k <- 0;
+            $while (k < hn.len()) { $var: uint8 c <- hn[k]; $if (c >= 'A' && c <= 'Z') { c <- c + 32; } name.push(c); k += 1; }
+            h1_bytes(&mut value, hc_hdr_value(&h, i));
+            $if (h1_is(name[0:name.len()], "connection") && h1_is(value[0:value.len()], "close")) { x.keep <- false; }
+            x.headers.push(PackField { name: name, value: value, sensitive: false });
+        }
+        i += 1;
+    }
+    $if (x.kind == HC_BODY_NONE || (x.kind == HC_BODY_LENGTH && x.left == 0)) { x.done <- true; }
+    $ret 0;
+}
+# the next line of the buffer: *from .. *to without the CR LF; reads more as needed
+$fn: h1_line(s: &mut HcSession, x: &mut HcH1, from: &mut uint64, to: &mut uint64, timeout_ms: int64) -> int64 {
+    $var: uint64 n <- 0;
+    $loop {
+        $var: uint64 i <- x.start;
+        $while (i + 1 < x.end && !(x.buf[i] == 13 && x.buf[i + 1] == 10)) { i += 1; }
+        $if (i + 1 < x.end) { *from <- x.start; *to <- i; x.start <- i + 2; $ret 0; }
+        $var: int64 st <- h1_fill(s, x, &mut n, timeout_ms);
+        $if (st != 0) { $ret st; }
+        $if (n == 0) { $ret ERR_HTTP_PROTOCOL; }
+    }
+    $ret 0;
+}
+$fn: hc_h1_read(s: &mut HcSession, x: &mut HcH1, out: &mut $list[uint8], timeout_ms: int64) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 from <- 0;
+    $var: uint64 to <- 0;
+    $var: int64 st <- 0;
+    $while (!x.done) {
+        $if (x.kind == HC_BODY_CHUNKED && x.part != 1) {
+            st <- h1_line(s, x, &mut from, &mut to, timeout_ms);
+            $if (st != 0) { $ret st; }
+            $if (x.part == 2) { $if (to != from) { $ret ERR_HTTP_PROTOCOL; } x.part <- 0; }
+            $elif (x.part == 3) { $if (to == from) { x.done <- true; } }
+            $else {
+                $var: uint64 size <- 0;
+                $var: uint64 i <- from;
+                $while (i < to && net_hexval(x.buf[i] as uint64) >= 0) {
+                    size <- size * 16 + (net_hexval(x.buf[i] as uint64) as uint64);
+                    i += 1;
+                    $if (i - from > 15) { $ret ERR_HTTP_PROTOCOL; }
+                }
+                $if (i == from || (i < to && x.buf[i] != ';' && x.buf[i] != ' ')) { $ret ERR_HTTP_PROTOCOL; }
+                x.left <- size;
+                $if (size == 0) { x.part <- 3; } $else { x.part <- 1; }
+            }
+            $continue;
+        }
+        $if (x.start == x.end) {
+            st <- h1_fill(s, x, &mut n, timeout_ms);
+            $if (st != 0) { $ret st; }
+            $if (n == 0) {
+                $if (x.kind == HC_BODY_UNTIL_CLOSE) { x.done <- true; $ret 0; }
+                $ret ERR_HTTP_PROTOCOL;
+            }
+        }
+        $var: uint64 take <- x.end - x.start;
+        $if (x.kind != HC_BODY_UNTIL_CLOSE && take > x.left) { take <- x.left; }
+        h1_bytes(out, x.buf[x.start:x.start + take]);
+        x.start <- x.start + take;
+        $if (x.kind != HC_BODY_UNTIL_CLOSE) {
+            x.left <- x.left - take;
+            $if (x.left == 0) { $if (x.kind == HC_BODY_CHUNKED) { x.part <- 2; } $else { x.done <- true; } }
+        }
+        $if (take > 0) { $ret 0; }
+    }
+    $ret 0;
+}

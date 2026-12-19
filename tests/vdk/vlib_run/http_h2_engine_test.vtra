@@ -41,6 +41,28 @@ $fn: good(o: &mut $list[uint8]) -> void {
     frame(o, 8, 0, 0, w[0:4]);
     frame(o, 0, 1, 1, "world");
 }
+# the stream ids of the DATA frames in out, one decimal digit each
+$fn: data_order(out: &$list[uint8]) -> uint64 {
+    $var: uint64 at <- 0;
+    $var: uint64 order <- 0;
+    $while (at + 9 <= out.len()) {
+        $var: uint64 n <- (out[at] as uint64) * 65536 + (out[at + 1] as uint64) * 256 + out[at + 2] as uint64;
+        $if (out[at + 3] == 0) { order <- order * 10 + out[at + 8] as uint64; }
+        at <- at + 9 + n;
+    }
+    $ret order;
+}
+# the number of WINDOW_UPDATE frames for stream 1
+$fn: updates(out: &$list[uint8]) -> uint64 {
+    $var: uint64 at <- 0;
+    $var: uint64 found <- 0;
+    $while (at + 9 <= out.len()) {
+        $var: uint64 n <- (out[at] as uint64) * 65536 + (out[at + 1] as uint64) * 256 + out[at + 2] as uint64;
+        $if (out[at + 3] == 8 && out[at + 8] == 1) { found += 1; }
+        at <- at + 9 + n;
+    }
+    $ret found;
+}
 $fn: main() -> int32 {
     $var: H2Conn c;
     $var: uint32 id <- 0;
@@ -154,5 +176,61 @@ $fn: main() -> int32 {
         h2_result(&c, id);
         round += 1;
     }
+    # priority: with every stream window shut, then opened, DATA leaves by urgency, incremental streams in turn
+    $var: H2Conn pq;
+    $var: $list[PackField] none <- [];
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] big <- [];
+    $var: $list[uint8] open <- [];
+    $var: $list[uint8] wide <- [];
+    $var: Arr[uint8:6] setting;
+    $var: uint32 s1 <- 0;
+    $var: uint32 s3 <- 0;
+    $var: uint32 s5 <- 0;
+    $var: uint32 s7 <- 0;
+    i <- 0; $while (i < 20000) { big.push((i & 255) as uint8); i += 1; }
+    i <- 0; $while (i < 6) { setting[i] <- 0; i += 1; }
+    setting[1] <- 4;
+    h2_init(&mut pq);
+    frame(&mut open, 4, 0, 0, setting[0:6]);
+    $if (h2_feed(&mut pq, open[0:open.len()]) != 0) { $ret 20; }
+    h2_request(&mut pq, "POST", "https", "example.com", "/", &none, big[0:big.len()], &mut s1);
+    h2_request(&mut pq, "POST", "https", "example.com", "/", &none, big[0:big.len()], &mut s3);
+    h2_request(&mut pq, "POST", "https", "example.com", "/", &none, big[0:big.len()], &mut s5);
+    h2_request(&mut pq, "POST", "https", "example.com", "/", &none, big[0:big.len()], &mut s7);
+    h2_set_priority(&mut pq, s1, 5, false);
+    h2_set_priority(&mut pq, s3, 1, false);
+    h2_set_priority(&mut pq, s5, 3, true);
+    h2_set_priority(&mut pq, s7, 3, true);
+    h2_take_output(&mut pq, &mut out);
+    $if (data_order(&out) != 0) { $ret 21; }
+    setting[3] <- 1;
+    frame(&mut wide, 4, 0, 0, setting[0:6]);
+    $if (h2_feed(&mut pq, wide[0:wide.len()]) != 0) { $ret 22; }
+    out.release();
+    h2_take_output(&mut pq, &mut out);
+    $if (data_order(&out) != 3357571) { $ret 23; }
+    $if (h2_pending(&pq, s1) != 20000 - 5535 || h2_pending(&pq, s3) != 0 || h2_pending(&pq, s7) != 0) { $ret 24; }
+
+    # a body read by hand earns window credit only when it is read
+    $var: $list[uint8] head <- [];
+    $var: $list[uint8] block <- [];
+    $var: $list[uint8] chunk <- [];
+    $var: $list[uint8] got <- [];
+    i <- 0; $while (i < 16384) { chunk.push('a'); i += 1; }
+    start(&mut c, &mut id);
+    h2_stream_manual(&mut c, id);
+    block.push(0x88);
+    frame(&mut head, 4, 0, 0, z[0:0]); frame(&mut head, 1, 4, 1, block[0:block.len()]);
+    i <- 0; $while (i < 20) { frame(&mut head, 0, 0, 1, chunk[0:16384]); i += 1; }
+    $if (h2_feed(&mut c, head[0:head.len()]) != 0) { $ret 25; }
+    out.release();
+    h2_take_output(&mut c, &mut out);
+    $if (updates(&out) != 0) { $ret 26; }
+    h2_read_body(&mut c, id, &mut got);
+    $if (got.len() != 20 * 16384) { $ret 27; }
+    out.release();
+    h2_take_output(&mut c, &mut out);
+    $if (updates(&out) != 1) { $ret 28; }
     $ret 0;
 }
