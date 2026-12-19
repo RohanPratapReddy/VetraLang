@@ -1,0 +1,289 @@
+$lang: 6;
+# wire.vtra : the byte formats of the remote caches (doc section 11, aiocache parity): Redis RESP (commands out, replies in) and the Memcached text protocol.
+# Everything here is bytes in, bytes out; the sockets are in remote.vtra.
+$import: ../errors;
+$import: ../../devtools/code_quality/unused_find/scan;
+
+$const: uint64 RESP_SIMPLE <- 0;
+$const: uint64 RESP_ERROR <- 1;
+$const: uint64 RESP_INT <- 2;
+$const: uint64 RESP_BULK <- 3;
+$const: uint64 RESP_NULL <- 4;
+$const: uint64 RESP_ARRAY <- 5;
+$const: uint64 RESP_NONE <- 18446744073709551615;
+$const: int64 RESP_OK <- 0;
+$const: int64 RESP_INCOMPLETE <- 1;
+$const: int64 RESP_BAD <- 2;
+$const: uint64 RESP_MAX_DEPTH <- 16;
+$const: uint64 RESP_MAX_BULK <- 536870912;
+
+# a reply is a tree in flat lists (node 0 is the root); an array's children are linked through first/next
+$struct: RespReply { $list[uint64] kind; $list[int64] num; $list[$list[uint8]] text; $list[uint64] first; $list[uint64] next; $list[uint64] count; }
+$fn: resp_new() -> RespReply { $ret RespReply { kind: [], num: [], text: [], first: [], next: [], count: [] }; }
+$fn: resp_node(r: &mut RespReply, kind: uint64) -> uint64 {
+    r.kind.push(kind); r.num.push(0); r.text.push([]); r.first.push(RESP_NONE); r.next.push(RESP_NONE); r.count.push(0);
+    $ret r.kind.len() as uint64 - 1;
+}
+# a command: an array of bulk strings
+$fn: resp_command(args: &$list[$list[uint8]], out: &mut $list[uint8]) -> void {
+    out.push('*'); _uf_num(out, args.len() as uint64); _uf_cat(out, "\r\n");
+    $var: uint64 i <- 0;
+    $while (i < args.len() as uint64) { out.push('$'); _uf_num(out, args[i].len() as uint64); _uf_cat(out, "\r\n"); _uf_catl(out, &args[i]); _uf_cat(out, "\r\n"); i <- i + 1; }
+}
+$fn: resp_line(b: &$list[uint8], pos: uint64, end: &mut uint64) -> bool {
+    $var: uint64 i <- pos;
+    $while (i + 1 < b.len() as uint64) { $if (b[i] == 13 && b[i + 1] == 10) { *end <- i; $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: resp_int_of(b: &$list[uint8], a: uint64, e: uint64, out: &mut int64) -> bool {
+    $var: uint64 i <- a;
+    $var: bool neg <- false;
+    $if (i < e && b[i] == '-') { neg <- true; i <- i + 1; } $elif (i < e && b[i] == '+') { i <- i + 1; }
+    $if (i >= e || e - i > 18) { $ret false; }
+    $var: int64 v <- 0;
+    $while (i < e) { $if (b[i] < 48 || b[i] > 57) { $ret false; } v <- v * 10 + (b[i] - 48) as int64; i <- i + 1; }
+    $if (neg) { v <- 0 - v; }
+    *out <- v;
+    $ret true;
+}
+$fn: resp_parse_at(b: &$list[uint8], pos: &mut uint64, r: &mut RespReply, depth: uint64, node: &mut uint64) -> int64 {
+    $if (depth > RESP_MAX_DEPTH) { $ret RESP_BAD; }
+    $if (*pos >= b.len() as uint64) { $ret RESP_INCOMPLETE; }
+    $var: uint8 t <- b[*pos];
+    $var: uint64 le <- 0;
+    $if (!resp_line(b, *pos + 1, &mut le)) { $if (b.len() as uint64 - *pos > 1048576) { $ret RESP_BAD; } $ret RESP_INCOMPLETE; }
+    $var: uint64 a <- *pos + 1;
+    $if (t == '+' || t == '-') {
+        $var: uint64 n <- resp_node(r, RESP_SIMPLE);
+        $if (t == '-') { r.kind[n] <- RESP_ERROR; }
+        $var: uint64 i <- a;
+        $while (i < le) { r.text[n].push(b[i]); i <- i + 1; }
+        *pos <- le + 2; *node <- n; $ret RESP_OK;
+    }
+    $if (t == ':') {
+        $var: int64 v <- 0;
+        $if (!resp_int_of(b, a, le, &mut v)) { $ret RESP_BAD; }
+        $var: uint64 n2 <- resp_node(r, RESP_INT);
+        r.num[n2] <- v; *pos <- le + 2; *node <- n2; $ret RESP_OK;
+    }
+    $if (t == '_') { $var: uint64 n3 <- resp_node(r, RESP_NULL); *pos <- le + 2; *node <- n3; $ret RESP_OK; }
+    $if (t == '#') { $var: uint64 n4 <- resp_node(r, RESP_INT); r.num[n4] <- 0; $if (le > a && b[a] == 't') { r.num[n4] <- 1; } *pos <- le + 2; *node <- n4; $ret RESP_OK; }
+    $if (t == '$') {
+        $var: int64 len <- 0;
+        $if (!resp_int_of(b, a, le, &mut len)) { $ret RESP_BAD; }
+        $if (len < 0) { $if (len != 0 - 1) { $ret RESP_BAD; } $var: uint64 n5 <- resp_node(r, RESP_NULL); *pos <- le + 2; *node <- n5; $ret RESP_OK; }
+        $if (len as uint64 > RESP_MAX_BULK) { $ret RESP_BAD; }
+        $var: uint64 start <- le + 2;
+        $if (start + len as uint64 + 2 > b.len() as uint64) { $ret RESP_INCOMPLETE; }
+        $if (b[start + len as uint64] != 13 || b[start + len as uint64 + 1] != 10) { $ret RESP_BAD; }
+        $var: uint64 n6 <- resp_node(r, RESP_BULK);
+        $var: uint64 k <- 0;
+        $while (k < len as uint64) { r.text[n6].push(b[start + k]); k <- k + 1; }
+        *pos <- start + len as uint64 + 2; *node <- n6; $ret RESP_OK;
+    }
+    $if (t == '*' || t == '~' || t == '>') {
+        $var: int64 cnt <- 0;
+        $if (!resp_int_of(b, a, le, &mut cnt)) { $ret RESP_BAD; }
+        $if (cnt < 0) { $if (cnt != 0 - 1) { $ret RESP_BAD; } $var: uint64 n7 <- resp_node(r, RESP_NULL); *pos <- le + 2; *node <- n7; $ret RESP_OK; }
+        $if (cnt as uint64 > 16777216) { $ret RESP_BAD; }
+        $var: uint64 n8 <- resp_node(r, RESP_ARRAY);
+        $var: uint64 p <- le + 2;
+        $var: uint64 last <- RESP_NONE;
+        $var: uint64 i2 <- 0;
+        $while (i2 < cnt as uint64) {
+            $var: uint64 child <- 0;
+            $var: int64 rc <- resp_parse_at(b, &mut p, r, depth + 1, &mut child);
+            $if (rc != RESP_OK) { $ret rc; }
+            $if (last == RESP_NONE) { r.first[n8] <- child; } $else { r.next[last] <- child; }
+            last <- child;
+            r.count[n8] <- r.count[n8] + 1;
+            i2 <- i2 + 1;
+        }
+        *pos <- p; *node <- n8; $ret RESP_OK;
+    }
+    $ret RESP_BAD;
+}
+# one reply from pos: RESP_OK (pos moves past it, the root is node 0), RESP_INCOMPLETE (read more bytes), RESP_BAD
+$fn: resp_parse(b: &$list[uint8], pos: &mut uint64, r: &mut RespReply) -> int64 {
+    $var: uint64 p <- *pos;
+    $var: uint64 root <- 0;
+    $var: RespReply tmp <- resp_new();
+    $var: int64 rc <- resp_parse_at(b, &mut p, &mut tmp, 0, &mut root);
+    $if (rc == RESP_OK) { *r <- tmp; *pos <- p; }
+    $ret rc;
+}
+$fn: resp_child(r: &RespReply, node: uint64, idx: uint64) -> uint64 {
+    $var: uint64 c <- r.first[node];
+    $var: uint64 i <- 0;
+    $while (c != RESP_NONE && i < idx) { c <- r.next[c]; i <- i + 1; }
+    $ret c;
+}
+
+# ---- Redis commands built from the cache operations
+$fn: rc_args(cmd: str) -> $list[$list[uint8]] { $var: $list[$list[uint8]] a <- []; a.push(_uf_lit(cmd)); $ret a; }
+$fn: rc_num(n: uint64) -> $list[uint8] { $var: $list[uint8] o <- []; _uf_num(&mut o, n); $ret o; }
+$fn: redis_cmd_get(key: &$list[uint8], out: &mut $list[uint8]) -> void { $var: $list[$list[uint8]] a <- rc_args("GET"); a.push(_uf_copy(key)); resp_command(&a, out); }
+# SET key value [EX seconds] [NX]
+$fn: redis_cmd_set(key: &$list[uint8], value: &$list[uint8], ttl_secs: uint64, only_if_absent: bool, out: &mut $list[uint8]) -> void {
+    $var: $list[$list[uint8]] a <- rc_args("SET");
+    a.push(_uf_copy(key)); a.push(_uf_copy(value));
+    $if (ttl_secs > 0) { a.push(_uf_lit("EX")); a.push(rc_num(ttl_secs)); }
+    $if (only_if_absent) { a.push(_uf_lit("NX")); }
+    resp_command(&a, out);
+}
+$fn: redis_cmd_del(key: &$list[uint8], out: &mut $list[uint8]) -> void { $var: $list[$list[uint8]] a <- rc_args("DEL"); a.push(_uf_copy(key)); resp_command(&a, out); }
+$fn: redis_cmd_exists(key: &$list[uint8], out: &mut $list[uint8]) -> void { $var: $list[$list[uint8]] a <- rc_args("EXISTS"); a.push(_uf_copy(key)); resp_command(&a, out); }
+$fn: redis_cmd_expire(key: &$list[uint8], ttl_secs: uint64, out: &mut $list[uint8]) -> void { $var: $list[$list[uint8]] a <- rc_args("EXPIRE"); a.push(_uf_copy(key)); a.push(rc_num(ttl_secs)); resp_command(&a, out); }
+$fn: redis_cmd_incr(key: &$list[uint8], delta: int64, out: &mut $list[uint8]) -> void {
+    $var: $list[$list[uint8]] a <- rc_args("INCRBY");
+    a.push(_uf_copy(key));
+    $var: $list[uint8] d <- [];
+    $if (delta < 0) { d.push('-'); _uf_num(&mut d, (0 - delta) as uint64); } $else { _uf_num(&mut d, delta as uint64); }
+    a.push(d);
+    resp_command(&a, out);
+}
+$fn: redis_cmd_mget(keys: &$list[$list[uint8]], out: &mut $list[uint8]) -> void {
+    $var: $list[$list[uint8]] a <- rc_args("MGET");
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) { a.push(_uf_copy(&keys[i])); i <- i + 1; }
+    resp_command(&a, out);
+}
+# MSET key value ...; with a ttl the pairs are sent one SET each by the caller (MSET has no expiry)
+$fn: redis_cmd_mset(keys: &$list[$list[uint8]], vals: &$list[$list[uint8]], out: &mut $list[uint8]) -> void {
+    $var: $list[$list[uint8]] a <- rc_args("MSET");
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) { a.push(_uf_copy(&keys[i])); a.push(_uf_copy(&vals[i])); i <- i + 1; }
+    resp_command(&a, out);
+}
+$fn: redis_cmd_auth(user: &$list[uint8], pass: &$list[uint8], out: &mut $list[uint8]) -> void {
+    $var: $list[$list[uint8]] a <- rc_args("AUTH");
+    $if (user.len() > 0) { a.push(_uf_copy(user)); }
+    a.push(_uf_copy(pass));
+    resp_command(&a, out);
+}
+$fn: redis_cmd_select(db: uint64, out: &mut $list[uint8]) -> void { $var: $list[$list[uint8]] a <- rc_args("SELECT"); a.push(rc_num(db)); resp_command(&a, out); }
+$fn: redis_cmd_flush(out: &mut $list[uint8]) -> void { $var: $list[$list[uint8]] a <- rc_args("FLUSHDB"); resp_command(&a, out); }
+$fn: redis_cmd_ping(out: &mut $list[uint8]) -> void { $var: $list[$list[uint8]] a <- rc_args("PING"); resp_command(&a, out); }
+$fn: redis_cmd_keys(pattern: &$list[uint8], out: &mut $list[uint8]) -> void { $var: $list[$list[uint8]] a <- rc_args("KEYS"); a.push(_uf_copy(pattern)); resp_command(&a, out); }
+
+# ---- redis URL: redis://[user:password@]host[:port][/db]
+$struct: CacheUrl { $list[uint8] host; uint64 port; $list[uint8] user; $list[uint8] password; uint64 db; bool ok; }
+$fn: cache_url_parse(url: &$list[uint8], scheme: str, default_port: uint64, u: &mut CacheUrl) -> bool {
+    u.host <- []; u.user <- []; u.password <- []; u.port <- default_port; u.db <- 0; u.ok <- false;
+    $var: $list[uint8] pre <- _uf_lit(scheme);
+    _uf_cat(&mut pre, "://");
+    $if (!_uf_starts(url, scheme) || url.len() < pre.len() as uint64 || !_uf_same(&cu_sub(url, 0, pre.len() as uint64), &pre)) { $ret false; }
+    $var: uint64 i <- pre.len() as uint64;
+    $var: uint64 n <- url.len() as uint64;
+    $var: uint64 at <- RESP_NONE;
+    $var: uint64 k <- i;
+    $while (k < n && url[k] != '/') { $if (url[k] == '@') { at <- k; } k <- k + 1; }
+    $if (at != RESP_NONE) {
+        $var: uint64 colon <- i;
+        $while (colon < at && url[colon] != ':') { colon <- colon + 1; }
+        u.user <- cu_sub(url, i, colon);
+        $if (colon < at) { u.password <- cu_sub(url, colon + 1, at); }
+        i <- at + 1;
+    }
+    $var: uint64 he <- i;
+    $while (he < n && url[he] != ':' && url[he] != '/') { he <- he + 1; }
+    u.host <- cu_sub(url, i, he);
+    $if (u.host.len() == 0) { $ret false; }
+    $if (he < n && url[he] == ':') {
+        $var: uint64 pe <- he + 1;
+        $var: uint64 pv <- 0;
+        $var: bool got <- false;
+        $while (pe < n && url[pe] >= 48 && url[pe] <= 57) { pv <- pv * 10 + (url[pe] - 48) as uint64; pe <- pe + 1; got <- true; $if (pv > 65535) { $ret false; } }
+        $if (!got || pv == 0) { $ret false; }
+        u.port <- pv; he <- pe;
+    }
+    $if (he < n && url[he] == '/') {
+        $var: uint64 d <- 0;
+        $var: uint64 q <- he + 1;
+        $while (q < n && url[q] >= 48 && url[q] <= 57) { d <- d * 10 + (url[q] - 48) as uint64; q <- q + 1; $if (d > 1000000) { $ret false; } }
+        $if (q != n) { $ret false; }
+        u.db <- d;
+    } $elif (he != n) { $ret false; }
+    u.ok <- true;
+    $ret true;
+}
+$fn: cu_sub(t: &$list[uint8], a: uint64, b: uint64) -> $list[uint8] { $var: $list[uint8] o <- []; $while (a < b) { o.push(t[a]); a <- a + 1; } $ret o; }
+
+# ---- Memcached text protocol
+$fn: mc_key_ok(key: &$list[uint8]) -> bool {
+    $if (key.len() == 0 || key.len() > 250) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < key.len() as uint64) { $if (key[i] <= 32 || key[i] == 127) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# set/add/replace key flags exptime bytes \r\n data \r\n ; false when the key is not valid
+$fn: mc_cmd_store(verb: str, key: &$list[uint8], value: &$list[uint8], flags: uint64, ttl_secs: uint64, out: &mut $list[uint8]) -> bool {
+    $if (!mc_key_ok(key)) { $ret false; }
+    _uf_cat(out, verb); out.push(' '); _uf_catl(out, key); out.push(' '); _uf_num(out, flags); out.push(' '); _uf_num(out, ttl_secs); out.push(' '); _uf_num(out, value.len() as uint64);
+    _uf_cat(out, "\r\n"); _uf_catl(out, value); _uf_cat(out, "\r\n");
+    $ret true;
+}
+$fn: mc_cmd_get(keys: &$list[$list[uint8]], out: &mut $list[uint8]) -> bool {
+    $if (keys.len() == 0) { $ret false; }
+    _uf_cat(out, "get");
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) { $if (!mc_key_ok(&keys[i])) { $ret false; } out.push(' '); _uf_catl(out, &keys[i]); i <- i + 1; }
+    _uf_cat(out, "\r\n");
+    $ret true;
+}
+$fn: mc_cmd_delete(key: &$list[uint8], out: &mut $list[uint8]) -> bool { $if (!mc_key_ok(key)) { $ret false; } _uf_cat(out, "delete "); _uf_catl(out, key); _uf_cat(out, "\r\n"); $ret true; }
+$fn: mc_cmd_arith(verb: str, key: &$list[uint8], delta: uint64, out: &mut $list[uint8]) -> bool {
+    $if (!mc_key_ok(key)) { $ret false; }
+    _uf_cat(out, verb); out.push(' '); _uf_catl(out, key); out.push(' '); _uf_num(out, delta); _uf_cat(out, "\r\n");
+    $ret true;
+}
+$fn: mc_cmd_touch(key: &$list[uint8], ttl_secs: uint64, out: &mut $list[uint8]) -> bool {
+    $if (!mc_key_ok(key)) { $ret false; }
+    _uf_cat(out, "touch "); _uf_catl(out, key); out.push(' '); _uf_num(out, ttl_secs); _uf_cat(out, "\r\n");
+    $ret true;
+}
+# replies: 0 STORED, 1 NOT_STORED, 2 EXISTS, 3 NOT_FOUND, 4 DELETED, 5 TOUCHED, 6 a number (value), 7 END (get done), 8 VALUE (key, flags, data), 9 OK, 10 error line (text)
+$struct: McReply { uint64 kind; $list[uint8] key; uint64 flags; $list[uint8] data; uint64 number; $list[uint8] text; }
+$fn: mc_reply_new() -> McReply { $ret McReply { kind: 0, key: [], flags: 0, data: [], number: 0, text: [] }; }
+# one reply line (and the data block of a VALUE) from pos; RESP_OK / RESP_INCOMPLETE / RESP_BAD
+$fn: mc_parse(b: &$list[uint8], pos: &mut uint64, r: &mut McReply) -> int64 {
+    $var: uint64 le <- 0;
+    $if (!resp_line(b, *pos, &mut le)) { $if (b.len() as uint64 - *pos > 1048576) { $ret RESP_BAD; } $ret RESP_INCOMPLETE; }
+    $var: $list[uint8] line <- cu_sub(b, *pos, le);
+    *r <- mc_reply_new();
+    $if (_uf_eq(&line, "STORED")) { r.kind <- 0; }
+    $elif (_uf_eq(&line, "NOT_STORED")) { r.kind <- 1; }
+    $elif (_uf_eq(&line, "EXISTS")) { r.kind <- 2; }
+    $elif (_uf_eq(&line, "NOT_FOUND")) { r.kind <- 3; }
+    $elif (_uf_eq(&line, "DELETED")) { r.kind <- 4; }
+    $elif (_uf_eq(&line, "TOUCHED")) { r.kind <- 5; }
+    $elif (_uf_eq(&line, "END")) { r.kind <- 7; }
+    $elif (_uf_eq(&line, "OK")) { r.kind <- 9; }
+    $elif (_uf_starts(&line, "VALUE ")) {
+        # VALUE key flags bytes
+        $var: $list[uint64] sp <- [];
+        $var: uint64 i <- 0;
+        $while (i < line.len() as uint64) { $if (line[i] == 32) { sp.push(i); } i <- i + 1; }
+        $if (sp.len() != 3 && sp.len() != 4) { $ret RESP_BAD; }
+        r.key <- cu_sub(&line, sp[0] + 1, sp[1]);
+        $var: int64 fl <- 0;
+        $var: int64 len <- 0;
+        $var: uint64 lend <- line.len() as uint64;
+        $if (sp.len() == 4) { lend <- sp[3]; }
+        $if (!resp_int_of(&line, sp[1] + 1, sp[2], &mut fl) || !resp_int_of(&line, sp[2] + 1, lend, &mut len) || fl < 0 || len < 0 || len as uint64 > RESP_MAX_BULK) { $ret RESP_BAD; }
+        $var: uint64 ds <- le + 2;
+        $if (ds + len as uint64 + 2 > b.len() as uint64) { $ret RESP_INCOMPLETE; }
+        $if (b[ds + len as uint64] != 13 || b[ds + len as uint64 + 1] != 10) { $ret RESP_BAD; }
+        r.kind <- 8; r.flags <- fl as uint64; r.data <- cu_sub(b, ds, ds + len as uint64);
+        *pos <- ds + len as uint64 + 2;
+        $ret RESP_OK;
+    }
+    $elif (_uf_starts(&line, "ERROR") || _uf_starts(&line, "CLIENT_ERROR") || _uf_starts(&line, "SERVER_ERROR")) { r.kind <- 10; r.text <- line; }
+    $else {
+        $var: int64 v <- 0;
+        $if (resp_int_of(&line, 0, line.len() as uint64, &mut v) && v >= 0) { r.kind <- 6; r.number <- v as uint64; }
+        $else { r.kind <- 10; r.text <- line; }
+    }
+    *pos <- le + 2;
+    $ret RESP_OK;
+}

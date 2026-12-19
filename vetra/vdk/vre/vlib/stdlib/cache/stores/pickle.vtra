@@ -1,0 +1,317 @@
+$lang: 6;
+# pickle.vtra : the Python pickle format, protocol 4, for the data types of a cache (None, bool, int, float, str, bytes, list, tuple, dict).
+# The encoder writes what CPython writes for these values (PROTO 4, one FRAME, MEMOIZE after each str, bytes and container, lists and dicts in batches of 1000), up to one point: CPython splits a
+# pickle over 64 KiB into several frames; this writes one. The decoder reads protocols 2 to 5 for the same types plus the memo opcodes; it never builds an object by calling anything:
+# GLOBAL, STACK_GLOBAL, REDUCE, BUILD, INST, OBJ, NEWOBJ and the like are refused (ERR_CACHE_SERIALIZATION_FAILED), which is the safe subset of the format.
+$import: ../errors;
+$import: ../../devtools/code_quality/unused_find/scan;
+
+$const: uint64 PK_NONE <- 0;
+$const: uint64 PK_TRUE <- 1;
+$const: uint64 PK_FALSE <- 2;
+$const: uint64 PK_INT <- 3;
+$const: uint64 PK_FLOAT <- 4;
+$const: uint64 PK_STR <- 5;
+$const: uint64 PK_BYTES <- 6;
+$const: uint64 PK_LIST <- 7;
+$const: uint64 PK_TUPLE <- 8;
+$const: uint64 PK_DICT <- 9;   # children alternate key, value
+$const: uint64 PK_END <- 18446744073709551615;
+$const: uint64 PK_MAX_DEPTH <- 200;
+
+$struct: Pk { $list[uint64] kind; $list[int64] ival; $list[float64] fval; $list[$list[uint8]] sval; $list[uint64] first; $list[uint64] last; $list[uint64] next; $list[uint64] count; }
+$fn: pk_new() -> Pk { $ret Pk { kind: [], ival: [], fval: [], sval: [], first: [], last: [], next: [], count: [] }; }
+$fn: pk_add(p: &mut Pk, kind: uint64) -> uint64 {
+    p.kind.push(kind); p.ival.push(0); p.fval.push(0.0); p.sval.push([]); p.first.push(PK_END); p.last.push(PK_END); p.next.push(PK_END); p.count.push(0);
+    $ret p.kind.len() as uint64 - 1;
+}
+$fn: pk_int(p: &mut Pk, v: int64) -> uint64 { $var: uint64 n <- pk_add(p, PK_INT); p.ival[n] <- v; $ret n; }
+$fn: pk_float(p: &mut Pk, v: float64) -> uint64 { $var: uint64 n <- pk_add(p, PK_FLOAT); p.fval[n] <- v; $ret n; }
+$fn: pk_str(p: &mut Pk, s: &$list[uint8]) -> uint64 { $var: uint64 n <- pk_add(p, PK_STR); p.sval[n] <- _uf_copy(s); $ret n; }
+$fn: pk_bytes(p: &mut Pk, s: &$list[uint8]) -> uint64 { $var: uint64 n <- pk_add(p, PK_BYTES); p.sval[n] <- _uf_copy(s); $ret n; }
+$fn: pk_push(p: &mut Pk, parent: uint64, child: uint64) -> void {
+    $if (p.last[parent] == PK_END) { p.first[parent] <- child; } $else { p.next[p.last[parent]] <- child; }
+    p.last[parent] <- child;
+    p.count[parent] <- p.count[parent] + 1;
+}
+
+# ---- encoding
+$fn: pk_le(o: &mut $list[uint8], v: uint64, n: uint64) -> void { $var: uint64 x <- v; $var: uint64 i <- 0; $while (i < n) { o.push((x & 255) as uint8); x <- x / 256; i <- i + 1; } }
+$fn: pk_be(o: &mut $list[uint8], v: uint64, n: uint64) -> void { $var: uint64 i <- n; $var: uint64 d <- 1; $var: uint64 k <- 1; $while (k < n) { d <- d * 256; k <- k + 1; } i <- 0; $while (i < n) { o.push(((v / d) & 255) as uint8); $if (d > 1) { d <- d / 256; } i <- i + 1; } }
+$fn: pk_put_int(o: &mut $list[uint8], v: int64) -> void {
+    $if (v >= 0 && v < 256) { o.push('K'); o.push(v as uint8); $ret; }
+    $if (v >= 0 && v < 65536) { o.push('M'); pk_le(o, v as uint64, 2); $ret; }
+    $if (v >= 0 - 2147483648 && v < 2147483648) { o.push('J'); pk_le(o, (v as uint64) & 4294967295, 4); $ret; }
+    # LONG1: the shortest two's complement little endian bytes
+    $var: $list[uint8] b <- [];
+    $var: uint64 u <- v as uint64;
+    $var: uint64 i <- 0;
+    $while (i < 8) { b.push((u & 255) as uint8); u <- u / 256; i <- i + 1; }
+    $while (b.len() > 1) {
+        $var: uint8 top <- b[b.len() as uint64 - 1];
+        $var: uint8 below <- b[b.len() as uint64 - 2];
+        $if ((top == 0 && below < 128) || (top == 255 && below >= 128)) { b.pop(); } $else { $break; }
+    }
+    o.push(138); o.push(b.len() as uint8); _uf_catl(o, &b);
+}
+$fn: pk_put_len(o: &mut $list[uint8], small: uint8, big: uint8, huge: uint8, n: uint64) -> void {
+    $if (n < 256) { o.push(small); o.push(n as uint8); }
+    $elif (n < 4294967296) { o.push(big); pk_le(o, n, 4); }
+    $else { o.push(huge); pk_le(o, n, 8); }
+}
+$fn: pk_encode_node(p: &Pk, n: uint64, o: &mut $list[uint8], depth: uint64) -> int64 {
+    $if (depth > PK_MAX_DEPTH) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+    $var: uint64 k <- p.kind[n];
+    $if (k == PK_NONE) { o.push('N'); $ret 0; }
+    $if (k == PK_TRUE) { o.push(136); $ret 0; }
+    $if (k == PK_FALSE) { o.push(137); $ret 0; }
+    $if (k == PK_INT) { pk_put_int(o, p.ival[n]); $ret 0; }
+    $if (k == PK_FLOAT) { o.push('G'); pk_be(o, pk_f64_bits(p.fval[n]), 8); $ret 0; }
+    $if (k == PK_STR) { pk_put_len(o, 140, 'X', 141, p.sval[n].len() as uint64); _uf_catl(o, &p.sval[n]); o.push(148); $ret 0; }
+    $if (k == PK_BYTES) { pk_put_len(o, 'C', 'B', 142, p.sval[n].len() as uint64); _uf_catl(o, &p.sval[n]); o.push(148); $ret 0; }
+    $var: uint64 c <- p.first[n];
+    $if (k == PK_TUPLE) {
+        $var: uint64 cnt <- p.count[n];
+        $if (cnt == 0) { o.push(')'); $ret 0; }
+        $if (cnt <= 3) {
+            $while (c != PK_END) { $var: int64 r <- pk_encode_node(p, c, o, depth + 1); $if (r != 0) { $ret r; } c <- p.next[c]; }
+            o.push(((cnt + 0x84) as uint8));
+            o.push(148); $ret 0;
+        }
+        o.push('(');
+        $while (c != PK_END) { $var: int64 r2 <- pk_encode_node(p, c, o, depth + 1); $if (r2 != 0) { $ret r2; } c <- p.next[c]; }
+        o.push('t'); o.push(148); $ret 0;
+    }
+    $if (k == PK_LIST) {
+        o.push(']'); o.push(148);
+        $var: uint64 left <- p.count[n];
+        $while (left > 0) {
+            $var: uint64 take <- left;
+            $if (take > 1000) { take <- 1000; }
+            $var: bool single <- p.count[n] == 1;
+            $if (!single) { o.push('('); }
+            $var: uint64 j <- 0;
+            $while (j < take) { $var: int64 r3 <- pk_encode_node(p, c, o, depth + 1); $if (r3 != 0) { $ret r3; } c <- p.next[c]; j <- j + 1; }
+            $if (!single) { o.push('e'); } $else { o.push('a'); }
+            left <- left - take;
+        }
+        $ret 0;
+    }
+    $if (k == PK_DICT) {
+        o.push('}'); o.push(148);
+        $if (p.count[n] % 2 != 0) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+        $var: uint64 pairs_left <- p.count[n] / 2;
+        $while (pairs_left > 0) {
+            $var: uint64 take2 <- pairs_left;
+            $if (take2 > 1000) { take2 <- 1000; }
+            $var: bool single2 <- p.count[n] == 2;
+            $if (!single2) { o.push('('); }
+            $var: uint64 j2 <- 0;
+            $while (j2 < take2) {
+                $var: int64 r4 <- pk_encode_node(p, c, o, depth + 1);
+                $if (r4 != 0) { $ret r4; }
+                c <- p.next[c];
+                $var: int64 r5 <- pk_encode_node(p, c, o, depth + 1);
+                $if (r5 != 0) { $ret r5; }
+                c <- p.next[c];
+                j2 <- j2 + 1;
+            }
+            $if (!single2) { o.push('u'); } $else { o.push('s'); }
+            pairs_left <- pairs_left - take2;
+        }
+        $ret 0;
+    }
+    $ret ERR_CACHE_SERIALIZATION_FAILED;
+}
+# the pickle (protocol 4) of the tree under root
+$fn: pickle_dumps(p: &Pk, root: uint64, out: &mut $list[uint8]) -> int64 {
+    $var: $list[uint8] body <- [];
+    $var: int64 rc <- pk_encode_node(p, root, &mut body, 0);
+    $if (rc != 0) { $ret rc; }
+    body.push('.');
+    out.push(128); out.push(4);
+    $if (body.len() as uint64 >= 4) { out.push(149); pk_le(out, body.len() as uint64, 8); }
+    _uf_catl(out, &body);
+    $ret 0;
+}
+
+# ---- decoding: a stack of node indexes, marks are positions in the stack
+$fn: pk_rd(b: &$list[uint8], pos: uint64, n: uint64, le: bool) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (le) { v <- v * 256 + b[pos + n - 1 - i] as uint64; } $else { v <- v * 256 + b[pos + i] as uint64; }
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: pk_copy(p: &mut Pk, n: uint64, depth: uint64) -> uint64 {
+    $var: uint64 m <- pk_add(p, p.kind[n]);
+    p.ival[m] <- p.ival[n]; p.fval[m] <- p.fval[n]; p.sval[m] <- _uf_copy(&p.sval[n]);
+    $if (depth > PK_MAX_DEPTH) { $ret m; }
+    $var: uint64 c <- p.first[n];
+    $while (c != PK_END) { pk_push(p, m, pk_copy(p, c, depth + 1)); c <- p.next[c]; }
+    $ret m;
+}
+$fn: pickle_loads(b: &$list[uint8], p: &mut Pk, root: &mut uint64) -> int64 {
+    $var: uint64 n <- b.len() as uint64;
+    $var: uint64 pos <- 0;
+    $var: $list[uint64] stack <- [];
+    $var: $list[uint64] marks <- [];
+    $var: $list[uint64] memo <- [];
+    $var: uint64 steps <- 0;
+    $while (pos < n) {
+        steps <- steps + 1;
+        $if (steps > 100000000) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+        $var: uint8 op <- b[pos];
+        pos <- pos + 1;
+        $if (op == 128) { $if (pos >= n || b[pos] < 2 || b[pos] > 5) { $ret ERR_CACHE_SERIALIZATION_FAILED; } pos <- pos + 1; }
+        $elif (op == 149) { $if (pos + 8 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; } pos <- pos + 8; }
+        $elif (op == '.') { $if (stack.len() != 1) { $ret ERR_CACHE_SERIALIZATION_FAILED; } *root <- stack[0]; $ret 0; }
+        $elif (op == 'N') { stack.push(pk_add(p, PK_NONE)); }
+        $elif (op == 136) { stack.push(pk_add(p, PK_TRUE)); }
+        $elif (op == 137) { stack.push(pk_add(p, PK_FALSE)); }
+        $elif (op == 'K') { $if (pos + 1 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; } stack.push(pk_int(p, b[pos] as int64)); pos <- pos + 1; }
+        $elif (op == 'M') { $if (pos + 2 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; } stack.push(pk_int(p, pk_rd(b, pos, 2, true) as int64)); pos <- pos + 2; }
+        $elif (op == 'J') {
+            $if (pos + 4 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 u <- pk_rd(b, pos, 4, true);
+            $var: int64 v <- u as int64;
+            $if (u >= 2147483648) { v <- (u as int64) - 4294967296; }
+            stack.push(pk_int(p, v)); pos <- pos + 4;
+        }
+        $elif (op == 138 || op == 139) {
+            $var: uint64 ln <- 0;
+            $if (op == 138) { $if (pos + 1 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; } ln <- b[pos] as uint64; pos <- pos + 1; }
+            $else { $if (pos + 4 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; } ln <- pk_rd(b, pos, 4, true); pos <- pos + 4; }
+            $if (pos + ln > n || ln > 8) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 u2 <- 0;
+            $if (ln > 0) { u2 <- pk_rd(b, pos, ln, true); }
+            $var: int64 v2 <- u2 as int64;
+            $if (ln > 0 && ln < 8 && b[pos + ln - 1] >= 128) { v2 <- (u2 as int64) - (pk_pow256(ln) as int64); }
+            stack.push(pk_int(p, v2)); pos <- pos + ln;
+        }
+        $elif (op == 'G') { $if (pos + 8 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; } stack.push(pk_float(p, pk_bits_f64(pk_rd(b, pos, 8, false)))); pos <- pos + 8; }
+        $elif (op == 140 || op == 'X' || op == 141 || op == 'C' || op == 'B' || op == 142) {
+            $var: uint64 w <- 4;
+            $if (op == 140 || op == 'C') { w <- 1; } $elif (op == 141 || op == 142) { w <- 8; }
+            $if (pos + w > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 ln2 <- pk_rd(b, pos, w, true);
+            pos <- pos + w;
+            $if (ln2 > n || pos + ln2 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 s <- PK_STR;
+            $if (op == 'C' || op == 'B' || op == 142) { s <- PK_BYTES; }
+            $var: uint64 node <- pk_add(p, s);
+            $var: uint64 q <- 0;
+            $while (q < ln2) { p.sval[node].push(b[pos + q]); q <- q + 1; }
+            stack.push(node); pos <- pos + ln2;
+        }
+        $elif (op == ']') { stack.push(pk_add(p, PK_LIST)); }
+        $elif (op == '}') { stack.push(pk_add(p, PK_DICT)); }
+        $elif (op == ')') { stack.push(pk_add(p, PK_TUPLE)); }
+        $elif (op == '(') { marks.push(stack.len() as uint64); }
+        $elif (op == 148) { $if (stack.len() == 0) { $ret ERR_CACHE_SERIALIZATION_FAILED; } memo.push(stack[stack.len() as uint64 - 1]); }
+        $elif (op == 'q' || op == 'r') {
+            $var: uint64 w2 <- 1;
+            $if (op == 'r') { w2 <- 4; }
+            $if (pos + w2 > n || stack.len() == 0) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 id <- pk_rd(b, pos, w2, true);
+            pos <- pos + w2;
+            $if (id > 16777216) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $while (memo.len() as uint64 <= id) { memo.push(PK_END); }
+            memo[id] <- stack[stack.len() as uint64 - 1];
+        }
+        $elif (op == 'h' || op == 'j') {
+            $var: uint64 w3 <- 1;
+            $if (op == 'j') { w3 <- 4; }
+            $if (pos + w3 > n) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 id2 <- pk_rd(b, pos, w3, true);
+            pos <- pos + w3;
+            $if (id2 >= memo.len() as uint64 || memo[id2] == PK_END) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            stack.push(pk_copy(p, memo[id2], 0));
+        }
+        $elif (op == 133 || op == 134 || op == 135) {
+            $var: uint64 cnt <- (op - 132) as uint64;
+            $if (stack.len() as uint64 < cnt) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 t <- pk_add(p, PK_TUPLE);
+            $var: uint64 base <- stack.len() as uint64 - cnt;
+            $var: uint64 i <- 0;
+            $while (i < cnt) { pk_push(p, t, stack[base + i]); i <- i + 1; }
+            $while (stack.len() as uint64 > base) { stack.pop(); }
+            stack.push(t);
+        }
+        $elif (op == 't' || op == 'e' || op == 'u') {
+            $if (marks.len() == 0) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 m <- marks[marks.len() as uint64 - 1];
+            marks.pop();
+            $if (m > stack.len() as uint64) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 holder <- 0;
+            $if (op == 't') { holder <- pk_add(p, PK_TUPLE); }
+            $else { $if (m == 0) { $ret ERR_CACHE_SERIALIZATION_FAILED; } holder <- stack[m - 1]; $if ((op == 'e' && p.kind[holder] != PK_LIST) || (op == 'u' && p.kind[holder] != PK_DICT)) { $ret ERR_CACHE_SERIALIZATION_FAILED; } }
+            $if (op == 'u' && (stack.len() as uint64 - m) % 2 != 0) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 i2 <- m;
+            $while (i2 < stack.len() as uint64) { pk_push(p, holder, stack[i2]); i2 <- i2 + 1; }
+            $while (stack.len() as uint64 > m) { stack.pop(); }
+            $if (op == 't') { stack.push(holder); }
+        }
+        $elif (op == 'a') {
+            $if (stack.len() < 2) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 lst <- stack[stack.len() as uint64 - 2];
+            $if (p.kind[lst] != PK_LIST) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            pk_push(p, lst, stack[stack.len() as uint64 - 1]);
+            stack.pop();
+        }
+        $elif (op == 's') {
+            $if (stack.len() < 3) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $var: uint64 dct <- stack[stack.len() as uint64 - 3];
+            $if (p.kind[dct] != PK_DICT) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            pk_push(p, dct, stack[stack.len() as uint64 - 2]);
+            pk_push(p, dct, stack[stack.len() as uint64 - 1]);
+            stack.pop(); stack.pop();
+        }
+        $else { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+    }
+    $ret ERR_CACHE_SERIALIZATION_FAILED;
+}
+$fn: pk_pow256(n: uint64) -> uint64 { $var: uint64 r <- 1; $var: uint64 i <- 0; $while (i < n) { r <- r * 256; i <- i + 1; } $ret r; }
+
+# ---- IEEE 754 binary64 bits of a float and back, by arithmetic (no reinterpretation of memory needed)
+$fn: pk_pow2(e: int64) -> float64 {
+    $var: float64 r <- 1.0;
+    $var: int64 i <- 0;
+    $if (e >= 0) { $while (i < e) { r <- r * 2.0; i <- i + 1; } } $else { $while (i > e) { r <- r / 2.0; i <- i - 1; } }
+    $ret r;
+}
+$fn: pk_f64_bits(x: float64) -> uint64 {
+    $if (x != x) { $ret 9221120237041090560; }
+    $var: uint64 sign <- 0;
+    $var: float64 a <- x;
+    $if (a < 0.0 || (a == 0.0 && 1.0 / a < 0.0)) { sign <- 9223372036854775808; a <- 0.0 - a; }
+    $if (a == 0.0) { $ret sign; }
+    $if (a > 1.7976931348623157e308) { $ret sign + 9218868437227405312; }
+    # a = m * 2^e with 1 <= m < 2
+    $var: int64 e <- 0;
+    $var: float64 m <- a;
+    $while (m >= 2.0) { m <- m / 2.0; e <- e + 1; }
+    $while (m < 1.0 && e > 0 - 1022) { m <- m * 2.0; e <- e - 1; }
+    $if (m < 1.0) {
+        # subnormal: the fraction is a / 2^-1074
+        $var: float64 f <- a * pk_pow2(537) * pk_pow2(537);
+        $ret sign + (f as uint64);
+    }
+    $var: uint64 frac <- ((m - 1.0) * 4503599627370496.0) as uint64;
+    $ret sign + ((e + 1023) as uint64) * 4503599627370496 + frac;
+}
+$fn: pk_bits_f64(b: uint64) -> float64 {
+    $var: float64 sign <- 1.0;
+    $var: uint64 u <- b;
+    $if (u >= 9223372036854775808) { sign <- 0.0 - 1.0; u <- u - 9223372036854775808; }
+    $var: uint64 ex <- u / 4503599627370496;
+    $var: uint64 frac <- u % 4503599627370496;
+    $if (ex == 2047) {
+        $if (frac == 0) { $ret sign * 1.7976931348623157e308 * 10.0; }
+        $ret 0.0 / 0.0;
+    }
+    $if (ex == 0) { $ret sign * (frac as float64) * pk_pow2(0 - 1074); }
+    $ret sign * (1.0 + (frac as float64) / 4503599627370496.0) * pk_pow2((ex as int64) - 1023);
+}

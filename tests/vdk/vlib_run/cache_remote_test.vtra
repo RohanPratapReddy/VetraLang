@@ -1,0 +1,95 @@
+$lang: 6;
+# cache_remote_test.vtra : RESP and Memcached text codecs, cache URLs, and the Redis client against a server on 127.0.0.1:6399 when one runs (the live part is skipped, and says so, when none does).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/cache/stores/remote;
+$fn: say(s: str) -> void { h_err(s); }
+$fn: L(s: str) -> $list[uint8] { $ret _uf_lit(s); }
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    # ---- RESP out
+    $var: $list[uint8] cmd <- [];
+    redis_cmd_set(&L("k"), &L("v"), 30, true, &mut cmd);
+    $if (!_uf_eq(&cmd, "*6\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nv\r\n$2\r\nEX\r\n$2\r\n30\r\n$2\r\nNX\r\n")) { say("resp set\n"); bad <- bad + 1; }
+    cmd <- [];
+    redis_cmd_incr(&L("n"), 0 - 3, &mut cmd);
+    $if (!_uf_eq(&cmd, "*3\r\n$6\r\nINCRBY\r\n$1\r\nn\r\n$2\r\n-3\r\n")) { say("resp incr\n"); bad <- bad + 1; }
+    # ---- RESP in
+    $var: RespReply r <- resp_new();
+    $var: uint64 pos <- 0;
+    $var: $list[uint8] wire <- L("*3\r\n$3\r\nfoo\r\n$-1\r\n:42\r\n+OK\r\n");
+    $if (resp_parse(&wire, &mut pos, &mut r) != RESP_OK || r.kind[0] != RESP_ARRAY || r.count[0] != 3 || pos != 23) { say("resp array\n"); bad <- bad + 1; }
+    $if (r.kind[resp_child(&r, 0, 1)] != RESP_NULL || r.num[resp_child(&r, 0, 2)] != 42 || !_uf_eq(&r.text[resp_child(&r, 0, 0)], "foo")) { say("resp children\n"); bad <- bad + 1; }
+    $var: RespReply r2 <- resp_new();
+    pos <- 23;
+    $if (resp_parse(&wire, &mut pos, &mut r2) != RESP_OK || r2.kind[0] != RESP_SIMPLE || !_uf_eq(&r2.text[0], "OK") || pos != wire.len()) { say("resp simple\n"); bad <- bad + 1; }
+    $var: $list[uint8] half <- L("$5\r\nhel");
+    pos <- 0;
+    $if (resp_parse(&half, &mut pos, &mut r) != RESP_INCOMPLETE || pos != 0) { say("resp incomplete\n"); bad <- bad + 1; }
+    $var: $list[uint8] junk <- L("?what\r\n");
+    $if (resp_parse(&junk, &mut pos, &mut r) != RESP_BAD) { say("resp bad\n"); bad <- bad + 1; }
+    $var: $list[uint8] badlen <- L("$3\r\nabcXY");
+    $if (resp_parse(&badlen, &mut pos, &mut r) != RESP_BAD) { say("resp bad terminator\n"); bad <- bad + 1; }
+    $var: $list[uint8] errw <- L("-ERR unknown\r\n");
+    pos <- 0;
+    $if (resp_parse(&errw, &mut pos, &mut r) != RESP_OK || r.kind[0] != RESP_ERROR) { say("resp error\n"); bad <- bad + 1; }
+    # ---- URLs
+    $var: CacheUrl u <- CacheUrl { host: [], port: 0, user: [], password: [], db: 0, ok: false };
+    $if (!cache_url_parse(&L("redis://bob:s3cret@10.0.0.7:6380/4"), "redis", 6379, &mut u) || !_uf_eq(&u.host, "10.0.0.7") || u.port != 6380 || !_uf_eq(&u.user, "bob") || !_uf_eq(&u.password, "s3cret") || u.db != 4) { say("url full\n"); bad <- bad + 1; }
+    $if (!cache_url_parse(&L("redis://localhost"), "redis", 6379, &mut u) || u.port != 6379 || u.db != 0) { say("url short\n"); bad <- bad + 1; }
+    $if (cache_url_parse(&L("http://x"), "redis", 6379, &mut u) || cache_url_parse(&L("redis://h:99999"), "redis", 6379, &mut u) || cache_url_parse(&L("redis://"), "redis", 6379, &mut u)) { say("url refused\n"); bad <- bad + 1; }
+    # ---- memcached codec
+    cmd <- [];
+    $if (!mc_cmd_store("set", &L("k"), &L("hello"), 0, 60, &mut cmd) || !_uf_eq(&cmd, "set k 0 60 5\r\nhello\r\n")) { say("mc set\n"); bad <- bad + 1; }
+    cmd <- [];
+    $if (mc_cmd_store("set", &L("bad key"), &L("x"), 0, 0, &mut cmd)) { say("mc key with a space\n"); bad <- bad + 1; }
+    $var: McReply m <- mc_reply_new();
+    $var: $list[uint8] mw <- L("VALUE k 7 5\r\nhello\r\nEND\r\n");
+    pos <- 0;
+    $if (mc_parse(&mw, &mut pos, &mut m) != RESP_OK || m.kind != 8 || !_uf_eq(&m.key, "k") || m.flags != 7 || !_uf_eq(&m.data, "hello")) { say("mc value\n"); bad <- bad + 1; }
+    $if (mc_parse(&mw, &mut pos, &mut m) != RESP_OK || m.kind != 7 || pos != mw.len()) { say("mc end\n"); bad <- bad + 1; }
+    pos <- 0;
+    $var: $list[uint8] mp <- L("VALUE k 0 5\r\nhel");
+    $if (mc_parse(&mp, &mut pos, &mut m) != RESP_INCOMPLETE) { say("mc incomplete\n"); bad <- bad + 1; }
+    $var: $list[uint8] mn <- L("42\r\n");
+    pos <- 0;
+    $if (mc_parse(&mn, &mut pos, &mut m) != RESP_OK || m.kind != 6 || m.number != 42) { say("mc number\n"); bad <- bad + 1; }
+    $var: $list[uint8] me <- L("SERVER_ERROR out of memory\r\n");
+    pos <- 0;
+    $if (mc_parse(&me, &mut pos, &mut m) != RESP_OK || m.kind != 10) { say("mc error\n"); bad <- bad + 1; }
+    # ---- key builder
+    $var: $list[uint8] key <- acache_key(&L("shop"), &L("price"), &L("42"));
+    $if (!_uf_eq(&key, "shop:price:42")) { say("acache key\n"); bad <- bad + 1; }
+    $var: $list[bool] fnd <- [true, false, true, false];
+    $var: $list[uint64] miss <- [];
+    $if (acache_missing(&fnd, &mut miss) != 2 || miss[0] != 1 || miss[1] != 3) { say("acache missing\n"); bad <- bad + 1; }
+    # ---- a server that is not there
+    $var: RemoteClient dead <- remote_new();
+    $if (redis_connect(&L("redis://127.0.0.1:1"), 300, &mut dead) != ERR_CACHE_BACKEND_TIMEOUT) { say("connection refused\n"); bad <- bad + 1; }
+    # ---- live Redis
+    $var: RemoteClient c <- remote_new();
+    $if (redis_connect(&L("redis://127.0.0.1:6399/0"), 1000, &mut c) != 0) { say("live redis tests skipped: no server on 127.0.0.1:6399\n"); $ret bad as int64; }
+    redis_flush(&mut c);
+    $var: $list[uint8] out <- [];
+    $if (redis_ping(&mut c) != 0) { say("ping\n"); bad <- bad + 1; }
+    $if (redis_get(&mut c, &L("a"), &mut out) != ERR_CACHE_MISS) { say("get miss\n"); bad <- bad + 1; }
+    $if (redis_set(&mut c, &L("a"), &L("one"), 0) != 0 || redis_get(&mut c, &L("a"), &mut out) != 0 || !_uf_eq(&out, "one")) { say("set get\n"); bad <- bad + 1; }
+    $var: $list[uint8] bin <- [0, 13, 10, 255, 36];
+    redis_set(&mut c, &L("bin"), &bin, 0);
+    out <- [];
+    $if (redis_get(&mut c, &L("bin"), &mut out) != 0 || !_uf_same(&out, &bin)) { say("binary value\n"); bad <- bad + 1; }
+    $if (redis_add(&mut c, &L("a"), &L("two"), 0) != ERR_CACHE_CONCURRENT_MUTATION || redis_add(&mut c, &L("b"), &L("two"), 0) != 0) { say("add\n"); bad <- bad + 1; }
+    $if (!redis_exists(&mut c, &L("b")) || redis_delete(&mut c, &L("b")) != 0 || redis_exists(&mut c, &L("b")) || redis_delete(&mut c, &L("b")) != ERR_CACHE_MISS) { say("exists delete\n"); bad <- bad + 1; }
+    $var: int64 v <- 0;
+    $if (redis_incr(&mut c, &L("n"), 5, &mut v) != 0 || v != 5 || redis_incr(&mut c, &L("n"), 0 - 7, &mut v) != 0 || v != 0 - 2) { say("incr\n"); bad <- bad + 1; }
+    $if (redis_incr(&mut c, &L("a"), 1, &mut v) != ERR_CACHE_SERIALIZATION_FAILED) { say("incr on text is an error reply\n"); bad <- bad + 1; }
+    $if (redis_set(&mut c, &L("t"), &L("x"), 100) != 0 || redis_expire(&mut c, &L("t"), 200) != 0 || redis_expire(&mut c, &L("none"), 5) != ERR_CACHE_MISS) { say("expire\n"); bad <- bad + 1; }
+    $var: $list[$list[uint8]] ks <- [L("m1"), L("m2"), L("m3")];
+    $var: $list[$list[uint8]] vs <- [L("v1"), L("v2"), L("v3")];
+    $if (redis_multi_set(&mut c, &ks, &vs, 0) != 0 || redis_multi_set(&mut c, &ks, &vs, 60) != 0) { say("multi set\n"); bad <- bad + 1; }
+    $var: $list[$list[uint8]] ks2 <- [L("m1"), L("zz"), L("m3")];
+    $var: $list[$list[uint8]] got <- [];
+    $var: $list[bool] fs <- [];
+    $if (redis_multi_get(&mut c, &ks2, &mut got, &mut fs) != 0 || !fs[0] || fs[1] || !fs[2] || !_uf_eq(&got[2], "v3")) { say("multi get\n"); bad <- bad + 1; }
+    redis_flush(&mut c);
+    remote_close(&mut c);
+    $ret bad as int64;
+}

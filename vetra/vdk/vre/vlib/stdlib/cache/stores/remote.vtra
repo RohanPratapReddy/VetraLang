@@ -1,0 +1,268 @@
+$lang: 6;
+# remote.vtra : Redis and Memcached clients (doc section 11, aiocache parity) over a blocking TCP connection with a time limit per reply.
+# The connection is to an IPv4 address (dotted or `localhost`); a name that is not one is refused. Failure statuses: ERR_CACHE_BACKEND_TIMEOUT (no connection, time out, the peer closed),
+# ERR_CACHE_SERIALIZATION_FAILED (a reply that is not the protocol's, an error reply of the server), ERR_CACHE_MISS (the key is not there).
+# Calls of several keys are one round trip (MGET, MSET, the `get a b c` of memcached).
+$import: ../errors;
+$import: ../../devtools/code_quality/unused_find/scan;
+$import: ../../../../../tools/tool_support/host_net::*;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ./wire;
+
+$struct: RemoteClient { int64 fd; $list[uint8] buf; int64 timeout_ms; bool memcached; }
+$fn: remote_new() -> RemoteClient { $ret RemoteClient { fd: 0 - 1, buf: [], timeout_ms: 2000, memcached: false }; }
+$fn: remote_close(c: &mut RemoteClient) -> void { $if (c.fd >= 0) { hn_close(c.fd); c.fd <- 0 - 1; } c.buf <- []; }
+$fn: rm_str(l: &$list[uint8]) -> str { $ret h_str_range(l, 0, l.len() as uint64); }
+$fn: rm_send(c: &mut RemoteClient, cmd: &$list[uint8]) -> int64 {
+    $if (c.fd < 0) { $ret ERR_CACHE_BACKEND_TIMEOUT; }
+    $if (!hn_send(c.fd, cmd)) { remote_close(c); $ret ERR_CACHE_BACKEND_TIMEOUT; }
+    $ret 0;
+}
+# reads until the parser has a whole reply
+$fn: rm_more(c: &mut RemoteClient) -> int64 {
+    $var: int64 n <- hn_recv(c.fd, &mut c.buf, 65536, c.timeout_ms);
+    $if (n == HN_TIMEOUT) { remote_close(c); $ret ERR_CACHE_BACKEND_TIMEOUT; }
+    $if (n <= 0) { remote_close(c); $ret ERR_CACHE_BACKEND_TIMEOUT; }
+    $ret 0;
+}
+$fn: redis_reply(c: &mut RemoteClient, r: &mut RespReply) -> int64 {
+    $var: uint64 pos <- 0;
+    $loop {
+        pos <- 0;
+        $var: int64 rc <- resp_parse(&c.buf, &mut pos, r);
+        $if (rc == RESP_OK) {
+            $var: $list[uint8] rest <- [];
+            $var: uint64 i <- pos;
+            $while (i < c.buf.len() as uint64) { rest.push(c.buf[i]); i <- i + 1; }
+            c.buf <- rest;
+            $if (r.kind[0] == RESP_ERROR) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+            $ret 0;
+        }
+        $if (rc == RESP_BAD) { remote_close(c); $ret ERR_CACHE_SERIALIZATION_FAILED; }
+        $var: int64 m <- rm_more(c);
+        $if (m != 0) { $ret m; }
+    }
+    $ret ERR_CACHE_SERIALIZATION_FAILED;
+}
+$fn: redis_call(c: &mut RemoteClient, cmd: &$list[uint8], r: &mut RespReply) -> int64 {
+    $var: int64 s <- rm_send(c, cmd);
+    $if (s != 0) { $ret s; }
+    $ret redis_reply(c, r);
+}
+# redis://[user:password@]host[:port][/db]; authenticates and selects the database when the URL says so
+$fn: redis_connect(url: &$list[uint8], timeout_ms: int64, c: &mut RemoteClient) -> int64 {
+    $var: CacheUrl u <- CacheUrl { host: [], port: 6379, user: [], password: [], db: 0, ok: false };
+    $if (!cache_url_parse(url, "redis", 6379, &mut u)) { $ret ERR_CACHE_UNHASHABLE_KEY; }
+    *c <- remote_new();
+    c.timeout_ms <- timeout_ms;
+    c.fd <- hn_connect(rm_str(&u.host), u.port as int64, timeout_ms);
+    $if (c.fd < 0) { $ret ERR_CACHE_BACKEND_TIMEOUT; }
+    $var: RespReply r <- resp_new();
+    $var: $list[uint8] cmd <- [];
+    $if (u.password.len() > 0) {
+        redis_cmd_auth(&u.user, &u.password, &mut cmd);
+        $var: int64 a <- redis_call(c, &cmd, &mut r);
+        $if (a != 0) { remote_close(c); $ret a; }
+    }
+    $if (u.db > 0) {
+        cmd <- [];
+        redis_cmd_select(u.db, &mut cmd);
+        $var: int64 s <- redis_call(c, &cmd, &mut r);
+        $if (s != 0) { remote_close(c); $ret s; }
+    }
+    $ret 0;
+}
+$fn: redis_ping(c: &mut RemoteClient) -> int64 { $var: $list[uint8] cmd <- []; redis_cmd_ping(&mut cmd); $var: RespReply r <- resp_new(); $ret redis_call(c, &cmd, &mut r); }
+$fn: redis_get(c: &mut RemoteClient, key: &$list[uint8], out: &mut $list[uint8]) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    redis_cmd_get(key, &mut cmd);
+    $var: RespReply r <- resp_new();
+    $var: int64 rc <- redis_call(c, &cmd, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $if (r.kind[0] == RESP_NULL) { $ret ERR_CACHE_MISS; }
+    $if (r.kind[0] != RESP_BULK) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+    _uf_catl(out, &r.text[0]);
+    $ret 0;
+}
+$fn: redis_set(c: &mut RemoteClient, key: &$list[uint8], value: &$list[uint8], ttl_secs: uint64) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    redis_cmd_set(key, value, ttl_secs, false, &mut cmd);
+    $var: RespReply r <- resp_new();
+    $ret redis_call(c, &cmd, &mut r);
+}
+# SET NX: 0 stored, ERR_CACHE_CONCURRENT_MUTATION when the key exists
+$fn: redis_add(c: &mut RemoteClient, key: &$list[uint8], value: &$list[uint8], ttl_secs: uint64) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    redis_cmd_set(key, value, ttl_secs, true, &mut cmd);
+    $var: RespReply r <- resp_new();
+    $var: int64 rc <- redis_call(c, &cmd, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $if (r.kind[0] == RESP_NULL) { $ret ERR_CACHE_CONCURRENT_MUTATION; }
+    $ret 0;
+}
+$fn: redis_int(c: &mut RemoteClient, cmd: &$list[uint8], out: &mut int64) -> int64 {
+    $var: RespReply r <- resp_new();
+    $var: int64 rc <- redis_call(c, cmd, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $if (r.kind[0] != RESP_INT) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+    *out <- r.num[0];
+    $ret 0;
+}
+$fn: redis_delete(c: &mut RemoteClient, key: &$list[uint8]) -> int64 { $var: $list[uint8] cmd <- []; redis_cmd_del(key, &mut cmd); $var: int64 n <- 0; $var: int64 rc <- redis_int(c, &cmd, &mut n); $if (rc != 0) { $ret rc; } $if (n == 0) { $ret ERR_CACHE_MISS; } $ret 0; }
+$fn: redis_exists(c: &mut RemoteClient, key: &$list[uint8]) -> bool { $var: $list[uint8] cmd <- []; redis_cmd_exists(key, &mut cmd); $var: int64 n <- 0; $ret redis_int(c, &cmd, &mut n) == 0 && n > 0; }
+$fn: redis_expire(c: &mut RemoteClient, key: &$list[uint8], ttl_secs: uint64) -> int64 { $var: $list[uint8] cmd <- []; redis_cmd_expire(key, ttl_secs, &mut cmd); $var: int64 n <- 0; $var: int64 rc <- redis_int(c, &cmd, &mut n); $if (rc != 0) { $ret rc; } $if (n == 0) { $ret ERR_CACHE_MISS; } $ret 0; }
+$fn: redis_incr(c: &mut RemoteClient, key: &$list[uint8], delta: int64, out: &mut int64) -> int64 { $var: $list[uint8] cmd <- []; redis_cmd_incr(key, delta, &mut cmd); $ret redis_int(c, &cmd, out); }
+# one round trip: found[i] says whether keys[i] had a value, which is in vals[i]
+$fn: redis_multi_get(c: &mut RemoteClient, keys: &$list[$list[uint8]], vals: &mut $list[$list[uint8]], found: &mut $list[bool]) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    redis_cmd_mget(keys, &mut cmd);
+    $var: RespReply r <- resp_new();
+    $var: int64 rc <- redis_call(c, &cmd, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $if (r.kind[0] != RESP_ARRAY || r.count[0] != keys.len() as uint64) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+    $var: uint64 i <- 0;
+    $var: uint64 ch <- r.first[0];
+    $while (i < keys.len() as uint64) {
+        $if (r.kind[ch] == RESP_BULK) { vals.push(_uf_copy(&r.text[ch])); found.push(true); } $else { vals.push([]); found.push(false); }
+        ch <- r.next[ch]; i <- i + 1;
+    }
+    $ret 0;
+}
+# MSET (no expiry) or, with a ttl, a pipeline of SET .. EX in one write
+$fn: redis_multi_set(c: &mut RemoteClient, keys: &$list[$list[uint8]], vals: &$list[$list[uint8]], ttl_secs: uint64) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    $if (ttl_secs == 0) { redis_cmd_mset(keys, vals, &mut cmd); $var: RespReply r <- resp_new(); $ret redis_call(c, &cmd, &mut r); }
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) { redis_cmd_set(&keys[i], &vals[i], ttl_secs, false, &mut cmd); i <- i + 1; }
+    $var: int64 s <- rm_send(c, &cmd);
+    $if (s != 0) { $ret s; }
+    i <- 0;
+    $var: int64 first_err <- 0;
+    $while (i < keys.len() as uint64) { $var: RespReply rr <- resp_new(); $var: int64 e <- redis_reply(c, &mut rr); $if (e != 0 && first_err == 0) { first_err <- e; } i <- i + 1; }
+    $ret first_err;
+}
+$fn: redis_flush(c: &mut RemoteClient) -> int64 { $var: $list[uint8] cmd <- []; redis_cmd_flush(&mut cmd); $var: RespReply r <- resp_new(); $ret redis_call(c, &cmd, &mut r); }
+
+# ---- Memcached
+$fn: memcached_connect(url: &$list[uint8], timeout_ms: int64, c: &mut RemoteClient) -> int64 {
+    $var: CacheUrl u <- CacheUrl { host: [], port: 11211, user: [], password: [], db: 0, ok: false };
+    $if (!cache_url_parse(url, "memcache", 11211, &mut u) && !cache_url_parse(url, "memcached", 11211, &mut u)) { $ret ERR_CACHE_UNHASHABLE_KEY; }
+    *c <- remote_new();
+    c.timeout_ms <- timeout_ms; c.memcached <- true;
+    c.fd <- hn_connect(rm_str(&u.host), u.port as int64, timeout_ms);
+    $if (c.fd < 0) { $ret ERR_CACHE_BACKEND_TIMEOUT; }
+    $ret 0;
+}
+$fn: mc_reply(c: &mut RemoteClient, r: &mut McReply) -> int64 {
+    $loop {
+        $var: uint64 pos <- 0;
+        $var: int64 rc <- mc_parse(&c.buf, &mut pos, r);
+        $if (rc == RESP_OK) {
+            $var: $list[uint8] rest <- [];
+            $var: uint64 i <- pos;
+            $while (i < c.buf.len() as uint64) { rest.push(c.buf[i]); i <- i + 1; }
+            c.buf <- rest;
+            $ret 0;
+        }
+        $if (rc == RESP_BAD) { remote_close(c); $ret ERR_CACHE_SERIALIZATION_FAILED; }
+        $var: int64 m <- rm_more(c);
+        $if (m != 0) { $ret m; }
+    }
+    $ret ERR_CACHE_SERIALIZATION_FAILED;
+}
+$fn: mc_status(r: &McReply, ok_kind: uint64) -> int64 {
+    $if (r.kind == ok_kind) { $ret 0; }
+    $if (r.kind == 3) { $ret ERR_CACHE_MISS; }
+    $if (r.kind == 1 || r.kind == 2) { $ret ERR_CACHE_CONCURRENT_MUTATION; }
+    $ret ERR_CACHE_SERIALIZATION_FAILED;
+}
+$fn: memcached_set(c: &mut RemoteClient, key: &$list[uint8], value: &$list[uint8], ttl_secs: uint64) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    $if (!mc_cmd_store("set", key, value, 0, ttl_secs, &mut cmd)) { $ret ERR_CACHE_UNHASHABLE_KEY; }
+    $var: int64 s <- rm_send(c, &cmd);
+    $if (s != 0) { $ret s; }
+    $var: McReply r <- mc_reply_new();
+    $var: int64 rc <- mc_reply(c, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $ret mc_status(&r, 0);
+}
+$fn: memcached_add(c: &mut RemoteClient, key: &$list[uint8], value: &$list[uint8], ttl_secs: uint64) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    $if (!mc_cmd_store("add", key, value, 0, ttl_secs, &mut cmd)) { $ret ERR_CACHE_UNHASHABLE_KEY; }
+    $var: int64 s <- rm_send(c, &cmd);
+    $if (s != 0) { $ret s; }
+    $var: McReply r <- mc_reply_new();
+    $var: int64 rc <- mc_reply(c, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $ret mc_status(&r, 0);
+}
+# get of several keys in one request: found[i] and vals[i] for each key
+$fn: memcached_multi_get(c: &mut RemoteClient, keys: &$list[$list[uint8]], vals: &mut $list[$list[uint8]], found: &mut $list[bool]) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    $if (!mc_cmd_get(keys, &mut cmd)) { $ret ERR_CACHE_UNHASHABLE_KEY; }
+    $var: int64 s <- rm_send(c, &cmd);
+    $if (s != 0) { $ret s; }
+    $var: uint64 i <- 0;
+    $while (i < keys.len() as uint64) { vals.push([]); found.push(false); i <- i + 1; }
+    $loop {
+        $var: McReply r <- mc_reply_new();
+        $var: int64 rc <- mc_reply(c, &mut r);
+        $if (rc != 0) { $ret rc; }
+        $if (r.kind == 7) { $ret 0; }
+        $if (r.kind != 8) { $ret ERR_CACHE_SERIALIZATION_FAILED; }
+        $var: uint64 k <- 0;
+        $while (k < keys.len() as uint64) { $if (_uf_same(&keys[k], &r.key)) { vals[k] <- r.data; found[k] <- true; } k <- k + 1; }
+    }
+    $ret ERR_CACHE_SERIALIZATION_FAILED;
+}
+$fn: memcached_get(c: &mut RemoteClient, key: &$list[uint8], out: &mut $list[uint8]) -> int64 {
+    $var: $list[$list[uint8]] ks <- [];
+    ks.push(_uf_copy(key));
+    $var: $list[$list[uint8]] vs <- [];
+    $var: $list[bool] fs <- [];
+    $var: int64 rc <- memcached_multi_get(c, &ks, &mut vs, &mut fs);
+    $if (rc != 0) { $ret rc; }
+    $if (!fs[0]) { $ret ERR_CACHE_MISS; }
+    _uf_catl(out, &vs[0]);
+    $ret 0;
+}
+$fn: mc_simple(c: &mut RemoteClient, cmd: &$list[uint8], ok_kind: uint64) -> int64 {
+    $var: int64 s <- rm_send(c, cmd);
+    $if (s != 0) { $ret s; }
+    $var: McReply r <- mc_reply_new();
+    $var: int64 rc <- mc_reply(c, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $ret mc_status(&r, ok_kind);
+}
+$fn: memcached_delete(c: &mut RemoteClient, key: &$list[uint8]) -> int64 { $var: $list[uint8] cmd <- []; $if (!mc_cmd_delete(key, &mut cmd)) { $ret ERR_CACHE_UNHASHABLE_KEY; } $ret mc_simple(c, &cmd, 4); }
+$fn: memcached_touch(c: &mut RemoteClient, key: &$list[uint8], ttl_secs: uint64) -> int64 { $var: $list[uint8] cmd <- []; $if (!mc_cmd_touch(key, ttl_secs, &mut cmd)) { $ret ERR_CACHE_UNHASHABLE_KEY; } $ret mc_simple(c, &cmd, 5); }
+$fn: memcached_incr(c: &mut RemoteClient, key: &$list[uint8], delta: int64, out: &mut int64) -> int64 {
+    $var: $list[uint8] cmd <- [];
+    $var: bool ok <- false;
+    $if (delta >= 0) { ok <- mc_cmd_arith("incr", key, delta as uint64, &mut cmd); } $else { ok <- mc_cmd_arith("decr", key, (0 - delta) as uint64, &mut cmd); }
+    $if (!ok) { $ret ERR_CACHE_UNHASHABLE_KEY; }
+    $var: int64 s <- rm_send(c, &cmd);
+    $if (s != 0) { $ret s; }
+    $var: McReply r <- mc_reply_new();
+    $var: int64 rc <- mc_reply(c, &mut r);
+    $if (rc != 0) { $ret rc; }
+    $if (r.kind == 6) { *out <- r.number as int64; $ret 0; }
+    $ret mc_status(&r, 6);
+}
+
+# ---- aiocache key builder: namespace, then the key (the decorators build it from the function name and the arguments)
+$fn: acache_key(namespace: &$list[uint8], fn_name: &$list[uint8], args: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] k <- _uf_copy(namespace);
+    $if (k.len() > 0) { k.push(':'); }
+    _uf_catl(&mut k, fn_name);
+    k.push(':');
+    _uf_catl(&mut k, args);
+    $ret k;
+}
+# multi_cached: of the keys the batch looked up, the positions that were not found are the ones the caller computes (one call for all of them)
+$fn: acache_missing(found: &$list[bool], out: &mut $list[uint64]) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < found.len() as uint64) { $if (!found[i]) { out.push(i); n <- n + 1; } i <- i + 1; }
+    $ret n;
+}

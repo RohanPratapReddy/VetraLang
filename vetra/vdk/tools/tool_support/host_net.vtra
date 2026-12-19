@@ -1,0 +1,82 @@
+$lang: 6;
+# host_net.vtra : a blocking TCP client over the host: connect to an IPv4 address (dotted, or `localhost`), send all bytes, receive with a time limit.
+# It lives under tools/ because the socket words are host words; the library code reaches them through these functions.
+$import: ./host_io::*;
+
+$const: int64 HN_TIMEOUT <- 0 - 2;
+$const: int64 HN_ERROR <- 0 - 1;
+
+# the file descriptor of a connected stream, or -1 when the address is not IPv4 or the connection fails or does not finish within timeout_ms
+$fn: hn_connect(host: str, port: int64, timeout_ms: int64) -> int64 {
+    $if (port <= 0 || port > 65535) { $ret 0 - 1; }
+    $var: str h <- host;
+    $if (h == "" || h == "localhost") { h <- "127.0.0.1"; }
+    $var: $list[str] parts <- h_split(h, 46);
+    $if (parts.len() != 4) { $ret 0 - 1; }
+    $var: ptr block <- $sys_mmap(4096) as ptr;
+    $var: uint64 i <- 0;
+    $while (i < 16) { store_u8(block + i, 0); i <- i + 1; }
+    i <- 0;
+    $while (i < 4) {
+        $var: int64 n <- h_parse_count(parts[i]);
+        $if (n < 0 || n > 255) { $sys_munmap(block, 4096); $ret 0 - 1; }
+        store_u8(block + 4 + i, n as uint8);
+        i <- i + 1;
+    }
+    store_u8(block, 2);
+    store_u8(block + 2, (port >&s 8) as uint8);
+    store_u8(block + 3, (port & 255) as uint8);
+    $var: int64 fd <- $host_socket(2, 1, 0);
+    $if (fd < 0) { $sys_munmap(block, 4096); $ret 0 - 1; }
+    # a non blocking connect is waited for with poll, so the time limit holds
+    $var: int64 fl <- $host_fcntl(fd, 3, 0);
+    $if (fl >= 0) { $host_fcntl(fd, 4, fl | 2048); }
+    $var: int64 r <- $host_connect(fd, block, 16);
+    $if (r < 0 && r != 0 - 115) { $sys_close(fd); $sys_munmap(block, 4096); $ret 0 - 1; }
+    $if (r < 0) {
+        store_i32(block + 16, fd as int32);
+        store_i32(block + 20, 4);
+        $var: int64 w <- $host_poll(block + 16, 1, timeout_ms);
+        $if (w <= 0) { $sys_close(fd); $sys_munmap(block, 4096); $ret 0 - 1; }
+        # SO_ERROR
+        store_i32(block + 32, 4);
+        store_i32(block + 40, 0);
+        $var: int64 g <- $host_getsockopt(fd, 1, 4, block + 40, block + 32);
+        $if (g < 0 || load_u32(block + 40) != 0) { $sys_close(fd); $sys_munmap(block, 4096); $ret 0 - 1; }
+    }
+    $if (fl >= 0) { $host_fcntl(fd, 4, fl); }
+    $sys_munmap(block, 4096);
+    $ret fd;
+}
+$fn: hn_close(fd: int64) -> void { $sys_close(fd); }
+$fn: hn_send(fd: int64, data: &$list[uint8]) -> bool {
+    $if (data.len() == 0) { $ret true; }
+    $ret h_write_fd(fd, data.data, data.len());
+}
+# appends up to max bytes to out: the count, 0 when the peer closed, HN_TIMEOUT when nothing came within timeout_ms, HN_ERROR on a failure
+$fn: hn_recv(fd: int64, out: &mut $list[uint8], max: uint64, timeout_ms: int64) -> int64 {
+    $var: ptr p <- $sys_mmap(4096) as ptr;
+    store_i32(p, fd as int32);
+    store_i32(p + 4, 1);
+    $var: int64 w <- $host_poll(p, 1, timeout_ms);
+    $sys_munmap(p, 4096);
+    $if (w == 0) { $ret 0 - 2; }
+    $if (w < 0) { $ret 0 - 1; }
+    $var: uint64 want <- max;
+    $if (want > 65536) { want <- 65536; }
+    $var: ptr buf <- $sys_mmap(65536) as ptr;
+    $var: int64 n <- $sys_read(fd, buf, want);
+    $if (n > 0) {
+        $var: uint64 i <- 0;
+        $while (i < n as uint64) { out.push(load_u8(buf + i)); i <- i + 1; }
+    }
+    $sys_munmap(buf, 65536);
+    $if (n < 0) { $ret 0 - 1; }
+    $ret n;
+}
+# waits ms milliseconds
+$fn: hn_sleep(ms: int64) -> void {
+    $var: ptr p <- $sys_mmap(4096) as ptr;
+    $host_poll(p, 0, ms);
+    $sys_munmap(p, 4096);
+}

@@ -1,0 +1,130 @@
+$lang: 6;
+# cache_pickle_test.vtra : the pickle writer and reader against byte strings made by CPython (pickle.dumps(v, 4)), plus the refusals.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/cache/stores/pickle;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/cache/stores/serial;
+$fn: say(s: str) -> void { $sys_call(1, 2, s.ptr, s.len); }
+$fn: L(s: str) -> $list[uint8] { $ret _uf_lit(s); }
+$fn: hexv(c: uint8) -> uint64 { $if (c >= 97) { $ret (c - 87) as uint64; } $ret (c - 48) as uint64; }
+$fn: unhex(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < s.len) { o.push((hexv(s[i]) * 16 + hexv(s[i + 1])) as uint8); i <- i + 2; }
+    $ret o;
+}
+$fn: tohex(b: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < b.len() as uint64) { $var: uint64 v <- b[i] as uint64; o.push(rt_hex(v // 16)); o.push(rt_hex(v % 16)); i <- i + 1; }
+    $ret o;
+}
+$fn: rt_hex(v: uint64) -> uint8 { $if (v < 10) { $ret 48 + v as uint8; } $ret 87 + v as uint8; }
+# encode the tree and compare with CPython's bytes; then read those bytes and write them again
+$fn: case(name: str, p: &Pk, root: uint64, want: str) -> uint64 {
+    $var: uint64 bad <- 0;
+    $var: $list[uint8] out <- [];
+    $if (pickle_dumps(p, root, &mut out) != 0) { say(name); say(": dumps failed\n"); $ret 1; }
+    $var: $list[uint8] h <- tohex(&out);
+    $if (!_uf_eq(&h, want)) { say(name); say(": got "); $sys_call(1, 2, h.ptr, h.len()); say("\n"); say(name); say(": want "); say(want); say("\n"); bad <- bad + 1; }
+    $var: Pk q <- pk_new();
+    $var: uint64 r <- 0;
+    $var: $list[uint8] src <- unhex(want);
+    $if (pickle_loads(&src, &mut q, &mut r) != 0) { say(name); say(": loads failed\n"); $ret bad + 1; }
+    $var: $list[uint8] again <- [];
+    pickle_dumps(&q, r, &mut again);
+    $var: $list[uint8] h2 <- tohex(&again);
+    $if (!_uf_eq(&h2, want)) { say(name); say(": round trip differs: "); $sys_call(1, 2, h2.ptr, h2.len()); say("\n"); bad <- bad + 1; }
+    $ret bad;
+}
+$fn: one(kind: uint64) -> Pk { $var: Pk p <- pk_new(); pk_add(&mut p, kind); $ret p; }
+$fn: ival(v: int64) -> Pk { $var: Pk p <- pk_new(); pk_int(&mut p, v); $ret p; }
+$fn: fval(v: float64) -> Pk { $var: Pk p <- pk_new(); pk_float(&mut p, v); $ret p; }
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    $var: Pk p <- one(PK_NONE); bad <- bad + case("none", &p, 0, "80044e2e");
+    p <- one(PK_TRUE); bad <- bad + case("true", &p, 0, "8004882e");
+    p <- one(PK_FALSE); bad <- bad + case("false", &p, 0, "8004892e");
+    p <- ival(7); bad <- bad + case("int7", &p, 0, "80044b072e");
+    p <- ival(300); bad <- bad + case("int300", &p, 0, "80049504000000000000004d2c012e");
+    p <- ival(70000); bad <- bad + case("int70000", &p, 0, "80049506000000000000004a701101002e");
+    p <- ival(0 - 5); bad <- bad + case("int-5", &p, 0, "80049506000000000000004afbffffff2e");
+    p <- ival(1099511627776); bad <- bad + case("int2^40", &p, 0, "80049509000000000000008a060000000000012e");
+    p <- ival(0 - 1099511627776); bad <- bad + case("int-2^40", &p, 0, "80049509000000000000008a060000000000ff2e");
+    p <- ival(9223372036854775807); bad <- bad + case("intmax", &p, 0, "8004950b000000000000008a08ffffffffffffff7f2e");
+    p <- ival(0 - 9223372036854775807 - 1); bad <- bad + case("intmin", &p, 0, "8004950b000000000000008a0800000000000000802e");
+    p <- pk_new(); pk_str(&mut p, &L("a")); bad <- bad + case("str", &p, 0, "80049505000000000000008c0161942e");
+    p <- pk_new(); pk_str(&mut p, &L("é€")); bad <- bad + case("utf8", &p, 0, "80049509000000000000008c05c3a9e282ac942e");
+    p <- pk_new(); pk_bytes(&mut p, &[120, 121, 0, 255]); bad <- bad + case("bytes", &p, 0, "80049508000000000000004304787900ff942e");
+    p <- pk_new();
+    $var: uint64 l <- pk_add(&mut p, PK_LIST);
+    pk_push(&mut p, l, pk_int(&mut p, 1)); pk_push(&mut p, l, pk_int(&mut p, 2)); pk_push(&mut p, l, pk_int(&mut p, 3));
+    bad <- bad + case("list", &p, l, "8004950b000000000000005d94284b014b024b03652e");
+    p <- one(PK_TUPLE); bad <- bad + case("tuple0", &p, 0, "8004292e");
+    $var: uint64 n <- 1;
+    $while (n <= 4) {
+        p <- pk_new();
+        $var: uint64 t <- pk_add(&mut p, PK_TUPLE);
+        $var: uint64 k <- 1;
+        $while (k <= n) { pk_push(&mut p, t, pk_int(&mut p, k as int64)); k <- k + 1; }
+        $if (n == 1) { bad <- bad + case("tuple1", &p, t, "80049505000000000000004b0185942e"); }
+        $if (n == 2) { bad <- bad + case("tuple2", &p, t, "80049507000000000000004b014b0286942e"); }
+        $if (n == 3) { bad <- bad + case("tuple3", &p, t, "80049509000000000000004b014b024b0387942e"); }
+        $if (n == 4) { bad <- bad + case("tuple4", &p, t, "8004950c00000000000000284b014b024b034b0474942e"); }
+        n <- n + 1;
+    }
+    # {"a": 1, "b": [None]}
+    p <- pk_new();
+    $var: uint64 d <- pk_add(&mut p, PK_DICT);
+    pk_push(&mut p, d, pk_str(&mut p, &L("a"))); pk_push(&mut p, d, pk_int(&mut p, 1)); pk_push(&mut p, d, pk_str(&mut p, &L("b")));
+    $var: uint64 inner <- pk_add(&mut p, PK_LIST);
+    pk_push(&mut p, inner, pk_add(&mut p, PK_NONE)); pk_push(&mut p, d, inner);
+    bad <- bad + case("dict", &p, d, "80049513000000000000007d94288c0161944b018c0162945d944e61752e");
+    p <- pk_new();
+    $var: uint64 l1 <- pk_add(&mut p, PK_LIST);
+    pk_push(&mut p, l1, pk_int(&mut p, 5));
+    bad <- bad + case("one element list", &p, l1, "80049506000000000000005d944b05612e");
+    p <- pk_new();
+    $var: uint64 d1 <- pk_add(&mut p, PK_DICT);
+    pk_push(&mut p, d1, pk_str(&mut p, &L("a"))); pk_push(&mut p, d1, pk_int(&mut p, 1));
+    bad <- bad + case("one pair dict", &p, d1, "8004950a000000000000007d948c0161944b01732e");
+    p <- one(PK_LIST); bad <- bad + case("empty list", &p, 0, "80045d942e");
+    p <- one(PK_DICT); bad <- bad + case("empty dict", &p, 0, "80047d942e");
+    p <- fval(3.5); bad <- bad + case("float 3.5", &p, 0, "8004950a0000000000000047400c0000000000002e");
+    p <- fval(0.0 - 0.1); bad <- bad + case("float -0.1", &p, 0, "8004950a0000000000000047bfb999999999999a2e");
+    p <- fval(1e300); bad <- bad + case("float 1e300", &p, 0, "8004950a00000000000000477e37e43c8800759c2e");
+    p <- fval(5e-324); bad <- bad + case("float 5e-324", &p, 0, "8004950a000000000000004700000000000000012e");
+    p <- fval(0.0); bad <- bad + case("float 0", &p, 0, "8004950a000000000000004700000000000000002e");
+    p <- fval(1.0 / 3.0); bad <- bad + case("float 1/3", &p, 0, "8004950a00000000000000473fd55555555555552e");
+    # a list of 1001 ints: two APPENDS batches
+    p <- pk_new();
+    $var: uint64 big <- pk_add(&mut p, PK_LIST);
+    $var: uint64 q <- 0;
+    $while (q < 1001) { pk_push(&mut p, big, pk_int(&mut p, q as int64)); q <- q + 1; }
+    $var: $list[uint8] bo <- [];
+    pickle_dumps(&p, big, &mut bo);
+    $if (bo.len() != 2765) { say("1001 element list size\n"); bad <- bad + 1; }
+    # the reader: protocol 2 and a memo reference
+    $var: Pk r2 <- pk_new();
+    $var: uint64 root <- 0;
+    $var: $list[uint8] p2 <- unhex("80027d710058010000006171015d7102284b014b0265732e");
+    $if (pickle_loads(&p2, &mut r2, &mut root) != 0 || r2.kind[root] != PK_DICT || r2.count[root] != 2 || !_uf_eq(&r2.sval[r2.first[root]], "a")) { say("protocol 2 dict\n"); bad <- bad + 1; }
+    $var: Pk r3 <- pk_new();
+    $var: $list[uint8] p3 <- unhex("8004950b000000000000005d94288c0178946801652e");
+    $if (pickle_loads(&p3, &mut r3, &mut root) != 0 || r3.count[root] != 2 || !_uf_eq(&r3.sval[r3.next[r3.first[root]]], "x")) { say("memo reference\n"); bad <- bad + 1; }
+    # refusals: GLOBAL (os.system), REDUCE, a truncated pickle, an unknown opcode, trailing marks
+    $var: Pk r4 <- pk_new();
+    $var: $list[uint8] evil <- unhex("8004636f730a73797374656d0a8c026c73852952942e");
+    $if (pickle_loads(&evil, &mut r4, &mut root) != ERR_CACHE_SERIALIZATION_FAILED) { say("GLOBAL is refused\n"); bad <- bad + 1; }
+    $var: $list[uint8] cut <- unhex("80044b");
+    $if (pickle_loads(&cut, &mut r4, &mut root) != ERR_CACHE_SERIALIZATION_FAILED) { say("truncated\n"); bad <- bad + 1; }
+    $var: $list[uint8] unk <- unhex("8004ff2e");
+    $if (pickle_loads(&unk, &mut r4, &mut root) != ERR_CACHE_SERIALIZATION_FAILED) { say("unknown opcode\n"); bad <- bad + 1; }
+    $var: $list[uint8] big_len <- unhex("8004588000000041");
+    $if (pickle_loads(&big_len, &mut r4, &mut root) != ERR_CACHE_SERIALIZATION_FAILED) { say("a length past the end\n"); bad <- bad + 1; }
+    # the serializer of the cache with the pickle kind
+    $var: Arr[uint8:32] sb;
+    $var: int64 sn <- ser_encode(SER_PICKLE, 300, sb[0:32]);
+    $var: int64 back <- 0;
+    $if (sn != 15 || ser_decode(SER_PICKLE, sb[0:15], &back) != 0 || back != 300) { say("ser pickle round trip\n"); bad <- bad + 1; }
+    $if (ser_decode(SER_PICKLE, sb[0:5], &back) != ERR_CACHE_SERIALIZATION_FAILED) { say("ser pickle truncated\n"); bad <- bad + 1; }
+    $ret bad as int64;
+}

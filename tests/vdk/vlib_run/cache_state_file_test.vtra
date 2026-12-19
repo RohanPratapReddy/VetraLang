@@ -1,0 +1,39 @@
+$lang: 6;
+# cache_state_file_test.vtra : prompt cache state saved to a file and read back, a damaged file, tier moves.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/cache/stores/state_file;
+$fn: say(s: str) -> void { h_err(s); }
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    $var: str dir <- h_join(h_working_folder(), "cache_state_file_test.tmp");
+    h_remove_tree(dir, 0);
+    h_mkdir_all(dir);
+    $var: str path <- h_join(dir, "prompt.state");
+    $var: ModelState m;
+    $var: uint64 i <- 0;
+    $while (i < 16) { m.rule[i] <- i % 3; m.crop[i] <- 1; m.pos[i] <- 0; m.qfmt[i] <- 0; m.tier[i] <- 1; m.seq[i] <- 100 + i; m.cap[i] <- 4096; m.state[i] <- 7 - (i as int64); m.ring_n[i] <- i; m.ring_len[i] <- i % 4; m.written[i] <- i * 2; i <- i + 1; }
+    i <- 0;
+    $while (i < 64) { m.ring[i] <- (i as int64) * 3 - 90; i <- i + 1; }
+    i <- 0;
+    $while (i < 4) { m.nslots[i] <- 4; m.stride[i] <- 8; i <- i + 1; }
+    i <- 0;
+    $while (i < 8) { m.batch_row[i] <- i; i <- i + 1; }
+    m.nlayers <- 4; m.max_cap <- 4096; m.batch <- 1; m.busy <- 0; m.is_static <- false; m.sink <- 4;
+    $if (prompt_state_save(path, &m) != 0) { say("save\n"); $ret 1; }
+    $var: ModelState back;
+    $if (prompt_state_load(path, &back) != 0) { say("load\n"); $ret 1; }
+    $if (back.nlayers != 4 || back.max_cap != 4096 || back.sink != 4 || back.seq[5] != 105 || back.state[3] != 4 || back.ring[10] != (0 - 60) || back.ring_n[9] != 9 || back.written[15] != 30 || back.batch_row[7] != 7) { say("the state differs after the round trip\n"); bad <- bad + 1; }
+    # a flipped byte is refused and leaves the target state alone
+    $var: $list[uint8] raw <- [];
+    h_read_file(path, 100000, &mut raw);
+    raw[raw.len() as uint64 // 2] <- raw[raw.len() as uint64 // 2] ^ 255;
+    h_write_atomic(path, &raw, 420);
+    $var: ModelState keep;
+    keep.nlayers <- 2;
+    $if (prompt_state_load(path, &keep) == 0 || keep.nlayers != 2) { say("a damaged file must be refused and leave the state\n"); bad <- bad + 1; }
+    $var: ModelState none;
+    $if (prompt_state_load(h_join(dir, "missing"), &none) != ERR_CACHE_DISK_INTEGRITY) { say("missing file\n"); bad <- bad + 1; }
+    # tiers
+    $if (prompt_offload_layer(&m, 1, 2) != 0 || m.tier[4] != 2 || m.tier[7] != 2 || m.tier[8] != 1 || prompt_offload_layer(&m, 9, 2) != ERR_CACHE_STATIC_CAPACITY_EXCEEDED) { say("offload\n"); bad <- bad + 1; }
+    h_remove_tree(dir, 0);
+    $ret bad as int64;
+}

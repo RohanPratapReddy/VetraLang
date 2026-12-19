@@ -1,0 +1,395 @@
+$lang: 6;
+# disk.vtra : DiskCache and FanoutCache (doc sections 6 to 10, diskcache parity) over a directory of entry files.
+#   One file per entry, named by the FNV-1a hash of the key (`<16 hex>.<n>.vce`, n counts hash collisions). An entry file holds the magic `VDC1`, the flags (1: the value is a decimal integer),
+#   the expiry (seconds since 1970, 0 never), the last access, the tag, the key, the value and a CRC-32 of everything before it. A file is replaced atomically (a reader sees the old or the new bytes);
+#   a file that fails its check is an integrity error (ERR_CACHE_DISK_INTEGRITY) and `disk_check` can remove it.
+#   Writers of one directory take a lock file (`.lock`, created exclusively) around each change; a lock older than 30 s is taken to be abandoned. The size limit is on the sum of the entry files:
+#   `disk_cull` removes expired entries and then the least recently used ones until the volume is within the limit; `disk_set` culls after a write that exceeds it.
+#   FanoutCache spreads the keys over N directories (`shard_NN`) by the hash, so writers of different keys do not meet at one lock.
+$import: ../errors;
+$import: ../../devtools/code_quality/unused_find/scan;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_net::*;
+
+$const: uint64 DISK_ENTRY_LIMIT <- 268435456;
+$const: uint64 DISK_FLAG_INT <- 1;
+$struct: DiskCache { str dir; uint64 size_limit; uint64 shards; uint64 hits; uint64 misses; bool stats_on; }
+$struct: DiskEntry { uint64 flags; int64 expire; int64 access; $list[uint8] tag; $list[uint8] key; $list[uint8] value; }
+
+$fn: dk_crc32(d: &$list[uint8], n: uint64) -> uint64 {
+    $var: uint64 crc <- 4294967295;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        crc <- crc ^ (d[i] as uint64);
+        $var: uint64 b <- 0;
+        $while (b < 8) { $if ((crc & 1) == 1) { crc <- (crc / 2) ^ 3988292384; } $else { crc <- crc / 2; } b <- b + 1; }
+        i <- i + 1;
+    }
+    $ret crc ^ 4294967295;
+}
+$fn: dk_fnv(key: &$list[uint8]) -> uint64 {
+    $var: uint64 h <- 14695981039346656037;
+    $var: uint64 i <- 0;
+    $while (i < key.len()) { h <- (h ^ (key[i] as uint64)) *% 1099511628211; i <- i + 1; }
+    $ret h;
+}
+$fn: dk_put32(o: &mut $list[uint8], v: uint64) -> void { o.push((v & 255) as uint8); o.push(((v / 256) & 255) as uint8); o.push(((v / 65536) & 255) as uint8); o.push(((v / 16777216) & 255) as uint8); }
+$fn: dk_put64(o: &mut $list[uint8], v: uint64) -> void { dk_put32(o, v & 4294967295); dk_put32(o, v / 4294967296); }
+$fn: dk_get32(d: &$list[uint8], p: uint64) -> uint64 { $ret (d[p] as uint64) + (d[p + 1] as uint64) * 256 + (d[p + 2] as uint64) * 65536 + (d[p + 3] as uint64) * 16777216; }
+$fn: dk_get64(d: &$list[uint8], p: uint64) -> uint64 { $ret dk_get32(d, p) + dk_get32(d, p + 4) * 4294967296; }
+$fn: dk_encode(e: &DiskEntry, out: &mut $list[uint8]) -> void {
+    out.push(86); out.push(68); out.push(67); out.push(49);
+    dk_put32(out, e.flags);
+    dk_put64(out, e.expire as uint64);
+    dk_put64(out, e.access as uint64);
+    dk_put32(out, e.tag.len()); dk_put32(out, e.key.len()); dk_put32(out, e.value.len());
+    _uf_catl(out, &e.tag); _uf_catl(out, &e.key); _uf_catl(out, &e.value);
+    dk_put32(out, dk_crc32(out, out.len()));
+}
+# false when the bytes are not an entry: wrong magic, a length that does not fit, a bad check
+$fn: dk_decode(d: &$list[uint8], e: &mut DiskEntry) -> bool {
+    $var: uint64 n <- d.len();
+    $if (n < 36 || d[0] != 86 || d[1] != 68 || d[2] != 67 || d[3] != 49) { $ret false; }
+    $if (dk_crc32(d, n - 4) != dk_get32(d, n - 4)) { $ret false; }
+    e.flags <- dk_get32(d, 4);
+    e.expire <- dk_get64(d, 8) as int64;
+    e.access <- dk_get64(d, 16) as int64;
+    $var: uint64 tl <- dk_get32(d, 24);
+    $var: uint64 kl <- dk_get32(d, 28);
+    $var: uint64 vl <- dk_get32(d, 32);
+    $if (tl > n || kl > n || vl > n || 36 + tl + kl + vl + 4 != n) { $ret false; }
+    e.tag <- []; e.key <- []; e.value <- [];
+    $var: uint64 p <- 36;
+    $var: uint64 i <- 0;
+    $while (i < tl) { e.tag.push(d[p + i]); i <- i + 1; }
+    p <- p + tl; i <- 0;
+    $while (i < kl) { e.key.push(d[p + i]); i <- i + 1; }
+    p <- p + kl; i <- 0;
+    $while (i < vl) { e.value.push(d[p + i]); i <- i + 1; }
+    $ret true;
+}
+$fn: dk_entry_new() -> DiskEntry { $ret DiskEntry { flags: 0, expire: 0, access: 0, tag: [], key: [], value: [] }; }
+$fn: dk_hex16(h: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 s <- 16;
+    $while (s > 0) {
+        s <- s - 1;
+        $var: uint64 sh <- 1;
+        $var: uint64 k <- 0;
+        $while (k < s) { sh <- sh * 16; k <- k + 1; }
+        $var: uint64 v <- (h / sh) % 16;
+        $if (v < 10) { o.push(48 + v as uint8); } $else { o.push(87 + v as uint8); }
+    }
+    $ret o;
+}
+$fn: dk_str(l: &$list[uint8]) -> str { $ret h_str_range(l, 0, l.len()); }
+# the directory of a key (the shard)
+$fn: dk_dir(c: &DiskCache, key: &$list[uint8]) -> str {
+    $if (c.shards <= 1) { $ret c.dir; }
+    $var: uint64 s <- (dk_fnv(key) / 65536) % c.shards;
+    $var: $list[uint8] n <- _uf_lit("shard_");
+    $if (s < 10) { n.push(48); }
+    _uf_num(&mut n, s);
+    $ret h_join(c.dir, dk_str(&n));
+}
+$fn: dk_path(dir: str, key: &$list[uint8], n: uint64) -> str {
+    $var: $list[uint8] f <- dk_hex16(dk_fnv(key));
+    f.push('.'); _uf_num(&mut f, n); _uf_cat(&mut f, ".vce");
+    $ret h_join(dir, dk_str(&f));
+}
+$fn: dk_read(path: str, e: &mut DiskEntry) -> int64 {
+    $var: $list[uint8] raw <- [];
+    $var: int64 rc <- h_read_file(path, DISK_ENTRY_LIMIT, &mut raw);
+    $if (rc != H_READ_OK) { $ret ERR_CACHE_MISS; }
+    $if (!dk_decode(&raw, e)) { $ret ERR_CACHE_DISK_INTEGRITY; }
+    $ret 0;
+}
+# the file of a key: the collision index n whose entry has this key (found = true), or the first free index
+$fn: dk_find(dir: str, key: &$list[uint8], n: &mut uint64, e: &mut DiskEntry) -> int64 {
+    *n <- 0;
+    $while (*n < 64) {
+        $var: str p <- dk_path(dir, key, *n);
+        $var: HostStat st <- h_stat(p);
+        $if (st.kind == H_MISSING) { $ret ERR_CACHE_MISS; }
+        $var: int64 rc <- dk_read(p, e);
+        $if (rc == 0 && _uf_same(&e.key, key)) { $ret 0; }
+        $if (rc == ERR_CACHE_DISK_INTEGRITY) { $ret ERR_CACHE_DISK_INTEGRITY; }
+        *n <- *n + 1;
+    }
+    $ret ERR_CACHE_STATIC_CAPACITY_EXCEEDED;
+}
+# ---- locking
+$fn: dk_lock(dir: str) -> int64 {
+    $var: str lp <- h_join(dir, ".lock");
+    $var: $list[uint8] who <- h_bytes("lock");
+    $var: int64 waited <- 0;
+    $while (waited < 5000) {
+        $if (h_write_new(lp, who.data, who.len(), 420)) { $ret 0; }
+        $var: HostStat st <- h_stat(lp);
+        $if (st.kind == H_FILE && h_now() - st.mtime > 30) { h_unlink(lp); $continue; }
+        hn_sleep(5); waited <- waited + 5;
+    }
+    $ret ERR_CACHE_BACKEND_TIMEOUT;
+}
+$fn: dk_unlock(dir: str) -> void { h_unlink(h_join(dir, ".lock")); }
+
+# ---- open
+# opens (creating when missing) the cache in dir; shards 1 is DiskCache, more is FanoutCache
+$fn: disk_open_shards(dir: str, size_limit: uint64, shards: uint64, c: &mut DiskCache) -> int64 {
+    $if (dir.length == 0 || shards == 0 || shards > 256) { $ret ERR_CACHE_UNHASHABLE_KEY; }
+    $if (!h_mkdir_all(dir)) { $ret ERR_CACHE_DISK_INTEGRITY; }
+    c.dir <- dir; c.size_limit <- size_limit; c.shards <- shards; c.hits <- 0; c.misses <- 0; c.stats_on <- true;
+    $var: uint64 i <- 0;
+    $while (shards > 1 && i < shards) {
+        $var: $list[uint8] key <- [];
+        $var: $list[uint8] n <- _uf_lit("shard_");
+        $if (i < 10) { n.push(48); }
+        _uf_num(&mut n, i);
+        $if (!h_mkdir_all(h_join(dir, dk_str(&n)))) { $ret ERR_CACHE_DISK_INTEGRITY; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: disk_open(dir: str, size_limit: uint64, c: &mut DiskCache) -> int64 { $ret disk_open_shards(dir, size_limit, 1, c); }
+$fn: fanout_open(dir: str, shards: uint64, size_limit: uint64, c: &mut DiskCache) -> int64 { $ret disk_open_shards(dir, size_limit, shards, c); }
+
+# ---- operations (now is the clock of the caller, in seconds)
+$fn: dk_dead(e: &DiskEntry, now: int64) -> bool { $ret e.expire != 0 && e.expire <= now; }
+# the entry of key, an expired one is removed (a miss)
+$fn: dk_lookup(c: &DiskCache, key: &$list[uint8], now: int64, e: &mut DiskEntry, n: &mut uint64) -> int64 {
+    $var: str dir <- dk_dir(c, key);
+    $var: int64 rc <- dk_find(dir, key, n, e);
+    $if (rc != 0) { $ret rc; }
+    $if (dk_dead(e, now)) { h_unlink(dk_path(dir, key, *n)); $ret ERR_CACHE_MISS; }
+    $ret 0;
+}
+$fn: dk_store(c: &DiskCache, e: &DiskEntry) -> int64 {
+    $var: str dir <- dk_dir(c, &e.key);
+    $var: DiskEntry old <- dk_entry_new();
+    $var: uint64 n <- 0;
+    $var: int64 rc <- dk_find(dir, &e.key, &mut n, &mut old);
+    $if (rc != 0 && rc != ERR_CACHE_MISS && rc != ERR_CACHE_DISK_INTEGRITY) { $ret rc; }
+    $var: $list[uint8] bytes <- [];
+    dk_encode(e, &mut bytes);
+    $if (!h_write_atomic(dk_path(dir, &e.key, n), &bytes, 420)) { $ret ERR_CACHE_DISK_INTEGRITY; }
+    $ret 0;
+}
+$fn: disk_set(c: &mut DiskCache, key: &$list[uint8], value: &$list[uint8], ttl: int64, tag: &$list[uint8], now: int64) -> int64 {
+    $if (key.len() == 0 || key.len() > 65536) { $ret ERR_CACHE_UNHASHABLE_KEY; }
+    $var: str dir <- dk_dir(c, key);
+    $var: int64 lk <- dk_lock(dir);
+    $if (lk != 0) { $ret lk; }
+    $var: DiskEntry e <- dk_entry_new();
+    e.key <- _uf_copy(key); e.value <- _uf_copy(value); e.tag <- _uf_copy(tag); e.access <- now;
+    $if (ttl > 0) { e.expire <- now + ttl; }
+    $var: int64 rc <- dk_store(c, &e);
+    dk_unlock(dir);
+    $if (rc == 0 && c.size_limit > 0 && disk_volume(c) > c.size_limit) { disk_cull(c, now); }
+    $ret rc;
+}
+# a hit puts the value into out and refreshes the access time; a miss is ERR_CACHE_MISS
+$fn: disk_get(c: &mut DiskCache, key: &$list[uint8], now: int64, out: &mut $list[uint8]) -> int64 {
+    $var: DiskEntry e <- dk_entry_new();
+    $var: uint64 n <- 0;
+    $var: int64 rc <- dk_lookup(c, key, now, &mut e, &mut n);
+    $if (rc != 0) { $if (rc == ERR_CACHE_MISS && c.stats_on) { c.misses <- c.misses + 1; } $ret rc; }
+    _uf_catl(out, &e.value);
+    $if (c.stats_on) { c.hits <- c.hits + 1; }
+    $if (e.access != now) {
+        $var: str dir <- dk_dir(c, key);
+        $if (dk_lock(dir) == 0) { e.access <- now; $var: $list[uint8] bytes <- []; dk_encode(&e, &mut bytes); h_write_atomic(dk_path(dir, key, n), &bytes, 420); dk_unlock(dir); }
+    }
+    $ret 0;
+}
+$fn: disk_exists(c: &DiskCache, key: &$list[uint8], now: int64) -> bool {
+    $var: DiskEntry e <- dk_entry_new();
+    $var: uint64 n <- 0;
+    $ret dk_lookup(c, key, now, &mut e, &mut n) == 0;
+}
+# stores only when the key is absent (or expired): 0 stored, ERR_CACHE_CONCURRENT_MUTATION when it exists
+$fn: disk_add(c: &mut DiskCache, key: &$list[uint8], value: &$list[uint8], ttl: int64, tag: &$list[uint8], now: int64) -> int64 {
+    $var: str dir <- dk_dir(c, key);
+    $var: int64 lk <- dk_lock(dir);
+    $if (lk != 0) { $ret lk; }
+    $var: DiskEntry cur <- dk_entry_new();
+    $var: uint64 n <- 0;
+    $var: int64 rc <- 0;
+    $if (dk_lookup(c, key, now, &mut cur, &mut n) == 0) { rc <- ERR_CACHE_CONCURRENT_MUTATION; }
+    $else {
+        $var: DiskEntry e <- dk_entry_new();
+        e.key <- _uf_copy(key); e.value <- _uf_copy(value); e.tag <- _uf_copy(tag); e.access <- now;
+        $if (ttl > 0) { e.expire <- now + ttl; }
+        rc <- dk_store(c, &e);
+    }
+    dk_unlock(dir);
+    $ret rc;
+}
+$fn: disk_delete(c: &mut DiskCache, key: &$list[uint8], now: int64) -> bool {
+    $var: str dir <- dk_dir(c, key);
+    $if (dk_lock(dir) != 0) { $ret false; }
+    $var: DiskEntry e <- dk_entry_new();
+    $var: uint64 n <- 0;
+    $var: bool ok <- false;
+    $if (dk_find(dir, key, &mut n, &mut e) == 0) { ok <- h_unlink(dk_path(dir, key, n)) && !dk_dead(&e, now); }
+    dk_unlock(dir);
+    $ret ok;
+}
+$fn: disk_expire(c: &mut DiskCache, key: &$list[uint8], ttl: int64, now: int64) -> bool {
+    $var: str dir <- dk_dir(c, key);
+    $if (dk_lock(dir) != 0) { $ret false; }
+    $var: DiskEntry e <- dk_entry_new();
+    $var: uint64 n <- 0;
+    $var: bool ok <- false;
+    $if (dk_lookup(c, key, now, &mut e, &mut n) == 0) {
+        $if (ttl > 0) { e.expire <- now + ttl; } $else { e.expire <- 0; }
+        e.access <- now;
+        $var: $list[uint8] bytes <- [];
+        dk_encode(&e, &mut bytes);
+        ok <- h_write_atomic(dk_path(dir, key, n), &bytes, 420);
+    }
+    dk_unlock(dir);
+    $ret ok;
+}
+$fn: dk_parse_int(v: &$list[uint8], out: &mut int64) -> bool {
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (v.len() == 0 || v.len() > 19) { $ret false; }
+    $if (v[0] == '-') { neg <- true; i <- 1; }
+    $if (i >= v.len()) { $ret false; }
+    $var: int64 r <- 0;
+    $while (i < v.len()) { $if (v[i] < 48 || v[i] > 57) { $ret false; } r <- r * 10 + (v[i] - 48) as int64; i <- i + 1; }
+    $if (neg) { r <- 0 - r; }
+    *out <- r;
+    $ret true;
+}
+# the counter of key plus delta (a missing key starts at 0, the key keeps its expiry); the new value goes to out. ERR_CACHE_SERIALIZATION_FAILED when the stored value is not an integer
+$fn: disk_incr(c: &mut DiskCache, key: &$list[uint8], delta: int64, now: int64, out: &mut int64) -> int64 {
+    $var: str dir <- dk_dir(c, key);
+    $var: int64 lk <- dk_lock(dir);
+    $if (lk != 0) { $ret lk; }
+    $var: DiskEntry e <- dk_entry_new();
+    $var: uint64 n <- 0;
+    $var: int64 cur <- 0;
+    $var: int64 rc <- dk_lookup(c, key, now, &mut e, &mut n);
+    $if (rc == 0) { $if (!dk_parse_int(&e.value, &mut cur)) { dk_unlock(dir); $ret ERR_CACHE_SERIALIZATION_FAILED; } }
+    $elif (rc != ERR_CACHE_MISS) { dk_unlock(dir); $ret rc; }
+    $else { e <- dk_entry_new(); e.key <- _uf_copy(key); }
+    cur <- cur + delta;
+    e.value <- []; $if (cur < 0) { e.value.push('-'); _uf_num(&mut e.value, (0 - cur) as uint64); } $else { _uf_num(&mut e.value, cur as uint64); }
+    e.flags <- DISK_FLAG_INT; e.access <- now;
+    rc <- dk_store(c, &e);
+    dk_unlock(dir);
+    *out <- cur;
+    $ret rc;
+}
+$fn: disk_decr(c: &mut DiskCache, key: &$list[uint8], delta: int64, now: int64, out: &mut int64) -> int64 { $ret disk_incr(c, key, 0 - delta, now, out); }
+
+# ---- the directories of the cache
+$fn: dk_dirs(c: &DiskCache) -> $list[str] {
+    $var: $list[str] ds <- [];
+    $var: uint64 i <- 0;
+    $if (c.shards <= 1) { ds.push(c.dir); $ret ds; }
+    $while (i < c.shards) {
+        $var: $list[uint8] n <- _uf_lit("shard_");
+        $if (i < 10) { n.push(48); }
+        _uf_num(&mut n, i);
+        ds.push(h_join(c.dir, dk_str(&n)));
+        i <- i + 1;
+    }
+    $ret ds;
+}
+$fn: dk_ends_vce(s: str) -> bool { $ret s.length > 4 && s.ends_with(".vce"); }
+# every entry file of the cache: its path
+$fn: dk_files(c: &DiskCache) -> $list[str] {
+    $var: $list[str] out <- [];
+    $var: $list[str] ds <- dk_dirs(c);
+    $var: uint64 i <- 0;
+    $while (i < ds.len()) {
+        $var: $list[str] names <- [];
+        h_list_dir(ds[i], 1000000, &mut names);
+        $var: uint64 k <- 0;
+        $while (k < names.len()) { $if (dk_ends_vce(names[k])) { out.push(h_join(ds[i], names[k])); } k <- k + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+# the bytes the entry files occupy
+$fn: disk_volume(c: &DiskCache) -> uint64 {
+    $var: $list[str] fs <- dk_files(c);
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < fs.len()) { v <- v + h_stat(fs[i]).size; i <- i + 1; }
+    $ret v;
+}
+$fn: disk_len(c: &DiskCache, now: int64) -> uint64 {
+    $var: $list[str] fs <- dk_files(c);
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < fs.len()) { $var: DiskEntry e <- dk_entry_new(); $if (dk_read(fs[i], &mut e) == 0 && !dk_dead(&e, now)) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
+$fn: disk_clear(c: &mut DiskCache) -> uint64 {
+    $var: $list[str] fs <- dk_files(c);
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < fs.len()) { $if (h_unlink(fs[i])) { n <- n + 1; } i <- i + 1; }
+    $ret n;
+}
+# removes every entry of a tag
+$fn: disk_evict_tag(c: &mut DiskCache, tag: &$list[uint8]) -> uint64 {
+    $var: $list[str] fs <- dk_files(c);
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < fs.len()) {
+        $var: DiskEntry e <- dk_entry_new();
+        $if (dk_read(fs[i], &mut e) == 0 && _uf_same(&e.tag, tag) && h_unlink(fs[i])) { n <- n + 1; }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# expired entries go first, then the least recently used until the volume is within the limit; the number removed
+$fn: disk_cull(c: &mut DiskCache, now: int64) -> uint64 {
+    $var: $list[str] fs <- dk_files(c);
+    $var: uint64 removed <- 0;
+    $var: $list[str] live <- [];
+    $var: $list[int64] acc <- [];
+    $var: $list[uint64] size <- [];
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    $while (i < fs.len()) {
+        $var: DiskEntry e <- dk_entry_new();
+        $var: uint64 sz <- h_stat(fs[i]).size;
+        $if (dk_read(fs[i], &mut e) == 0) {
+            $if (dk_dead(&e, now)) { $if (h_unlink(fs[i])) { removed <- removed + 1; } }
+            $else { live.push(fs[i]); acc.push(e.access); size.push(sz); total <- total + sz; }
+        }
+        i <- i + 1;
+    }
+    $while (c.size_limit > 0 && total > c.size_limit && live.len() > 0) {
+        $var: uint64 oldest <- 0;
+        $var: uint64 k <- 1;
+        $while (k < live.len()) { $if (acc[k] < acc[oldest]) { oldest <- k; } k <- k + 1; }
+        $if (h_unlink(live[oldest])) { removed <- removed + 1; }
+        total <- total - size[oldest];
+        live[oldest] <- live[live.len() - 1]; acc[oldest] <- acc[acc.len() - 1]; size[oldest] <- size[size.len() - 1];
+        live.pop(); acc.pop(); size.pop();
+    }
+    $ret removed;
+}
+# verifies every entry file; the number of bad ones (unreadable, failing the check, or not in the place its key hashes to); fix removes them
+$fn: disk_check(c: &mut DiskCache, fix: bool) -> uint64 {
+    $var: $list[str] fs <- dk_files(c);
+    $var: uint64 bad <- 0;
+    $var: uint64 i <- 0;
+    $while (i < fs.len()) {
+        $var: DiskEntry e <- dk_entry_new();
+        $var: bool ok <- dk_read(fs[i], &mut e) == 0;
+        $if (ok) {
+            $var: str want <- dk_dir(c, &e.key);
+            $if (!fs[i].starts_with(want)) { ok <- false; }
+        }
+        $if (!ok) { bad <- bad + 1; $if (fix) { h_unlink(fs[i]); } }
+        i <- i + 1;
+    }
+    $ret bad;
+}

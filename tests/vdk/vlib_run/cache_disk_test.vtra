@@ -1,0 +1,95 @@
+$lang: 6;
+# cache_disk_test.vtra : DiskCache and FanoutCache over a directory (entries, ttl, tags, counters, culling, integrity, shards).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/cache/stores/disk;
+$fn: say(s: str) -> void { h_err(s); }
+$fn: L(s: str) -> $list[uint8] { $ret _uf_lit(s); }
+$fn: main() -> int64 {
+    $var: uint64 bad <- 0;
+    $var: str root <- h_join(h_working_folder(), "cache_disk_test.tmp");
+    h_remove_tree(root, 0);
+    $var: DiskCache c <- DiskCache { dir: "", size_limit: 0, shards: 1, hits: 0, misses: 0, stats_on: true };
+    $if (disk_open(h_join(root, "d"), 0, &mut c) != 0) { say("open\n"); $ret 1; }
+    $var: int64 now <- 1000;
+    $var: $list[uint8] out <- [];
+    $if (disk_get(&mut c, &L("k"), now, &mut out) != ERR_CACHE_MISS) { say("a miss\n"); bad <- bad + 1; }
+    $if (disk_set(&mut c, &L("k"), &L("value"), 0, &L("t1"), now) != 0) { say("set\n"); bad <- bad + 1; }
+    $if (disk_get(&mut c, &L("k"), now + 1, &mut out) != 0 || !_uf_eq(&out, "value")) { say("get\n"); bad <- bad + 1; }
+    $if (c.hits != 1 || c.misses != 1) { say("stats\n"); bad <- bad + 1; }
+    # binary keys and values
+    $var: $list[uint8] bin <- [0, 255, 10, 13, 0];
+    disk_set(&mut c, &bin, &bin, 0, &[], now);
+    out <- [];
+    $if (disk_get(&mut c, &bin, now, &mut out) != 0 || !_uf_same(&out, &bin)) { say("binary\n"); bad <- bad + 1; }
+    # ttl
+    disk_set(&mut c, &L("short"), &L("x"), 10, &[], now);
+    $if (!disk_exists(&c, &L("short"), now + 9) || disk_exists(&c, &L("short"), now + 10)) { say("ttl\n"); bad <- bad + 1; }
+    out <- [];
+    $if (disk_get(&mut c, &L("short"), now + 11, &mut out) != ERR_CACHE_MISS) { say("expired is a miss\n"); bad <- bad + 1; }
+    # add
+    $if (disk_add(&mut c, &L("k"), &L("other"), 0, &[], now) != ERR_CACHE_CONCURRENT_MUTATION || disk_add(&mut c, &L("fresh"), &L("1"), 0, &[], now) != 0) { say("add\n"); bad <- bad + 1; }
+    # expire and delete
+    $if (!disk_expire(&mut c, &L("fresh"), 5, now) || disk_exists(&c, &L("fresh"), now + 6)) { say("expire\n"); bad <- bad + 1; }
+    $if (!disk_delete(&mut c, &L("k"), now) || disk_delete(&mut c, &L("k"), now)) { say("delete\n"); bad <- bad + 1; }
+    # counters
+    $var: int64 v <- 0;
+    $if (disk_incr(&mut c, &L("n"), 5, now, &mut v) != 0 || v != 5 || disk_incr(&mut c, &L("n"), 3, now, &mut v) != 0 || v != 8 || disk_decr(&mut c, &L("n"), 10, now, &mut v) != 0 || v != 0 - 2) { say("counters\n"); bad <- bad + 1; }
+    disk_set(&mut c, &L("text"), &L("abc"), 0, &[], now);
+    $if (disk_incr(&mut c, &L("text"), 1, now, &mut v) != ERR_CACHE_SERIALIZATION_FAILED) { say("incr on text\n"); bad <- bad + 1; }
+    # tags
+    disk_set(&mut c, &L("a1"), &L("1"), 0, &L("grp"), now); disk_set(&mut c, &L("a2"), &L("2"), 0, &L("grp"), now); disk_set(&mut c, &L("b1"), &L("3"), 0, &L("other"), now);
+    $if (disk_evict_tag(&mut c, &L("grp")) != 2 || disk_exists(&c, &L("a1"), now) || !disk_exists(&c, &L("b1"), now)) { say("evict tag\n"); bad <- bad + 1; }
+    # a lock left behind by a dead writer does not block (older than 30 s)
+    $if (disk_len(&c, now) == 0 || disk_volume(&c) == 0) { say("len and volume\n"); bad <- bad + 1; }
+    # integrity: flip a byte of an entry file
+    $var: $list[str] fs <- dk_files(&c);
+    $var: $list[uint8] raw <- [];
+    h_read_file(fs[0], 1000000, &mut raw);
+    raw[raw.len() - 6] <- raw[raw.len() - 6] ^ 1;
+    h_write_atomic(fs[0], &raw, 420);
+    $if (disk_check(&mut c, false) != 1) { say("check finds the flipped entry\n"); bad <- bad + 1; }
+    $if (disk_check(&mut c, true) != 1 || disk_check(&mut c, false) != 0) { say("check removes it\n"); bad <- bad + 1; }
+    # persistence: a new handle on the same directory sees the entries
+    $var: DiskCache c2 <- DiskCache { dir: "", size_limit: 0, shards: 1, hits: 0, misses: 0, stats_on: true };
+    disk_open(h_join(root, "d"), 0, &mut c2);
+    disk_set(&mut c, &L("persist"), &L("yes"), 0, &[], now);
+    out <- [];
+    $if (disk_get(&mut c2, &L("persist"), now, &mut out) != 0 || !_uf_eq(&out, "yes")) { say("persistence\n"); bad <- bad + 1; }
+    # culling by size: the least recently used go first
+    $var: DiskCache cs <- DiskCache { dir: "", size_limit: 0, shards: 1, hits: 0, misses: 0, stats_on: true };
+    disk_open(h_join(root, "cull"), 0, &mut cs);
+    $var: $list[uint8] blob <- [];
+    $var: uint64 q <- 0;
+    $while (q < 100) { blob.push(65); q <- q + 1; }
+    disk_set(&mut cs, &L("old"), &blob, 0, &[], 100);
+    disk_set(&mut cs, &L("mid"), &blob, 0, &[], 200);
+    disk_set(&mut cs, &L("new"), &blob, 0, &[], 300);
+    out <- [];
+    disk_get(&mut cs, &L("old"), 400, &mut out);
+    cs.size_limit <- disk_volume(&cs) * 2 // 3 + 1;
+    $if (disk_cull(&mut cs, 500) != 1 || disk_exists(&cs, &L("mid"), 500) || !disk_exists(&cs, &L("old"), 500) || !disk_exists(&cs, &L("new"), 500)) { say("cull is least recently used\n"); bad <- bad + 1; }
+    # fanout
+    $var: DiskCache f <- DiskCache { dir: "", size_limit: 0, shards: 1, hits: 0, misses: 0, stats_on: true };
+    $if (fanout_open(h_join(root, "fan"), 4, 0, &mut f) != 0) { say("fanout open\n"); bad <- bad + 1; }
+    $var: uint64 i <- 0;
+    $while (i < 40) {
+        $var: $list[uint8] key <- L("key");
+        _uf_num(&mut key, i);
+        disk_set(&mut f, &key, &key, 0, &[], now);
+        i <- i + 1;
+    }
+    $var: uint64 used <- 0;
+    $var: uint64 s <- 0;
+    $while (s < 4) {
+        $var: $list[str] names <- [];
+        $var: $list[uint8] sn <- L("shard_0");
+        _uf_num(&mut sn, s);
+        h_list_dir(h_join(h_join(root, "fan"), dk_str(&sn)), 1000, &mut names);
+        $if (names.len() > 0) { used <- used + 1; }
+        s <- s + 1;
+    }
+    $if (used < 3 || disk_len(&f, now) != 40) { say("fanout spreads the keys\n"); bad <- bad + 1; }
+    out <- [];
+    $if (disk_get(&mut f, &L("key17"), now, &mut out) != 0 || !_uf_eq(&out, "key17") || disk_clear(&mut f) != 40 || disk_len(&f, now) != 0) { say("fanout get and clear\n"); bad <- bad + 1; }
+    h_remove_tree(root, 0);
+    $ret bad as int64;
+}

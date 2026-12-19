@@ -1,0 +1,61 @@
+$lang: 6;
+# state_file.vtra : the prompt cache state on disk, and layer moves between memory tiers (doc sections 5 and 6).
+#   prompt_state_save(path, &ModelState) -> status   the ModelState snapshot as a unified value container record inside `VPS1`, its length and a CRC-32 (the record itself carries no check of its numbers),
+#                                                    written through a new file beside the target and renamed over it
+#   prompt_state_load(path, &ModelState) -> status   reads it with the limits of untrusted storage; the state is changed only when the whole record is good
+#   prompt_offload_layer / prompt_prefetch_layer     move every slot of a layer to the tier given (ms_offload_layer) after checking the layer; the state keeps the tier of each slot, and
+#                                                    the data movement of a real tensor is done by the memory tier driver for the slot's tier (the state here is counters, as in state.vtra)
+# Statuses: 0, an ERR_VALUE_CONTAINER_* of the container, ERR_CACHE_DISK_INTEGRITY for a file that cannot be written or read, ERR_CACHE_STATIC_CAPACITY_EXCEEDED for a layer past the state.
+$import: ../errors;
+$import: ../control/state;
+$import: ../model/container;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ./disk;
+
+$const: uint64 PS_BUFFER <- 32768;
+$const: uint64 PS_FILE_LIMIT <- 1048576;
+$fn: prompt_state_save(path: str, m: &ModelState) -> int64 {
+    $var: ValueLimits lim;
+    $var: Arr[uint8:32768] body;
+    $var: Arr[uint8:32768] dst;
+    $var: uint64 end <- 0;
+    $var: int64 r <- value_container_limits_make(VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_CLASS_STORAGE, &lim);
+    $if (r != 0) { $ret r; }
+    r <- cache_model_state_to_container(&lim, m, body[0:32768], dst[0:32768], 0, &end);
+    $if (r != 0) { $ret r; }
+    $var: $list[uint8] bytes <- [];
+    bytes.push(86); bytes.push(80); bytes.push(83); bytes.push(49);
+    dk_put32(&mut bytes, end);
+    $var: uint64 i <- 0;
+    $while (i < end) { bytes.push(dst[i]); i <- i + 1; }
+    dk_put32(&mut bytes, dk_crc32(&bytes, bytes.len() as uint64));
+    $if (!h_write_atomic(path, &bytes, 420)) { $ret ERR_CACHE_DISK_INTEGRITY; }
+    $ret 0;
+}
+$fn: prompt_state_load(path: str, m: &ModelState) -> int64 {
+    $var: $list[uint8] bytes <- [];
+    $if (h_read_file(path, PS_FILE_LIMIT, &bytes) != H_READ_OK) { $ret ERR_CACHE_DISK_INTEGRITY; }
+    $var: uint64 total <- bytes.len() as uint64;
+    $if (total < 12 || total > PS_BUFFER + 12 || bytes[0] != 86 || bytes[1] != 80 || bytes[2] != 83 || bytes[3] != 49) { $ret ERR_CACHE_DISK_INTEGRITY; }
+    $if (dk_get32(&bytes, 4) + 12 != total || dk_crc32(&bytes, total - 4) != dk_get32(&bytes, total - 4)) { $ret ERR_CACHE_DISK_INTEGRITY; }
+    $var: uint64 rl <- total - 12;
+    $var: ValueLimits lim;
+    $var: Arr[uint8:32768] buf;
+    $var: uint64 i <- 0;
+    $while (i < rl) { buf[i] <- bytes[8 + i]; i <- i + 1; }
+    $var: int64 r <- value_container_limits_make(VALUE_CONTAINER_LAYOUT_BYTES, VALUE_CONTAINER_CLASS_UNTRUSTED, &lim);
+    $if (r != 0) { $ret r; }
+    $var: ModelState fresh;
+    $var: uint64 end <- 0;
+    r <- cache_model_state_from_container(&lim, buf[0:rl], 0, &fresh, &end);
+    $if (r != 0) { $ret r; }
+    $if (end != rl) { $ret ERR_CACHE_DISK_INTEGRITY; }
+    *m <- fresh;
+    $ret 0;
+}
+$fn: prompt_offload_layer(m: &ModelState, layer: uint64, tier: uint64) -> int64 {
+    $if (layer >= m.nlayers) { $ret ERR_CACHE_STATIC_CAPACITY_EXCEEDED; }
+    ms_offload_layer(m, layer, tier);
+    $ret 0;
+}
+$fn: prompt_prefetch_layer(m: &ModelState, layer: uint64, tier: uint64) -> int64 { $ret prompt_offload_layer(m, layer, tier); }
