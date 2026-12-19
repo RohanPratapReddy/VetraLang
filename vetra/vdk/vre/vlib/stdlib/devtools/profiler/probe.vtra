@@ -1,0 +1,92 @@
+$lang: 6;
+# probe.vtra : what the profiler parts share: the monotonic clock, text building into byte lists, names held as byte lists, and whole-file read and write.
+$import: ../../../../tools/tool_support/host_io::*;
+$import: ../../../../tools/tool_support/host_time::*;
+
+# nanoseconds of the monotonic clock
+$fn:"probe_now_ns"() -> uint64 {
+    $ret ht_now_ns();
+}
+$fn:"probe_sleep_ns"(uint64 ns) -> void { ht_sleep_ns(ns); }
+$fn:"probe_text"(&mut $list[uint8] out, str s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i]); i += 1; }
+}
+$fn:"probe_bytes"(&mut $list[uint8] out, &$list[uint8] s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { out.push(s[i]); i += 1; }
+}
+$fn:"probe_u64"(&mut $list[uint8] out, uint64 v) -> void {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (u == 0) { out.push('0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; out.push(t[n]); }
+}
+# v / 10^decimals written with that many decimals, right aligned in width columns
+$fn:"probe_fixed"(&mut $list[uint8] out, uint64 v, uint64 decimals, uint64 width) -> void {
+    $var: $list[uint8] t <- [];
+    $var: uint64 scale <- 1;
+    $var: uint64 i <- 0;
+    $var: uint64 frac <- 0;
+    $while (i < decimals) { scale *= 10; i += 1; }
+    probe_u64(&mut t, v // scale);
+    $if (decimals > 0) {
+        t.push('.');
+        frac <- v % scale;
+        scale <- scale // 10;
+        $while (scale > 0) { t.push(('0' + (frac // scale) % 10) as uint8); scale <- scale // 10; }
+    }
+    i <- t.len() as uint64;
+    $while (i < width) { out.push(32); i += 1; }
+    probe_bytes(out, &t);
+}
+$fn:"probe_pad"(&mut $list[uint8] out, str s, uint64 width) -> void {
+    $var: uint64 i <- s.len;
+    $while (i < width) { out.push(32); i += 1; }
+    probe_text(out, s);
+}
+$fn:"probe_same"(&$list[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() as uint64 != b.len()) { $ret false; }
+    $while (i < b.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"probe_copy"(&[uint8] s) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { r.push(s[i]); i += 1; }
+    $ret r;
+}
+# a decimal number starting at data[*p]; false when there is none
+$fn:"probe_parse_u64"(&$list[uint8] data, &uint64 p, &uint64 v) -> bool {
+    $var: uint64 i <- *p;
+    $var: uint64 r <- 0;
+    $while (i < data.len() as uint64 && data[i] == 32) { i += 1; }
+    $if (i >= data.len() as uint64 || data[i] < '0' || data[i] > '9') { $ret false; }
+    $while (i < data.len() as uint64 && data[i] >= '0' && data[i] <= '9') { r <- r * 10 + (data[i] - '0') as uint64; i += 1; }
+    *p <- i; *v <- r;
+    $ret true;
+}
+# the rest of the line after one space
+$fn:"probe_rest"(&$list[uint8] data, &uint64 p) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- *p;
+    $if (i < data.len() as uint64 && data[i] == 32) { i += 1; }
+    $while (i < data.len() as uint64 && data[i] != 10) { r.push(data[i]); i += 1; }
+    $if (i < data.len() as uint64) { i += 1; }
+    *p <- i;
+    $ret r;
+}
+$fn:"probe_str"(&[uint8] s) -> str {
+    $var: $list[uint8] l <- probe_copy(s);
+    $ret h_str_range(&l, 0, l.len() as uint64);
+}
+$fn:"probe_read_file"(&[uint8] path, &mut $list[uint8] data) -> bool {
+    $ret h_read_file_follow(probe_str(path), 67108864, data) >= 0;
+}
+$fn:"probe_write_file"(&[uint8] path, &$list[uint8] data) -> bool {
+    $ret h_write_atomic(probe_str(path), data, 420);
+}
+$export: $all;

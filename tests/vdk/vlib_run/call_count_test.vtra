@@ -1,0 +1,44 @@
+$lang: 6;
+# call_count_test.vtra : the explicit-instrumentation profiler with a simulated clock; data/call_count_check.py compares its table with pstats over the dumped statistics. Exit 0 on success.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/call/count/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: fib(p: &mut CallStats, n: uint64, t: &mut uint64) -> uint64 {
+    call_count_enter_at(p, "src/a.vtra:1(fib)", *t);
+    *t <- *t + 1000000;
+    $var: uint64 r <- n;
+    $if (n > 1) { r <- fib(p, n - 1, t) + fib(p, n - 2, t); }
+    call_count_exit_at(p, *t);
+    $ret r;
+}
+$fn: main() -> int32 {
+    $var: CallStats p;
+    $var: uint64 t <- 0;
+    $var: uint64 key <- 0;
+    $var: $list[uint8] out <- [];
+    call_count_enable(&mut p);
+    call_count_enter_at(&mut p, "src/a.vtra:9(main)", t);
+    t <- t + 5000000;
+    fib(&mut p, 5, &mut t);
+    call_count_enter_at(&mut p, "src/b.vtra:2(work)", t);
+    t <- t + 20000000;
+    call_count_exit_at(&mut p, t);
+    call_count_exit_at(&mut p, t);
+    $if (call_count_exit_at(&mut p, t) != ERR_CALL_COUNT_UNBALANCED_EVENTS) { $ret 1; }
+    $if (call_count_dump_stats(&p, "cc.stats") != 0) { $ret 2; }
+    call_count_sort_key("cumulative", &key);
+    call_count_print_stats(&p, key, &mut out);
+    h_out_bytes(&out);
+    $var: CallStats q;
+    $if (call_count_load_stats(&mut q, "cc.stats") != 0) { $ret 3; }
+    $if (call_count_load_stats(&mut q, "cc.stats") != 0) { $ret 4; }
+    $if (q.ncalls[0] != 2 * p.ncalls[0]) { $ret 5; }
+    call_count_strip_dirs(&mut q);
+    $var: $list[uint8] o2 <- [];
+    call_count_print_callers(&q, &mut o2);
+    call_count_print_callees(&q, &mut o2);
+    h_out_bytes(&o2);
+    $var: uint64 bias <- 0;
+    call_count_calibrate(&mut q, 1000, &bias);
+    $if (bias == 0 || bias > 1000000) { $ret 6; }
+    $ret 0;
+}

@@ -1,0 +1,15 @@
+$lang: 6;
+# host_time.vtra : the monotonic clock and a sleep for libraries that measure time. It lives under tools/ because the clock words are host words.
+# nanoseconds of the monotonic clock; 0 when the kernel refuses
+$fn: ht_now_ns() -> uint64 {
+    $var: Arr[uint64:2] ts;
+    ts[0] <- 0; ts[1] <- 0;
+    $if ($host_clock_gettime(1, &ts[0]) < 0) { $ret 0; }
+    $ret ts[0] * 1000000000 + ts[1];
+}
+$fn: ht_sleep_ns(ns: uint64) -> void {
+    $var: Arr[uint64:2] ts;
+    ts[0] <- ns // 1000000000; ts[1] <- ns % 1000000000;
+    $host_nanosleep(&ts[0], 0);
+}
+$export: $all;

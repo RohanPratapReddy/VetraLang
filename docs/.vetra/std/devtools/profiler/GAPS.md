@@ -51,31 +51,19 @@ Status values: `built`, `subset`, `stub`, `out-of-scope`. Tests: `tests/stdlib/a
 
 ## Part `call_count` (converted from cProfile, profile and pstats)
 
-Covers `cProfile`, `profile` and `pstats`. Statuses: `built`, `subset`, `stub`, `out-of-scope`. Small gate: `tests/stdlib/call_count_profiler`.
+The language has no profile hook, so functions are marked explicitly (`call_count_enter` / `call_count_exit` on a `CallStats`). The table is checked against `pstats` by `tests/vdk/vlib_run/data/call_count_check.py`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `cProfile.Profile`, `profile.Profile` | stub | profile hook |
-| `Profile.enable`, `disable` | stub | `call_count_enable`, `call_count_disable` |
-| `Profile.run`, `runctx`, `runcall` | stub | `call_count_run`, `call_count_runcall` |
-| `Profile.create_stats`, `snapshot_stats` | stub | `call_count_create_stats` |
-| `Profile.dump_stats`, `print_stats` | stub | `call_count_dump_stats`, `call_count_print_stats` |
-| `profile.Profile.calibrate`, `bias` | stub | `call_count_calibrate` |
-| `cProfile.run`, `runctx`, `main`, `-o`, `-s`, `-m` | stub | `call_count_run`, `call_count_main` |
-| `pstats.Stats` (constructor, `add`, `dump_stats`) | stub | `call_count_load_stats`, `call_count_stats_add` |
-| `Stats.strip_dirs` | stub | `call_count_strip_dirs`, string rewriting |
-| `Stats.sort_stats`, `pstats.SortKey` | built | `call_count_sort_key`, `CPROFILE_SORT_*` |
-| legacy sort names and prefix match | built | `call_count_sort_try`, ambiguous and unknown codes |
-| `Stats.reverse_order` | out-of-scope | list reversal by the caller |
-| `Stats.print_stats`, `print_callers`, `print_callees` | stub | text tables; `cprof_print_*` |
-| `Stats.get_stats_profile`, `FunctionProfile`, `StatsProfile` | out-of-scope | records, caller arrays |
-| `ncalls` column (`total/primitive`) | built | `call_count_format_ncalls` |
-| primitive and recursive call counts | built | `call_count_recursion_counts` |
-| `percall` columns | built | `call_count_percall` |
-| `tottime`, `cumtime` accumulation | out-of-scope | `core/profiling_inspection` tracer |
-| marshal stats file format | out-of-scope | `marshal` dump of the stats dictionary |
-| `pstats` interactive browser (`python -m pstats`) | out-of-scope | `cmd.Cmd` shell |
-| `timer` argument, `timeunit`, `subcalls`, `builtins` | stub | profile hook options |
+| `Profile`, `enable`, `disable`, collection | subset | explicit marks; no automatic hook |
+| `tottime`, `cumtime`, `ncalls` (total/primitive), recursion | built | monotonic clock; cumulative time counts the outermost activation |
+| `print_stats`, `sort_stats`, legacy sort names | built | `call_count_print_stats`, `call_count_sort_key` |
+| `print_callers`, `print_callees` | subset | own text layout |
+| `dump_stats`, `Stats(file)`, `Stats.add` | subset | own text file (`CALLSTATS 1`), not marshal; load adds |
+| `strip_dirs` | built | names of the form `path/file:line(function)` |
+| `calibrate`, `bias` | built | mean cost of an enter/exit pair |
+| `python -m pstats file` | subset | `call_count_main("file [sortkey]")` prints the table; no interactive browser |
+| `run`, `runctx`, `runcall`, `builtins`, `subcalls` options, `python -m cProfile script` | out-of-scope | need a profile hook and callables |
 
 ## Part `call_tree` (converted from pyinstrument)
 
