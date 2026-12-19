@@ -1,0 +1,283 @@
+$lang: 6;
+# allocation_timing_trace.vtra : tracemalloc over the reported allocations, and timeit over programs.
+#   memory_trace_start(&mut t, nframe) / memory_trace_stop(&mut t)           nframe: frames of a site that are kept (the innermost ones)
+#   memory_trace_alloc(&mut t, addr, size, site) / memory_trace_free(&mut t, addr)     reported by the program; ignored when not tracing
+#   memory_trace_get_traced_memory(&t, &current, &peak), memory_trace_reset_peak(&mut t), memory_trace_clear_traces(&mut t)
+#   memory_trace_take_snapshot(&t, &mut snap); memory_trace_snapshot_statistics / _compare_to (sorted, "site: size=.., count=.."), _dump / _load
+#   memory_trace_get_object_traceback(&t, addr, &mut out)
+#   timed_run_timer(args, number, &elapsed_ns)       runs the program args (args[0] searched on PATH) number times
+#   timed_run_repeat / timed_run_autorange / timed_run_default_timer / timed_run_main("-n N -r R program args...")
+$import: ./errors;
+$import: ./measure;
+$import: ../log;
+$import: ../../probe;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_proc::*;
+
+$struct:MemoryTrace {
+    AllocationLog log;
+    uint64 nframe;
+    bool tracing;
+}
+$struct:MemorySnapshot {
+    $list[$list[uint8]] sites;
+    $list[uint64] size;
+    $list[uint64] count;
+    bool taken;
+}
+
+$fn:"memory_trace_start"(&mut MemoryTrace t, uint64 nframe) -> int64 {
+    $if (nframe == 0 || nframe > 65535) { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; }
+    $if (!t.tracing) { t.nframe <- nframe; t.tracing <- true; }
+    $ret 0;
+}
+# stopping forgets the traces, as tracemalloc does
+$fn:"memory_trace_stop"(&mut MemoryTrace t) -> void {
+    $var: MemoryTrace empty;
+    t.log <- empty.log; t.tracing <- false; t.nframe <- 0;
+}
+$fn:"memory_trace_is_tracing"(&MemoryTrace t) -> bool { $ret t.tracing; }
+$fn:"memory_trace_get_traceback_limit"(&MemoryTrace t) -> uint64 { $if (t.tracing) { $ret t.nframe; } $ret 1; }
+$fn:"memory_trace_alloc"(&mut MemoryTrace t, uint64 addr, uint64 size, &[uint8] site) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 frames <- 0;
+    $var: uint64 from <- 0;
+    $if (!t.tracing) { $ret 0; }
+    i <- site.len();
+    $while (i > 0 && frames < t.nframe) { i -= 1; $if (site[i] == ';') { frames += 1; $if (frames == t.nframe) { from <- i + 1; } } }
+    $if (!allocation_log_alloc(&mut t.log, addr, size, site[from:site.len()])) { $ret ERR_MEMORY_TRACE_TIMER_BAD_STATE; }
+    $ret 0;
+}
+$fn:"memory_trace_free"(&mut MemoryTrace t, uint64 addr) -> int64 {
+    $if (!t.tracing) { $ret 0; }
+    $if (!allocation_log_free(&mut t.log, addr)) { $ret ERR_MEMORY_TRACE_TIMER_BAD_STATE; }
+    $ret 0;
+}
+$fn:"memory_trace_get_traced_memory"(&MemoryTrace t, &uint64 current, &uint64 peak) -> int64 {
+    $if (!t.tracing) { $ret ERR_MEMORY_TRACE_TIMER_NOT_TRACING; }
+    *current <- t.log.current; *peak <- t.log.peak;
+    $ret 0;
+}
+$fn:"memory_trace_reset_peak"(&mut MemoryTrace t) -> int64 {
+    $if (!t.tracing) { $ret ERR_MEMORY_TRACE_TIMER_NOT_TRACING; }
+    t.log.peak <- t.log.current;
+    $ret 0;
+}
+# bytes the trace records themselves use
+$fn:"memory_trace_get_overhead_memory"(&MemoryTrace t) -> uint64 {
+    $var: uint64 n <- t.log.ev_free.len() as uint64 * 32 + t.log.live_addr.len() as uint64 * 32;
+    $var: uint64 i <- 0;
+    $while (i < t.log.sites.len()) { n += t.log.sites[i].len() as uint64; i += 1; }
+    $ret n;
+}
+$fn:"memory_trace_clear_traces"(&mut MemoryTrace t) -> void {
+    $var: MemoryTrace empty;
+    t.log <- empty.log;
+}
+$fn:"memory_trace_take_snapshot"(&MemoryTrace t, &mut MemorySnapshot s) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 site <- 0;
+    $var: MemorySnapshot fresh;
+    $if (!t.tracing) { $ret ERR_MEMORY_TRACE_TIMER_NOT_TRACING; }
+    s.sites <- fresh.sites; s.size <- fresh.size; s.count <- fresh.count; s.taken <- true;
+    $while (i < t.log.sites.len()) { s.sites.push(probe_copy(t.log.sites[i][0:t.log.sites[i].len()])); s.size.push(0); s.count.push(0); i += 1; }
+    i <- 0;
+    $while (i < t.log.live_addr.len()) {
+        site <- t.log.live_site[i];
+        s.size[site] <- s.size[site] + t.log.live_size[i];
+        s.count[site] <- s.count[site] + 1;
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"memory_trace_size_text"(&mut $list[uint8] out, uint64 size) -> void {
+    $var: Arr[uint8:32] t;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    timing_text_format_size(size, t[0:32], &n);
+    $while (i < n) { out.push(t[i]); i += 1; }
+}
+$fn:"memory_trace_diff_text"(&mut $list[uint8] out, int64 diff) -> void {
+    $var: Arr[uint8:32] t;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    timing_text_format_size_diff(diff, t[0:32], &n);
+    $while (i < n) { out.push(t[i]); i += 1; }
+}
+$fn:"memory_trace_signed"(&mut $list[uint8] out, int64 v) -> void {
+    $if (v < 0) { out.push('-'); probe_u64(out, (0 - v) as uint64); } $else { out.push('+'); probe_u64(out, v as uint64); }
+}
+# "site: size=1.5 KiB, count=2, average=768 B" lines, largest size first; sites without live blocks are left out
+$fn:"memory_trace_snapshot_statistics"(&MemorySnapshot s, uint64 limit, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $if (!s.taken) { $ret ERR_MEMORY_TRACE_TIMER_NO_SNAPSHOT; }
+    order <- allocation_log_order(&s.size);
+    $while (i < order.len() && n < limit) {
+        k <- order[i];
+        $if (s.count[k] > 0) {
+            probe_bytes(out, &s.sites[k]); probe_text(out, ": size="); memory_trace_size_text(out, s.size[k]);
+            probe_text(out, ", count="); probe_u64(out, s.count[k]); probe_text(out, ", average="); memory_trace_size_text(out, s.size[k] // s.count[k]); out.push(10);
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+# "site: size=.. (+..), count=.. (+..)" lines, largest absolute size change first
+$fn:"memory_trace_snapshot_compare_to"(&MemorySnapshot s, &MemorySnapshot old, uint64 limit, &mut $list[uint8] out) -> int64 {
+    $var: $list[$list[uint8]] sites <- [];
+    $var: $list[uint64] size <- [];
+    $var: $list[uint64] count <- [];
+    $var: $list[uint64] osize <- [];
+    $var: $list[uint64] ocount <- [];
+    $var: $list[uint64] weight <- [];
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 d <- 0;
+    $if (!s.taken || !old.taken) { $ret ERR_MEMORY_TRACE_TIMER_NO_SNAPSHOT; }
+    $while (i < s.sites.len()) { sites.push(probe_copy(s.sites[i][0:s.sites[i].len()])); size.push(s.size[i]); count.push(s.count[i]); osize.push(0); ocount.push(0); i += 1; }
+    i <- 0;
+    $while (i < old.sites.len()) {
+        at <- sites.len() as uint64; j <- 0;
+        $while (j < sites.len() as uint64) { $if (probe_same(&sites[j], old.sites[i][0:old.sites[i].len()])) { at <- j; } j += 1; }
+        $if (at == sites.len() as uint64) { sites.push(probe_copy(old.sites[i][0:old.sites[i].len()])); size.push(0); count.push(0); osize.push(0); ocount.push(0); }
+        osize[at] <- old.size[i]; ocount[at] <- old.count[i];
+        i += 1;
+    }
+    i <- 0;
+    $while (i < sites.len() as uint64) { $if (size[i] >= osize[i]) { weight.push(size[i] - osize[i]); } $else { weight.push(osize[i] - size[i]); } i += 1; }
+    order <- allocation_log_order(&weight);
+    i <- 0;
+    $while (i < order.len() && n < limit) {
+        j <- order[i];
+        $if (count[j] > 0 || ocount[j] > 0) {
+            d <- size[j] as int64 - osize[j] as int64;
+            probe_bytes(out, &sites[j]); probe_text(out, ": size="); memory_trace_size_text(out, size[j]); probe_text(out, " ("); memory_trace_diff_text(out, d);
+            probe_text(out, "), count="); probe_u64(out, count[j]); probe_text(out, " ("); memory_trace_signed(out, count[j] as int64 - ocount[j] as int64); probe_text(out, ")\n");
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret 0;
+}
+# "SNAPSHOT 1", then "size count site" lines
+$fn:"memory_trace_snapshot_dump"(&MemorySnapshot s, &[uint8] path) -> int64 {
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $if (!s.taken) { $ret ERR_MEMORY_TRACE_TIMER_NO_SNAPSHOT; }
+    probe_text(&mut d, "SNAPSHOT 1\n");
+    $while (i < s.sites.len()) { probe_u64(&mut d, s.size[i]); d.push(32); probe_u64(&mut d, s.count[i]); d.push(32); probe_bytes(&mut d, &s.sites[i]); d.push(10); i += 1; }
+    $if (!probe_write_file(path, &d)) { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; }
+    $ret 0;
+}
+$fn:"memory_trace_snapshot_load"(&[uint8] path, &mut MemorySnapshot s) -> int64 {
+    $var: $list[uint8] d <- [];
+    $var: uint64 at <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 count <- 0;
+    $var: MemorySnapshot fresh;
+    $if (!probe_read_file(path, &mut d)) { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; }
+    $var: $list[uint8] head <- probe_rest(&d, &at);
+    $if (!probe_same(&head, "SNAPSHOT 1")) { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; }
+    s.sites <- fresh.sites; s.size <- fresh.size; s.count <- fresh.count; s.taken <- true;
+    $while (at < d.len() as uint64) {
+        $if (!probe_parse_u64(&d, &at, &size) || !probe_parse_u64(&d, &at, &count)) { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; }
+        s.sites.push(probe_rest(&d, &at)); s.size.push(size); s.count.push(count);
+    }
+    $ret 0;
+}
+$fn:"memory_trace_get_object_traceback"(&MemoryTrace t, uint64 addr, &mut $list[uint8] out) -> int64 {
+    $var: uint64 at <- 0;
+    $if (!t.tracing) { $ret ERR_MEMORY_TRACE_TIMER_NOT_TRACING; }
+    $if (!allocation_log_find(&t.log, addr, &at)) { $ret ERR_MEMORY_TRACE_TIMER_BAD_STATE; }
+    probe_bytes(out, &t.log.sites[t.log.live_site[at]]);
+    $ret 0;
+}
+
+# ---- timeit over programs
+$fn:"timed_run_default_timer"() -> uint64 { $ret probe_now_ns(); }
+$fn:"timed_run_timer"(&$list[str] args, uint64 number, &uint64 elapsed_ns) -> int64 {
+    $var: $list[str] env <- probe_environment();
+    $var: $list[str] argv <- [];
+    $var: uint64 i <- 1;
+    $var: uint64 start <- 0;
+    $var: int64 pid <- 0;
+    $if (args.len() == 0 || number == 0) { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; }
+    $var: str program <- probe_find_program(args[0], &env);
+    $if (program.len == 0) { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; }
+    argv.push(program);
+    $while (i < args.len() as uint64) { argv.push(args[i]); i += 1; }
+    start <- probe_now_ns();
+    i <- 0;
+    $while (i < number) {
+        pid <- hp_spawn(&argv, &env);
+        $if (pid < 0 || h_wait(pid) != 0) { $ret ERR_MEMORY_TRACE_TIMER_BAD_STATE; }
+        i += 1;
+    }
+    *elapsed_ns <- probe_now_ns() - start;
+    $ret 0;
+}
+$fn:"timed_run_repeat"(&$list[str] args, uint64 repeat, uint64 number, &mut $list[uint64] elapsed_ns) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 e <- 0;
+    $var: int64 st <- 0;
+    $while (i < repeat) { st <- timed_run_timer(args, number, &e); $if (st != 0) { $ret st; } elapsed_ns.push(e); i += 1; }
+    $ret 0;
+}
+# the loop counts 1, 2, 5, 10, ... until a run takes at least 0.2 seconds
+$fn:"timed_run_autorange"(&$list[str] args, &uint64 number, &uint64 elapsed_ns) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 e <- 0;
+    $var: int64 st <- 0;
+    $while (i <= 56) {
+        timed_run_autorange_number(i, &n);
+        st <- timed_run_timer(args, n, &e);
+        $if (st != 0) { $ret st; }
+        $if (timed_run_autorange_done(e) == 1) { *number <- n; *elapsed_ns <- e; $ret 0; }
+        i += 1;
+    }
+    $ret ERR_MEMORY_TRACE_TIMER_BAD_STATE;
+}
+# "-n N -r R program args": prints "N loops, best of R: X unit per loop"
+$fn:"timed_run_main"(&$list[str] args) -> int64 {
+    $var: uint64 number <- 0;
+    $var: uint64 repeat <- 5;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 best <- 0;
+    $var: int64 st <- 0;
+    $var: $list[str] rest <- [];
+    $var: $list[uint64] times <- [];
+    $var: $list[uint8] out <- [];
+    $var: Arr[uint8:32] t;
+    $var: uint64 tn <- 0;
+    $while (i + 1 < args.len() as uint64 && args[i].len == 2 && args[i][0] == '-' && (args[i][1] == 'n' || args[i][1] == 'r')) {
+        $var: str num <- args[i + 1];
+        v <- 0; k <- 0;
+        $while (k < num.len) { $if (num[k] < '0' || num[k] > '9') { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; } v <- v * 10 + (num[k] - '0') as uint64; k += 1; }
+        $if (args[i][1] == 'n') { number <- v; } $else { repeat <- v; }
+        i += 2;
+    }
+    $while (i < args.len() as uint64) { rest.push(args[i]); i += 1; }
+    $if (rest.len() == 0 || repeat == 0) { $ret ERR_MEMORY_TRACE_TIMER_BAD_ARGUMENT; }
+    $if (number == 0) { st <- timed_run_autorange(&rest, &number, &e); $if (st != 0) { $ret st; } }
+    st <- timed_run_repeat(&rest, repeat, number, &mut times);
+    $if (st != 0) { $ret st; }
+    best <- times[0]; i <- 1;
+    $while (i < times.len() as uint64) { $if (times[i] < best) { best <- times[i]; } i += 1; }
+    timed_run_format_time(best // number, t[0:32], &tn);
+    probe_u64(&mut out, number); probe_text(&mut out, " loops, best of "); probe_u64(&mut out, repeat); probe_text(&mut out, ": ");
+    i <- 0; $while (i < tn) { out.push(t[i]); i += 1; }
+    probe_text(&mut out, " per loop\n");
+    h_out_bytes(&out);
+    $ret 0;
+}

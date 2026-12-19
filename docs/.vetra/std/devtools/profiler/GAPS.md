@@ -4,50 +4,27 @@ The module merges the parts below; each part keeps its own checklist.
 
 ## Part `allocation_profile` (converted from memray)
 
-Statuses: `built`, `subset`, `stub`, `out-of-scope`. Small gate: `tests/stdlib/allocation_profiler`.
+Allocations are reported by the program. Checked by `tests/vdk/vlib_run/allocation_parts_test.vtra`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `Tracker` (context manager), `memray.Tracker.__enter__`/`__exit__` | stub | `allocation_profile_tracker_start`/`stop`; allocator hooks |
-| `Tracker(file_name, native_traces, memory_interval_ms, follow_fork, trace_python_allocators)` options | stub | runtime options |
-| `memray.FileReader`, `get_allocation_records`, `get_high_watermark_allocation_records` | stub | `allocation_profile_read_allocations`; high water mark arithmetic is built |
-| `memray.FileReader.get_leaked_allocation_records`, `get_temporary_allocation_records` | stub | needs address matching over records |
-| `memray.AllocationRecord`, `Metadata`, `AllocatorType` | out-of-scope | record classes; fields are plain arrays |
-| `memray.dump_all_records` | stub | file output |
-| high water mark of live bytes | built | `allocation_profile_high_water` |
-| varint / zigzag record encoding | subset | `allocation_profile_varint_put/get`, `memray_zigzag_*`; file header and section layout not built |
-| size histogram bucket (`stats`) | built | `allocation_profile_size_bucket` |
-| `memray run`, `-o`, `--live`, `--native`, `--follow-fork`, `--trace-python-allocators`, `--aggregate`, `--force` | stub | `allocation_profile_run_script`, `allocation_profile_live_serve` |
-| `memray attach` | stub | `allocation_profile_attach`, needs debugger injection |
-| `memray flamegraph`, `--leaks`, `--temporary-allocations`, `--temporal` | stub | `allocation_profile_flamegraph`, HTML output |
-| `memray table`, `tree`, `summary`, `stats`, `transform` | stub | reporters |
-| `memray live`, `--port`, `--live-remote` | stub | network TUI |
-| `memray.pytest_plugin`, `--memray`, `limit_memory`, `limit_leaks` | out-of-scope | pytest integration |
-| `memray` IPython magic | out-of-scope | notebook front end |
+| `Tracker`, capture file, `FileReader` | subset | own `MRAY` file of zigzag and LEB128 records |
+| `flamegraph`, `table`, `tree`, `summary`, `stats`, `transform` | subset | at the high water mark or for leaks; flamegraph is a foldable HTML tree |
+| temporary allocations | subset | freed by the very next record |
+| zigzag, varint, high water mark, size bucket | built | `records.vtra` |
+| `run`, `attach`, `live`, `serve`, native frames, Python allocator tracing | out-of-scope | need process injection and allocator hooks |
 
 ## Part `allocation_timing` (converted from tracemalloc and timeit)
 
-Status values: `built`, `subset`, `stub`, `out-of-scope`. Tests: `tests/stdlib/allocation_timing`.
+The language has no allocator hook, so allocations are reported by the program. Checked by `tests/vdk/vlib_run/allocation_parts_test.vtra`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `tracemalloc.start(nframe)`, `stop()`, `is_tracing()`, `get_traceback_limit()` | stub | allocator hooks |
-| `tracemalloc.get_traced_memory()`, `reset_peak()`, `get_tracemalloc_memory()`, `clear_traces()` | stub | allocator counters (`ERR_..._NOT_TRACING`) |
-| `tracemalloc.take_snapshot()`, `get_object_traceback(obj)` | stub | needs traces |
-| `Snapshot.statistics`, `compare_to`, `dump`, `load`, `filter_traces` | stub | `tracemalloc_snapshot_*` |
-| `Statistic`, `StatisticDiff`, `Trace`, `Traceback`, `Frame` classes | out-of-scope | object model |
-| `Filter(inclusive, filename_pattern, lineno, all_frames, domain)` | subset | filename pattern match only (`timing_text_glob_match`, `*` and `?`) |
-| `DomainFilter` | out-of-scope | needs traces |
-| size text `_format_size` | built | `timing_text_format_size`, exact half-even rounding |
-| statistics diff text `+1.5 KiB` | built | `timing_text_format_size_diff` |
-| `PYTHONTRACEMALLOC`, `-X tracemalloc` | out-of-scope | interpreter start options |
-| `timeit.timeit`, `repeat`, `Timer.timeit`, `Timer.repeat` | stub | executes code |
-| `Timer.autorange` | subset | count sequence 1 2 5 10 .. and the 0.2 s stop rule built; the loop itself is a stub |
-| `default_timer` (`perf_counter`) | stub | `ERR_..._NO_CLOCK`; the clock is a platform service |
-| `Timer(stmt, setup, timer, globals)`, `print_exc` | out-of-scope | callables, strings as code |
-| command line `python -m timeit` (`-n -r -u -s -p -v -h`) | stub | `timed_run_main` |
-| result unit choice and `%.3g` text | subset | `timed_run_pick_unit`, `timed_run_format_time`; `1e+03` form not produced |
-| `-u` unit option, `--precision` | out-of-scope | fixed three digits, caller chooses unit |
+| `start`, `stop`, `is_tracing`, traced memory, peak reset, clear, overhead, object traceback | built | over reported allocations (`memory_trace_alloc`/`free`) |
+| `Snapshot.statistics`, `compare_to`, `dump`, `load` | subset | grouped by site text; own text format |
+| size formatting, filename pattern match | built | `measure.vtra` |
+| `Timer.timeit`, `repeat`, `autorange`, command line | subset | times runs of a program, not a statement |
+| filters in snapshots, `Traceback` objects, automatic tracing | out-of-scope | need allocator and frame hooks |
 
 ## Part `call_count` (converted from cProfile, profile and pstats)
 

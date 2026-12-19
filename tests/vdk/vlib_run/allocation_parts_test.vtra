@@ -1,0 +1,109 @@
+$lang: 6;
+# allocation_parts_test.vtra : the tracemalloc and timeit part, and the memray part (capture file round trip and reporters), over reported allocations. Exit 0 on success.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: same(a: &$list[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() as uint64 != b.len) { h_out_bytes(a); $ret false; }
+    $while (i < b.len) { $if (a[i] != b[i]) { h_out_bytes(a); $ret false; } i += 1; }
+    $ret true;
+}
+$fn: has(a: &$list[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i + b.len <= a.len() as uint64) {
+        k <- 0;
+        $while (k < b.len && a[i + k] == b[k]) { k += 1; }
+        $if (k == b.len) { $ret true; }
+        i += 1;
+    }
+    h_out_bytes(a);
+    $ret false;
+}
+$fn: trace() -> int32 {
+    $var: MemoryTrace t;
+    $var: MemorySnapshot a;
+    $var: MemorySnapshot b;
+    $var: MemorySnapshot c;
+    $var: uint64 cur <- 0;
+    $var: uint64 peak <- 0;
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] cmp <- [];
+    $var: $list[uint8] tb <- [];
+    $if (memory_trace_get_traced_memory(&t, &cur, &peak) != ERR_MEMORY_TRACE_TIMER_NOT_TRACING) { $ret 1; }
+    $if (memory_trace_start(&mut t, 2) != 0) { $ret 2; }
+    memory_trace_alloc(&mut t, 1, 1024, "main;load;buf");
+    memory_trace_alloc(&mut t, 2, 2048, "main;load;buf");
+    memory_trace_alloc(&mut t, 3, 100, "main;tmp");
+    $if (memory_trace_take_snapshot(&t, &mut a) != 0) { $ret 3; }
+    $if (memory_trace_free(&mut t, 3) != 0 || memory_trace_free(&mut t, 3) == 0) { $ret 4; }
+    memory_trace_alloc(&mut t, 4, 4096, "main;load;buf");
+    memory_trace_get_traced_memory(&t, &cur, &peak);
+    $if (cur != 7168 || peak != 7168) { $ret 5; }
+    memory_trace_take_snapshot(&t, &mut b);
+    memory_trace_snapshot_statistics(&b, 10, &mut out);
+    $if (!same(&out, "load;buf: size=7168 B, count=3, average=2389 B\n")) { $ret 6; }
+    memory_trace_snapshot_compare_to(&b, &a, 10, &mut cmp);
+    $if (!same(&cmp, "load;buf: size=7168 B (+4096 B), count=3 (+1)\nmain;tmp: size=0 B (-100 B), count=0 (-1)\n")) { $ret 7; }
+    $if (memory_trace_get_object_traceback(&t, 4, &mut tb) != 0 || !same(&tb, "load;buf")) { $ret 8; }
+    $if (memory_trace_snapshot_dump(&b, "snap.txt") != 0 || memory_trace_snapshot_load("snap.txt", &mut c) != 0) { $ret 9; }
+    $var: $list[uint8] out2 <- [];
+    memory_trace_snapshot_statistics(&c, 10, &mut out2);
+    $if (!same(&out2, "load;buf: size=7168 B, count=3, average=2389 B\n")) { $ret 10; }
+    memory_trace_reset_peak(&mut t);
+    memory_trace_stop(&mut t);
+    $if (memory_trace_is_tracing(&t) || memory_trace_take_snapshot(&t, &mut c) != ERR_MEMORY_TRACE_TIMER_NOT_TRACING) { $ret 11; }
+    $ret 0;
+}
+$fn: timing() -> int32 {
+    $var: $list[str] args <- ["true"];
+    $var: $list[str] bad <- ["false"];
+    $var: uint64 e <- 0;
+    $var: $list[uint64] times <- [];
+    $if (timed_run_timer(&args, 3, &e) != 0 || e == 0) { $ret 20; }
+    $if (timed_run_timer(&bad, 1, &e) == 0) { $ret 21; }
+    $if (timed_run_repeat(&args, 2, 2, &mut times) != 0 || times.len() != 2) { $ret 22; }
+    $var: $list[str] cli <- ["-n", "2", "-r", "2", "true"];
+    $if (timed_run_main(&cli) != 0) { $ret 23; }
+    $ret 0;
+}
+$fn: capture() -> int32 {
+    $var: AllocationTracker t;
+    $var: AllocationLog g;
+    $var: $list[uint8] table <- [];
+    $var: $list[uint8] leaks <- [];
+    $var: $list[uint8] tree <- [];
+    $var: $list[uint8] folded <- [];
+    $var: $list[uint8] html <- [];
+    $var: $list[uint8] stats <- [];
+    $if (allocation_profile_tracker_start(&mut t) != 0) { $ret 30; }
+    allocation_profile_alloc(&mut t, 140000000000, 100, "main;a");
+    allocation_profile_alloc(&mut t, 4096, 300, "main;b<c>");
+    allocation_profile_free(&mut t, 4096);
+    allocation_profile_alloc(&mut t, 8192, 50, "main;a");
+    $if (allocation_profile_tracker_stop(&mut t, "cap.bin") != 0) { $ret 31; }
+    $if (allocation_profile_read_allocations("cap.bin", &mut g) != 0 || g.peak != 400 || g.current != 150) { $ret 32; }
+    allocation_profile_table(&g, false, &mut table);
+    $if (!same(&table, "       bytes   blocks  site\n         300        1  main;b<c>\n         100        1  main;a\n")) { $ret 33; }
+    allocation_profile_transform(&g, true, &mut leaks);
+    $if (!same(&leaks, "main;a 150\n")) { $ret 34; }
+    allocation_profile_tree(&g, false, &mut tree);
+    $if (!same(&tree, "400 B 100.00% <root>\n  400 B 100.00% main\n    300 B 75.00% b<c>\n    100 B 25.00% a\n")) { $ret 35; }
+    allocation_profile_flamegraph(&g, false, &mut html);
+    $if (!has(&html, "b&lt;c&gt;") || !has(&html, "</body>")) { $ret 36; }
+    allocation_profile_stats(&g, &mut stats);
+    $if (!has(&stats, "total allocations: 3\n") || !has(&stats, "total bytes allocated: 450\n") || !has(&stats, "   8: 1\n")) { $ret 37; }
+    $if (allocation_profile_temporary(&g) != 1) { $ret 38; }
+    $var: $list[uint8] junk <- h_bytes("MRAY\x01\x05");
+    h_write_atomic("bad.bin", &junk, 420);
+    $var: AllocationLog g2;
+    $if (allocation_profile_read_allocations("bad.bin", &mut g2) == 0) { $ret 39; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    $var: int32 r <- trace();
+    $if (r != 0) { $ret r; }
+    r <- timing();
+    $if (r != 0) { $ret r; }
+    $ret capture();
+}

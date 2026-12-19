@@ -1,0 +1,254 @@
+$lang: 6;
+# allocation_profile_capture.vtra : memray over the reported allocations: a tracker that records them, a capture file (zigzag and LEB128 varint records) and the reporters.
+#   allocation_profile_tracker_start(&mut t) / _stop(&mut t, path)     stop writes the capture file
+#   allocation_profile_alloc(&mut t, addr, size, site) / allocation_profile_free(&mut t, addr)
+#   allocation_profile_read_allocations(path, &mut log)
+#   reporters over a log, at the high water mark (or of the blocks never freed, with leaks): _summary, _stats, _table, _tree, _flamegraph (HTML), _transform (folded stacks); _temporary counts blocks freed by the very next record
+$import: ./errors;
+$import: ./records;
+$import: ../log;
+$import: ../../probe;
+
+$struct:AllocationTracker {
+    AllocationLog log;
+    bool tracking;
+}
+
+$fn:"allocation_profile_tracker_start"(&mut AllocationTracker t) -> int64 {
+    $var: AllocationTracker empty;
+    $if (t.tracking) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+    t.log <- empty.log; t.tracking <- true;
+    $ret 0;
+}
+$fn:"allocation_profile_alloc"(&mut AllocationTracker t, uint64 addr, uint64 size, &[uint8] site) -> int64 {
+    $if (!t.tracking) { $ret 0; }
+    $if (!allocation_log_alloc(&mut t.log, addr, size, site)) { $ret ERR_ALLOCATION_PROFILE_INCONSISTENT_STREAM; }
+    $ret 0;
+}
+$fn:"allocation_profile_free"(&mut AllocationTracker t, uint64 addr) -> int64 {
+    $if (!t.tracking) { $ret 0; }
+    $if (!allocation_log_free(&mut t.log, addr)) { $ret ERR_ALLOCATION_PROFILE_INCONSISTENT_STREAM; }
+    $ret 0;
+}
+$fn:"allocation_profile_put"(uint64 v, &mut $list[uint8] out) -> void {
+    $var: Arr[uint8:16] b;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    allocation_profile_varint_put(v, b[0:16], &n);
+    $while (i < n) { out.push(b[i]); i += 1; }
+}
+# "MRAY" 1, the site table (count, then length and bytes of each), the records: kind byte (0 alloc with size and site, 1 free), address as zigzag delta to the previous address
+$fn:"allocation_profile_tracker_stop"(&mut AllocationTracker t, &[uint8] path) -> int64 {
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 prev <- 0;
+    $if (!t.tracking) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+    probe_text(&mut d, "MRAY"); d.push(1);
+    allocation_profile_put(t.log.sites.len() as uint64, &mut d);
+    $while (i < t.log.sites.len()) { allocation_profile_put(t.log.sites[i].len() as uint64, &mut d); probe_bytes(&mut d, &t.log.sites[i]); i += 1; }
+    i <- 0;
+    $while (i < t.log.ev_free.len()) {
+        d.push(t.log.ev_free[i] as uint8);
+        allocation_profile_put(allocation_profile_zigzag_encode(t.log.ev_addr[i] as int64 - prev as int64), &mut d);
+        prev <- t.log.ev_addr[i];
+        $if (t.log.ev_free[i] == 0) { allocation_profile_put(t.log.ev_size[i], &mut d); allocation_profile_put(t.log.ev_site[i], &mut d); }
+        i += 1;
+    }
+    t.tracking <- false;
+    $if (!probe_write_file(path, &d)) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+    $ret 0;
+}
+$fn:"allocation_profile_read_allocations"(&[uint8] path, &mut AllocationLog g) -> int64 {
+    $var: $list[uint8] d <- [];
+    $var: $list[$list[uint8]] sites <- [];
+    $var: uint64 at <- 5;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 z <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 site <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint8 kind <- 0;
+    $var: int64 st <- 0;
+    $if (!probe_read_file(path, &mut d)) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+    $if (d.len() < 5 || d[0] != 'M' || d[1] != 'R' || d[2] != 'A' || d[3] != 'Y' || d[4] != 1) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+    st <- allocation_profile_varint_get(d[0:d.len()], &at, &n);
+    $if (st != 0) { $ret st; }
+    $while (i < n) {
+        st <- allocation_profile_varint_get(d[0:d.len()], &at, &len);
+        $if (st != 0 || len > d.len() as uint64 - at) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+        sites.push(probe_copy(d[at:at + len]));
+        at <- at + len;
+        i += 1;
+    }
+    $while (at < d.len() as uint64) {
+        kind <- d[at]; at += 1;
+        $if (kind > 1) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+        st <- allocation_profile_varint_get(d[0:d.len()], &at, &z);
+        $if (st != 0) { $ret st; }
+        prev <- (prev as int64 + allocation_profile_zigzag_decode(z)) as uint64;
+        $if (kind == 0) {
+            st <- allocation_profile_varint_get(d[0:d.len()], &at, &size);
+            $if (st != 0) { $ret st; }
+            st <- allocation_profile_varint_get(d[0:d.len()], &at, &site);
+            $if (st != 0 || site >= sites.len() as uint64) { $ret ERR_ALLOCATION_PROFILE_INVALID_ARGUMENT; }
+            $if (!allocation_log_alloc(g, prev, size, sites[site][0:sites[site].len()])) { $ret ERR_ALLOCATION_PROFILE_INCONSISTENT_STREAM; }
+        } $else {
+            $if (!allocation_log_free(g, prev)) { $ret ERR_ALLOCATION_PROFILE_INCONSISTENT_STREAM; }
+        }
+    }
+    $ret 0;
+}
+# bytes and blocks per site: of the blocks live at the high water mark, or with leaks of those never freed
+$fn:"allocation_profile_by_site"(&AllocationLog g, bool leaks, &mut $list[uint64] bytes, &mut $list[uint64] blocks) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 s <- 0;
+    $var: $list[uint64] live <- [];
+    $var: $list[uint64] count <- [];
+    $var: uint64 upto <- g.peak_event;
+    $if (leaks) { upto <- g.ev_free.len() as uint64; }
+    $while (i < g.sites.len()) { bytes.push(0); blocks.push(0); i += 1; }
+    i <- 0;
+    $while (i < upto) {
+        s <- g.ev_site[i];
+        $if (g.ev_free[i] == 0) { bytes[s] <- bytes[s] + g.ev_size[i]; blocks[s] <- blocks[s] + 1; }
+        $else { bytes[s] <- bytes[s] - g.ev_size[i]; blocks[s] <- blocks[s] - 1; }
+        i += 1;
+    }
+}
+$fn:"allocation_profile_table"(&AllocationLog g, bool leaks, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint64] bytes <- [];
+    $var: $list[uint64] blocks <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    allocation_profile_by_site(g, leaks, &mut bytes, &mut blocks);
+    $var: $list[uint64] order <- allocation_log_order(&bytes);
+    probe_text(out, "       bytes   blocks  site\n");
+    $while (i < order.len()) {
+        k <- order[i];
+        $if (blocks[k] > 0) { probe_fixed(out, bytes[k], 0, 12); probe_fixed(out, blocks[k], 0, 9); probe_text(out, "  "); probe_bytes(out, &g.sites[k]); out.push(10); }
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"allocation_profile_summary"(&AllocationLog g, &mut $list[uint8] out) -> int64 {
+    probe_text(out, "peak memory: "); probe_u64(out, g.peak); probe_text(out, " bytes\n");
+    $ret allocation_profile_table(g, false, out);
+}
+# totals and the size histogram (one row per power of two that occurs)
+$fn:"allocation_profile_stats"(&AllocationLog g, &mut $list[uint8] out) -> int64 {
+    $var: Arr[uint64:64] hist;
+    $var: uint64 i <- 0;
+    $var: uint64 allocs <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 b <- 0;
+    $while (i < 64) { hist[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < g.ev_free.len()) {
+        $if (g.ev_free[i] == 0) { allocs += 1; total += g.ev_size[i]; b <- allocation_profile_size_bucket(g.ev_size[i]); hist[b] <- hist[b] + 1; }
+        i += 1;
+    }
+    probe_text(out, "total allocations: "); probe_u64(out, allocs);
+    probe_text(out, "\ntotal bytes allocated: "); probe_u64(out, total);
+    probe_text(out, "\npeak memory: "); probe_u64(out, g.peak);
+    probe_text(out, "\nstill live: "); probe_u64(out, g.current);
+    probe_text(out, " bytes in "); probe_u64(out, g.live_addr.len() as uint64); probe_text(out, " blocks\nsize histogram (2^n..2^(n+1)-1: count)\n");
+    i <- 0;
+    $while (i < 64) { $if (hist[i] > 0) { probe_fixed(out, i, 0, 4); probe_text(out, ": "); probe_u64(out, hist[i]); out.push(10); } i += 1; }
+    $ret 0;
+}
+# blocks freed by the record right after the one that made them
+$fn:"allocation_profile_temporary"(&AllocationLog g) -> uint64 {
+    $var: uint64 i <- 1;
+    $var: uint64 n <- 0;
+    $while (i < g.ev_free.len()) { $if (g.ev_free[i] == 1 && g.ev_free[i - 1] == 0 && g.ev_addr[i] == g.ev_addr[i - 1]) { n += 1; } i += 1; }
+    $ret n;
+}
+# folded stacks "outer;inner bytes"
+$fn:"allocation_profile_transform"(&AllocationLog g, bool leaks, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint64] bytes <- [];
+    $var: $list[uint64] blocks <- [];
+    $var: uint64 i <- 0;
+    allocation_profile_by_site(g, leaks, &mut bytes, &mut blocks);
+    $while (i < g.sites.len()) { $if (blocks[i] > 0) { probe_bytes(out, &g.sites[i]); out.push(32); probe_u64(out, bytes[i]); out.push(10); } i += 1; }
+    $ret 0;
+}
+# the call tree of the sites: node 0 is the root; a node's bytes include its children
+$struct:AllocationTree {
+    $list[$list[uint8]] name;
+    $list[uint64] parent;
+    $list[uint64] bytes;
+}
+$fn:"allocation_profile_build_tree"(&AllocationLog g, bool leaks, &mut AllocationTree t) -> void {
+    $var: $list[uint64] bytes <- [];
+    $var: $list[uint64] blocks <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 node <- 0;
+    $var: uint64 found <- 0;
+    allocation_profile_by_site(g, leaks, &mut bytes, &mut blocks);
+    t.name.push(probe_copy("<root>")); t.parent.push(0); t.bytes.push(0);
+    $while (i < g.sites.len()) {
+        $if (blocks[i] > 0) {
+            t.bytes[0] <- t.bytes[0] + bytes[i];
+            node <- 0; a <- 0; k <- 0;
+            $while (k <= g.sites[i].len() as uint64) {
+                $if (k == g.sites[i].len() as uint64 || g.sites[i][k] == ';') {
+                    found <- 0; n <- 1;
+                    $while (n < t.name.len() as uint64 && found == 0) { $if (t.parent[n] == node && probe_same(&t.name[n], g.sites[i][a:k])) { found <- n; } n += 1; }
+                    $if (found == 0) { found <- t.name.len() as uint64; t.name.push(probe_copy(g.sites[i][a:k])); t.parent.push(node); t.bytes.push(0); }
+                    node <- found;
+                    t.bytes[node] <- t.bytes[node] + bytes[i];
+                    a <- k + 1;
+                }
+                k += 1;
+            }
+        }
+        i += 1;
+    }
+}
+$fn:"allocation_profile_tree_node"(&AllocationTree t, uint64 node, uint64 depth, bool html, &mut $list[uint8] out) -> void {
+    $var: $list[uint64] kids <- [];
+    $var: $list[uint64] w <- [];
+    $var: uint64 i <- 1;
+    $var: uint64 k <- 0;
+    $var: uint64 pct <- 0;
+    $var: uint8 c <- 0;
+    $while (i < t.name.len()) { $if (t.parent[i] == node) { kids.push(i); w.push(t.bytes[i]); } i += 1; }
+    $var: $list[uint64] order <- allocation_log_order(&w);
+    $if (t.bytes[0] > 0) { pct <- t.bytes[node] * 10000 // t.bytes[0]; }
+    $if (html) {
+        $if (kids.len() > 0) { probe_text(out, "<details open><summary>"); } $else { probe_text(out, "<div>"); }
+    } $else { i <- 0; $while (i < depth * 2) { out.push(32); i += 1; } }
+    probe_u64(out, t.bytes[node]); probe_text(out, " B "); probe_fixed(out, pct, 2, 0); probe_text(out, "% ");
+    i <- 0;
+    $while (i < t.name[node].len() as uint64) {
+        c <- t.name[node][i];
+        $if (html && c == '&') { probe_text(out, "&amp;"); }
+        $elif (html && c == '<') { probe_text(out, "&lt;"); }
+        $elif (html && c == '>') { probe_text(out, "&gt;"); }
+        $else { out.push(c); }
+        i += 1;
+    }
+    $if (html) { $if (kids.len() > 0) { probe_text(out, "</summary>\n"); } $else { probe_text(out, "</div>\n"); } }
+    $else { out.push(10); }
+    $while (k < order.len()) { allocation_profile_tree_node(t, kids[order[k]], depth + 1, html, out); k += 1; }
+    $if (html && kids.len() > 0) { probe_text(out, "</details>\n"); }
+}
+$fn:"allocation_profile_tree"(&AllocationLog g, bool leaks, &mut $list[uint8] out) -> int64 {
+    $var: AllocationTree t;
+    allocation_profile_build_tree(g, leaks, &mut t);
+    allocation_profile_tree_node(&t, 0, 0, false, out);
+    $ret 0;
+}
+$fn:"allocation_profile_flamegraph"(&AllocationLog g, bool leaks, &mut $list[uint8] out) -> int64 {
+    $var: AllocationTree t;
+    allocation_profile_build_tree(g, leaks, &mut t);
+    probe_text(out, "<!DOCTYPE html>\n<meta charset=\"utf-8\"><title>allocations</title>\n<style>body{font-family:monospace}details>details,details>div{margin-left:1.5em}</style>\n<body>\n");
+    allocation_profile_tree_node(&t, 0, 0, true, out);
+    probe_text(out, "</body>\n");
+    $ret 0;
+}

@@ -1,0 +1,70 @@
+$lang: 6;
+# allocation_log.vtra : the record of allocations and frees that both allocation parts keep. The language has no allocator hook, so a program reports its own allocations (arena and pool users do).
+# A site is free text; frames of a stack are separated by ';', outermost first.
+$import: ../probe;
+
+$struct:AllocationLog {
+    $list[$list[uint8]] sites;
+    $list[uint64] ev_free;     # 1 for a free, 0 for an allocation
+    $list[uint64] ev_addr;
+    $list[uint64] ev_size;
+    $list[uint64] ev_site;
+    $list[uint64] live_addr;
+    $list[uint64] live_size;
+    $list[uint64] live_site;
+    $list[uint64] live_event;  # index of the allocating event
+    uint64 current;
+    uint64 peak;
+    uint64 peak_event;         # number of events up to and including the one that reached the peak
+}
+
+$fn:"allocation_log_site"(&mut AllocationLog g, &[uint8] site) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < g.sites.len()) { $if (probe_same(&g.sites[i], site)) { $ret i; } i += 1; }
+    g.sites.push(probe_copy(site));
+    $ret i;
+}
+$fn:"allocation_log_find"(&AllocationLog g, uint64 addr, &uint64 at) -> bool {
+    $var: uint64 i <- g.live_addr.len() as uint64;
+    $while (i > 0) { i -= 1; $if (g.live_addr[i] == addr) { *at <- i; $ret true; } }
+    $ret false;
+}
+# false when addr is already live
+$fn:"allocation_log_alloc"(&mut AllocationLog g, uint64 addr, uint64 size, &[uint8] site) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 s <- 0;
+    $if (allocation_log_find(g, addr, &at)) { $ret false; }
+    s <- allocation_log_site(g, site);
+    g.ev_free.push(0); g.ev_addr.push(addr); g.ev_size.push(size); g.ev_site.push(s);
+    g.live_addr.push(addr); g.live_size.push(size); g.live_site.push(s); g.live_event.push(g.ev_free.len() as uint64 - 1);
+    g.current <- g.current + size;
+    $if (g.current > g.peak) { g.peak <- g.current; g.peak_event <- g.ev_free.len() as uint64; }
+    $ret true;
+}
+# false when addr is not live
+$fn:"allocation_log_free"(&mut AllocationLog g, uint64 addr) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 last <- 0;
+    $if (!allocation_log_find(g, addr, &at)) { $ret false; }
+    g.ev_free.push(1); g.ev_addr.push(addr); g.ev_size.push(g.live_size[at]); g.ev_site.push(g.live_site[at]);
+    g.current <- g.current - g.live_size[at];
+    last <- g.live_addr.len() as uint64 - 1;
+    g.live_addr[at] <- g.live_addr[last]; g.live_size[at] <- g.live_size[last]; g.live_site[at] <- g.live_site[last]; g.live_event[at] <- g.live_event[last];
+    g.live_addr.pop(); g.live_size.pop(); g.live_site.pop(); g.live_event.pop();
+    $ret true;
+}
+# order the indexes of values largest first (ties: smaller index first)
+$fn:"allocation_log_order"(&$list[uint64] values) -> $list[uint64] {
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 x <- 0;
+    $while (i < values.len()) {
+        order.push(i);
+        j <- i;
+        $while (j > 0 && values[order[j]] > values[order[j - 1]]) { x <- order[j]; order[j] <- order[j - 1]; order[j - 1] <- x; j -= 1; }
+        i += 1;
+    }
+    $ret order;
+}
+$export: $all;
