@@ -1,0 +1,68 @@
+$lang: 6;
+# sd_dns_test.vtra : split horizon DNS: classification, query encoding, response parsing (compression, CNAME, MX, TXT, AAAA, errors, pointer loops), and the resolver over TCP
+# against tests/vdk/vlib_run/data/mock_dns.py (three ports for the internal, public and egress resolvers); that part is skipped, with a line saying so, when it is not running.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/dns;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/template;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: unhex(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i + 1 < s.length) {
+        $var: uint64 a <- s.byte_at(i) as uint64; $var: uint64 b <- s.byte_at(i + 1) as uint64;
+        $if (a > 96) { a <- a - 87; } $else { a <- a - 48; }
+        $if (b > 96) { b <- b - 87; } $else { b <- b - 48; }
+        o.push((a * 16 + b) as uint8);
+        i <- i + 2;
+    }
+    $ret o;
+}
+$fn: main() -> int32 {
+    $var: $list[SdDnsAnswer] an <- [];
+    check(sd_dns_horizon("db.swarm.internal", ".swarm.internal", "swarm.io") == 0, "internal");
+    check(sd_dns_horizon("DB.Swarm.Internal.", ".swarm.internal", "swarm.io") == 0, "case and final dot");
+    check(sd_dns_horizon("api.swarm.io", ".swarm.internal", "swarm.io") == 1 && sd_dns_horizon("swarm.io", ".swarm.internal", "swarm.io") == 1, "public zone");
+    check(sd_dns_horizon("notswarm.io", ".swarm.internal", "swarm.io") == 2, "label boundary of the zone");
+    check(sd_dns_horizon("example.com", ".swarm.internal", "swarm.io") == 2, "egress");
+    $var: $list[uint8] q <- [];
+    check(sd_dns_query("www.example.com", 1, 4660, &mut q) == 0, "query");
+    check(q.len() == 33 && q[0] == 0x12 && q[1] == 0x34 && q[2] == 1 && q[3] == 0 && q[5] == 1 && q[12] == 3 && q[13] == 119 && q[16] == 7 && q[28] == 0 && q[30] == 1 && q[32] == 1, "query bytes");
+    check(sd_dns_query("a..b", 1, 1, &mut q) == ERR_SD_BAD_ARGUMENT && sd_dns_query("", 1, 1, &mut q) == ERR_SD_BAD_ARGUMENT, "bad names");
+    $var: $list[uint8] m1 <- unhex("12348180000100020000000003777777076578616d706c6503636f6d0000010001c00c000500010000003c001103776562076578616d706c65036e65740003776562076578616d706c65036e657400000100010000012c00045db8d822");
+    check(sd_dns_parse(&m1, 4660, &mut an) == 0 && an.len() == 2, "CNAME then A");
+    check(an[0].rtype == 5 && _tp_eq(an[0].data, "web.example.net") && an[0].ttl == 60 && _tp_eq(an[0].name, "www.example.com"), "CNAME record with compressed owner");
+    check(an[1].rtype == 1 && _tp_eq(an[1].data, "93.184.216.34") && an[1].ttl == 300 && _tp_eq(an[1].name, "web.example.net"), "A record");
+    $var: $list[uint8] m2 <- unhex("432181800001000100000000076578616d706c65036f726700001c0001c00c001c000100000078001020010db8000000000000000000000001");
+    check(sd_dns_parse(&m2, 17185, &mut an) == 0 && _tp_eq(an[0].data, "2001:db8:0:0:0:0:0:1"), "AAAA");
+    $var: $list[uint8] m3 <- unhex("000181800001000200000000076578616d706c65036f726700000f0001c00c000f000100000e100014000a046d61696c076578616d706c65036f726700c00c000f000100000e1000090014046d783262c00c");
+    check(sd_dns_parse(&m3, 1, &mut an) == 0 && an.len() == 2 && _tp_eq(an[0].data, "10 mail.example.org") && _tp_eq(an[1].data, "20 mx2b.example.org"), "MX with a pointer inside the name");
+    $var: $list[uint8] m4 <- unhex("000281800001000100000000076578616d706c65036f72670000100001c00c0010000100000005000d0568656c6c6f0620776f726c64");
+    check(sd_dns_parse(&m4, 2, &mut an) == 0 && _tp_eq(an[0].data, "hello world"), "TXT strings joined");
+    $var: $list[uint8] m5 <- unhex("000381830001000000000000046e6f7065076578616d706c65036f72670000010001");
+    check(sd_dns_parse(&m5, 3, &mut an) == 3 && an.len() == 0, "name does not exist");
+    $var: $list[uint8] m6 <- unhex("000481800001000000000000c00c00010001");
+    check(sd_dns_parse(&m6, 4, &mut an) == ERR_SD_BAD_ARGUMENT, "pointer loop refused");
+    check(sd_dns_parse(&m1, 99, &mut an) == ERR_SD_BAD_ARGUMENT, "id mismatch");
+    $var: $list[uint8] cut <- unhex("12348180000100020000000003777777076578616d706c6503636f6d0000010001c00c000500010000003c001103776562076578616d706c65036e65740003776562076578616d706c65036e657400000100010000012c00045db8d822");
+    cut.pop(); cut.pop(); cut.pop();
+    check(sd_dns_parse(&cut, 4660, &mut an) == ERR_SD_BAD_ARGUMENT, "truncated answer");
+    $var: $list[uint8] tiny <- [1, 2, 3];
+    check(sd_dns_parse(&tiny, 1, &mut an) == ERR_SD_BAD_ARGUMENT, "short message");
+    $var: SdDnsCfg cfg <- SdDnsCfg { internal_domain: ".swarm.internal", public_zone: "example.org", internal_host: "127.0.0.1", internal_port: 15353, public_host: "127.0.0.1", public_port: 15354, egress_host: "127.0.0.1", egress_port: 15355, timeout_ms: 2000 };
+    $var: int64 rc <- sd_split_dns_resolve(&cfg, "x.swarm.internal", 1, &mut an);
+    $if (rc == ERR_SD_BAD_ARGUMENT && an.len() == 0) {
+        say("DNS server tests skipped: run tests/vdk/vlib_run/data/mock_dns.py\n");
+    } $else {
+        check(rc == 0 && an.len() == 1 && _tp_eq(an[0].data, "10.0.0.1"), "internal names go to the internal resolver");
+        check(sd_split_dns_resolve(&cfg, "www.example.org", 1, &mut an) == 0 && _tp_eq(an[0].data, "10.0.0.2"), "public zone goes to the authoritative server");
+        check(sd_split_dns_resolve(&cfg, "other.test", 1, &mut an) == 3, "egress answers name does not exist");
+        check(sd_split_dns_resolve(&cfg, "alias.example.com", 1, &mut an) == 0 && an.len() == 2 && an[0].rtype == 5 && _tp_eq(an[1].data, "10.0.0.1"), "a CNAME from the egress resolver is followed on the internal one");
+        cfg.timeout_ms <- 300;
+        cfg.egress_port <- 15999;
+        check(sd_split_dns_resolve(&cfg, "other.test", 1, &mut an) == ERR_SD_BAD_ARGUMENT, "unreachable resolver");
+    }
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

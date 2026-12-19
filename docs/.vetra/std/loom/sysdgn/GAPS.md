@@ -13,7 +13,10 @@
 | dcompute and fabric | subset | 14 message codes, L3 frame, fence, hop, replay, lease lifecycle; no codec, signing, transport |
 | templates | done | `template.vtra`: Tera style engine (variables, filters, if/elif/else, for with loop variables, comments, white space control); no macros, includes, inheritance or Askama compile time path |
 | .sscl pipelines | done | `pipeline.vtra`: syntax fixed by the module (the document names only the sections); compile with validation, order and levels, execute with real commands, approval and require gates, rollback |
-| process control, hub-ipc, .shs simulation, mesh, fabric and dcompute engines, etcd lease, broker, CDN fetch, split DNS | blocked | still `stubs.vtra` answering ERR_SD_NOT_IMPLEMENTED |
+| .shs simulations | done | `simulate.vtra`: deterministic tick simulation with latency, loss, kill, revive, partition, heal and assertions; syntax fixed by the module; no message payloads, no node behaviour beyond up and down |
+| split DNS | subset | `dns.vtra`: horizon classification, DNS over TCP query and response codec (compression, A, AAAA, CNAME, MX, TXT, NS, PTR), CNAME chasing across horizons; no UDP, EDNS, DNSSEC, caching. Tested against a mock server written for the test, not a real resolver |
+| CDN edge cache | subset | `cdn.vtra`: HTTP/1.1 over plain TCP, LRU byte budget, max-age, no-store, ETag and Last-Modified revalidation, stale on error, chunked bodies; no TLS, redirects, ranges, Vary. Tested against a Python origin written for the test |
+| process control, hub-ipc, mesh, fabric and dcompute engines, etcd lease, broker | blocked | still `stubs.vtra` answering ERR_SD_NOT_IMPLEMENTED |
 
 ## Container adapters (part `container`)
 

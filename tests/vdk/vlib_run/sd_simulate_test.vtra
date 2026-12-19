@@ -1,0 +1,39 @@
+$lang: 6;
+# sd_simulate_test.vtra : the .shs simulation runner: delivery with latency, kills, partitions, loss, assertions, and the parse errors.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/simulate;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/template;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: main() -> int32 {
+    $var: str base <- "[ META ]\nname: chaos\nseed: 7\nticks: 30\n[ TOPOLOGY ]\nnode a role 1\nnode b role 14\nnode c role 17\nlink a b latency 2\n[ SCENARIO ]\nat 0 request a b count 10\nat 5 request a c count 4\nat 10 request b c count 3\nat 13 request a b count 5\nat 16 request a b count 2\n[ FAILURE_SCHEDULE ]\nat 5 kill c\nat 8 revive c\nat 12 partition a b\nat 15 heal a b\n[ ASSERTIONS ]\n";
+    $var: SdSimResult r <- SdSimResult { sent: 0, delivered: 0, dropped: 0, up_count: 0, failed: [], checked: 0 };
+    $var: str err <- "";
+    $var: int64 rc <- sd_sim_run(base + "delivered == 15\ndropped == 9\ndelivered_to b == 12\ndelivered_to c == 3\nup_count >= 3\nup c\n", &mut r, &mut err);
+    check(rc == 0 && r.sent == 24 && r.delivered == 15 && r.dropped == 9 && r.checked == 6, "counts match the hand computed run");
+    rc <- sd_sim_run(base + "delivered > 15\ndown c\ndropped <= 9\n", &mut r, &mut err);
+    check(rc == 1 && r.failed.len() == 2 && _tp_eq(r.failed[0], "delivered > 15") && _tp_eq(r.failed[1], "down c"), "failed assertions are named");
+    # kill with no revive; messages sent from a dead node are dropped, in flight ones to it too
+    $var: str dead <- "[META]\nname: d\nticks: 10\n[TOPOLOGY]\nnode a role 1\nnode b role 2\nlink a b latency 3\n[SCENARIO]\nat 1 request a b count 2\nat 5 request a b\nat 6 request b a\n[FAILURE_SCHEDULE]\nat 3 kill b\n[ASSERTIONS]\ndelivered == 0\ndropped == 4\ndown b\nup a\n";
+    check(sd_sim_run(dead, &mut r, &mut err) == 0 && r.sent == 4, "dead receiver, dead sender");
+    # a message still in flight when the run ends counts as dropped
+    check(sd_sim_run("[META]\nname: e\nticks: 3\n[TOPOLOGY]\nnode a role 1\nnode b role 2\nlink a b latency 5\n[SCENARIO]\nat 1 request a b\n[ASSERTIONS]\ndropped == 1\n", &mut r, &mut err) == 0, "in flight at the end");
+    # loss: 100 percent loses everything, 0 loses nothing, 50 percent loses a share and is repeatable
+    $var: str lossy <- "[META]\nname: l\nseed: 3\nticks: 5\n[TOPOLOGY]\nnode a role 1\nnode b role 2\nlink a b latency 1 loss 50\n[SCENARIO]\nat 0 request a b count 1000\n[ASSERTIONS]\ndelivered > 350\ndelivered < 650\n";
+    check(sd_sim_run(lossy, &mut r, &mut err) == 0, "half loss");
+    $var: uint64 first <- r.delivered;
+    sd_sim_run(lossy, &mut r, &mut err);
+    check(r.delivered == first, "same seed gives the same run");
+    check(sd_sim_run("[META]\nname: l\nseed: 4\nticks: 5\n[TOPOLOGY]\nnode a role 1\nnode b role 2\nlink a b latency 1 loss 100\n[SCENARIO]\nat 0 request a b count 50\n[ASSERTIONS]\ndelivered == 0\n", &mut r, &mut err) == 0, "total loss");
+    # errors
+    check(sd_sim_run("[META]\nname: x\n[TOPOLOGY]\n[ASSERTIONS]\nup a\n", &mut r, &mut err) == ERR_SD_BAD_ARGUMENT, "no nodes");
+    check(sd_sim_run("[META]\nname: x\n[TOPOLOGY]\nnode a role 1\n", &mut r, &mut err) == ERR_SD_BAD_ARGUMENT && _tp_eq(err, "no assertions"), "no assertions");
+    check(sd_sim_run("[META]\n[TOPOLOGY]\nnode a role 1\n[ASSERTIONS]\nup a\n", &mut r, &mut err) == ERR_SD_BAD_ARGUMENT, "no name");
+    check(sd_sim_run("[META]\nname: x\n[TOPOLOGY]\nnode a role 99\n[ASSERTIONS]\nup a\n", &mut r, &mut err) == ERR_SD_BAD_ARGUMENT, "role range");
+    check(sd_sim_run("[META]\nname: x\n[TOPOLOGY]\nnode a role 1\n[SCENARIO]\nat 1 request a zz\n[ASSERTIONS]\nup a\n", &mut r, &mut err) == ERR_SD_BAD_ARGUMENT, "unknown node in a request");
+    check(sd_sim_run("[META]\nname: x\n[TOPOLOGY]\nnode a role 1\n[ASSERTIONS]\nup zz\n", &mut r, &mut err) == ERR_SD_BAD_ARGUMENT, "unknown node in an assertion");
+    check(sd_sim_run("[META]\nname: x\n[TOPOLOGY]\nnode a role 1\n[ASSERTIONS]\ndelivered ~= 3\n", &mut r, &mut err) == ERR_SD_BAD_ARGUMENT, "bad operator");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

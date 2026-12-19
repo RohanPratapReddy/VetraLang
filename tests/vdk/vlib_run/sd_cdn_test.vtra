@@ -1,0 +1,46 @@
+$lang: 6;
+# sd_cdn_test.vtra : the CDN edge cache against tests/vdk/vlib_run/data/mock_http.py (127.0.0.1:18080); skipped, with a line saying so, when the origin is not running.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/cdn;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/template;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: is(b: &$list[uint8], s: str) -> bool {
+    $if (b.len() != s.length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { $if (b[i] != s.byte_at(i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: main() -> int32 {
+    $var: SdCdn c <- sd_cdn_new(8000, 5000, true);
+    $var: $list[uint8] body <- [];
+    $var: SdCdnInfo info <- SdCdnInfo { source: 0, status: 0 };
+    $var: int64 rc <- sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/a", 1000, &mut body, &mut info);
+    $if (rc == ERR_SD_BAD_ARGUMENT) { say("CDN tests skipped: run tests/vdk/vlib_run/data/mock_http.py\n"); $ret 0; }
+    check(rc == 0 && is(&body, "hello") && info.source == 2, "first fetch comes from the origin");
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/a", 30000, &mut body, &mut info) == 0 && is(&body, "hello") && info.source == 1, "fresh copy served from the cache");
+    check(c.hits == 1 && c.misses == 1, "counters");
+    # stale, validated with the ETag: the origin answers 304 and the entry is renewed
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/etag", 0, &mut body, &mut info) == 0 && is(&body, "etag body") && info.source == 2, "etag object");
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/etag", 20000, &mut body, &mut info) == 0 && is(&body, "etag body") && info.source == 3, "revalidated by 304");
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/etag", 25000, &mut body, &mut info) == 0 && info.source == 1, "fresh again after the renewal");
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/nostore", 0, &mut body, &mut info) == 0 && info.source == 2 && is(&body, "private"), "no-store");
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/nostore", 1, &mut body, &mut info) == 0 && info.source == 2, "no-store is never cached");
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/chunked", 0, &mut body, &mut info) == 0 && body.len() == 308 && body[0] == 97 && body[3] == 100 && body[307] == 105, "chunked body");
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/nothing", 0, &mut body, &mut info) == 1404 && info.status == 404, "404 is reported");
+    # the byte budget: /big is 5000 bytes, so it pushes older entries out
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/big", 0, &mut body, &mut info) == 0 && body.len() == 5000, "big object");
+    check(c.bytes <= 8000, "cache stays within the budget");
+    # the origin fails after the first answer: a stale copy is served when allowed
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/flaky", 0, &mut body, &mut info) == 0 && is(&body, "v1"), "flaky first answer");
+    check(sd_cdn_fetch(&mut c, "127.0.0.1", 18080, "/flaky", 5000, &mut body, &mut info) == 0 && is(&body, "v1") && info.source == 4, "stale copy during an outage");
+    $var: SdCdn strict <- sd_cdn_new(8000, 5000, false);
+    sd_cdn_fetch(&mut strict, "127.0.0.1", 18080, "/a", 0, &mut body, &mut info);
+    check(sd_cdn_fetch(&mut strict, "127.0.0.1", 18080, "/flaky", 0, &mut body, &mut info) == 1503, "no stale copy without permission");
+    $var: SdCdn off <- sd_cdn_new(8000, 5000, true);
+    off.timeout_ms <- 300;
+    check(sd_cdn_fetch(&mut off, "127.0.0.1", 18999, "/a", 0, &mut body, &mut info) == ERR_SD_BAD_ARGUMENT, "unreachable origin");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,236 @@
+$lang: 6;
+# dns.vtra : split horizon DNS of the swarm (docs/std/loom/std-loom-sysdgn-components-and-builders-library.md, section 4, component 8): a query is classified by its name
+# (the internal domain goes to the internal resolver, the public zone to the authoritative server, everything else to the egress resolver) and asked of that
+# resolver over TCP (RFC 1035 section 4.2.2, a two byte length before each message; RFC 7766), CNAME chains in the answer are followed.
+#   sd_dns_horizon(fqdn, internal_domain, public_zone) -> 0 internal, 1 public authoritative, 2 egress recursive
+#   sd_dns_query(name, qtype, id, out) -> int64     builds the query message (ERR_SD_BAD_ARGUMENT for a bad name)
+#   sd_dns_parse(msg, id, answers) -> int64         0 ok, otherwise the response code (1 format, 2 server failure, 3 name does not exist, 4 not implemented, 5 refused), or
+#                                                    ERR_SD_BAD_ARGUMENT for a malformed or mismatching message (compression pointers are followed, loops refused)
+#   sd_split_dns_resolve(cfg, fqdn, qtype, answers) -> int64     the above over a socket; a CNAME chain is resolved by one more query per hop (at most 8)
+# Types known by name: A 1, NS 2, CNAME 5, SOA 6, PTR 12, MX 15, TXT 16, AAAA 28; the others come back as hexadecimal text. UDP and DNSSEC validation are not built.
+$import: ./errors;
+$import: ./template;
+$import: ../../../../tools/tool_support/host_io::*;
+$import: ../../../../tools/tool_support/host_net::*;
+
+$struct: SdDnsCfg {
+    str internal_domain; str public_zone;
+    str internal_host; int64 internal_port; str public_host; int64 public_port; str egress_host; int64 egress_port;
+    int64 timeout_ms;
+}
+$struct: SdDnsAnswer { str name; uint64 rtype; uint64 ttl; str data; }
+$fn: _dn_ends_with(s: str, suffix: str) -> bool {
+    $if (suffix.length == 0 || suffix.length > s.length) { $ret false; }
+    $var: uint64 off <- s.length - suffix.length;
+    $var: uint64 i <- 0;
+    $while (i < suffix.length) {
+        $var: uint8 a <- s.byte_at(off + i); $var: uint8 b <- suffix.byte_at(i);
+        $if (a >= 65 && a <= 90) { a <- a + 32; } $if (b >= 65 && b <= 90) { b <- b + 32; }
+        $if (a != b) { $ret false; }
+        i <- i + 1;
+    }
+    # a suffix match must start at a label boundary (".swarm.internal" always does; "swarm.internal" must follow a dot or be the whole name)
+    $if (suffix.byte_at(0) != 46 && off > 0 && s.byte_at(off - 1) != 46) { $ret false; }
+    $ret true;
+}
+$fn: sd_dns_horizon(fqdn: str, internal_domain: str, public_zone: str) -> uint64 {
+    $var: str f <- fqdn;
+    $if (f.length > 0 && f.byte_at(f.length - 1) == 46) { $var: $list[uint8] b <- h_bytes(f); f <- h_str_range(&b, 0, f.length - 1); }
+    $if (_dn_ends_with(f, internal_domain)) { $ret 0; }
+    $if (_dn_ends_with(f, public_zone)) { $ret 1; }
+    $ret 2;
+}
+$fn: _dn_u16(o: &mut $list[uint8], v: uint64) -> void { o.push(((v >&s 8) & 255) as uint8); o.push((v & 255) as uint8); }
+$fn: sd_dns_query(name: str, qtype: uint64, id: uint64, out: &mut $list[uint8]) -> int64 {
+    *out <- [];
+    $if (name.length == 0 || name.length > 253) { $ret ERR_SD_BAD_ARGUMENT; }
+    _dn_u16(out, id);
+    _dn_u16(out, 256);                 # recursion desired
+    _dn_u16(out, 1); _dn_u16(out, 0); _dn_u16(out, 0); _dn_u16(out, 0);
+    $var: uint64 start <- 0;
+    
+    $var: uint64 n <- name.length;
+    $if (name.byte_at(n - 1) == 46) { n <- n - 1; }
+    $var: uint64 p <- 0;
+    $while (p <= n) {
+        $if (p == n || name.byte_at(p) == 46) {
+            $var: uint64 len <- p - start;
+            $if (len == 0 || len > 63) { *out <- []; $ret ERR_SD_BAD_ARGUMENT; }
+            out.push(len as uint8);
+            $var: uint64 k <- start;
+            $while (k < p) { out.push(name.byte_at(k)); k <- k + 1; }
+            start <- p + 1;
+        }
+        p <- p + 1;
+    }
+    out.push(0);
+    _dn_u16(out, qtype);
+    _dn_u16(out, 1);
+    $ret 0;
+}
+$fn: _dn_get16(d: &$list[uint8], at: uint64) -> uint64 { $ret ((d[at] as uint64) <&s 8) | (d[at + 1] as uint64); }
+$fn: _dn_get32(d: &$list[uint8], at: uint64) -> uint64 { $ret (_dn_get16(d, at) <&s 16) | _dn_get16(d, at + 2); }
+# a name at offset at (compression pointers followed); next receives the offset after the name in the original position; the text is dotted without a final dot
+$fn: _dn_name(d: &$list[uint8], at: uint64, next: &mut uint64, out: &mut str) -> bool {
+    $var: $list[uint8] acc <- [];
+    $var: uint64 p <- at;
+    $var: bool jumped <- false;
+    $var: uint64 hops <- 0;
+    $while (true) {
+        $if (p >= d.len()) { $ret false; }
+        $var: uint64 l <- d[p] as uint64;
+        $if (l == 0) { $if (!jumped) { *next <- p + 1; } $break; }
+        $if ((l & 192) == 192) {
+            $if (p + 1 >= d.len()) { $ret false; }
+            $if (!jumped) { *next <- p + 2; }
+            jumped <- true;
+            hops <- hops + 1;
+            $if (hops > 16) { $ret false; }
+            p <- ((l & 63) <&s 8) | (d[p + 1] as uint64);
+        } $elif ((l & 192) != 0) { $ret false; }
+        $else {
+            $if (p + 1 + l > d.len() || acc.len() + l > 253) { $ret false; }
+            $if (acc.len() > 0) { acc.push(46); }
+            $var: uint64 k <- 0;
+            $while (k < l) { acc.push(d[p + 1 + k]); k <- k + 1; }
+            p <- p + 1 + l;
+        }
+    }
+    *out <- h_str_range(&acc, 0, acc.len());
+    $ret true;
+}
+$fn: _dn_hex(d: &$list[uint8], from: uint64, to: uint64) -> str {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- from;
+    $while (i < to) {
+        $var: uint64 hi <- (d[i] as uint64) >&s 4; $var: uint64 lo <- (d[i] as uint64) & 15;
+        $if (hi < 10) { o.push((48 + hi) as uint8); } $else { o.push((87 + hi) as uint8); }
+        $if (lo < 10) { o.push((48 + lo) as uint8); } $else { o.push((87 + lo) as uint8); }
+        i <- i + 1;
+    }
+    $ret h_str_range(&o, 0, o.len());
+}
+$fn: _dn_hex16(v: uint64) -> str {
+    $var: $list[uint8] o <- [];
+    $var: uint64 sh <- 12;
+    $var: bool started <- false;
+    $var: uint64 k <- 0;
+    $while (k < 4) {
+        $var: uint64 nib <- (v >&s sh) & 15;
+        $if (nib != 0 || started || k == 3) { started <- true; $if (nib < 10) { o.push((48 + nib) as uint8); } $else { o.push((87 + nib) as uint8); } }
+        $if (sh >= 4) { sh <- sh - 4; }
+        k <- k + 1;
+    }
+    $ret h_str_range(&o, 0, o.len());
+}
+$fn: sd_dns_parse(d: &$list[uint8], id: uint64, answers: &mut $list[SdDnsAnswer]) -> int64 {
+    *answers <- [];
+    $if (d.len() < 12 || _dn_get16(d, 0) != id || (d[2] & 128) == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: uint64 rcode <- (d[3] as uint64) & 15;
+    $var: uint64 qd <- _dn_get16(d, 4);
+    $var: uint64 an <- _dn_get16(d, 6);
+    $var: uint64 at <- 12;
+    $var: uint64 q <- 0;
+    $var: str nm <- "";
+    $while (q < qd) {
+        $var: uint64 nx <- 0;
+        $if (!_dn_name(d, at, &mut nx, &mut nm) || nx + 4 > d.len()) { $ret ERR_SD_BAD_ARGUMENT; }
+        at <- nx + 4;
+        q <- q + 1;
+    }
+    $if (rcode != 0) { $ret rcode as int64; }
+    $var: uint64 a <- 0;
+    $while (a < an) {
+        $var: uint64 nx2 <- 0;
+        $if (!_dn_name(d, at, &mut nx2, &mut nm) || nx2 + 10 > d.len()) { $ret ERR_SD_BAD_ARGUMENT; }
+        $var: uint64 ty <- _dn_get16(d, nx2);
+        $var: uint64 ttl <- _dn_get32(d, nx2 + 4);
+        $var: uint64 rl <- _dn_get16(d, nx2 + 8);
+        $var: uint64 rd <- nx2 + 10;
+        $if (rd + rl > d.len()) { $ret ERR_SD_BAD_ARGUMENT; }
+        $var: str data <- "";
+        $if (ty == 1 && rl == 4) {
+            data <- _tp_int_str(d[rd] as int64) + "." + _tp_int_str(d[rd + 1] as int64) + "." + _tp_int_str(d[rd + 2] as int64) + "." + _tp_int_str(d[rd + 3] as int64);
+        } $elif (ty == 28 && rl == 16) {
+            $var: uint64 g <- 0;
+            $while (g < 8) { $if (g > 0) { data <- data + ":"; } data <- data + _dn_hex16(_dn_get16(d, rd + g * 2)); g <- g + 1; }
+        } $elif ((ty == 2 || ty == 5 || ty == 12) && rl > 0) {
+            $var: uint64 un <- 0;
+            $if (!_dn_name(d, rd, &mut un, &mut data)) { $ret ERR_SD_BAD_ARGUMENT; }
+        } $elif (ty == 15 && rl > 2) {
+            $var: uint64 un2 <- 0;
+            $var: str mx <- "";
+            $if (!_dn_name(d, rd + 2, &mut un2, &mut mx)) { $ret ERR_SD_BAD_ARGUMENT; }
+            data <- _tp_int_str(_dn_get16(d, rd) as int64) + " " + mx;
+        } $elif (ty == 16) {
+            $var: $list[uint8] tx <- [];
+            $var: uint64 p <- rd;
+            $while (p < rd + rl) {
+                $var: uint64 sl <- d[p] as uint64;
+                $if (p + 1 + sl > rd + rl) { $ret ERR_SD_BAD_ARGUMENT; }
+                $var: uint64 k <- 0;
+                $while (k < sl) { tx.push(d[p + 1 + k]); k <- k + 1; }
+                p <- p + 1 + sl;
+            }
+            data <- h_str_range(&tx, 0, tx.len());
+        } $else { data <- _dn_hex(d, rd, rd + rl); }
+        answers.push(SdDnsAnswer { name: nm, rtype: ty, ttl: ttl, data: data });
+        at <- rd + rl;
+        a <- a + 1;
+    }
+    $ret 0;
+}
+$fn: _dn_ask(host: str, port: int64, name: str, qtype: uint64, id: uint64, timeout_ms: int64, answers: &mut $list[SdDnsAnswer]) -> int64 {
+    $var: $list[uint8] q <- [];
+    $var: int64 rc <- sd_dns_query(name, qtype, id, &mut q);
+    $if (rc != 0) { $ret rc; }
+    $var: $list[uint8] framed <- [];
+    _dn_u16(&mut framed, q.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < q.len()) { framed.push(q[i]); i <- i + 1; }
+    $var: int64 fd <- hn_connect(host, port, timeout_ms);
+    $if (fd < 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $if (!hn_send(fd, &framed)) { hn_close(fd); $ret ERR_SD_BAD_ARGUMENT; }
+    $var: $list[uint8] buf <- [];
+    $var: bool got <- false;
+    $while (!got) {
+        $if (buf.len() >= 2 && buf.len() >= 2 + _dn_get16(&buf, 0)) { got <- true; $break; }
+        $var: int64 r <- hn_recv(fd, &mut buf, 4096, timeout_ms);
+        $if (r <= 0) { hn_close(fd); $ret ERR_SD_BAD_ARGUMENT; }
+    }
+    hn_close(fd);
+    $var: $list[uint8] msg <- [];
+    $var: uint64 n <- _dn_get16(&buf, 0);
+    i <- 0;
+    $while (i < n) { msg.push(buf[2 + i]); i <- i + 1; }
+    $ret sd_dns_parse(&msg, id, answers);
+}
+$fn: sd_split_dns_resolve(cfg: &SdDnsCfg, fqdn: str, qtype: uint64, answers: &mut $list[SdDnsAnswer]) -> int64 {
+    *answers <- [];
+    $var: str name <- fqdn;
+    $var: uint64 hop <- 0;
+    $var: uint64 id <- 4660;
+    $while (hop < 8) {
+        $var: uint64 hz <- sd_dns_horizon(name, cfg.internal_domain, cfg.public_zone);
+        $var: str host <- cfg.egress_host; $var: int64 port <- cfg.egress_port;
+        $if (hz == 0) { host <- cfg.internal_host; port <- cfg.internal_port; }
+        $elif (hz == 1) { host <- cfg.public_host; port <- cfg.public_port; }
+        $var: $list[SdDnsAnswer] got <- [];
+        $var: int64 rc <- _dn_ask(host, port, name, qtype, id + hop, cfg.timeout_ms, &mut got);
+        $if (rc != 0) { $ret rc; }
+        $var: uint64 i <- 0;
+        $var: str cname <- "";
+        $var: bool direct <- false;
+        $while (i < got.len()) {
+            answers.push(got[i]);
+            $if (got[i].rtype == qtype) { direct <- true; }
+            $if (got[i].rtype == 5 && cname.length == 0) { cname <- got[i].data; }
+            i <- i + 1;
+        }
+        $if (direct || cname.length == 0 || qtype == 5) { $ret 0; }
+        name <- cname;
+        hop <- hop + 1;
+    }
+    $ret ERR_SD_BAD_ARGUMENT;
+}
+$export: $all;

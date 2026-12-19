@@ -1,0 +1,229 @@
+$lang: 6;
+# cdn.vtra : the edge cache of the CDN component (docs/std/loom/std-loom-sysdgn-components-and-builders-library.md, section 3, component 5): fetches an object from an
+# origin with HTTP/1.1 GET over TCP (no TLS), keeps it in a byte budgeted LRU cache with the freshness the origin gave (Cache-Control max-age, no-store, no-cache), and revalidates
+# a stale entry with If-None-Match (ETag) or If-Modified-Since, so a 304 renews it without moving the body again. When the origin cannot be reached or answers 5xx, a stale
+# copy is served if the cache was allowed to (serve_stale). Bodies with Content-Length, chunked transfer coding, or ending with the connection are read; compressed bodies are not
+# asked for. No redirects are followed, no range requests, no Vary handling (one entry per host, port and path).
+#   sd_cdn_new(capacity_bytes, default_ttl_ms, serve_stale) -> SdCdn
+#   sd_cdn_fetch(cdn, host, port, path, now_ms, body, info) -> int64   0 with the body; HTTP status of an error answer (404, 500 ...) as 1000 + status; ERR_SD_BAD_ARGUMENT otherwise
+#   info.source: 1 cache hit, 2 fetched from the origin, 3 revalidated (304), 4 stale copy served after an origin failure
+$import: ./errors;
+$import: ./template;
+$import: ../../../../tools/tool_support/host_io::*;
+$import: ../../../../tools/tool_support/host_net::*;
+
+$struct: SdCdnEntry { str key; $list[uint8] body; str etag; str last_modified; uint64 expires_ms; uint64 used; }
+$struct: SdCdn { $list[SdCdnEntry] entries; uint64 capacity; uint64 bytes; uint64 default_ttl_ms; bool serve_stale; uint64 tick; uint64 hits; uint64 misses; int64 timeout_ms; }
+$struct: SdCdnInfo { uint64 source; uint64 status; }
+$fn: sd_cdn_new(capacity_bytes: uint64, default_ttl_ms: uint64, serve_stale: bool) -> SdCdn {
+    $ret SdCdn { entries: [], capacity: capacity_bytes, bytes: 0, default_ttl_ms: default_ttl_ms, serve_stale: serve_stale, tick: 0, hits: 0, misses: 0, timeout_ms: 5000 };
+}
+$fn: _cd_find(c: &SdCdn, key: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < c.entries.len()) { $if (_tp_eq(c.entries[i].key, key)) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: _cd_drop(c: &mut SdCdn, idx: uint64) -> void {
+    c.bytes <- c.bytes - c.entries[idx].body.len() as uint64;
+    $var: $list[SdCdnEntry] keep <- [];
+    $var: uint64 i <- 0;
+    $while (i < c.entries.len()) { $if (i != idx) { keep.push(c.entries[i]); } i <- i + 1; }
+    c.entries <- keep;
+}
+$fn: _cd_store(c: &mut SdCdn, e: &SdCdnEntry) -> void {
+    $var: int64 old <- _cd_find(c, e.key);
+    $if (old >= 0) { _cd_drop(c, old as uint64); }
+    $if (e.body.len() as uint64 > c.capacity) { $ret; }
+    # evict the least recently used until the entry fits
+    $while (c.bytes + e.body.len() as uint64 > c.capacity && c.entries.len() > 0) {
+        $var: uint64 lru <- 0;
+        $var: uint64 i <- 1;
+        $while (i < c.entries.len()) { $if (c.entries[i].used < c.entries[lru].used) { lru <- i; } i <- i + 1; }
+        _cd_drop(c, lru);
+    }
+    c.entries.push(*e);
+    c.bytes <- c.bytes + e.body.len() as uint64;
+}
+# ---- HTTP
+$fn: _cd_find_bytes(d: &$list[uint8], pat: str, from: uint64) -> int64 {
+    $var: uint64 i <- from;
+    $while (i + pat.length <= d.len()) {
+        $var: bool hit <- true;
+        $var: uint64 k <- 0;
+        $while (hit && k < pat.length) { $if (d[i + k] != pat.byte_at(k)) { hit <- false; } k <- k + 1; }
+        $if (hit) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: _cd_lower(s: str) -> str { $ret _tp_map(s, 1); }
+# the value of a header (case insensitive name) in the header block, or an empty text
+$fn: _cd_header(head: str, name: str) -> str {
+    $var: $list[str] lines <- h_split(head, 10);
+    $var: uint64 i <- 1;
+    $while (i < lines.len()) {
+        $var: str l <- _tp_trim(lines[i]);
+        $var: uint64 c <- 0;
+        $while (c < l.length && l.byte_at(c) != 58) { c <- c + 1; }
+        $if (c < l.length) {
+            $var: $list[uint8] lb <- h_bytes(l);
+            $if (_tp_eq(_cd_lower(_tp_trim(h_str_range(&lb, 0, c))), name)) { $ret _tp_trim(h_str_range(&lb, c + 1, l.length)); }
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+$fn: _cd_max_age(cc: str, out: &mut uint64, nostore: &mut bool) -> bool {
+    $var: str l <- _cd_lower(cc);
+    $if (_cd_find_text(l, "no-store") >= 0 || _cd_find_text(l, "no-cache") >= 0 || _cd_find_text(l, "private") >= 0) { *nostore <- true; }
+    $var: int64 p <- _cd_find_text(l, "max-age=");
+    $if (p < 0) { $ret false; }
+    $var: uint64 i <- (p as uint64) + 8;
+    $var: uint64 v <- 0;
+    $while (i < l.length && l.byte_at(i) >= 48 && l.byte_at(i) <= 57) { v <- v * 10 + ((l.byte_at(i) - 48) as uint64); i <- i + 1; }
+    *out <- v;
+    $ret true;
+}
+$fn: _cd_find_text(s: str, pat: str) -> int64 { $var: $list[uint8] d <- h_bytes(s); $ret _cd_find_bytes(&d, pat, 0); }
+# one request; returns the status code, or 0 when nothing usable came back
+$fn: _cd_get(host: str, port: int64, path: str, etag: str, lm: str, timeout_ms: int64, head: &mut str, body: &mut $list[uint8]) -> uint64 {
+    $var: int64 fd <- hn_connect(host, port, timeout_ms);
+    $if (fd < 0) { $ret 0; }
+    $var: str req <- "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nAccept-Encoding: identity\r\n";
+    $if (etag.length > 0) { req <- req + "If-None-Match: " + etag + "\r\n"; }
+    $if (lm.length > 0) { req <- req + "If-Modified-Since: " + lm + "\r\n"; }
+    req <- req + "\r\n";
+    $var: $list[uint8] rb <- h_bytes(req);
+    $if (!hn_send(fd, &rb)) { hn_close(fd); $ret 0; }
+    $var: $list[uint8] buf <- [];
+    $var: int64 hend <- 0 - 1;
+    $while (hend < 0) {
+        hend <- _cd_find_bytes(&buf, "\r\n\r\n", 0);
+        $if (hend >= 0) { $break; }
+        $if (buf.len() > 65536) { hn_close(fd); $ret 0; }
+        $var: int64 r <- hn_recv(fd, &mut buf, 16384, timeout_ms);
+        $if (r <= 0) { hn_close(fd); $ret 0; }
+    }
+    *head <- h_str_range(&buf, 0, hend as uint64);
+    $var: uint64 st <- 0;
+    $var: $list[uint8] hb <- h_bytes(*head);
+    $if (hb.len() >= 12) { st <- ((hb[9] - 48) as uint64) * 100 + ((hb[10] - 48) as uint64) * 10 + ((hb[11] - 48) as uint64); }
+    $var: $list[uint8] rest <- [];
+    $var: uint64 i <- (hend as uint64) + 4;
+    $while (i < buf.len()) { rest.push(buf[i]); i <- i + 1; }
+    $var: str te <- _cd_lower(_cd_header(*head, "transfer-encoding"));
+    $var: str cl <- _cd_header(*head, "content-length");
+    $var: $list[uint8] out <- [];
+    $if (_cd_find_text(te, "chunked") >= 0) {
+        # chunks: size in hex, CRLF, data, CRLF; a zero size ends the body
+        $var: uint64 at <- 0;
+        $var: bool done <- false;
+        $while (!done) {
+            $var: int64 eol <- _cd_find_bytes(&rest, "\r\n", at);
+            $while (eol < 0) {
+                $var: int64 r2 <- hn_recv(fd, &mut rest, 16384, timeout_ms);
+                $if (r2 <= 0) { hn_close(fd); $ret 0; }
+                eol <- _cd_find_bytes(&rest, "\r\n", at);
+            }
+            $var: uint64 sz <- 0;
+            $var: uint64 k <- at;
+            $while (k < (eol as uint64)) {
+                $var: uint64 ch <- rest[k] as uint64;
+                $if (ch >= 48 && ch <= 57) { sz <- sz * 16 + (ch - 48); } $elif (ch >= 97 && ch <= 102) { sz <- sz * 16 + (ch - 87); } $elif (ch >= 65 && ch <= 70) { sz <- sz * 16 + (ch - 55); } $else { k <- eol as uint64; }
+                $if (k < (eol as uint64)) { k <- k + 1; }
+            }
+            $if (sz > 268435456) { hn_close(fd); $ret 0; }
+            $var: uint64 data_at <- (eol as uint64) + 2;
+            $if (sz == 0) { done <- true; }
+            $else {
+                $while (rest.len() < data_at + sz + 2) {
+                    $var: int64 r3 <- hn_recv(fd, &mut rest, 65536, timeout_ms);
+                    $if (r3 <= 0) { hn_close(fd); $ret 0; }
+                }
+                $var: uint64 m <- 0;
+                $while (m < sz) { out.push(rest[data_at + m]); m <- m + 1; }
+                at <- data_at + sz + 2;
+            }
+        }
+    } $elif (cl.length > 0 && _tp_is_int(cl)) {
+        $var: uint64 want <- _tp_to_int(cl) as uint64;
+        $if (want > 268435456) { hn_close(fd); $ret 0; }
+        $while (rest.len() < want) {
+            $var: int64 r4 <- hn_recv(fd, &mut rest, 65536, timeout_ms);
+            $if (r4 <= 0) { hn_close(fd); $ret 0; }
+        }
+        $var: uint64 m2 <- 0;
+        $while (m2 < want) { out.push(rest[m2]); m2 <- m2 + 1; }
+    } $else {
+        # the body ends with the connection (a 304 or 204 has none)
+        $if (st != 304 && st != 204) {
+            $var: bool open <- true;
+            $while (open) {
+                $var: int64 r5 <- hn_recv(fd, &mut rest, 65536, timeout_ms);
+                $if (r5 <= 0) { open <- false; }
+                $if (rest.len() > 268435456) { hn_close(fd); $ret 0; }
+            }
+            out <- rest;
+        }
+    }
+    hn_close(fd);
+    *body <- out;
+    $ret st;
+}
+$fn: sd_cdn_fetch(c: &mut SdCdn, host: str, port: int64, path: str, now_ms: uint64, body: &mut $list[uint8], info: &mut SdCdnInfo) -> int64 {
+    *body <- [];
+    info.source <- 0; info.status <- 0;
+    c.tick <- c.tick + 1;
+    $var: str key <- host + ":" + _tp_int_str(port) + path;
+    $var: int64 at <- _cd_find(c, key);
+    $var: str etag <- "";
+    $var: str lm <- "";
+    $if (at >= 0) {
+        $var: uint64 ix <- at as uint64;
+        $if (c.entries[ix].expires_ms > now_ms) {
+            c.entries[ix].used <- c.tick;
+            c.hits <- c.hits + 1;
+            *body <- c.entries[ix].body.clone();
+            info.source <- 1; info.status <- 200;
+            $ret 0;
+        }
+        etag <- c.entries[ix].etag; lm <- c.entries[ix].last_modified;
+    }
+    c.misses <- c.misses + 1;
+    $var: str head <- "";
+    $var: $list[uint8] got <- [];
+    $var: uint64 st <- _cd_get(host, port, path, etag, lm, c.timeout_ms, &mut head, &mut got);
+    $if ((st == 0 || st >= 500) && at >= 0 && c.serve_stale) {
+        $var: uint64 ix2 <- at as uint64;
+        c.entries[ix2].used <- c.tick;
+        *body <- c.entries[ix2].body.clone();
+        info.source <- 4; info.status <- 200;
+        $ret 0;
+    }
+    $if (st == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    info.status <- st;
+    $var: uint64 ttl <- c.default_ttl_ms;
+    $var: bool nostore <- false;
+    $var: uint64 ma <- 0;
+    $if (_cd_max_age(_cd_header(head, "cache-control"), &mut ma, &mut nostore)) { ttl <- ma * 1000; }
+    $if (st == 304 && at >= 0) {
+        $var: uint64 ix3 <- at as uint64;
+        $if (nostore) { _cd_drop(c, ix3); $ret ERR_SD_BAD_ARGUMENT; }
+        c.entries[ix3].expires_ms <- now_ms + ttl;
+        c.entries[ix3].used <- c.tick;
+        *body <- c.entries[ix3].body.clone();
+        info.source <- 3; info.status <- 200;
+        $ret 0;
+    }
+    $if (st == 200) {
+        $if (!nostore && ttl > 0) {
+            $var: SdCdnEntry e <- SdCdnEntry { key: key, body: got.clone(), etag: _cd_header(head, "etag"), last_modified: _cd_header(head, "last-modified"), expires_ms: now_ms + ttl, used: c.tick };
+            _cd_store(c, &e);
+        } $elif (at >= 0) { _cd_drop(c, at as uint64); }
+        *body <- got;
+        info.source <- 2;
+        $ret 0;
+    }
+    $ret (1000 + st) as int64;
+}
+$export: $all;

@@ -1,0 +1,220 @@
+$lang: 6;
+# simulate.vtra : the .shs chaos simulation runner of sim_pipeline (docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md, section 5). The document names
+# the sections only, so the syntax is fixed here; # starts a comment, entries are one per line:
+#   [ META ]              name: NAME       seed: N       ticks: N        (ticks default 100, at most 1000000)
+#   [ TOPOLOGY ]          node NAME role R                       (R is a hub role number 1 to 40)
+#                         link A B latency TICKS [loss PERCENT]  (default between any two nodes: latency 1, no loss; links are symmetric)
+#   [ SCENARIO ]          at TICK request FROM TO [count N]      (N messages sent at that tick)
+#   [ FAILURE_SCHEDULE ]  at TICK kill NODE | revive NODE | partition A B | heal A B
+#   [ ASSERTIONS ]        delivered >= N        dropped <= N        delivered_to NODE >= N        up_count >= N        up NODE        down NODE
+#                         comparison operators: == != < > <= >=
+# The simulation is deterministic: a message sent at tick t arrives at t + latency; it is dropped when the sender is down at t, when the link is partitioned at t or at the
+# arrival tick, when the receiver is down at the arrival tick, or by the loss draw (xorshift32 seeded from the seed and the message number). Events of one tick happen in
+# the order failures, then arrivals, then new sends. Result: 0 when every assertion holds, 1 when one fails (names in result.failed), ERR_SD_BAD_ARGUMENT for a bad file.
+#   sd_sim_run(text, result, err) -> int64
+$import: ./errors;
+$import: ./template;
+$import: ./pipeline;
+$import: ../../../../tools/tool_support/host_io::*;
+
+$struct: SdSimResult { uint64 sent; uint64 delivered; uint64 dropped; uint64 up_count; $list[str] failed; uint64 checked; }
+$fn: _sm_find(names: &$list[str], n: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < names.len()) { $if (_tp_eq(names[i], n)) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: _sm_blocked(a: &$list[uint64], b: &$list[uint64], x: uint64, y: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 cnt <- 0;
+    $while (i < a.len()) {
+        $if ((a[i] == x && b[i] == y) || (a[i] == y && b[i] == x)) { cnt <- cnt + 1; }
+        i <- i + 1;
+    }
+    $ret cnt > 0;
+}
+$fn: _sm_cmp(op: str, a: uint64, b: uint64) -> bool {
+    $if (_tp_eq(op, "==")) { $ret a == b; } $if (_tp_eq(op, "!=")) { $ret a != b; } $if (_tp_eq(op, "<=")) { $ret a <= b; }
+    $if (_tp_eq(op, ">=")) { $ret a >= b; } $if (_tp_eq(op, "<")) { $ret a < b; } $ret a > b;
+}
+$fn: _sm_rng(state: &mut uint64) -> uint64 {
+    $var: uint64 x <- *state;
+    x <- x ^ ((x <&s 13) & 4294967295);
+    x <- x ^ (x >&s 17);
+    x <- x ^ ((x <&s 5) & 4294967295);
+    x <- x & 4294967295;
+    $if (x == 0) { x <- 2463534242; }
+    *state <- x;
+    $ret x;
+}
+$fn: _sm_op_ok(op: str) -> bool {
+    $ret _tp_eq(op, "==") || _tp_eq(op, "!=") || _tp_eq(op, "<=") || _tp_eq(op, ">=") || _tp_eq(op, "<") || _tp_eq(op, ">");
+}
+$fn: sd_sim_run(text: str, res: &mut SdSimResult, err: &mut str) -> int64 {
+    *res <- SdSimResult { sent: 0, delivered: 0, dropped: 0, up_count: 0, failed: [], checked: 0 };
+    $var: $list[str] lines <- h_split(text, 10);
+    $var: str meta_name <- "";
+    $var: uint64 seed <- 1;
+    $var: uint64 ticks <- 100;
+    $var: $list[str] nodes <- [];
+    $var: $list[uint64] roles <- [];
+    $var: $list[uint64] link_a <- []; $var: $list[uint64] link_b <- []; $var: $list[uint64] link_lat <- []; $var: $list[uint64] link_loss <- [];
+    # events: tick, kind (0 send, 1 kill, 2 revive, 3 partition, 4 heal), a, b, count
+    $var: $list[uint64] ev_tick <- []; $var: $list[uint64] ev_kind <- []; $var: $list[uint64] ev_a <- []; $var: $list[uint64] ev_b <- []; $var: $list[uint64] ev_n <- [];
+    $var: $list[str] asserts <- [];
+    $var: uint64 section <- 0;
+    $var: uint64 ln <- 0;
+    $while (ln < lines.len()) {
+        $var: str line <- _tp_trim(lines[ln]);
+        ln <- ln + 1;
+        $if (line.length == 0 || line.byte_at(0) == 35) { $continue; }
+        $if (line.byte_at(0) == 91) {
+            $var: $list[str] nw <- _pl_words(_tp_replace(_tp_replace(line, "[", " "), "]", " "));
+            $var: str nm <- _tp_map(_pl_after(&nw, 0), 0);
+            $if (_tp_eq(nm, "META")) { section <- 1; } $elif (_tp_eq(nm, "TOPOLOGY")) { section <- 2; } $elif (_tp_eq(nm, "SCENARIO")) { section <- 3; }
+            $elif (_tp_eq(nm, "FAILURE_SCHEDULE")) { section <- 4; } $elif (_tp_eq(nm, "ASSERTIONS")) { section <- 5; }
+            $else { $ret _pl_fail(err, ln, "unknown section " + nm); }
+            $continue;
+        }
+        $var: $list[str] w <- _pl_words(line);
+        $if (section == 0) { $ret _pl_fail(err, ln, "entry outside a section"); }
+        $if (section == 1) {
+            $if (w.len() != 2) { $ret _pl_fail(err, ln, "expected KEY: VALUE"); }
+            $if (_tp_eq(w[0], "name:")) { meta_name <- w[1]; }
+            $elif (_tp_eq(w[0], "seed:") && _tp_is_int(w[1])) { seed <- _tp_to_int(w[1]) as uint64; }
+            $elif (_tp_eq(w[0], "ticks:") && _tp_is_int(w[1])) { ticks <- _tp_to_int(w[1]) as uint64; $if (ticks == 0 || ticks > 1000000) { $ret _pl_fail(err, ln, "ticks out of range"); } }
+            $else { $ret _pl_fail(err, ln, "unknown meta key " + w[0]); }
+        } $elif (section == 2) {
+            $if (w.len() >= 4 && _tp_eq(w[0], "node") && _tp_eq(w[2], "role") && _tp_is_int(w[3])) {
+                $var: int64 r <- _tp_to_int(w[3]);
+                $if (r < 1 || r > 40) { $ret _pl_fail(err, ln, "role must be 1 to 40"); }
+                $if (_sm_find(&nodes, w[1]) >= 0) { $ret _pl_fail(err, ln, "node defined twice"); }
+                nodes.push(w[1]); roles.push(r as uint64);
+            } $elif (w.len() >= 5 && _tp_eq(w[0], "link") && _tp_eq(w[3], "latency") && _tp_is_int(w[4])) {
+                $var: int64 a <- _sm_find(&nodes, w[1]); $var: int64 b <- _sm_find(&nodes, w[2]);
+                $if (a < 0 || b < 0) { $ret _pl_fail(err, ln, "link names an unknown node"); }
+                $var: uint64 loss <- 0;
+                $if (w.len() >= 7 && _tp_eq(w[5], "loss") && _tp_is_int(w[6])) { loss <- _tp_to_int(w[6]) as uint64; $if (loss > 100) { $ret _pl_fail(err, ln, "loss is a percentage"); } }
+                link_a.push(a as uint64); link_b.push(b as uint64); link_lat.push(_tp_to_int(w[4]) as uint64); link_loss.push(loss);
+            } $else { $ret _pl_fail(err, ln, "expected node NAME role R or link A B latency N"); }
+        } $elif (section == 3) {
+            $if (w.len() >= 5 && _tp_eq(w[0], "at") && _tp_is_int(w[1]) && _tp_eq(w[2], "request")) {
+                $var: int64 a2 <- _sm_find(&nodes, w[3]); $var: int64 b2 <- _sm_find(&nodes, w[4]);
+                $if (a2 < 0 || b2 < 0) { $ret _pl_fail(err, ln, "request names an unknown node"); }
+                $var: uint64 cnt <- 1;
+                $if (w.len() >= 7 && _tp_eq(w[5], "count") && _tp_is_int(w[6])) { cnt <- _tp_to_int(w[6]) as uint64; }
+                $if (cnt == 0 || cnt > 100000) { $ret _pl_fail(err, ln, "count out of range"); }
+                ev_tick.push(_tp_to_int(w[1]) as uint64); ev_kind.push(0); ev_a.push(a2 as uint64); ev_b.push(b2 as uint64); ev_n.push(cnt);
+            } $else { $ret _pl_fail(err, ln, "expected at TICK request FROM TO [count N]"); }
+        } $elif (section == 4) {
+            $if (w.len() >= 4 && _tp_eq(w[0], "at") && _tp_is_int(w[1])) {
+                $var: uint64 kind <- 99;
+                $if (_tp_eq(w[2], "kill")) { kind <- 1; } $elif (_tp_eq(w[2], "revive")) { kind <- 2; } $elif (_tp_eq(w[2], "partition")) { kind <- 3; } $elif (_tp_eq(w[2], "heal")) { kind <- 4; }
+                $if (kind == 99) { $ret _pl_fail(err, ln, "unknown failure " + w[2]); }
+                $var: int64 a3 <- _sm_find(&nodes, w[3]);
+                $var: int64 b3 <- 0;
+                $if (kind >= 3) { $if (w.len() < 5) { $ret _pl_fail(err, ln, "needs two nodes"); } b3 <- _sm_find(&nodes, w[4]); $if (b3 < 0) { $ret _pl_fail(err, ln, "unknown node"); } }
+                $if (a3 < 0) { $ret _pl_fail(err, ln, "unknown node"); }
+                ev_tick.push(_tp_to_int(w[1]) as uint64); ev_kind.push(kind); ev_a.push(a3 as uint64); ev_b.push(b3 as uint64); ev_n.push(1);
+            } $else { $ret _pl_fail(err, ln, "expected at TICK kill|revive|partition|heal ..."); }
+        } $else {
+            asserts.push(line);
+        }
+    }
+    $if (meta_name.length == 0) { *err <- "no simulation name"; $ret ERR_SD_BAD_ARGUMENT; }
+    $if (nodes.len() == 0) { *err <- "no topology"; $ret ERR_SD_BAD_ARGUMENT; }
+    $if (asserts.len() == 0) { *err <- "no assertions"; $ret ERR_SD_BAD_ARGUMENT; }
+    # validate assertions before running
+    $var: uint64 ai <- 0;
+    $while (ai < asserts.len()) {
+        $var: $list[str] w2 <- _pl_words(asserts[ai]);
+        $var: bool good <- false;
+        $if (w2.len() == 3 && (_tp_eq(w2[0], "delivered") || _tp_eq(w2[0], "dropped") || _tp_eq(w2[0], "up_count")) && _sm_op_ok(w2[1]) && _tp_is_int(w2[2])) { good <- true; }
+        $if (w2.len() == 4 && _tp_eq(w2[0], "delivered_to") && _sm_find(&nodes, w2[1]) >= 0 && _sm_op_ok(w2[2]) && _tp_is_int(w2[3])) { good <- true; }
+        $if (w2.len() == 2 && (_tp_eq(w2[0], "up") || _tp_eq(w2[0], "down")) && _sm_find(&nodes, w2[1]) >= 0) { good <- true; }
+        $if (!good) { *err <- "bad assertion: " + asserts[ai]; $ret ERR_SD_BAD_ARGUMENT; }
+        ai <- ai + 1;
+    }
+    # the run
+    $var: uint64 n <- nodes.len();
+    $var: $list[uint64] up <- [];
+    $var: $list[uint64] got <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { up.push(1); got.push(0); i <- i + 1; }
+    $var: $list[uint64] cut_a <- []; $var: $list[uint64] cut_b <- [];
+    $var: $list[uint64] fl_at <- []; $var: $list[uint64] fl_from <- []; $var: $list[uint64] fl_to <- [];       # in flight
+    $var: uint64 rng <- (seed * 2654435761 + 12345) & 4294967295;
+    $var: uint64 t <- 0;
+    $while (t <= ticks) {
+        # failures
+        $var: uint64 e <- 0;
+        $while (e < ev_tick.len()) {
+            $if (ev_tick[e] == t && ev_kind[e] >= 1) {
+                $if (ev_kind[e] == 1) { up[ev_a[e]] <- 0; }
+                $elif (ev_kind[e] == 2) { up[ev_a[e]] <- 1; }
+                $elif (ev_kind[e] == 3) { cut_a.push(ev_a[e]); cut_b.push(ev_b[e]); }
+                $else {
+                    $var: $list[uint64] na <- []; $var: $list[uint64] nb <- [];
+                    $var: uint64 c <- 0;
+                    $while (c < cut_a.len()) { $if (!((cut_a[c] == ev_a[e] && cut_b[c] == ev_b[e]) || (cut_a[c] == ev_b[e] && cut_b[c] == ev_a[e]))) { na.push(cut_a[c]); nb.push(cut_b[c]); } c <- c + 1; }
+                    cut_a <- na; cut_b <- nb;
+                }
+            }
+            e <- e + 1;
+        }
+        # arrivals
+        $var: $list[uint64] k_at <- []; $var: $list[uint64] k_from <- []; $var: $list[uint64] k_to <- [];
+        $var: uint64 f <- 0;
+        $while (f < fl_at.len()) {
+            $if (fl_at[f] == t) {
+                $if (up[fl_to[f]] == 1 && !_sm_blocked(&cut_a, &cut_b, fl_from[f], fl_to[f])) { res.delivered <- res.delivered + 1; got[fl_to[f]] <- got[fl_to[f]] + 1; }
+                $else { res.dropped <- res.dropped + 1; }
+            } $else { k_at.push(fl_at[f]); k_from.push(fl_from[f]); k_to.push(fl_to[f]); }
+            f <- f + 1;
+        }
+        fl_at <- k_at; fl_from <- k_from; fl_to <- k_to;
+        # sends
+        e <- 0;
+        $while (e < ev_tick.len()) {
+            $if (ev_tick[e] == t && ev_kind[e] == 0) {
+                $var: uint64 m <- 0;
+                $while (m < ev_n[e]) {
+                    res.sent <- res.sent + 1;
+                    $var: uint64 lat <- 1; $var: uint64 loss <- 0;
+                    $var: uint64 lk <- 0;
+                    $while (lk < link_a.len()) {
+                        $if ((link_a[lk] == ev_a[e] && link_b[lk] == ev_b[e]) || (link_a[lk] == ev_b[e] && link_b[lk] == ev_a[e])) { lat <- link_lat[lk]; loss <- link_loss[lk]; }
+                        lk <- lk + 1;
+                    }
+                    $var: bool lost <- false;
+                    $if (loss > 0) { lost <- (_sm_rng(&mut rng) % 100) < loss; }
+                    $if (up[ev_a[e]] == 0 || _sm_blocked(&cut_a, &cut_b, ev_a[e], ev_b[e]) || lost) { res.dropped <- res.dropped + 1; }
+                    $else { $if (lat == 0) { lat <- 1; } fl_at.push(t + lat); fl_from.push(ev_a[e]); fl_to.push(ev_b[e]); }
+                    m <- m + 1;
+                }
+            }
+            e <- e + 1;
+        }
+        t <- t + 1;
+    }
+    # messages still in flight when the run ends are dropped
+    res.dropped <- res.dropped + fl_at.len() as uint64;
+    i <- 0;
+    $while (i < n) { res.up_count <- res.up_count + up[i]; i <- i + 1; }
+    ai <- 0;
+    $while (ai < asserts.len()) {
+        $var: $list[str] w3 <- _pl_words(asserts[ai]);
+        $var: bool holds <- false;
+        $if (_tp_eq(w3[0], "delivered")) { holds <- _sm_cmp(w3[1], res.delivered, _tp_to_int(w3[2]) as uint64); }
+        $elif (_tp_eq(w3[0], "dropped")) { holds <- _sm_cmp(w3[1], res.dropped, _tp_to_int(w3[2]) as uint64); }
+        $elif (_tp_eq(w3[0], "up_count")) { holds <- _sm_cmp(w3[1], res.up_count, _tp_to_int(w3[2]) as uint64); }
+        $elif (_tp_eq(w3[0], "delivered_to")) { holds <- _sm_cmp(w3[2], got[_sm_find(&nodes, w3[1]) as uint64], _tp_to_int(w3[3]) as uint64); }
+        $elif (_tp_eq(w3[0], "up")) { holds <- up[_sm_find(&nodes, w3[1]) as uint64] == 1; }
+        $else { holds <- up[_sm_find(&nodes, w3[1]) as uint64] == 0; }
+        res.checked <- res.checked + 1;
+        $if (!holds) { res.failed.push(asserts[ai]); }
+        ai <- ai + 1;
+    }
+    $if (res.failed.len() > 0) { $ret 1; }
+    $ret 0;
+}
+$export: $all;
