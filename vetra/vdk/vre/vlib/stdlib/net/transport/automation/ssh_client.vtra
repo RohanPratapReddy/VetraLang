@@ -1,0 +1,681 @@
+$lang: 6;
+# ssh_client.vtra : an SSH 2 client over a TCP socket (RFC 4253, 4252, 4254, 5656/8731 style curve25519 key exchange).
+#   ssh_open(s, host, port, timeout_ms, known_host_key, policy) -> int64       connects, exchanges versions and algorithm lists, key exchange, new keys
+#   ssh_auth_password(s, user, password) -> int64                              password authentication
+#   ssh_auth_ed25519(s, user, seed) -> int64                                   public key authentication with an Ed25519 key given by its 32 byte seed
+#   ssh_exec(s, command, stdout, stderr, exit_status, timeout_ms) -> int64     runs one command on a new session channel, collects both streams and the exit status
+#   ssh_close(s)                                                               sends a disconnect message and closes the socket
+# Algorithms (one choice each, the server must offer them): key exchange curve25519-sha256, host key ssh-ed25519, ciphers aes256-ctr or aes128-ctr, mac hmac-sha2-256,
+# no compression. The strict key exchange extension (kex-strict-c-v00@openssh.com) is announced and honoured when the server offers it.
+# The host key: known_host_key is the 32 byte Ed25519 public key expected for the server (empty when none is known); a different key is ERR_NETAUTO_HOST_KEY_MISMATCH;
+# with none known, policy decides (NA_HK_REJECT refuses, the other policies accept) and the key the server showed is left in s.host_key for the caller to record.
+# Status values are the ERR_NETAUTO_* of common.vtra.
+$import: ./common;
+$import: ./ssh;
+$import: ./entry;
+$import: ../../../crypto/primitives/hash/alg;
+$import: ../../../crypto/primitives/hash/hmac;
+$import: ../../../crypto/primitives/curve/montgomery;
+$import: ../../../crypto/primitives/curve/edwards;
+$import: ../../../crypto/primitives/cipher/aes/modes;
+$import: ../../../../_base/crypto/os_entropy;
+$import: ../../../../../../tools/tool_support/host_net::*;
+
+$struct: SshSession {
+    int64 fd;
+    $list[uint8] inbuf;
+    uint64 seq_out;
+    uint64 seq_in;
+    bool encrypted;
+    bool strict;
+    uint64 key_len;
+    $list[uint8] key_out;
+    $list[uint8] key_in;
+    $list[uint8] mac_out;
+    $list[uint8] mac_in;
+    $list[uint8] ctr_out;
+    $list[uint8] ctr_in;
+    $list[uint8] session_id;
+    $list[uint8] host_key;
+    uint64 next_channel;
+    int64 timeout_ms;
+}
+
+# ---------------------------------------------------------------- wire encoding
+$fn: _ss_u32(o: &mut $list[uint8], v: uint64) -> void {
+    o.push(((v >&s 24) & 255) as uint8); o.push(((v >&s 16) & 255) as uint8); o.push(((v >&s 8) & 255) as uint8); o.push((v & 255) as uint8);
+}
+$fn: _ss_str(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    _ss_u32(o, b.len());
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+}
+$fn: _ss_lit(o: &mut $list[uint8], s: str) -> void {
+    _ss_u32(o, s.len);
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _ss_bytes(s: str) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+    $ret o;
+}
+# a multi precision integer from big endian bytes: leading zeros dropped, a zero byte added when the top bit is set
+$fn: _ss_mpint(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len() && b[i] == 0) { i <- i + 1; }
+    $if (i == b.len()) { _ss_u32(o, 0); $ret; }
+    $var: bool pad <- b[i] >= 128;
+    $var: uint64 n <- b.len() - i;
+    $if (pad) { _ss_u32(o, n + 1); o.push(0); } $else { _ss_u32(o, n); }
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+}
+$fn: _ss_get32(d: &$list[uint8], at: &mut uint64, ok: &mut bool) -> uint64 {
+    $if (*at + 4 > d.len()) { *ok <- false; $ret 0; }
+    $var: uint64 v <- ((d[*at] as uint64) <&s 24) | ((d[*at + 1] as uint64) <&s 16) | ((d[*at + 2] as uint64) <&s 8) | (d[*at + 3] as uint64);
+    *at <- *at + 4;
+    $ret v;
+}
+$fn: _ss_getstr(d: &$list[uint8], at: &mut uint64, ok: &mut bool) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 n <- _ss_get32(d, at, ok);
+    $if (!*ok || n > d.len() - *at) { *ok <- false; $ret o; }
+    $var: uint64 i <- 0;
+    $while (i < n) { o.push(d[*at + i]); i <- i + 1; }
+    *at <- *at + n;
+    $ret o;
+}
+$fn: _ss_eq(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# is the comma separated list holding the name
+$fn: _ss_has(list: &$list[uint8], name: str) -> bool {
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= list.len()) {
+        $if (i == list.len() || list[i] == 44) {
+            $if (i - start == name.len) {
+                $var: bool same <- true;
+                $var: uint64 k <- 0;
+                $while (k < name.len) { $if (list[start + k] != name[k]) { same <- false; } k <- k + 1; }
+                $if (same) { $ret true; }
+            }
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- the binary packet protocol
+$fn: _ss_ctr_add(ctr: &mut $list[uint8], blocks: uint64) -> void {
+    $var: uint64 carry <- blocks;
+    $var: uint64 i <- 16;
+    $while (i > 0 && carry > 0) {
+        i <- i - 1;
+        $var: uint64 v <- (ctr[i] as uint64) + (carry & 255);
+        ctr[i] <- (v & 255) as uint8;
+        carry <- (carry >&s 8) + (v >&s 8);
+    }
+}
+$fn: _ss_xor(key: &$list[uint8], ctr: &mut $list[uint8], data: &$list[uint8], out: &mut $list[uint8]) -> int64 {
+    $var: $list[uint8] res <- [];
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { res.push(0); i <- i + 1; }
+    $var: int64 st <- aes_ctr_xor(key[0:key.len()], ctr[0:16], data[0:data.len()], res[0:res.len()]);
+    $if (st != 0) { $ret st; }
+    _ss_ctr_add(ctr, data.len() // 16);
+    *out <- res;
+    $ret 0;
+}
+$fn: _ss_mac(key: &$list[uint8], seq: uint64, packet: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] m <- [];
+    _ss_u32(&mut m, seq);
+    $var: uint64 i <- 0;
+    $while (i < packet.len()) { m.push(packet[i]); i <- i + 1; }
+    $var: $list[uint8] tag <- [];
+    i <- 0;
+    $while (i < 32) { tag.push(0); i <- i + 1; }
+    hmac(HashAlg::Sha256, key[0:key.len()], m[0:m.len()], tag[0:32]);
+    $ret tag;
+}
+$fn: _ss_send_raw(s: &mut SshSession, data: &$list[uint8]) -> bool { $ret hn_send(s.fd, data); }
+$fn: _ss_send(s: &mut SshSession, payload: &$list[uint8]) -> int64 {
+    $var: uint64 block <- 8;
+    $if (s.encrypted) { block <- 16; }
+    $var: uint64 pad <- block - ((5 + payload.len()) % block);
+    $if (pad < 4) { pad <- pad + block; }
+    $var: $list[uint8] pkt <- [];
+    _ss_u32(&mut pkt, 1 + payload.len() + pad);
+    pkt.push(pad as uint8);
+    $var: uint64 i <- 0;
+    $while (i < payload.len()) { pkt.push(payload[i]); i <- i + 1; }
+    $var: $list[uint8] rnd <- [];
+    i <- 0;
+    $while (i < pad) { rnd.push(0); i <- i + 1; }
+    crypto_os_random(rnd[0:rnd.len()]);
+    i <- 0;
+    $while (i < pad) { pkt.push(rnd[i]); i <- i + 1; }
+    $var: $list[uint8] wire <- [];
+    $if (s.encrypted) {
+        $var: $list[uint8] mac <- _ss_mac(&s.mac_out, s.seq_out, &pkt);
+        $var: $list[uint8] enc <- [];
+        $var: int64 st <- _ss_xor(&s.key_out, &mut s.ctr_out, &pkt, &mut enc);
+        $if (st != 0) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+        wire <- enc;
+        i <- 0;
+        $while (i < mac.len()) { wire.push(mac[i]); i <- i + 1; }
+    } $else { wire <- pkt; }
+    s.seq_out <- (s.seq_out + 1) & 4294967295;
+    $if (!_ss_send_raw(s, &wire)) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+    $ret 0;
+}
+# reads until inbuf holds n bytes
+$fn: _ss_fill(s: &mut SshSession, n: uint64) -> int64 {
+    $while (s.inbuf.len() < n) {
+        $var: int64 r <- hn_recv(s.fd, &mut s.inbuf, 65536, s.timeout_ms);
+        $if (r == HN_TIMEOUT) { $ret ERR_NETAUTO_READ_TIMEOUT; }
+        $if (r <= 0) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+    }
+    $ret 0;
+}
+$fn: _ss_drop(s: &mut SshSession, n: uint64) -> void {
+    $var: $list[uint8] rest <- [];
+    $var: uint64 i <- n;
+    $while (i < s.inbuf.len()) { rest.push(s.inbuf[i]); i <- i + 1; }
+    s.inbuf <- rest;
+}
+# one packet payload, with ignore, debug and unimplemented messages passed over (after the first key exchange; before it too, as they are legal)
+$fn: _ss_recv(s: &mut SshSession, payload: &mut $list[uint8]) -> int64 {
+    $while (true) {
+        $var: uint64 block <- 8;
+        $if (s.encrypted) { block <- 16; }
+        $var: int64 st <- _ss_fill(s, block);
+        $if (st != 0) { $ret st; }
+        $var: $list[uint8] first <- [];
+        $var: uint64 i <- 0;
+        $while (i < block) { first.push(s.inbuf[i]); i <- i + 1; }
+        $var: $list[uint8] dec_first <- first;
+        $var: $list[uint8] saved_ctr <- s.ctr_in.clone();
+        $if (s.encrypted) {
+            $if (_ss_xor(&s.key_in, &mut s.ctr_in, &first, &mut dec_first) != 0) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+        }
+        $var: uint64 plen <- ((dec_first[0] as uint64) <&s 24) | ((dec_first[1] as uint64) <&s 16) | ((dec_first[2] as uint64) <&s 8) | (dec_first[3] as uint64);
+        $if (plen < 12 || plen > 262144 || ((4 + plen) % block) != 0) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+        $var: uint64 maclen <- 0;
+        $if (s.encrypted) { maclen <- 32; }
+        st <- _ss_fill(s, 4 + plen + maclen);
+        $if (st != 0) { $ret st; }
+        $var: $list[uint8] pkt <- dec_first;
+        $if (s.encrypted) {
+            $var: $list[uint8] rest <- [];
+            i <- block;
+            $while (i < 4 + plen) { rest.push(s.inbuf[i]); i <- i + 1; }
+            $var: $list[uint8] dec_rest <- rest;
+            $if (rest.len() > 0) { $if (_ss_xor(&s.key_in, &mut s.ctr_in, &rest, &mut dec_rest) != 0) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; } }
+            i <- 0;
+            $while (i < dec_rest.len()) { pkt.push(dec_rest[i]); i <- i + 1; }
+            $var: $list[uint8] want <- _ss_mac(&s.mac_in, s.seq_in, &pkt);
+            $var: uint64 diff <- 0;
+            i <- 0;
+            $while (i < 32) { diff <- diff | ((want[i] ^ s.inbuf[4 + plen + i]) as uint64); i <- i + 1; }
+            $if (diff != 0) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+        } $else {
+            i <- block;
+            $while (i < 4 + plen) { pkt.push(s.inbuf[i]); i <- i + 1; }
+        }
+        _ss_drop(s, 4 + plen + maclen);
+        s.seq_in <- (s.seq_in + 1) & 4294967295;
+        $var: uint64 padlen <- pkt[4] as uint64;
+        $if (padlen < 4 || 1 + padlen >= plen) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+        $var: $list[uint8] pl <- [];
+        i <- 5;
+        $while (i < 4 + plen - padlen) { pl.push(pkt[i]); i <- i + 1; }
+        $var: uint8 t <- pl[0];
+        $if (t == 2 || t == 4) { $continue; }
+        $if (t == 3) { $continue; }
+        # the server's extension list (RFC 8308) is read and set aside
+        $if (t == 7) { $continue; }
+        *payload <- pl;
+        $ret 0;
+    }
+    $ret ERR_NETAUTO_PROTOCOL_VIOLATION;
+}
+
+# ---------------------------------------------------------------- key derivation
+$fn: _ss_hash(data: &$list[uint8]) -> $list[uint8] {
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) { d.push(0); i <- i + 1; }
+    hash_oneshot(HashAlg::Sha256, data[0:data.len()], d[0:32]);
+    $ret d;
+}
+$fn: _ss_derive(k_mpint: &$list[uint8], h: &$list[uint8], sid: &$list[uint8], letter: uint8) -> $list[uint8] {
+    $var: $list[uint8] m <- [];
+    $var: uint64 i <- 0;
+    $while (i < k_mpint.len()) { m.push(k_mpint[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < h.len()) { m.push(h[i]); i <- i + 1; }
+    m.push(letter);
+    i <- 0;
+    $while (i < sid.len()) { m.push(sid[i]); i <- i + 1; }
+    $ret _ss_hash(&m);
+}
+
+# ---------------------------------------------------------------- the handshake
+$fn: ssh_open(s: &mut SshSession, host: str, port: int64, timeout_ms: int64, known_host_key: &$list[uint8], policy: uint64) -> int64 {
+    *s <- SshSession { fd: 0 - 1, inbuf: [], seq_out: 0, seq_in: 0, encrypted: false, strict: false, key_len: 16, key_out: [], key_in: [], mac_out: [], mac_in: [], ctr_out: [], ctr_in: [], session_id: [], host_key: [], next_channel: 0, timeout_ms: timeout_ms };
+    s.fd <- hn_connect(host, port, timeout_ms);
+    $if (s.fd < 0) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+    $var: int64 rc <- _ss_handshake(s, known_host_key, policy);
+    $if (rc != 0) { hn_close(s.fd); s.fd <- 0 - 1; }
+    $ret rc;
+}
+$fn: _ss_handshake(s: &mut SshSession, known: &$list[uint8], policy: uint64) -> int64 {
+    # versions
+    $var: $list[uint8] vc <- _ss_bytes("SSH-2.0-VetraSSH_1.0");
+    $var: $list[uint8] hello <- vc.clone();
+    hello.push(13); hello.push(10);
+    $if (!_ss_send_raw(s, &hello)) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+    $var: $list[uint8] vs <- [];
+    $var: bool got <- false;
+    $while (!got) {
+        $var: uint64 nl <- 0;
+        $var: bool found <- false;
+        $while (!found) {
+            nl <- 0;
+            $while (nl < s.inbuf.len() && s.inbuf[nl] != 10) { nl <- nl + 1; }
+            $if (nl < s.inbuf.len()) { found <- true; $break; }
+            $if (s.inbuf.len() > 65536) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+            $var: int64 r <- hn_recv(s.fd, &mut s.inbuf, 4096, s.timeout_ms);
+            $if (r == HN_TIMEOUT) { $ret ERR_NETAUTO_READ_TIMEOUT; }
+            $if (r <= 0) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+        }
+        $var: $list[uint8] line <- [];
+        $var: uint64 q <- 0;
+        $while (q < nl) { line.push(s.inbuf[q]); q <- q + 1; }
+        $if (line.len() > 0 && line[line.len() - 1] == 13) { line.pop(); }
+        _ss_drop(s, nl + 1);
+        $if (line.len() >= 8 && line[0] == 83 && line[1] == 83 && line[2] == 72 && line[3] == 45) { vs <- line; got <- true; }
+        $if (s.inbuf.len() > 65536) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+    }
+    $if (vs.len() < 8 || vs[4] != 50 || vs[5] != 46) {
+        $if (!(vs.len() >= 9 && vs[4] == 49 && vs[5] == 46 && vs[6] == 57 && vs[7] == 57)) { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    }
+    # our algorithm lists
+    $var: $list[uint8] ic <- [];
+    ic.push(20);
+    $var: $list[uint8] cookie <- [];
+    $var: uint64 i <- 0;
+    $while (i < 16) { cookie.push(0); i <- i + 1; }
+    crypto_os_random(cookie[0:16]);
+    i <- 0;
+    $while (i < 16) { ic.push(cookie[i]); i <- i + 1; }
+    _ss_lit(&mut ic, "curve25519-sha256,curve25519-sha256@libssh.org,ext-info-c,kex-strict-c-v00@openssh.com");
+    _ss_lit(&mut ic, "ssh-ed25519");
+    _ss_lit(&mut ic, "aes256-ctr,aes128-ctr");
+    _ss_lit(&mut ic, "aes256-ctr,aes128-ctr");
+    _ss_lit(&mut ic, "hmac-sha2-256");
+    _ss_lit(&mut ic, "hmac-sha2-256");
+    _ss_lit(&mut ic, "none");
+    _ss_lit(&mut ic, "none");
+    _ss_lit(&mut ic, "");
+    _ss_lit(&mut ic, "");
+    ic.push(0);
+    _ss_u32(&mut ic, 0);
+    $var: int64 st <- _ss_send(s, &ic);
+    $if (st != 0) { $ret st; }
+    $var: $list[uint8] is_ <- [];
+    $while (true) {
+        st <- _ss_recv(s, &mut is_);
+        $if (st != 0) { $ret st; }
+        $if (is_[0] == 20) { $break; }
+        $if (is_[0] == 1) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+        $if (s.strict) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+        $ret ERR_NETAUTO_PROTOCOL_VIOLATION;
+    }
+    # the server's lists
+    $var: uint64 at <- 17;
+    $var: bool ok <- true;
+    $var: $list[$list[uint8]] sl <- [];
+    $var: uint64 li <- 0;
+    $while (li < 10) { sl.push(_ss_getstr(&is_, &mut at, &mut ok)); li <- li + 1; }
+    $if (!ok) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+    $if (!(_ss_has(&sl[0], "curve25519-sha256") || _ss_has(&sl[0], "curve25519-sha256@libssh.org"))) { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    $if (!_ss_has(&sl[1], "ssh-ed25519")) { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    $var: uint64 klen <- 0;
+    $if (_ss_has(&sl[2], "aes256-ctr") && _ss_has(&sl[3], "aes256-ctr")) { klen <- 32; }
+    $elif (_ss_has(&sl[2], "aes128-ctr") && _ss_has(&sl[3], "aes128-ctr")) { klen <- 16; }
+    $else { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    $if (!_ss_has(&sl[4], "hmac-sha2-256") || !_ss_has(&sl[5], "hmac-sha2-256")) { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    $if (!_ss_has(&sl[6], "none") || !_ss_has(&sl[7], "none")) { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    s.strict <- _ss_has(&sl[0], "kex-strict-s-v00@openssh.com");
+    # key exchange: our ephemeral key
+    $var: $list[uint8] seed <- [];
+    $var: $list[uint8] sk <- [];
+    $var: $list[uint8] qc <- [];
+    i <- 0;
+    $while (i < 32) { seed.push(0); sk.push(0); qc.push(0); i <- i + 1; }
+    crypto_os_random(seed[0:32]);
+    $if (x25519_keypair(seed[0:32], sk[0:32], qc[0:32]) != 0) { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    $var: $list[uint8] init <- [];
+    init.push(30);
+    _ss_str(&mut init, &qc);
+    st <- _ss_send(s, &init);
+    $if (st != 0) { $ret st; }
+    $var: $list[uint8] reply <- [];
+    st <- _ss_recv(s, &mut reply);
+    $if (st != 0) { $ret st; }
+    $if (reply[0] != 31) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+    at <- 1;
+    $var: $list[uint8] ks <- _ss_getstr(&reply, &mut at, &mut ok);
+    $var: $list[uint8] qs <- _ss_getstr(&reply, &mut at, &mut ok);
+    $var: $list[uint8] sigblob <- _ss_getstr(&reply, &mut at, &mut ok);
+    $if (!ok || qs.len() != 32) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+    # the shared secret and the exchange hash
+    $var: $list[uint8] shared <- [];
+    i <- 0;
+    $while (i < 32) { shared.push(0); i <- i + 1; }
+    $if (x25519_agree(sk[0:32], qs[0:32], shared[0:32]) != 0) { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    $var: $list[uint8] hin <- [];
+    _ss_str(&mut hin, &vc);
+    _ss_str(&mut hin, &vs);
+    _ss_str(&mut hin, &ic);
+    _ss_str(&mut hin, &is_);
+    _ss_str(&mut hin, &ks);
+    _ss_str(&mut hin, &qc);
+    _ss_str(&mut hin, &qs);
+    $var: $list[uint8] kmp <- [];
+    _ss_mpint(&mut kmp, &shared);
+    i <- 0;
+    $while (i < kmp.len()) { hin.push(kmp[i]); i <- i + 1; }
+    $var: $list[uint8] h <- _ss_hash(&hin);
+    # the host key and the signature on h
+    $var: uint64 ka <- 0;
+    $var: $list[uint8] kname <- _ss_getstr(&ks, &mut ka, &mut ok);
+    $var: $list[uint8] kpub <- _ss_getstr(&ks, &mut ka, &mut ok);
+    $if (!ok || !_ss_eq(&kname, "ssh-ed25519") || kpub.len() != 32) { $ret ERR_NETAUTO_KEX_NEGOTIATION_FAILED; }
+    $var: uint64 sa <- 0;
+    $var: $list[uint8] sname <- _ss_getstr(&sigblob, &mut sa, &mut ok);
+    $var: $list[uint8] sig <- _ss_getstr(&sigblob, &mut sa, &mut ok);
+    $if (!ok || !_ss_eq(&sname, "ssh-ed25519") || sig.len() != 64) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+    $if (ed25519_verify(kpub[0:32], h[0:32], sig[0:64]) != 0) { $ret ERR_NETAUTO_HOST_KEY_MISMATCH; }
+    $if (known.len() == 32) {
+        i <- 0;
+        $var: uint64 diff <- 0;
+        $while (i < 32) { diff <- diff | ((known[i] ^ kpub[i]) as uint64); i <- i + 1; }
+        $if (diff != 0) { $ret ERR_NETAUTO_HOST_KEY_MISMATCH; }
+    } $elif (known.len() != 0) { $ret ERR_NETAUTO_KEY_FORMAT_INVALID; }
+    $else {
+        $if (na_ssh_hostkey_decision(policy, false, false) < 0 || policy == NA_HK_REJECT) { $ret ERR_NETAUTO_HOST_KEY_MISMATCH; }
+    }
+    s.host_key <- kpub;
+    s.session_id <- h.clone();
+    # new keys
+    st <- _ss_send(s, &[21]);
+    $if (st != 0) { $ret st; }
+    $if (s.strict) { s.seq_out <- 0; }
+    $var: $list[uint8] nk <- [];
+    st <- _ss_recv(s, &mut nk);
+    $if (st != 0) { $ret st; }
+    $if (nk[0] != 21) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+    $if (s.strict) { s.seq_in <- 0; }
+    $var: $list[uint8] iv_c <- _ss_derive(&kmp, &h, &s.session_id, 65);
+    $var: $list[uint8] iv_s <- _ss_derive(&kmp, &h, &s.session_id, 66);
+    $var: $list[uint8] ek_c <- _ss_derive(&kmp, &h, &s.session_id, 67);
+    $var: $list[uint8] ek_s <- _ss_derive(&kmp, &h, &s.session_id, 68);
+    s.mac_out <- _ss_derive(&kmp, &h, &s.session_id, 69);
+    s.mac_in <- _ss_derive(&kmp, &h, &s.session_id, 70);
+    s.key_len <- klen;
+    s.key_out <- []; s.key_in <- []; s.ctr_out <- []; s.ctr_in <- [];
+    i <- 0;
+    $while (i < klen) { s.key_out.push(ek_c[i]); s.key_in.push(ek_s[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < 16) { s.ctr_out.push(iv_c[i]); s.ctr_in.push(iv_s[i]); i <- i + 1; }
+    s.encrypted <- true;
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- authentication
+$fn: _ss_service(s: &mut SshSession) -> int64 {
+    $var: $list[uint8] req <- [];
+    req.push(5);
+    _ss_lit(&mut req, "ssh-userauth");
+    $var: int64 st <- _ss_send(s, &req);
+    $if (st != 0) { $ret st; }
+    $var: $list[uint8] r <- [];
+    st <- _ss_recv(s, &mut r);
+    $if (st != 0) { $ret st; }
+    $if (r[0] != 6) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+    $ret 0;
+}
+# reads the answer to an authentication request: 0 on success, ERR_NETAUTO_AUTH_FAILED on failure
+$fn: _ss_auth_reply(s: &mut SshSession) -> int64 {
+    $while (true) {
+        $var: $list[uint8] r <- [];
+        $var: int64 st <- _ss_recv(s, &mut r);
+        $if (st != 0) { $ret st; }
+        $if (r[0] == 52) { $ret 0; }
+        $if (r[0] == 53) { $continue; }
+        $if (r[0] == 51 || r[0] == 60) { $ret ERR_NETAUTO_AUTH_FAILED; }
+        $ret ERR_NETAUTO_PROTOCOL_VIOLATION;
+    }
+    $ret ERR_NETAUTO_PROTOCOL_VIOLATION;
+}
+$fn: ssh_auth_password(s: &mut SshSession, user: &$list[uint8], password: &$list[uint8]) -> int64 {
+    $var: int64 st <- _ss_service(s);
+    $if (st != 0) { $ret st; }
+    $var: $list[uint8] m <- [];
+    m.push(50);
+    _ss_str(&mut m, user);
+    _ss_lit(&mut m, "ssh-connection");
+    _ss_lit(&mut m, "password");
+    m.push(0);
+    _ss_str(&mut m, password);
+    st <- _ss_send(s, &m);
+    $if (st != 0) { $ret st; }
+    $ret _ss_auth_reply(s);
+}
+$fn: ssh_auth_ed25519(s: &mut SshSession, user: &$list[uint8], seed: &$list[uint8]) -> int64 {
+    $if (seed.len() != 32) { $ret ERR_NETAUTO_KEY_FORMAT_INVALID; }
+    $var: $list[uint8] sk <- [];
+    $var: $list[uint8] pk <- [];
+    $var: uint64 i <- 0;
+    $while (i < 64) { sk.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < 32) { pk.push(0); i <- i + 1; }
+    $if (ed25519_keypair(seed[0:32], sk[0:64], pk[0:32]) != 0) { $ret ERR_NETAUTO_KEY_FORMAT_INVALID; }
+    $var: int64 st <- _ss_service(s);
+    $if (st != 0) { $ret st; }
+    $var: $list[uint8] blob <- [];
+    _ss_lit(&mut blob, "ssh-ed25519");
+    _ss_str(&mut blob, &pk);
+    $var: $list[uint8] body <- [];
+    _ss_str(&mut body, user);
+    _ss_lit(&mut body, "ssh-connection");
+    _ss_lit(&mut body, "publickey");
+    body.push(1);
+    _ss_lit(&mut body, "ssh-ed25519");
+    _ss_str(&mut body, &blob);
+    $var: $list[uint8] tosign <- [];
+    _ss_str(&mut tosign, &s.session_id);
+    tosign.push(50);
+    i <- 0;
+    $while (i < body.len()) { tosign.push(body[i]); i <- i + 1; }
+    $var: $list[uint8] sig <- [];
+    i <- 0;
+    $while (i < 64) { sig.push(0); i <- i + 1; }
+    $if (ed25519_sign(sk[0:64], tosign[0:tosign.len()], sig[0:64]) != 0) { $ret ERR_NETAUTO_KEY_FORMAT_INVALID; }
+    $var: $list[uint8] sigblob <- [];
+    _ss_lit(&mut sigblob, "ssh-ed25519");
+    _ss_str(&mut sigblob, &sig);
+    $var: $list[uint8] m <- [];
+    m.push(50);
+    i <- 0;
+    $while (i < body.len()) { m.push(body[i]); i <- i + 1; }
+    _ss_str(&mut m, &sigblob);
+    st <- _ss_send(s, &m);
+    $if (st != 0) { $ret st; }
+    $ret _ss_auth_reply(s);
+}
+
+# ---------------------------------------------------------------- running a command
+# stdout and stderr receive what the command wrote; exit_status gets its status (-1 when it ended by a signal or sent none)
+$fn: ssh_exec(s: &mut SshSession, command: &$list[uint8], stdout: &mut $list[uint8], stderr: &mut $list[uint8], exit_status: &mut int64, timeout_ms: int64) -> int64 {
+    $if (s.fd < 0 || !s.encrypted) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+    s.timeout_ms <- timeout_ms;
+    *exit_status <- 0 - 1;
+    $var: uint64 mine <- s.next_channel;
+    s.next_channel <- s.next_channel + 1;
+    $var: uint64 window <- 2097152;
+    $var: $list[uint8] open <- [];
+    open.push(90);
+    _ss_lit(&mut open, "session");
+    _ss_u32(&mut open, mine);
+    _ss_u32(&mut open, window);
+    _ss_u32(&mut open, 32768);
+    $var: int64 st <- _ss_send(s, &open);
+    $if (st != 0) { $ret st; }
+    $var: uint64 theirs <- 0;
+    $var: uint64 their_window <- 0;
+    $while (true) {
+        $var: $list[uint8] r <- [];
+        st <- _ss_recv(s, &mut r);
+        $if (st != 0) { $ret st; }
+        $if (r[0] == 91) {
+            $var: uint64 at <- 1;
+            $var: bool ok <- true;
+            _ss_get32(&r, &mut at, &mut ok);
+            theirs <- _ss_get32(&r, &mut at, &mut ok);
+            their_window <- _ss_get32(&r, &mut at, &mut ok);
+            $if (!ok) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+            $break;
+        }
+        $if (r[0] == 92) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+        $if (r[0] == 80) { _ss_refuse_global(s, &r); $continue; }
+        $if (r[0] == 1) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+    }
+    $var: $list[uint8] req <- [];
+    req.push(98);
+    _ss_u32(&mut req, theirs);
+    _ss_lit(&mut req, "exec");
+    req.push(1);
+    _ss_str(&mut req, command);
+    st <- _ss_send(s, &req);
+    $if (st != 0) { $ret st; }
+    $var: bool accepted <- false;
+    $var: bool eof <- false;
+    $var: bool closed <- false;
+    $var: bool sent_close <- false;
+    $var: uint64 consumed <- 0;
+    $while (!closed) {
+        $var: $list[uint8] m <- [];
+        st <- _ss_recv(s, &mut m);
+        $if (st != 0) { $ret st; }
+        $var: uint8 t <- m[0];
+        $var: uint64 at2 <- 1;
+        $var: bool ok2 <- true;
+        $if (t == 99) { accepted <- true; }
+        $elif (t == 100) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+        $elif (t == 94 || t == 95) {
+            _ss_get32(&m, &mut at2, &mut ok2);
+            $if (t == 95) { _ss_get32(&m, &mut at2, &mut ok2); }
+            $var: $list[uint8] data <- _ss_getstr(&m, &mut at2, &mut ok2);
+            $if (!ok2) { $ret ERR_NETAUTO_PROTOCOL_VIOLATION; }
+            $var: uint64 i <- 0;
+            $if (t == 94) { $while (i < data.len()) { stdout.push(data[i]); i <- i + 1; } }
+            $else { $while (i < data.len()) { stderr.push(data[i]); i <- i + 1; } }
+            $if (stdout.len() + stderr.len() > 268435456) { $ret ERR_NETAUTO_LIMIT_EXCEEDED; }
+            consumed <- consumed + data.len();
+            $if (consumed >= window / 2) {
+                $var: $list[uint8] adj <- [];
+                adj.push(93);
+                _ss_u32(&mut adj, theirs);
+                _ss_u32(&mut adj, consumed);
+                st <- _ss_send(s, &adj);
+                $if (st != 0) { $ret st; }
+                consumed <- 0;
+            }
+        }
+        $elif (t == 93) { }
+        $elif (t == 96) { eof <- true; }
+        $elif (t == 97) {
+            closed <- true;
+            $if (!sent_close) {
+                $var: $list[uint8] cl <- [];
+                cl.push(97);
+                _ss_u32(&mut cl, theirs);
+                _ss_send(s, &cl);
+                sent_close <- true;
+            }
+        }
+        $elif (t == 98) {
+            _ss_get32(&m, &mut at2, &mut ok2);
+            $var: $list[uint8] kind <- _ss_getstr(&m, &mut at2, &mut ok2);
+            $var: bool want <- false;
+            $if (at2 < m.len()) { want <- m[at2] != 0; at2 <- at2 + 1; }
+            $if (ok2 && _ss_eq(&kind, "exit-status")) { *exit_status <- _ss_get32(&m, &mut at2, &mut ok2) as int64; }
+            $if (want) {
+                $var: $list[uint8] fl <- [];
+                fl.push(100);
+                _ss_u32(&mut fl, theirs);
+                _ss_send(s, &fl);
+            }
+        }
+        $elif (t == 80) { _ss_refuse_global(s, &m); }
+        $elif (t == 1) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+    }
+    $if (!accepted) { $ret ERR_NETAUTO_CHANNEL_CLOSED; }
+    $ret 0;
+}
+$fn: _ss_refuse_global(s: &mut SshSession, m: &$list[uint8]) -> void {
+    $var: uint64 at <- 1;
+    $var: bool ok <- true;
+    _ss_getstr(m, &mut at, &mut ok);
+    $if (ok && at < m.len() && m[at] != 0) {
+        $var: $list[uint8] f <- [];
+        f.push(82);
+        _ss_send(s, &f);
+    }
+}
+$fn: ssh_close(s: &mut SshSession) -> void {
+    $if (s.fd < 0) { $ret; }
+    $if (s.encrypted) {
+        $var: $list[uint8] d <- [];
+        d.push(1);
+        _ss_u32(&mut d, 11);
+        _ss_lit(&mut d, "bye");
+        _ss_lit(&mut d, "");
+        _ss_send(s, &d);
+    }
+    hn_close(s.fd);
+    s.fd <- 0 - 1;
+    s.encrypted <- false;
+}
+
+# the transport of the device runner (entry.vtra) over an open, authenticated session: one command, standard output followed by standard error in out
+$struct: SshTransport { SshSession session; int64 timeout_ms; }
+$impl: NaTransport for SshTransport {
+    $fn:"na_exchange"(&SshTransport self, &[uint8] cmd, &[uint8] out, &uint64 len) -> int64 {
+        $var: $list[uint8] c <- [];
+        $var: uint64 i <- 0;
+        $while (i < cmd.len()) { c.push(cmd[i]); i <- i + 1; }
+        $var: $list[uint8] so <- [];
+        $var: $list[uint8] se <- [];
+        $var: int64 code <- 0;
+        $var: int64 st <- ssh_exec(&mut self.session, &c, &mut so, &mut se, &mut code, self.timeout_ms);
+        $if (st != 0) { $ret st; }
+        $if (so.len() + se.len() > out.len()) { $ret ERR_NETAUTO_LIMIT_EXCEEDED; }
+        i <- 0;
+        $while (i < so.len()) { out[i] <- so[i]; i <- i + 1; }
+        $var: uint64 k <- 0;
+        $while (k < se.len()) { out[so.len() + k] <- se[k]; k <- k + 1; }
+        *len <- so.len() + se.len();
+        $ret 0;
+    }
+}
+$export: $all;

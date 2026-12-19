@@ -1,0 +1,99 @@
+$lang: 6;
+# ssh_client_test.vtra : the SSH client. The wire helpers are checked on their own; the session part talks to an OpenSSH server on 127.0.0.1:22222 and is
+# skipped (with a line saying so) when nothing listens there. To run it: a sshd_config with Port 22222, ListenAddress 127.0.0.1, an Ed25519 host key,
+# PermitRootLogin yes, PasswordAuthentication no, UsePAM no, StrictModes no, and an AuthorizedKeysFile holding the public key of the test seed
+# (the bytes 1 to 32), whose public key is 79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664; the user is root.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/automation/ssh_client;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/automation/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/automation/entry;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: lit(s: str) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i <- i + 1; } $ret o; }
+$fn: same(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: exchange[T: NaTransport](t: &T, cmd: &[uint8], out: &[uint8], len: &uint64) -> int64 { $ret na_exchange(t, cmd, out, len); }
+
+$fn: main() -> int32 {
+    # mpint: zero, a plain value, a value with the top bit set, leading zeros dropped (RFC 4251 examples)
+    $var: $list[uint8] o <- [];
+    _ss_mpint(&mut o, &[0, 0]);
+    check(o.len() == 4 && o[3] == 0, "mpint zero");
+    o <- [];
+    _ss_mpint(&mut o, &[0x9a, 0x37, 0x8f, 0x9b, 0x2e, 0x33, 0x2a, 0x7]);
+    check(o.len() == 13 && o[3] == 9 && o[4] == 0 && o[5] == 0x9a, "mpint with the top bit");
+    o <- [];
+    _ss_mpint(&mut o, &[0, 0, 0x7f, 1]);
+    check(o.len() == 6 && o[3] == 2 && o[4] == 0x7f && o[5] == 1, "mpint leading zeros");
+    # the counter of the CTR stream carries across bytes
+    $var: $list[uint8] ctr <- [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255];
+    _ss_ctr_add(&mut ctr, 1);
+    check(ctr[13] == 1 && ctr[14] == 0 && ctr[15] == 0 && ctr[12] == 0, "counter carries into the next byte");
+    $var: $list[uint8] ctr2 <- [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255];
+    _ss_ctr_add(&mut ctr2, 2);
+    check(ctr2[15] == 1 && ctr2[0] == 0 && ctr2[7] == 0, "counter wraps at 128 bits");
+    $var: $list[uint8] ctr3 <- [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 10];
+    _ss_ctr_add(&mut ctr3, 300);
+    check(ctr3[15] == 54 && ctr3[14] == 1, "counter adds a number of blocks");
+    # name lists
+    $var: $list[uint8] nl <- lit("aes256-ctr,aes128-ctr,chacha20-poly1305@openssh.com");
+    check(_ss_has(&nl, "aes128-ctr") && _ss_has(&nl, "aes256-ctr") && !_ss_has(&nl, "aes256") && !_ss_has(&nl, "aes"), "name lists");
+
+    # the session
+    $var: SshSession s <- SshSession { fd: 0 - 1, inbuf: [], seq_out: 0, seq_in: 0, encrypted: false, strict: false, key_len: 16, key_out: [], key_in: [], mac_out: [], mac_in: [], ctr_out: [], ctr_in: [], session_id: [], host_key: [], next_channel: 0, timeout_ms: 5000 };
+    $var: $list[uint8] none <- [];
+    $var: int64 rc <- ssh_open(&mut s, "127.0.0.1", 22222, 5000, &none, 2);
+    $if (rc == ERR_NETAUTO_CHANNEL_CLOSED) {
+        say("ssh session tests skipped: no server on 127.0.0.1:22222\n");
+        $if (bad != 0) { $ret 1; }
+        $ret 0;
+    }
+    check(rc == 0, "open");
+    check(s.encrypted && s.host_key.len() == 32 && s.session_id.len() == 32, "keys agreed");
+    $var: $list[uint8] seed <- [];
+    $var: uint64 i <- 1;
+    $while (i <= 32) { seed.push(i as uint8); i <- i + 1; }
+    $var: $list[uint8] user <- lit("root");
+    $var: $list[uint8] wrong <- lit("nobody-such-user");
+    check(ssh_auth_password(&mut s, &user, &lit("secret")) == ERR_NETAUTO_AUTH_FAILED, "password refused when the server has it off");
+    check(ssh_auth_ed25519(&mut s, &user, &seed) == 0, "public key accepted");
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] err <- [];
+    $var: int64 code <- 0 - 5;
+    check(ssh_exec(&mut s, &lit("echo hello; echo oops 1>&2; exit 3"), &mut out, &mut err, &mut code, 5000) == 0, "exec");
+    check(same(&out, "hello\n") && same(&err, "oops\n") && code == 3, "output and exit status");
+    # a second command on the same connection, with output larger than the window of one packet
+    out <- []; err <- [];
+    check(ssh_exec(&mut s, &lit("head -c 300000 /dev/zero | tr '\\0' 'x'; echo"), &mut out, &mut err, &mut code, 5000) == 0 && out.len() == 300001 && code == 0, "large output on a second channel");
+    out <- []; err <- [];
+    check(ssh_exec(&mut s, &lit("true"), &mut out, &mut err, &mut code, 5000) == 0 && out.len() == 0 && code == 0, "silent command");
+    # the device runner transport
+    $var: SshTransport tr <- SshTransport { session: s, timeout_ms: 5000 };
+    $var: Arr[uint8:64] raw;
+    $var: uint64 rn <- 0;
+    check(exchange(&tr, "echo via-transport", raw[0:64], &rn) == 0 && rn == 14 && raw[0] == 118 && raw[12] == 116, "na_exchange over ssh");
+    ssh_close(&mut tr.session);
+    check(tr.session.fd < 0, "closed");
+
+    # a known host key that differs is refused; the right one is accepted
+    $var: SshSession s2 <- SshSession { fd: 0 - 1, inbuf: [], seq_out: 0, seq_in: 0, encrypted: false, strict: false, key_len: 16, key_out: [], key_in: [], mac_out: [], mac_in: [], ctr_out: [], ctr_in: [], session_id: [], host_key: [], next_channel: 0, timeout_ms: 5000 };
+    $var: $list[uint8] wrongkey <- [];
+    i <- 0;
+    $while (i < 32) { wrongkey.push(7); i <- i + 1; }
+    check(ssh_open(&mut s2, "127.0.0.1", 22222, 5000, &wrongkey, 2) == ERR_NETAUTO_HOST_KEY_MISMATCH, "wrong host key");
+    check(ssh_open(&mut s2, "127.0.0.1", 22222, 5000, &none, 0) == ERR_NETAUTO_HOST_KEY_MISMATCH, "reject policy with no known key");
+    $var: SshSession s3 <- SshSession { fd: 0 - 1, inbuf: [], seq_out: 0, seq_in: 0, encrypted: false, strict: false, key_len: 16, key_out: [], key_in: [], mac_out: [], mac_in: [], ctr_out: [], ctr_in: [], session_id: [], host_key: [], next_channel: 0, timeout_ms: 5000 };
+    check(ssh_open(&mut s3, "127.0.0.1", 22222, 5000, &none, 2) == 0, "second connection");
+    $var: $list[uint8] hk <- s3.host_key.clone();
+    ssh_close(&mut s3);
+    check(ssh_open(&mut s3, "127.0.0.1", 22222, 5000, &hk, 0) == 0, "right host key");
+    check(ssh_auth_ed25519(&mut s3, &wrong, &seed) == ERR_NETAUTO_AUTH_FAILED, "unknown user refused");
+    ssh_close(&mut s3);
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

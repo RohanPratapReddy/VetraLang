@@ -48,8 +48,8 @@ Rigorous tests still to write: `ipaddress` comparison on generated networks (col
 
 | Section | Status | Notes |
 | :--- | :--- | :--- |
-| 2 paramiko SSH2 and SFTP | blocked | stubs |
-| 3A Netmiko | subset | platform table (12 detailed platforms, 47 extended names), prompt and paging handling, error line detection, redaction; connection and file transfer blocked |
+| 2 paramiko SSH2 and SFTP | subset | `automation_ssh_client`: SSH 2 client over TCP, see the SSH client section below; SFTP not built |
+| 3A Netmiko | subset | platform table (12 detailed platforms, 47 extended names), prompt and paging handling, error line detection, redaction; connection over `SshTransport` (exec channel, not an interactive shell); file transfer not built |
 | mock device, runner, Nornir style runner, NETCONF session machine, async session, table cells | done | `automation` (trait, closures, async, float64 retry schedule); real transports stay stubs |
 | 3B NAPALM | subset | driver name map and the transaction state machine; getters, compare, commit blocked |
 | 4 Nornir, scrapli, TextFSM | subset | Nornir style runner with closures done; TextFSM engine and scrapli blocked (cell split only) |
@@ -82,3 +82,9 @@ Rigorous tests still to write: selector conformance corpus (web-platform-tests s
 | seal and encryption | done | through the value container envelope; tests flip every bit |
 | adapters taking the offset based structs of this module directly | subset | the adapters take logical fields; callers pass slices of their buffers |
 | streaming of bodies above the struct body limit (2^24 bits) | specified | refused with `ERR_VALUE_CONTAINER_LIMIT_EXCEEDED`; chunked bodies are for a later extension |
+
+## SSH client (`automation/ssh_client.vtra`, test `tests/vdk/vlib_run/ssh_client_test.vtra`)
+
+Built: version exchange, algorithm lists, curve25519-sha256 key exchange with the strict kex extension, ssh-ed25519 host key (signature verified, pinned key or policy), aes256-ctr and aes128-ctr, hmac-sha2-256 (encrypt and MAC), packets in both directions with sequence numbers, MAC checks, ignore, debug and extension info messages passed over; password and Ed25519 public key authentication; exec channels (several one after another on one connection), standard output and standard error, exit status, window adjustment for large output; `SshTransport` as the `NaTransport` of the device runner. Checked against OpenSSH 10.2 on loopback (the session part of the test runs only when an sshd listens on 127.0.0.1:22222 and says so when it is skipped).
+
+Not built: interactive shells and pseudo terminals (so no prompt driven Netmiko sessions: `na_run_command` still strips the prompt of the mock device), SFTP, port forwarding, agent forwarding, keyboard interactive authentication, RSA and ECDSA keys, certificates, chacha20-poly1305 and the GCM ciphers, curve448, ecdh-nistp, diffie-hellman groups, sha1 macs, compression, re-keying during a session (a server that asks for it is not answered), known_hosts file parsing, encrypted or OpenSSH-format private key files (the Ed25519 key is passed as its 32 byte seed), IPv6 and host names (the socket layer takes dotted IPv4 or `localhost`), keep-alives. A packet's AES key schedule is recomputed for every packet (slow for bulk data: 300 KB took well under a second here, not tuned).
