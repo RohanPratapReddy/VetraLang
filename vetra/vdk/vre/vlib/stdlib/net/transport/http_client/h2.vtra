@@ -129,14 +129,43 @@ $fn: h2_fail(c: &mut H2Conn, code: uint64) -> int64 {
     $ret ERR_HTTP_H2_GOAWAY;
 }
 
+$fn: h2_find(c: &H2Conn, id: uint32) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < c.streams.len()) { $if (c.streams[i].id == id) { $ret i; } i += 1; }
+    $ret i;
+}
+# gives back what a stream holds
+$fn: h2_drop_stream(c: &mut H2Conn, i: uint64) -> void {
+    pack_release_fields(&mut c.streams[i].headers);
+    c.streams[i].body.release();
+    c.streams[i].pending.release();
+}
+# gives back everything the connection holds; read the results first
+$fn: h2_release(c: &mut H2Conn) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.streams.len()) { h2_drop_stream(c, i); i += 1; }
+    c.streams.release();
+    pack_table_release(&mut c.enc); pack_table_release(&mut c.dec);
+    c.input.release(); c.output.release(); c.block.release();
+    c.dead <- true;
+}
+# forgets a finished stream once its response was read, so that a long lived connection does not keep every response
+$fn: h2_forget(c: &mut H2Conn, id: uint32) -> void {
+    $var: uint64 at <- h2_find(c, id);
+    $var: uint64 i <- 0;
+    $if (at == c.streams.len() || !h2_done(c, id)) { $ret; }
+    h2_drop_stream(c, at);
+    $var: $list[H2Stream] kept <- [];
+    $while (i < c.streams.len()) { $if (i != at) { kept.push(c.streams[i]); } i += 1; }
+    c.streams.release();
+    c.streams <- kept;
+}
+
 $fn: h2_init(c: &mut H2Conn) -> void {
+    h2_release(c);
     $var: $list[uint8] p <- [];
     $var: $list[uint8] none <- [];
-    $var: $list[H2Stream] no_streams <- [];
-    $var: $list[uint8] no_input <- [];
-    $var: $list[uint8] no_output <- [];
-    $var: $list[uint8] no_block <- [];
-    c.streams <- no_streams; c.input <- no_input; c.output <- no_output; c.block <- no_block; c.block_end_stream <- false;
+    c.block_end_stream <- false;
     c.enc <- pack_table_new(4096); c.dec <- pack_table_new(4096);
     c.next_id <- 1; c.peer_frame <- 16384; c.peer_window <- 65535; c.peer_streams <- 100;
     c.send_window <- 65535; c.recv_window <- H2_CONN_WINDOW; c.consumed <- 0;
@@ -150,11 +179,6 @@ $fn: h2_init(c: &mut H2Conn) -> void {
     h2_window_update(c, 0, (H2_CONN_WINDOW - 65535) as uint64);
 }
 
-$fn: h2_find(c: &H2Conn, id: uint32) -> uint64 {
-    $var: uint64 i <- 0;
-    $while (i < c.streams.len()) { $if (c.streams[i].id == id) { $ret i; } i += 1; }
-    $ret i;
-}
 $fn: h2_open_count(c: &H2Conn) -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 n <- 0;
@@ -220,6 +244,7 @@ $fn: h2_request(c: &mut H2Conn, method: &[uint8], scheme: &[uint8], authority: &
         i += 1;
     }
     $var: $list[uint8] block <- pack_encode(&mut c.enc, &fields);
+    pack_release_fields(&mut fields);
     $var: uint32 sid <- c.next_id;
     c.next_id <- c.next_id + 2;
     $var: H2Stream st;
@@ -313,13 +338,14 @@ $fn: h2_finish_block(c: &mut H2Conn) -> int64 {
         Ok(f) => { fields <- f; },
         Err(e) => { ok <- false; }
     }
-    $var: $list[uint8] none <- [];
-    c.block <- none;
+    c.block.release();
     $if (!ok) { $ret h2_fail(c, H2_COMPRESSION_ERROR); }
     $var: uint64 i <- h2_find(c, id);
-    $if (c.streams[i].remote_closed || c.streams[i].reset != H2_NO_CODE || c.streams[i].failure != 0) { $ret 0; }
-    h2_accept_headers(c, i, &fields, end);
-    $if (end) { h2_end_remote(c, i); }
+    $if (i < c.streams.len() && !c.streams[i].remote_closed && c.streams[i].reset == H2_NO_CODE && c.streams[i].failure == 0) {
+        h2_accept_headers(c, i, &fields, end);
+        $if (end) { h2_end_remote(c, i); }
+    }
+    pack_release_fields(&mut fields);
     $ret 0;
 }
 $fn: h2_settings(c: &mut H2Conn, p: &$list[uint8], flags: uint64) -> int64 {
@@ -364,7 +390,8 @@ $fn: h2_data(c: &mut H2Conn, i: uint64, p: &$list[uint8], flags: uint64) -> int6
     $if (c.recv_window < 0) { $ret h2_fail(c, H2_FLOW_CONTROL_ERROR); }
     c.consumed <- c.consumed + n;
     $if (c.consumed >= (H2_CONN_WINDOW // 4) as uint64) { h2_window_update(c, 0, c.consumed); c.recv_window <- c.recv_window + c.consumed as int64; c.consumed <- 0; }
-    $if (c.streams[i].reset != H2_NO_CODE || c.streams[i].failure != 0) { $ret 0; }
+    # a stream that was forgotten: its bytes only count against the connection
+    $if (i == c.streams.len() || c.streams[i].reset != H2_NO_CODE || c.streams[i].failure != 0) { $ret 0; }
     $if (c.streams[i].remote_closed) { h2_stream_fault(c, i, H2_STREAM_CLOSED, ERR_HTTP_PROTOCOL); $ret 0; }
     $if (c.streams[i].status == 0) { h2_stream_fault(c, i, H2_PROTOCOL_ERROR, ERR_HTTP_PROTOCOL); $ret 0; }
     c.streams[i].recv_window <- c.streams[i].recv_window - n as int64;
@@ -415,6 +442,7 @@ $fn: h2_dispatch(c: &mut H2Conn, kind: uint64, flags: uint64, id: uint32, p: &$l
         c.peer_resets <- c.peer_resets + 1;
         $if (c.peer_resets > 100 + c.streams.len()) { $ret h2_fail(c, H2_ENHANCE_YOUR_CALM); }
         $var: uint64 code <- h2_read(p, 0, 4);
+        $if (i == c.streams.len()) { $ret 0; }
         $if (!c.streams[i].remote_closed && c.streams[i].failure == 0) {
             c.streams[i].reset <- code;
             $if (code == H2_REFUSED_STREAM) { c.streams[i].refused <- true; }
@@ -442,7 +470,7 @@ $fn: h2_dispatch(c: &mut H2Conn, kind: uint64, flags: uint64, id: uint32, p: &$l
             $if (n == 0) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
             c.send_window <- c.send_window + n;
             $if (c.send_window > H2_LARGEST_WINDOW) { $ret h2_fail(c, H2_FLOW_CONTROL_ERROR); }
-        } $else {
+        } $elif (i < c.streams.len()) {
             $if (n == 0) { h2_stream_fault(c, i, H2_PROTOCOL_ERROR, ERR_HTTP_PROTOCOL); $ret 0; }
             c.streams[i].send_window <- c.streams[i].send_window + n;
             $if (c.streams[i].send_window > H2_LARGEST_WINDOW) { h2_stream_fault(c, i, H2_FLOW_CONTROL_ERROR, ERR_HTTP_PROTOCOL); $ret 0; }
@@ -481,14 +509,15 @@ $fn: h2_feed(c: &mut H2Conn, data: &[uint8]) -> int64 {
     }
     $var: $list[uint8] rest <- [];
     $while (at < c.input.len()) { rest.push(c.input[at]); at += 1; }
+    c.input.release();
     c.input <- rest;
     $ret st;
 }
 $fn: h2_take_output(c: &mut H2Conn, out: &mut $list[uint8]) -> void {
     $var: uint64 i <- 0;
     $while (i < c.output.len()) { out.push(c.output[i]); i += 1; }
-    $var: $list[uint8] none <- [];
-    c.output <- none;
+    # assigning a new list to a field would not give the old storage back
+    c.output.release();
 }
 
 # ---- results

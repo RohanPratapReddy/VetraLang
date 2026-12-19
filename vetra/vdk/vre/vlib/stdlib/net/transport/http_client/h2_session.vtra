@@ -5,7 +5,8 @@ $lang: 6;
 #   hc_h2_open_via(url, &proxy, block_private, &s, &mut c, anchors, proxy_anchors, timeout_ms)          the same through a proxy tunnel
 #   h2_request(...) as often as wanted, then
 #   hc_h2_run(&s, &mut c, id, timeout_ms) -> int64    drives the connection until stream id is complete; answers h2_result
-#   hc_h2_close(&s, &mut c)
+#   hc_h2_close(&s, &mut c)                           closes and releases the connection; read the results first
+#   h2_forget(&mut c, id) after reading a response keeps a long lived connection small
 $import: ../../../crypto/secure_transport/session;
 $import: ../common;
 $import: ../socket;
@@ -67,5 +68,6 @@ $fn:"hc_h2_close"(&HcSession s, &mut H2Conn c) {
     h2_shutdown(c);
     $if (s.open == 1) { hc_h2_flush(s, c, 2000); }
     hc_close(s);
+    h2_release(c);
     $ret;
 }

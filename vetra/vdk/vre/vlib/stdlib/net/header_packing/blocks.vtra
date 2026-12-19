@@ -83,6 +83,18 @@ $fn: pack_same(a: &$list[uint8], b: &$list[uint8]) -> bool {
     $ret true;
 }
 
+# the compiler does not release lists held in structs: whoever owns a field list gives it back with these
+$fn: pack_release_fields(fields: &mut $list[PackField]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < fields.len()) { fields[i].name.release(); fields[i].value.release(); i <- i + 1; }
+    fields.release();
+}
+$fn: pack_table_release(t: &mut PackTable) -> void {
+    pack_release_fields(&mut t.entries);
+    t.used <- 0;
+    t.code.counts.release(); t.code.sorted.release(); t.code.words.release();
+}
+
 # drops the oldest entries until the used size is at most target
 $fn: pack_evict(t: &mut PackTable, target: uint64) -> void {
     $var: uint64 drop <- 0;
@@ -94,12 +106,15 @@ $fn: pack_evict(t: &mut PackTable, target: uint64) -> void {
     $var: $list[PackField] kept <- [];
     $var: uint64 i <- drop;
     $while (i < t.entries.len()) { kept.push(t.entries[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < drop) { t.entries[i].name.release(); t.entries[i].value.release(); i <- i + 1; }
+    t.entries.release();
     t.entries <- kept;
 }
 
 $fn: pack_insert(t: &mut PackTable, field: PackField) -> void {
     $var: uint64 size <- field.name.len() + field.value.len() + PACK_ENTRY_OVERHEAD;
-    $if (size > t.limit) { pack_evict(t, 0); $ret; }
+    $if (size > t.limit) { pack_evict(t, 0); $var: PackField gone <- field; gone.name.release(); gone.value.release(); $ret; }
     pack_evict(t, t.limit - size);
     t.entries.push(field);
     t.used <- t.used + size;
@@ -215,6 +230,7 @@ $fn: pack_decode(t: &mut PackTable, data: &[uint8], list_limit: uint64) -> Resul
             } $else {
                 $var: PackField named <- pack_lookup(t, index)?;
                 field.name <- named.name;
+                named.value.release();
             }
             field.value <- pack_read_text(t, data, &mut at, list_limit)?;
             field.sensitive <- (lead & 240) == 16;
