@@ -1,0 +1,44 @@
+$lang: 6;
+# line_cost_test.vtra : the explicit-mark line profiler with a simulated clock: the table (source read from a file written here), dump and load. Exit 0 on success.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: same(a: &$list[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() as uint64 != b.len) { $ret false; }
+    $while (i < b.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: main() -> int32 {
+    $var: LineProfile p;
+    $var: LineProfile q;
+    $var: uint64 id <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 t <- 0;
+    $var: $list[uint8] src <- h_bytes("fn demo\n  a = 1\n  loop\n    b = 2\n  end\n");
+    $if (!h_write_atomic("demo.src", &src, 420)) { $ret 1; }
+    $if (line_cost_add_function(&mut p, "demo", "demo.src", 1, &id) != 0) { $ret 2; }
+    line_cost_enable(&mut p);
+    line_cost_enter_at(&mut p, id);
+    line_cost_line_at(&mut p, 2, t);
+    t <- t + 10000;
+    $while (i < 3) {
+        line_cost_line_at(&mut p, 3, t);
+        t <- t + 2000;
+        line_cost_line_at(&mut p, 4, t);
+        t <- t + 28000;
+        i += 1;
+    }
+    line_cost_exit_at(&mut p, t);
+    $if (line_cost_exit_at(&mut p, t) != ERR_LINE_COST_INVALID_ARGUMENT) { $ret 3; }
+    $var: $list[uint8] out <- [];
+    line_cost_print_stats(&p, &mut out);
+    $var: str want <- "Timer unit: 1e-06 s\n\nTotal time: 0.000100 s\nFile: demo.src\nFunction: demo at line 1\n\nLine #      Hits         Time  Per Hit   % Time  Line Contents\n==============================================================\n     1                                           fn demo\n     2         1         10.0     10.0     10.0    a = 1\n     3         3          6.0      2.0      6.0    loop\n     4         3         84.0     28.0     84.0      b = 2\n\n";
+    $if (!same(&out, want)) { h_out_bytes(&out); $ret 4; }
+    $if (line_cost_dump_stats(&p, "line.stats") != 0) { $ret 5; }
+    $if (line_cost_load_stats(&mut q, "line.stats") != 0 || line_cost_load_stats(&mut q, "line.stats") != 0) { $ret 6; }
+    $var: $list[uint8] out2 <- [];
+    line_cost_print_stats(&q, &mut out2);
+    $var: str want2 <- "Timer unit: 1e-06 s\n\nTotal time: 0.000200 s\nFile: demo.src\nFunction: demo at line 1\n\nLine #      Hits         Time  Per Hit   % Time  Line Contents\n==============================================================\n     1                                           fn demo\n     2         2         20.0     10.0     10.0    a = 1\n     3         6         12.0      2.0      6.0    loop\n     4         6        168.0     28.0     84.0      b = 2\n\n";
+    $if (!same(&out2, want2)) { h_out_bytes(&out2); $ret 7; }
+    $ret 0;
+}

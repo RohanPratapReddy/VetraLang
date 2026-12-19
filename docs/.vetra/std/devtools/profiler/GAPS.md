@@ -82,28 +82,17 @@ The language has no profile hook or sampler thread, so functions are marked expl
 
 ## Part `line_cost` (converted from line_profiler)
 
-Statuses: `built`, `subset`, `stub`, `out-of-scope`. Small gate: `tests/stdlib/line_cost_profiler`.
+The language has no trace hook, so lines are marked explicitly (`line_cost_line` on a `LineProfile`). Checked by `tests/vdk/vlib_run/line_cost_test.vtra`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `LineProfiler.add_function` | stub | `line_cost_add_function` |
-| `LineProfiler.enable`, `disable`, `enable_by_count`, `disable_by_count` | stub | trace hook |
-| `LineProfiler.__call__`, `wrap_function`, `wrap_generator`, `wrap_coroutine` | out-of-scope | decorator wrapping |
-| `LineProfiler.run`, `runctx`, `runcall` | stub | `line_cost_run` |
-| `LineProfiler.print_stats`, `get_stats`, `dump_stats` | stub | `line_cost_print_stats`, `line_cost_dump_stats` |
-| `LineStats` (`timings`, `unit`) | subset | time arithmetic built, record is caller arrays |
-| `show_func`, `show_text`, `load_stats` | stub | `line_cost_load_stats`, text rendering |
-| timer unit conversion | built | `line_cost_ticks_to_ns`, `LINE_COST_DEFAULT_UNIT_NS` |
-| `% Time` column | built | `line_cost_percent_permille` |
-| `Per Hit` column | built | `line_cost_per_hit` |
-| `Hits`, `Time` aggregation across runs | built | `line_cost_merge` |
-| hottest line, total time | built | `line_cost_hottest_line`, `line_cost_total_time` |
-| `kernprof` command | stub | `line_cost_runner_main` |
-| `kernprof -l`, `-v`, `-o`, `-z`, `-b`, `-p`, `-s`, `-c`, `-r`, `-i`, `-q` | stub | runner options |
-| `@profile` builtin injection, `LINE_PROFILE=1`, `profile` explicit profiler | stub | start-up hooks |
-| `line_profiler.autoprofile`, `--prof-mod`, `--prof-imports` | out-of-scope | AST rewriting of the target |
-| `pyproject.toml` `[tool.line_profiler]` | out-of-scope | TOML config file |
-| `%lprun`, `%%lprun_all`, `load_ext line_profiler` | out-of-scope | notebook front end |
+| `LineProfiler.add_function`, `enable`, `disable` | built | explicit function registration |
+| collection of line hits and times | subset | explicit marks; time to the next mark in the same function, callees included |
+| `print_stats` table | built | line_profiler column layout, microseconds, source read from the file |
+| `dump_stats`, `load_stats`, stats addition | subset | own text file (`LINESTATS 1`), not pickle |
+| `kernprof -l -v` viewing | subset | `line_cost_runner_main(statsfile)` prints a dumped file |
+| timer unit, `% Time`, `Per Hit`, merge, hottest line, total | built | `stats.vtra` |
+| `run`, `runcall`, decorators, `kernprof` script runner, autoprofile, IPython magics, TOML config | out-of-scope | need a trace hook, callables or a host application |
 
 ## Part `line_resource` (converted from scalene)
 

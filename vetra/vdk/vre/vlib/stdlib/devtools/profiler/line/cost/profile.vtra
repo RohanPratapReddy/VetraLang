@@ -1,0 +1,197 @@
+$lang: 6;
+# line_cost_profile.vtra : a line profiler (line_profiler and kernprof) for programs that mark their lines: line_cost_line(n) before each statement of interest.
+# The language has no trace hook, so the marks are explicit. As line_profiler does, the time from one mark to the next in the same function belongs to the first line, callees included.
+#   line_cost_add_function(&mut p, "name", "source path", first line, &id)
+#   line_cost_enable / _disable(&mut p)
+#   line_cost_enter(&mut p, id), line_cost_line(&mut p, n), line_cost_exit(&mut p)
+#   line_cost_print_stats(&p, &mut out)        "Line #  Hits  Time  Per Hit  % Time  Line Contents", time in microseconds; the source is read from the path
+#   line_cost_dump_stats(&p, path) / line_cost_load_stats(&mut p, path)   load adds to what p holds
+#   line_cost_runner_main(args "statsfile")    prints a dumped file
+$import: ./errors;
+$import: ./stats;
+$import: ../../probe;
+$import: ../../../../../tools/tool_support/host_io::*;
+
+$struct:LineProfile {
+    $list[$list[uint8]] fn_name;
+    $list[$list[uint8]] fn_file;
+    $list[uint64] fn_first;
+    $list[uint64] r_fn;       # one row per (function, line) that was hit
+    $list[uint64] r_line;
+    $list[uint64] r_hits;
+    $list[uint64] r_ns;
+    $list[uint64] s_fn;       # open activations
+    $list[uint64] s_row;      # row of the line now running, plus 1 (0: none)
+    $list[uint64] s_since;
+    bool enabled;
+}
+
+$fn:"line_cost_add_function"(&mut LineProfile p, &[uint8] name, &[uint8] file, uint64 first_line, &uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $if (first_line == 0 || name.len() == 0) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    $while (i < p.fn_name.len()) {
+        $if (probe_same(&p.fn_name[i], name) && probe_same(&p.fn_file[i], file) && p.fn_first[i] == first_line) { *id <- i; $ret 0; }
+        i += 1;
+    }
+    p.fn_name.push(probe_copy(name)); p.fn_file.push(probe_copy(file)); p.fn_first.push(first_line);
+    *id <- i;
+    $ret 0;
+}
+$fn:"line_cost_enable"(&mut LineProfile p) -> void { p.enabled <- true; }
+$fn:"line_cost_disable"(&mut LineProfile p) -> void { p.enabled <- false; }
+$fn:"line_cost_row"(&mut LineProfile p, uint64 f, uint64 line) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < p.r_fn.len()) { $if (p.r_fn[i] == f && p.r_line[i] == line) { $ret i; } i += 1; }
+    p.r_fn.push(f); p.r_line.push(line); p.r_hits.push(0); p.r_ns.push(0);
+    $ret i;
+}
+$fn:"line_cost_close"(&mut LineProfile p, uint64 now) -> void {
+    $var: uint64 n <- p.s_fn.len() as uint64;
+    $var: uint64 row <- p.s_row[n - 1];
+    $if (row > 0 && now > p.s_since[n - 1]) { p.r_ns[row - 1] <- p.r_ns[row - 1] + (now - p.s_since[n - 1]); }
+}
+$fn:"line_cost_enter_at"(&mut LineProfile p, uint64 id) -> int64 {
+    $if (!p.enabled) { $ret 0; }
+    $if (id >= p.fn_name.len() as uint64) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    p.s_fn.push(id); p.s_row.push(0); p.s_since.push(0);
+    $ret 0;
+}
+$fn:"line_cost_line_at"(&mut LineProfile p, uint64 line, uint64 now) -> int64 {
+    $var: uint64 n <- p.s_fn.len() as uint64;
+    $var: uint64 row <- 0;
+    $if (!p.enabled) { $ret 0; }
+    $if (n == 0 || line < p.fn_first[p.s_fn[n - 1]]) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    line_cost_close(p, now);
+    row <- line_cost_row(p, p.s_fn[n - 1], line);
+    p.r_hits[row] <- p.r_hits[row] + 1;
+    p.s_row[n - 1] <- row + 1;
+    p.s_since[n - 1] <- now;
+    $ret 0;
+}
+$fn:"line_cost_exit_at"(&mut LineProfile p, uint64 now) -> int64 {
+    $if (!p.enabled) { $ret 0; }
+    $if (p.s_fn.len() == 0) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    line_cost_close(p, now);
+    p.s_fn.pop(); p.s_row.pop(); p.s_since.pop();
+    $ret 0;
+}
+$fn:"line_cost_enter"(&mut LineProfile p, uint64 id) -> int64 { $ret line_cost_enter_at(p, id); }
+$fn:"line_cost_line"(&mut LineProfile p, uint64 line) -> int64 { $ret line_cost_line_at(p, line, probe_now_ns()); }
+$fn:"line_cost_exit"(&mut LineProfile p) -> int64 { $ret line_cost_exit_at(p, probe_now_ns()); }
+
+# nanoseconds as microseconds with one decimal
+$fn:"line_cost_units"(&mut $list[uint8] out, uint64 ns, uint64 width) -> void { probe_fixed(out, (ns + 50) // 100, 1, width); }
+# the source line n (1 based) of data, without its line feed
+$fn:"line_cost_source"(&$list[uint8] data, uint64 n, &mut $list[uint8] out) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 1;
+    $while (i < data.len() as uint64 && line < n) { $if (data[i] == 10) { line += 1; } i += 1; }
+    $while (i < data.len() as uint64 && data[i] != 10) { out.push(data[i]); i += 1; }
+}
+$fn:"line_cost_print_stats"(&LineProfile p, &mut $list[uint8] out) -> int64 {
+    $var: uint64 f <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 per <- 0;
+    probe_text(out, "Timer unit: 1e-06 s\n\n");
+    $while (f < p.fn_name.len()) {
+        total <- 0; last <- 0; i <- 0;
+        $while (i < p.r_fn.len()) { $if (p.r_fn[i] == f) { total += p.r_ns[i]; $if (p.r_line[i] > last) { last <- p.r_line[i]; } } i += 1; }
+        $if (last > 0) {
+            $var: $list[uint8] data <- [];
+            $var: bool have <- probe_read_file(p.fn_file[f][0:p.fn_file[f].len()], &mut data);
+            probe_text(out, "Total time: "); probe_fixed(out, (total + 500) // 1000, 6, 0); probe_text(out, " s\nFile: "); probe_bytes(out, &p.fn_file[f]);
+            probe_text(out, "\nFunction: "); probe_bytes(out, &p.fn_name[f]); probe_text(out, " at line "); probe_u64(out, p.fn_first[f]);
+            probe_text(out, "\n\nLine #      Hits         Time  Per Hit   % Time  Line Contents\n==============================================================\n");
+            n <- p.fn_first[f];
+            $while (n <= last) {
+                row <- 0; i <- 0;
+                $while (i < p.r_fn.len()) { $if (p.r_fn[i] == f && p.r_line[i] == n) { row <- i + 1; } i += 1; }
+                probe_fixed(out, n, 0, 6); out.push(32);
+                $if (row > 0) {
+                    probe_fixed(out, p.r_hits[row - 1], 0, 9); out.push(32);
+                    line_cost_units(out, p.r_ns[row - 1], 12); out.push(32);
+                    line_cost_per_hit(p.r_ns[row - 1], p.r_hits[row - 1], &per);
+                    line_cost_units(out, per, 8); out.push(32);
+                    $if (total > 0) { probe_fixed(out, (p.r_ns[row - 1] * 1000 + total // 2) // total, 1, 8); } $else { probe_pad(out, "0.0", 8); }
+                } $else {
+                    probe_pad(out, "", 9 + 1 + 12 + 1 + 8 + 1 + 8);
+                }
+                probe_text(out, "  ");
+                $if (have) { line_cost_source(&data, n, out); }
+                out.push(10);
+                n += 1;
+            }
+            out.push(10);
+        }
+        f += 1;
+    }
+    $ret 0;
+}
+# "LINESTATS 1", then "U first name<TAB>file" per function and "L function line hits ns" rows
+$fn:"line_cost_dump_stats"(&LineProfile p, &[uint8] path) -> int64 {
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    probe_text(&mut d, "LINESTATS 1\n");
+    $while (i < p.fn_name.len()) {
+        probe_text(&mut d, "U "); probe_u64(&mut d, p.fn_first[i]); d.push(32); probe_bytes(&mut d, &p.fn_name[i]); d.push(9); probe_bytes(&mut d, &p.fn_file[i]); d.push(10);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < p.r_fn.len()) {
+        probe_text(&mut d, "L "); probe_u64(&mut d, p.r_fn[i]); d.push(32); probe_u64(&mut d, p.r_line[i]); d.push(32);
+        probe_u64(&mut d, p.r_hits[i]); d.push(32); probe_u64(&mut d, p.r_ns[i]); d.push(10);
+        i += 1;
+    }
+    $if (!probe_write_file(path, &d)) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    $ret 0;
+}
+$fn:"line_cost_load_stats"(&mut LineProfile p, &[uint8] path) -> int64 {
+    $var: $list[uint8] d <- [];
+    $var: $list[uint64] map <- [];
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 row <- 0;
+    $var: uint64 k <- 0;
+    $var: uint8 kind <- 0;
+    $if (!probe_read_file(path, &mut d)) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    $var: $list[uint8] head <- probe_rest(&d, &at);
+    $if (!probe_same(&head, "LINESTATS 1")) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    n <- d.len() as uint64;
+    $while (at < n) {
+        kind <- d[at]; at += 1;
+        $if (kind == 'U') {
+            $if (!probe_parse_u64(&d, &at, &a)) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+            $var: $list[uint8] rest <- probe_rest(&d, &at);
+            k <- 0;
+            $while (k < rest.len() as uint64 && rest[k] != 9) { k += 1; }
+            $if (k >= rest.len() as uint64) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+            $if (line_cost_add_function(p, rest[0:k], rest[k + 1:rest.len()], a, &id) != 0) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+            map.push(id);
+        } $elif (kind == 'L') {
+            $if (!probe_parse_u64(&d, &at, &a) || !probe_parse_u64(&d, &at, &b) || !probe_parse_u64(&d, &at, &c) || !probe_parse_u64(&d, &at, &t)) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+            $if (a >= map.len() as uint64) { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+            row <- line_cost_row(p, map[a], b);
+            p.r_hits[row] <- p.r_hits[row] + c; p.r_ns[row] <- p.r_ns[row] + t;
+            $if (at < n && d[at] == 10) { at += 1; }
+        } $else { $ret ERR_LINE_COST_INVALID_ARGUMENT; }
+    }
+    $ret 0;
+}
+$fn:"line_cost_runner_main"(&[uint8] args) -> int64 {
+    $var: LineProfile p;
+    $var: $list[uint8] out <- [];
+    $var: int64 st <- line_cost_load_stats(&mut p, args);
+    $if (st != 0) { $ret st; }
+    line_cost_print_stats(&p, &mut out);
+    h_out_bytes(&out);
+    $ret 0;
+}
