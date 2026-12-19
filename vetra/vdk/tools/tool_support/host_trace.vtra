@@ -1,0 +1,48 @@
+$lang: 6;
+# host_trace.vtra : reading a running process: ptrace stop and registers, and its memory through /proc/PID/mem. x86_64 Linux (the system call numbers and the register layout are that target's).
+# It lives under tools/ because $sys_call is a host word. Tracing needs the permission ptrace asks for (a child of the caller, or CAP_SYS_PTRACE).
+$import: ./host_io::*;
+$const: uint64 HTR_REG_COUNT <- 27;
+$const: uint64 HTR_REG_RBP <- 4;
+$const: uint64 HTR_REG_RIP <- 16;
+$const: uint64 HTR_REG_RSP <- 19;
+
+# stops one thread without sending it a signal (PTRACE_SEIZE, PTRACE_INTERRUPT); false when it cannot be traced or has ended.
+# A signal that arrives first is reported in sig, to be handed back on detach.
+$fn: htr_stop(tid: uint64, sig: &uint64) -> bool {
+    $var: ptr word <- $sys_mmap(4096) as ptr;
+    $var: bool ok <- false;
+    *sig <- 0;
+    $if ($sys_call(101, 16902, tid, 0, 0) == 0) {
+        $if ($sys_call(101, 16903, tid, 0, 0) == 0 && $sys_call(61, tid, word, 1073741824, 0) == tid as int64) {
+            $var: uint64 st <- load_u32(word) as uint64;
+            $if ((st & 255) == 127) {
+                ok <- true;
+                $if (st // 65536 != 128) { *sig <- (st // 256) & 255; }
+            }
+        }
+        $if (!ok) { $sys_call(101, 17, tid, 0, 0); }
+    }
+    $sys_munmap(word, 4096);
+    $ret ok;
+}
+$fn: htr_resume(tid: uint64, sig: uint64) -> void { $sys_call(101, 17, tid, 0, sig); }
+# the instruction, frame and stack pointers of a stopped thread
+$fn: htr_registers(tid: uint64, rip: &uint64, rbp: &uint64, rsp: &uint64) -> bool {
+    $var: Arr[uint64:27] regs;
+    $if ($sys_call(101, 12, tid, 0, &regs[0]) != 0) { $ret false; }
+    *rip <- regs[HTR_REG_RIP]; *rbp <- regs[HTR_REG_RBP]; *rsp <- regs[HTR_REG_RSP];
+    $ret true;
+}
+$fn: htr_open_memory(path: str) -> int64 { $ret $sys_open(h_cstr(path), 0, 0); }
+$fn: htr_close(fd: int64) -> void { $sys_close(fd); }
+# reads up to n bytes at addr; returns the count, negative on failure
+$fn: htr_read(fd: int64, addr: uint64, to: ptr, n: uint64) -> int64 { $ret $sys_call(17, fd, to, n, addr); }
+$fn: htr_read_u64(fd: int64, addr: uint64, v: &uint64) -> bool {
+    $var: Arr[uint64:1] w;
+    w[0] <- 0;
+    $if ($sys_call(17, fd, &w[0], 8, addr) != 8) { $ret false; }
+    *v <- w[0];
+    $ret true;
+}
+$export: $all;

@@ -1,0 +1,530 @@
+$lang: 6;
+# stack_sampler_spy.vtra : py-spy for native processes on x86_64 Linux: each thread is stopped with ptrace, its frame pointer chain is walked and the addresses are named from the ELF symbol tables.
+# A program built without frame pointers shows only the function it is in; a file without symbols shows as [file+0xoffset].
+#   stack_sampler_native_unwind(pid, tid, &mut addrs)                 innermost first
+#   stack_sampler_dump(pid, &mut out)                                 the stack of every thread now
+#   stack_sampler_sample(pid, rate_hz, duration_ms, &mut samples)     folded stacks with counts
+#   stack_sampler_record(pid, rate_hz, duration_ms, path)             writes the folded file ("outer;inner count")
+#   stack_sampler_top(pid, rate_hz, duration_ms, &mut out)            table of own and total percent per function
+#   stack_sampler_render_flamegraph(&samples, &mut out)               SVG
+#   stack_sampler_render_viewer_json(&samples, &mut out)              speedscope "sampled" profile
+$import: ./errors;
+$import: ./target;
+$import: ../probe;
+$import: ../../../../tools/tool_support/host_io::*;
+$import: ../../../../tools/tool_support/host_trace::*;
+
+$const: uint64 STACK_SAMPLER_MAX_DEPTH <- 128;
+$const: uint64 STACK_SAMPLER_MAX_ELF <- 268435456;
+
+$struct:StackSamples {
+    $list[$list[uint8]] stacks;    # outer;inner
+    $list[uint64] counts;
+    uint64 total;
+}
+# the executable mappings of a process and the function symbols of their files
+$struct:StackSymbols {
+    $list[uint64] start;
+    $list[uint64] end;
+    $list[uint64] offset;
+    $list[uint64] file;            # index into files
+    $list[$list[uint8]] files;
+    $list[uint64] loaded;          # 0 not yet read, 1 read
+    $list[uint64] sym_file;
+    $list[uint64] sym_value;
+    $list[uint64] sym_size;
+    $list[$list[uint8]] sym_name;
+    $list[uint64] load_file;       # PT_LOAD: file offset, address, size
+    $list[uint64] load_off;
+    $list[uint64] load_vaddr;
+    $list[uint64] load_size;
+}
+
+$fn:"stack_sampler_read_process_memory"(uint64 pid, uint64 addr, &[uint8] out) -> int64 {
+    $var: $list[uint8] path <- [];
+    $var: Arr[uint8:4096] chunk;
+    $var: uint64 done <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 want <- 0;
+    $var: int64 got <- 0;
+    probe_text(&mut path, "/proc/"); probe_u64(&mut path, pid); probe_text(&mut path, "/mem");
+    $var: int64 fd <- htr_open_memory(h_str_range(&path, 0, path.len() as uint64));
+    $if (fd < 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $while (done < out.len()) {
+        want <- out.len() - done;
+        $if (want > 4096) { want <- 4096; }
+        got <- htr_read(fd, addr + done, &chunk[0] as ptr, want);
+        $if (got <= 0) { htr_close(fd); $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+        i <- 0; $while (i < got as uint64) { out[done + i] <- chunk[i]; i += 1; }
+        done <- done + got as uint64;
+    }
+    htr_close(fd);
+    $ret 0;
+}
+
+$fn:"stack_sampler_le"(&$list[uint8] d, uint64 at, uint64 n) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- n;
+    $if (at > d.len() as uint64 || n > d.len() as uint64 - at) { $ret 0; }
+    $while (i > 0) { i -= 1; v <- v * 256 + d[at + i] as uint64; }
+    $ret v;
+}
+# function symbols and loadable segments of a 64 bit little endian ELF file
+$fn:"stack_sampler_load_elf"(&mut StackSymbols s, uint64 f) -> void {
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 ph <- 0;
+    $var: uint64 sh <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 sec <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 ent <- 0;
+    $var: uint64 link <- 0;
+    $var: uint64 strs <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 name <- 0;
+    $var: uint64 k <- 0;
+    s.loaded[f] <- 1;
+    $if (s.files[f].len() == 0 || s.files[f][0] != '/') { $ret; }
+    $if (h_read_file_follow(h_str_range(&s.files[f], 0, s.files[f].len() as uint64), STACK_SAMPLER_MAX_ELF, &mut d) < 0) { $ret; }
+    $if (d.len() < 64 || d[0] != 127 || d[1] != 'E' || d[2] != 'L' || d[3] != 'F' || d[4] != 2 || d[5] != 1) { $ret; }
+    ph <- stack_sampler_le(&d, 32, 8); n <- stack_sampler_le(&d, 56, 2);
+    $while (i < n) {
+        at <- ph + i * stack_sampler_le(&d, 54, 2);
+        $if (stack_sampler_le(&d, at, 4) == 1) {
+            s.load_file.push(f); s.load_off.push(stack_sampler_le(&d, at + 8, 8)); s.load_vaddr.push(stack_sampler_le(&d, at + 16, 8)); s.load_size.push(stack_sampler_le(&d, at + 32, 8));
+        }
+        i += 1;
+    }
+    sh <- stack_sampler_le(&d, 40, 8); n <- stack_sampler_le(&d, 60, 2);
+    # .symtab (2) when the file has one, else .dynsym (11)
+    i <- 0; sec <- 0; kind <- 0;
+    $while (i < n) {
+        at <- sh + i * stack_sampler_le(&d, 58, 2);
+        k <- stack_sampler_le(&d, at + 4, 4);
+        $if (k == 2 || (k == 11 && kind != 2)) { sec <- at; kind <- k; }
+        i += 1;
+    }
+    $if (kind == 0) { $ret; }
+    off <- stack_sampler_le(&d, sec + 24, 8); size <- stack_sampler_le(&d, sec + 32, 8); link <- stack_sampler_le(&d, sec + 40, 4); ent <- stack_sampler_le(&d, sec + 56, 8);
+    strs <- stack_sampler_le(&d, sh + link * stack_sampler_le(&d, 58, 2) + 24, 8);
+    $if (ent < 24 || off > d.len() as uint64 || size > d.len() as uint64 - off) { $ret; }
+    j <- 0;
+    $while (j + ent <= size) {
+        at <- off + j;
+        # STT_FUNC with an address
+        $if ((d[at + 4] & 15) == 2 && stack_sampler_le(&d, at + 8, 8) != 0) {
+            name <- strs + stack_sampler_le(&d, at, 4);
+            $var: $list[uint8] text <- [];
+            $while (name < d.len() as uint64 && d[name] != 0 && text.len() < 256) { text.push(d[name]); name += 1; }
+            $if (text.len() > 0) {
+                s.sym_file.push(f); s.sym_value.push(stack_sampler_le(&d, at + 8, 8)); s.sym_size.push(stack_sampler_le(&d, at + 16, 8)); s.sym_name.push(text);
+            }
+        }
+        j <- j + ent;
+    }
+}
+$fn:"stack_sampler_load_maps"(uint64 pid, &mut StackSymbols s) -> int64 {
+    $var: $list[uint8] path <- [];
+    $var: $list[uint8] d <- [];
+    $var: uint64 at <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 perms <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 spaces <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 i <- 0;
+    probe_text(&mut path, "/proc/"); probe_u64(&mut path, pid); probe_text(&mut path, "/maps");
+    $if (h_read_file_follow(h_str_range(&path, 0, path.len() as uint64), 16777216, &mut d) < 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $while (at < d.len() as uint64) {
+        $var: $list[uint8] line <- probe_rest(&d, &at);
+        $if (stack_sampler_parse_maps_line(line[0:line.len()], &a, &b, &perms) != 0) { $ret ERR_STACK_SAMPLER_PARSE_FAILED; }
+        $if ((perms & STACK_SAMPLER_PERM_X) != 0) {
+            # "range perms offset dev inode   path"
+            k <- 0; spaces <- 0; off <- 0;
+            $while (k < line.len() as uint64 && spaces < 2) { $if (line[k] == 32) { spaces += 1; } k += 1; }
+            $while (k < line.len() as uint64 && line[k] != 32) { off <- off * 16 + stack_sampler_hexval(line[k] as uint64) as uint64; k += 1; }
+            spaces <- 0;
+            $while (k < line.len() as uint64 && spaces < 3) { $if (line[k] == 32) { spaces += 1; } k += 1; }
+            $while (k < line.len() as uint64 && line[k] == 32) { k += 1; }
+            f <- s.files.len() as uint64; i <- 0;
+            $while (i < s.files.len() as uint64) { $if (probe_same(&s.files[i], line[k:line.len()])) { f <- i; } i += 1; }
+            $if (f == s.files.len() as uint64) { s.files.push(probe_copy(line[k:line.len()])); s.loaded.push(0); }
+            s.start.push(a); s.end.push(b); s.offset.push(off); s.file.push(f);
+        }
+    }
+    $ret 0;
+}
+$fn:"stack_sampler_mapping"(&StackSymbols s, uint64 addr, &uint64 at) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.start.len()) { $if (addr >= s.start[i] && addr < s.end[i]) { *at <- i; $ret true; } i += 1; }
+    $ret false;
+}
+$fn:"stack_sampler_hex_text"(&mut $list[uint8] out, uint64 v) -> void {
+    $var: uint64 d <- v % 16;
+    $if (v >= 16) { stack_sampler_hex_text(out, v // 16); }
+    $if (d < 10) { out.push('0' + d as uint8); } $else { out.push('a' + (d - 10) as uint8); }
+}
+# the function at addr, else [file+0xoffset], else [0xaddr]
+$fn:"stack_sampler_name"(&mut StackSymbols s, uint64 addr, &mut $list[uint8] out) -> void {
+    $var: uint64 m <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 vaddr <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 best <- 0;
+    $var: uint64 slash <- 0;
+    $var: bool found <- false;
+    $if (!stack_sampler_mapping(s, addr, &m)) { probe_text(out, "[0x"); stack_sampler_hex_text(out, addr); out.push(']'); $ret; }
+    f <- s.file[m];
+    $if (s.loaded[f] == 0) { stack_sampler_load_elf(s, f); }
+    off <- addr - s.start[m] + s.offset[m];
+    vaddr <- off;
+    $while (i < s.load_file.len()) {
+        $if (s.load_file[i] == f && off >= s.load_off[i] && off - s.load_off[i] < s.load_size[i]) { vaddr <- off - s.load_off[i] + s.load_vaddr[i]; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < s.sym_file.len()) {
+        $if (s.sym_file[i] == f && s.sym_value[i] <= vaddr && (s.sym_size[i] == 0 || vaddr - s.sym_value[i] < s.sym_size[i])) {
+            $if (!found || s.sym_value[i] > s.sym_value[best]) { best <- i; found <- true; }
+        }
+        i += 1;
+    }
+    $if (found) { probe_bytes(out, &s.sym_name[best]); $ret; }
+    i <- 0;
+    $while (i < s.files[f].len() as uint64) { $if (s.files[f][i] == '/') { slash <- i + 1; } i += 1; }
+    out.push('[');
+    i <- slash; $while (i < s.files[f].len() as uint64) { out.push(s.files[f][i]); i += 1; }
+    probe_text(out, "+0x"); stack_sampler_hex_text(out, vaddr); out.push(']');
+}
+# the addresses of a stopped thread, innermost first
+$fn:"stack_sampler_walk"(&StackSymbols s, int64 mem, uint64 tid, &mut $list[uint64] addrs) -> bool {
+    $var: uint64 rip <- 0;
+    $var: uint64 rbp <- 0;
+    $var: uint64 rsp <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 ret <- 0;
+    $var: uint64 m <- 0;
+    $if (!htr_registers(tid, &rip, &rbp, &rsp)) { $ret false; }
+    addrs.push(rip);
+    $if (rbp < rsp) { $ret true; }
+    $while ((addrs.len() as uint64) < STACK_SAMPLER_MAX_DEPTH && rbp != 0 && (rbp & 7) == 0) {
+        $if (!htr_read_u64(mem, rbp, &next) || !htr_read_u64(mem, rbp + 8, &ret)) { $break; }
+        $if (ret == 0 || !stack_sampler_mapping(s, ret - 1, &m)) { $break; }
+        addrs.push(ret - 1);
+        $if (next <= rbp) { $break; }
+        rbp <- next;
+    }
+    $ret true;
+}
+$fn:"stack_sampler_threads"(uint64 pid, &mut $list[uint64] tids) -> bool {
+    $var: $list[uint8] path <- [];
+    $var: $list[str] names <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    probe_text(&mut path, "/proc/"); probe_u64(&mut path, pid); probe_text(&mut path, "/task");
+    $if (!h_list_dir(h_str_range(&path, 0, path.len() as uint64), 100000, &mut names)) { $ret false; }
+    h_sort(&mut names);
+    $while (i < names.len() as uint64) {
+        $var: str n <- names[i];
+        v <- 0; k <- 0;
+        $while (k < n.len && n[k] >= '0' && n[k] <= '9') { v <- v * 10 + (n[k] - '0') as uint64; k += 1; }
+        $if (k == n.len && k > 0) { tids.push(v); }
+        i += 1;
+    }
+    $ret tids.len() > 0;
+}
+$fn:"stack_sampler_mem_fd"(uint64 pid) -> int64 {
+    $var: $list[uint8] path <- [];
+    probe_text(&mut path, "/proc/"); probe_u64(&mut path, pid); probe_text(&mut path, "/mem");
+    $ret htr_open_memory(h_str_range(&path, 0, path.len() as uint64));
+}
+# one stack of one thread: false when the thread cannot be stopped
+$fn:"stack_sampler_grab"(&StackSymbols s, int64 mem, uint64 tid, &mut $list[uint64] addrs) -> bool {
+    $var: uint64 sig <- 0;
+    $var: bool ok <- false;
+    $if (!htr_stop(tid, &sig)) { $ret false; }
+    ok <- stack_sampler_walk(s, mem, tid, addrs);
+    htr_resume(tid, sig);
+    $ret ok;
+}
+$fn:"stack_sampler_native_unwind"(uint64 pid, uint64 tid, &mut $list[uint64] addrs) -> int64 {
+    $var: StackSymbols s;
+    $var: int64 st <- stack_sampler_load_maps(pid, &mut s);
+    $if (st != 0) { $ret st; }
+    $var: int64 mem <- stack_sampler_mem_fd(pid);
+    $if (mem < 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $var: bool ok <- stack_sampler_grab(&s, mem, tid, addrs);
+    htr_close(mem);
+    $if (!ok) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $ret 0;
+}
+$fn:"stack_sampler_dump"(uint64 pid, &mut $list[uint8] out) -> int64 {
+    $var: StackSymbols s;
+    $var: $list[uint64] tids <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 got <- 0;
+    $var: int64 st <- stack_sampler_load_maps(pid, &mut s);
+    $if (st != 0) { $ret st; }
+    $if (!stack_sampler_threads(pid, &mut tids)) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $var: int64 mem <- stack_sampler_mem_fd(pid);
+    $if (mem < 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $while (i < tids.len() as uint64) {
+        $var: $list[uint64] addrs <- [];
+        $if (stack_sampler_grab(&s, mem, tids[i], &mut addrs)) {
+            probe_text(out, "Thread "); probe_u64(out, tids[i]); out.push(10);
+            j <- 0;
+            $while (j < addrs.len() as uint64) { probe_text(out, "    "); stack_sampler_name(&mut s, addrs[j], out); out.push(10); j += 1; }
+            got += 1;
+        }
+        i += 1;
+    }
+    htr_close(mem);
+    $if (got == 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $ret 0;
+}
+$fn:"stack_sampler_add"(&mut StackSamples r, &$list[uint8] stack, uint64 count) -> void {
+    $var: uint64 i <- 0;
+    r.total <- r.total + count;
+    $while (i < r.stacks.len()) { $if (probe_same(&r.stacks[i], stack[0:stack.len()])) { r.counts[i] <- r.counts[i] + count; $ret; } i += 1; }
+    r.stacks.push(probe_copy(stack[0:stack.len()])); r.counts.push(count);
+}
+# samples every thread at rate_hz until duration_ms have passed or the process has ended
+$fn:"stack_sampler_sample"(uint64 pid, uint64 rate_hz, uint64 duration_ms, &mut StackSamples r) -> int64 {
+    $var: StackSymbols s;
+    $var: uint64 interval <- 0;
+    $var: uint64 started <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 now <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: int64 st <- stack_sampler_interval_ns(rate_hz, &interval);
+    $if (st != 0) { $ret st; }
+    st <- stack_sampler_load_maps(pid, &mut s);
+    $if (st != 0) { $ret st; }
+    $var: int64 mem <- stack_sampler_mem_fd(pid);
+    $if (mem < 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    started <- probe_now_ns(); next <- started; now <- started;
+    $while (now - started < duration_ms * 1000000) {
+        $var: $list[uint64] tids <- [];
+        $var: uint64 got <- 0;
+        $if (!stack_sampler_threads(pid, &mut tids)) { $break; }
+        i <- 0;
+        $while (i < tids.len() as uint64) {
+            $var: $list[uint64] addrs <- [];
+            $var: $list[uint8] folded <- [];
+            $if (stack_sampler_grab(&s, mem, tids[i], &mut addrs)) {
+                j <- addrs.len() as uint64;
+                $while (j > 0) { j -= 1; stack_sampler_name(&mut s, addrs[j], &mut folded); $if (j > 0) { folded.push(';'); } }
+                stack_sampler_add(r, &folded, 1);
+                got += 1;
+            }
+            i += 1;
+        }
+        $if (got == 0) { $break; }
+        next <- next + interval;
+        now <- probe_now_ns();
+        $if (next > now) { probe_sleep_ns(next - now); now <- probe_now_ns(); }
+    }
+    htr_close(mem);
+    $if (r.total == 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $ret 0;
+}
+$fn:"stack_sampler_record"(uint64 pid, uint64 rate_hz, uint64 duration_ms, &[uint8] path) -> int64 {
+    $var: StackSamples r;
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $var: int64 st <- stack_sampler_sample(pid, rate_hz, duration_ms, &mut r);
+    $if (st != 0) { $ret st; }
+    $while (i < r.stacks.len()) { probe_bytes(&mut d, &r.stacks[i]); d.push(32); probe_u64(&mut d, r.counts[i]); d.push(10); i += 1; }
+    $if (!probe_write_file(path, &d)) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    $ret 0;
+}
+# the frame names of all stacks, and for each stack its frames as name indexes
+$fn:"stack_sampler_frames"(&StackSamples r, &mut $list[$list[uint8]] names, &mut $list[uint64] ids, &mut $list[uint64] first) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 f <- 0;
+    $while (i < r.stacks.len()) {
+        first.push(ids.len() as uint64);
+        a <- 0; k <- 0;
+        $while (k <= r.stacks[i].len() as uint64) {
+            $if (k == r.stacks[i].len() as uint64 || r.stacks[i][k] == ';') {
+                f <- names.len() as uint64; n <- 0;
+                $while (n < names.len() as uint64) { $if (probe_same(&names[n], r.stacks[i][a:k])) { f <- n; } n += 1; }
+                $if (f == names.len() as uint64) { names.push(probe_copy(r.stacks[i][a:k])); }
+                ids.push(f);
+                a <- k + 1;
+            }
+            k += 1;
+        }
+        i += 1;
+    }
+    first.push(ids.len() as uint64);
+}
+$fn:"stack_sampler_top"(uint64 pid, uint64 rate_hz, uint64 duration_ms, &mut $list[uint8] out) -> int64 {
+    $var: StackSamples r;
+    $var: int64 st <- stack_sampler_sample(pid, rate_hz, duration_ms, &mut r);
+    $if (st != 0) { $ret st; }
+    stack_sampler_table(&r, out);
+    $ret 0;
+}
+$fn:"stack_sampler_table"(&StackSamples r, &mut $list[uint8] out) -> void {
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[uint64] ids <- [];
+    $var: $list[uint64] first <- [];
+    $var: $list[uint64] own <- [];
+    $var: $list[uint64] total <- [];
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 x <- 0;
+    $var: bool seen <- false;
+    stack_sampler_frames(r, &mut names, &mut ids, &mut first);
+    $while (i < names.len() as uint64) { own.push(0); total.push(0); order.push(i); i += 1; }
+    i <- 0;
+    $while (i < r.stacks.len()) {
+        j <- first[i];
+        $while (j < first[i + 1]) {
+            seen <- false; k <- first[i];
+            $while (k < j) { $if (ids[k] == ids[j]) { seen <- true; } k += 1; }
+            $if (!seen) { total[ids[j]] <- total[ids[j]] + r.counts[i]; }
+            j += 1;
+        }
+        own[ids[first[i + 1] - 1]] <- own[ids[first[i + 1] - 1]] + r.counts[i];
+        i += 1;
+    }
+    i <- 1;
+    $while (i < order.len() as uint64) {
+        j <- i;
+        $while (j > 0 && (own[order[j]] > own[order[j - 1]] || (own[order[j]] == own[order[j - 1]] && total[order[j]] > total[order[j - 1]]))) { x <- order[j]; order[j] <- order[j - 1]; order[j - 1] <- x; j -= 1; }
+        i += 1;
+    }
+    probe_text(out, "samples: "); probe_u64(out, r.total); probe_text(out, "\n   %Own  %Total  function\n");
+    i <- 0;
+    $while (i < order.len() as uint64) {
+        k <- order[i];
+        probe_fixed(out, own[k] * 1000 // r.total, 1, 7); out.push(32);
+        probe_fixed(out, total[k] * 1000 // r.total, 1, 7); probe_text(out, "  ");
+        probe_bytes(out, &names[k]); out.push(10);
+        i += 1;
+    }
+}
+$fn:"stack_sampler_escape"(&mut $list[uint8] out, &$list[uint8] s, bool json) -> void {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $while (i < s.len()) {
+        c <- s[i];
+        $if (json) {
+            $if (c == 34 || c == 92) { out.push(92); }
+            $if (c < 32) { out.push(32); } $else { out.push(c); }
+        } $else {
+            $if (c == '&') { probe_text(out, "&amp;"); }
+            $elif (c == '<') { probe_text(out, "&lt;"); }
+            $elif (c == '>') { probe_text(out, "&gt;"); }
+            $else { out.push(c); }
+        }
+        i += 1;
+    }
+}
+$fn:"stack_sampler_render_viewer_json"(&StackSamples r, &mut $list[uint8] out) -> int64 {
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[uint64] ids <- [];
+    $var: $list[uint64] first <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (r.total == 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    stack_sampler_frames(r, &mut names, &mut ids, &mut first);
+    probe_text(out, "{\"$schema\":\"https://www.speedscope.app/file-format-schema.json\",\"shared\":{\"frames\":[");
+    $while (i < names.len() as uint64) {
+        $if (i > 0) { out.push(','); }
+        probe_text(out, "{\"name\":\""); stack_sampler_escape(out, &names[i], true); probe_text(out, "\"}");
+        i += 1;
+    }
+    probe_text(out, "]},\"profiles\":[{\"type\":\"sampled\",\"name\":\"samples\",\"unit\":\"none\",\"startValue\":0,\"endValue\":"); probe_u64(out, r.total);
+    probe_text(out, ",\"samples\":[");
+    i <- 0;
+    $while (i < r.stacks.len()) {
+        $if (i > 0) { out.push(','); }
+        out.push('['); j <- first[i];
+        $while (j < first[i + 1]) { $if (j > first[i]) { out.push(','); } probe_u64(out, ids[j]); j += 1; }
+        out.push(']');
+        i += 1;
+    }
+    probe_text(out, "],\"weights\":[");
+    i <- 0;
+    $while (i < r.counts.len()) { $if (i > 0) { out.push(','); } probe_u64(out, r.counts[i]); i += 1; }
+    probe_text(out, "]}]}\n");
+    $ret 0;
+}
+# the frame tree under node as rectangles; x and width in samples, scaled to 1200 pixels
+$fn:"stack_sampler_flame_node"(&$list[$list[uint8]] name, &$list[uint64] parent, &$list[uint64] count, uint64 node, uint64 x, uint64 depth, uint64 deepest, uint64 total, &mut $list[uint8] out) -> void {
+    $var: uint64 i <- 1;
+    $var: uint64 at <- x;
+    $var: uint64 px <- x * 12000 // total;
+    $var: uint64 w <- count[node] * 12000 // total;
+    $var: uint64 y <- (deepest - depth) * 16;
+    probe_text(out, "<g><title>"); stack_sampler_escape(out, &name[node], false);
+    probe_text(out, " ("); probe_u64(out, count[node]); probe_text(out, " samples, "); probe_fixed(out, count[node] * 1000 // total, 1, 0); probe_text(out, "%)</title><rect x=\""); probe_fixed(out, px, 1, 0);
+    probe_text(out, "\" y=\""); probe_u64(out, y); probe_text(out, "\" width=\""); probe_fixed(out, w, 1, 0);
+    probe_text(out, "\" height=\"15\" fill=\"hsl("); probe_u64(out, (name[node].len() as uint64 * 7 + depth * 5) % 55); probe_text(out, ",80%,60%)\"/>");
+    $if (w >= 300) {
+        probe_text(out, "<text x=\""); probe_fixed(out, px + 30, 1, 0); probe_text(out, "\" y=\""); probe_u64(out, y + 12); probe_text(out, "\">");
+        $var: uint64 fit <- w // 70;
+        $if (fit > name[node].len() as uint64) { fit <- name[node].len() as uint64; }
+        $var: $list[uint8] part <- probe_copy(name[node][0:fit]);
+        stack_sampler_escape(out, &part, false);
+        probe_text(out, "</text>");
+    }
+    probe_text(out, "</g>\n");
+    $while (i < name.len() as uint64) {
+        $if (parent[i] == node) { stack_sampler_flame_node(name, parent, count, i, at, depth + 1, deepest, total, out); at <- at + count[i]; }
+        i += 1;
+    }
+}
+$fn:"stack_sampler_render_flamegraph"(&StackSamples r, &mut $list[uint8] out) -> int64 {
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[uint64] ids <- [];
+    $var: $list[uint64] first <- [];
+    $var: $list[$list[uint8]] name <- [];
+    $var: $list[uint64] parent <- [];
+    $var: $list[uint64] count <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 node <- 0;
+    $var: uint64 found <- 0;
+    $var: uint64 deepest <- 0;
+    $if (r.total == 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
+    stack_sampler_frames(r, &mut names, &mut ids, &mut first);
+    name.push(probe_copy("all")); parent.push(0); count.push(r.total);
+    $while (i < r.stacks.len()) {
+        node <- 0; j <- first[i];
+        $while (j < first[i + 1]) {
+            found <- 0; n <- 1;
+            $while (n < name.len() as uint64 && found == 0) { $if (parent[n] == node && probe_same(&name[n], names[ids[j]][0:names[ids[j]].len()])) { found <- n; } n += 1; }
+            $if (found == 0) { found <- name.len() as uint64; name.push(probe_copy(names[ids[j]][0:names[ids[j]].len()])); parent.push(node); count.push(0); }
+            node <- found; count[node] <- count[node] + r.counts[i];
+            j += 1;
+        }
+        $if (first[i + 1] - first[i] > deepest) { deepest <- first[i + 1] - first[i]; }
+        i += 1;
+    }
+    probe_text(out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1200\" height=\"");
+    probe_u64(out, (deepest + 1) * 16);
+    probe_text(out, "\" font-family=\"monospace\" font-size=\"11\">\n");
+    stack_sampler_flame_node(&name, &parent, &count, 0, 0, 0, deepest, r.total, out);
+    probe_text(out, "</svg>\n");
+    $ret 0;
+}

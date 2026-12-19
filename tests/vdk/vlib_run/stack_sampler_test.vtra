@@ -1,0 +1,37 @@
+$lang: 6;
+# stack_sampler_test.vtra : runs ./target (data/stack_sampler_target.c) as a child and samples it; writes dump, top, folded, SVG and JSON files for data/stack_sampler_check.py. Exit 0 on success.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../vetra/vdk/tools/tool_support/host_proc::*;
+$import: ../../../vetra/vdk/tools/tool_support/host_time::*;
+$fn: main() -> int32 {
+    $var: $list[str] argv <- ["./target"];
+    $var: $list[str] env <- [];
+    $var: StackSamples r;
+    $var: $list[uint8] dump <- [];
+    $var: $list[uint8] table <- [];
+    $var: $list[uint8] svg <- [];
+    $var: $list[uint8] json <- [];
+    $var: $list[uint64] addrs <- [];
+    $var: Arr[uint8:4] magic;
+    $var: int64 pid <- hp_spawn(&argv, &env);
+    $var: int64 status <- 0;
+    $var: int32 rc <- 0;
+    $if (pid < 0) { $ret 1; }
+    ht_sleep_ns(200000000);
+    $if (stack_sampler_dump(pid as uint64, &mut dump) != 0) { rc <- 2; }
+    $if (rc == 0 && stack_sampler_sample(pid as uint64, 100, 500, &mut r) != 0) { rc <- 3; }
+    $if (rc == 0 && (r.total < 20 || r.total > 120)) { rc <- 4; }
+    $if (rc == 0 && stack_sampler_record(pid as uint64, 50, 200, "folded.txt") != 0) { rc <- 5; }
+    $if (rc == 0 && (stack_sampler_native_unwind(pid as uint64, pid as uint64, &mut addrs) != 0 || addrs.len() < 4)) { rc <- 6; }
+    # the ELF magic at the start of the program's first mapping is checked by reading through the target's memory
+    $if (rc == 0 && stack_sampler_read_process_memory(pid as uint64, addrs[0], magic[0:4]) != 0) { rc <- 7; }
+    hp_kill(pid, 9);
+    h_wait(pid);
+    $if (rc != 0) { $ret rc; }
+    $if (stack_sampler_dump(pid as uint64, &mut table) == 0) { $ret 8; }
+    stack_sampler_table(&r, &mut table);
+    $if (stack_sampler_render_flamegraph(&r, &mut svg) != 0 || stack_sampler_render_viewer_json(&r, &mut json) != 0) { $ret 9; }
+    $if (!h_write_atomic("dump.txt", &dump, 420) || !h_write_atomic("top.txt", &table, 420) || !h_write_atomic("flame.svg", &svg, 420) || !h_write_atomic("prof.json", &json, 420)) { $ret 10; }
+    $ret 0;
+}

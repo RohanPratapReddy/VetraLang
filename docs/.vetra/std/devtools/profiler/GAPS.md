@@ -112,30 +112,15 @@ Reads `/proc`. Line profiling uses explicit marks (the language has no trace hoo
 
 ## Part `stack_sampler` (converted from py-spy)
 
-py-spy is a Rust command line tool; its public surface is the three subcommands and their options. Statuses: `built`, `subset`, `stub`, `out-of-scope`. Small gate: `tests/stdlib/stack_sampler`.
+Native stacks on x86_64 Linux: ptrace stop, frame pointer walk, ELF symbols. Checked by `tests/vdk/vlib_run/data/stack_sampler_check.py`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `py-spy record` | stub | `stack_sampler_record`, needs ptrace |
-| `py-spy top` | stub | `stack_sampler_top`, terminal |
-| `py-spy dump` | stub | `stack_sampler_dump` |
-| `--pid`, `-p` | stub | process id argument; target access is a stub |
-| `--rate`, `-r` (default 100) | built | `stack_sampler_interval_ns`, `STACK_SAMPLER_DEFAULT_RATE_HZ` |
-| `--duration`, `-d` | stub | run control |
-| `--format`, `-f` (flamegraph, speedscope, raw, chrometrace) | stub | `py_spy_render_*` |
-| `--output`, `-o` | stub | file output |
-| `--native`, `-n` | stub | `stack_sampler_native_unwind` |
-| `--gil`, `-g` | stub | needs thread state reads |
-| `--idle`, `-i` | stub | thread activity |
-| `--threads`, `-t`, `--subprocesses`, `-s` | stub | process tree walk |
-| `--nonblocking` | stub | process suspend control |
-| `--full-filenames`, `--locals`, `-l`, `--json` | stub | dump options |
-| `--function`, `--no-line-numbers` | stub | aggregation options |
-| `--hideprocess`, `--capture`, `--pythonpath` | stub | output options |
-| `/proc/PID/maps` parsing | built | `stack_sampler_parse_maps_line` |
-| interpreter version detection | built | `stack_sampler_parse_version`, `stack_sampler_version_supported` |
-| line number from the line table (before 3.10) | subset | `stack_sampler_line_table_line`; the 3.10 and newer table forms are not built |
-| `process_vm_readv`, `ptrace` memory reads | stub | `stack_sampler_read_process_memory`, system calls |
-| interpreter state search (`_PyRuntime`, symbols) | stub | `stack_sampler_find_interpreter_state`, ELF reading |
-| Windows and macOS targets | out-of-scope | other process APIs |
-| docker / `--cap-add SYS_PTRACE` notes | out-of-scope | deployment advice |
+| `dump`, `record`, `top` | subset | all threads of one process; record writes folded stacks |
+| flamegraph, speedscope output | built | SVG and "sampled" profile |
+| process memory reading | built | `/proc/PID/mem` |
+| native unwinding | subset | frame pointers only; no DWARF unwind tables, so code without frame pointers loses frames |
+| maps line, version, supported versions, line table, interval | built | `target.vtra` |
+| CPython frame decoding (interpreter state discovery and structure layouts) | not built | Python processes show their native C stack only |
+| `--subprocesses`, `--idle`, `--gil`, chrome trace output, interactive top screen, other architectures | not built | |
+
