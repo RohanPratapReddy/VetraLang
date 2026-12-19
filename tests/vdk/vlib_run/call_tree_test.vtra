@@ -1,0 +1,38 @@
+$lang: 6;
+# call_tree_test.vtra : the explicit-mark call tree with a simulated clock; writes the text, HTML, JSON and statistics outputs to files in the current folder, which data/call_tree_check.py verifies. Exit 0 on success.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: save(name: str, out: &$list[uint8]) -> bool { $ret h_write_atomic(name, out, 420); }
+$fn: main() -> int32 {
+    $var: CallTree t;
+    $var: uint64 ms <- 1000000;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $if (call_tree_start_at(&mut t, 0) != 0) { $ret 1; }
+    call_tree_enter_at(&mut t, "main", 0);
+    call_tree_enter_at(&mut t, "load <data>", 100 * ms);
+    call_tree_exit_at(&mut t, 400 * ms);
+    at <- 400 * ms;
+    $while (i < 3) {
+        call_tree_enter_at(&mut t, "step", at);
+        call_tree_enter_at(&mut t, "step", at + 50 * ms);
+        call_tree_exit_at(&mut t, at + 100 * ms);
+        call_tree_exit_at(&mut t, at + 150 * ms);
+        at <- at + 150 * ms;
+        i += 1;
+    }
+    call_tree_enter_at(&mut t, "tiny", at);
+    call_tree_exit_at(&mut t, at + ms);
+    call_tree_exit_at(&mut t, 1000 * ms);
+    $if (call_tree_exit_at(&mut t, 1000 * ms) != ERR_CALL_TREE_INCONSISTENT_TREE) { $ret 2; }
+    $var: $list[uint8] text <- [];
+    $if (call_tree_output_text(&t, 10, &mut text) != ERR_CALL_TREE_INVALID_ARGUMENT) { $ret 3; }
+    $if (call_tree_stop_at(&mut t, 1000 * ms) != 0) { $ret 4; }
+    $var: $list[uint8] html <- [];
+    $var: $list[uint8] json <- [];
+    $var: $list[uint8] stats <- [];
+    $if (call_tree_output_text(&t, 10, &mut text) != 0 || call_tree_output_html(&t, 10, &mut html) != 0) { $ret 5; }
+    $if (call_tree_output_viewer_json(&t, &mut json) != 0 || call_tree_output_statistics(&t, &mut stats) != 0) { $ret 6; }
+    $if (!save("t.txt", &text) || !save("t.html", &html) || !save("t.json", &json) || !save("s.txt", &stats)) { $ret 7; }
+    $ret 0;
+}

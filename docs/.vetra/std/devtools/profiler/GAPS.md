@@ -67,25 +67,18 @@ The language has no profile hook, so functions are marked explicitly (`call_coun
 
 ## Part `call_tree` (converted from pyinstrument)
 
-Statuses: `built`, `subset`, `stub`, `out-of-scope`. Small gate: `tests/stdlib/call_tree_profiler`.
+The language has no profile hook or sampler thread, so functions are marked explicitly (`call_tree_enter` / `call_tree_exit` on a `CallTree`). Checked by `tests/vdk/vlib_run/data/call_tree_check.py`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| `Profiler(interval, async_mode, use_timing_thread)` | stub | `call_tree_start`; sampler thread and `setstatprofile` hook |
-| `Profiler.start`, `stop`, `reset`, `is_running`, `last_session` | stub | runtime state |
-| `Profiler.__enter__` / `__exit__`, `profile` decorator | stub | context manager |
-| `Profiler.output_text`, `output_html`, `output`, `open_in_browser`, `write_html`, `print` | stub | renderers need strings, files |
-| `renderers.ConsoleRenderer` (`unicode`, `color`, `show_all`, `timeline`, `short_mode`) | stub | ANSI text output |
-| `renderers.HTMLRenderer`, `JSONRenderer`, `SpeedscopeRenderer`, `PstatsRenderer`, `JSRenderer` | stub | file formats |
-| `processors.remove_importlib`, `remove_irrelevant_nodes`, `group_library_frames_processor`, `merge_consecutive_self_time`, `aggregate_repeated_calls`, `remove_first_pyinstrument_frames_processor` | subset | only the threshold test `call_tree_should_hide` is built |
-| `filter_threshold` (default 0.01) | built | `CALL_TREE_DEFAULT_FILTER_PERMILLE`, `call_tree_should_hide` |
-| default `interval` (0.001 s) | built | `CALL_TREE_DEFAULT_INTERVAL_NS`, `call_tree_sample_count` |
-| `Frame`, `FrameGroup`, `Session` | subset | `call_tree_percent_x100`, `call_tree_self_time` for the time columns |
-| `Frame.self_time`, `time`, `total_self_time` | built | `call_tree_self_time` |
-| `pyinstrument` command, `-r`, `-o`, `-m`, `-c`, `--show-all`, `--timeline`, `--interval`, `--from-path`, `--load` | stub | `call_tree_run_script` |
-| `--async-mode`, `--use-timing-thread`, `--unicode`, `--color`, `--hide`, `--show`, `--show-regex`, `--hide-regex`, `--flat` | stub | renderer options |
-| `pyinstrument.magic` (`%%pyinstrument`) | out-of-scope | notebook front end |
-| `pyinstrument.middleware`, Django/Flask/FastAPI hooks | out-of-scope | web frameworks |
+| `Profiler.start`, `stop`, sessions | subset | explicit marks instead of sampling |
+| console text output | subset | tree with times, call counts, [self]; no colour, timeline or unicode options |
+| HTML output | subset | self-contained foldable tree |
+| speedscope JSON renderer | built | evented format, nanoseconds |
+| flat statistics | built | calls, self, total per function |
+| `filter_threshold` | built | permille argument of the renderers |
+| percentages, self time, sample count arithmetic | built | `frames.vtra` |
+| sampling mode, `interval`, async mode, processors, `open_in_browser`, `pyinstrument` command, Django/Flask hooks, `%%pyinstrument` | out-of-scope | need a profile hook, callables or a host application |
 
 ## Part `line_cost` (converted from line_profiler)
 

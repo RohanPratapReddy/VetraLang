@@ -1,0 +1,241 @@
+$lang: 6;
+# call_tree_profile.vtra : a call tree profiler (pyinstrument) for programs that mark their functions: call_tree_enter and call_tree_exit around the body of each function.
+# The language has no profile hook and no sampler thread, so the marks are explicit; the tree keeps the call paths and their wall time, and the event log gives the timeline.
+#   call_tree_start(&mut t) / call_tree_stop(&mut t)      the session; marks outside a session are ignored
+#   call_tree_output_text(&t, permille, &mut out)         the console tree; frames below permille of the total (default CALL_TREE_DEFAULT_FILTER_PERMILLE) are hidden
+#   call_tree_output_html(&t, permille, &mut out)         the same tree as a self-contained HTML page with foldable frames
+#   call_tree_output_viewer_json(&t, &mut out)            the speedscope "evented" file format
+#   call_tree_output_statistics(&t, &mut out)             one line per function: calls, self and total seconds
+$import: ./errors;
+$import: ./frames;
+$import: ../../probe;
+
+$struct:CallTree {
+    $list[$list[uint8]] names;     # function names (the frames of the timeline)
+    $list[uint64] node_name;       # node 0 is the root
+    $list[uint64] node_parent;
+    $list[uint64] node_total;
+    $list[uint64] node_child;      # time in the children of the node
+    $list[uint64] node_calls;
+    $list[uint64] stack;           # open nodes
+    $list[uint64] start;
+    $list[uint64] ev_open;         # 1 open, 0 close
+    $list[uint64] ev_name;
+    $list[uint64] ev_at;
+    uint64 began;
+    uint64 ended;
+    bool running;
+}
+
+$fn:"call_tree_start_at"(&mut CallTree t, uint64 now) -> int64 {
+    $if (t.running || t.node_name.len() > 0) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
+    t.running <- true; t.began <- now; t.ended <- now;
+    t.node_name.push(0); t.node_parent.push(0); t.node_total.push(0); t.node_child.push(0); t.node_calls.push(1);
+    $ret 0;
+}
+$fn:"call_tree_name"(&mut CallTree t, &[uint8] name) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < t.names.len()) { $if (probe_same(&t.names[i], name)) { $ret i; } i += 1; }
+    t.names.push(probe_copy(name));
+    $ret i;
+}
+$fn:"call_tree_enter_at"(&mut CallTree t, &[uint8] name, uint64 now) -> int64 {
+    $var: uint64 f <- 0;
+    $var: uint64 parent <- 0;
+    $var: uint64 i <- 1;
+    $var: uint64 node <- 0;
+    $if (!t.running) { $ret 0; }
+    f <- call_tree_name(t, name);
+    $if (t.stack.len() > 0) { parent <- t.stack[t.stack.len() - 1]; }
+    $while (i < t.node_name.len() && node == 0) { $if (t.node_parent[i] == parent && t.node_name[i] == f) { node <- i; } i += 1; }
+    $if (node == 0) {
+        node <- t.node_name.len() as uint64;
+        t.node_name.push(f); t.node_parent.push(parent); t.node_total.push(0); t.node_child.push(0); t.node_calls.push(0);
+    }
+    t.node_calls[node] <- t.node_calls[node] + 1;
+    t.stack.push(node); t.start.push(now);
+    t.ev_open.push(1); t.ev_name.push(f); t.ev_at.push(now);
+    $ret 0;
+}
+$fn:"call_tree_exit_at"(&mut CallTree t, uint64 now) -> int64 {
+    $var: uint64 n <- t.stack.len() as uint64;
+    $var: uint64 node <- 0;
+    $var: uint64 elapsed <- 0;
+    $if (!t.running) { $ret 0; }
+    $if (n == 0) { $ret ERR_CALL_TREE_INCONSISTENT_TREE; }
+    node <- t.stack[n - 1];
+    $if (now > t.start[n - 1]) { elapsed <- now - t.start[n - 1]; }
+    t.node_total[node] <- t.node_total[node] + elapsed;
+    t.node_child[t.node_parent[node]] <- t.node_child[t.node_parent[node]] + elapsed;
+    t.ev_open.push(0); t.ev_name.push(t.node_name[node]); t.ev_at.push(now);
+    t.stack.pop(); t.start.pop();
+    $ret 0;
+}
+$fn:"call_tree_stop_at"(&mut CallTree t, uint64 now) -> int64 {
+    $if (!t.running) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
+    $while (t.stack.len() > 0) { call_tree_exit_at(t, now); }
+    t.running <- false; t.ended <- now;
+    t.node_total[0] <- now - t.began;
+    $ret 0;
+}
+$fn:"call_tree_start"(&mut CallTree t) -> int64 { $ret call_tree_start_at(t, probe_now_ns()); }
+$fn:"call_tree_stop"(&mut CallTree t) -> int64 { $ret call_tree_stop_at(t, probe_now_ns()); }
+$fn:"call_tree_enter"(&mut CallTree t, &[uint8] name) -> int64 { $ret call_tree_enter_at(t, name, probe_now_ns()); }
+$fn:"call_tree_exit"(&mut CallTree t) -> int64 { $ret call_tree_exit_at(t, probe_now_ns()); }
+
+# the children of a node that are not hidden, largest total first
+$fn:"call_tree_children"(&CallTree t, uint64 node, uint64 permille) -> $list[uint64] {
+    $var: $list[uint64] r <- [];
+    $var: uint64 i <- 1;
+    $var: uint64 j <- 0;
+    $var: uint64 x <- 0;
+    $while (i < t.node_name.len()) {
+        $if (t.node_parent[i] == node && call_tree_should_hide(t.node_total[i], t.node_total[0], permille) == 0) {
+            r.push(i);
+            j <- r.len() as uint64 - 1;
+            $while (j > 0 && t.node_total[r[j]] > t.node_total[r[j - 1]]) { x <- r[j]; r[j] <- r[j - 1]; r[j - 1] <- x; j -= 1; }
+        }
+        i += 1;
+    }
+    $ret r;
+}
+$fn:"call_tree_seconds"(&mut $list[uint8] out, uint64 ns) -> void { probe_fixed(out, (ns + 500000) // 1000000, 3, 0); }
+$fn:"call_tree_text_node"(&CallTree t, uint64 node, uint64 permille, &mut $list[uint8] prefix, &mut $list[uint8] out) -> void {
+    $var: $list[uint64] kids <- call_tree_children(t, node, permille);
+    $var: uint64 self_ns <- t.node_total[node] - t.node_child[node];
+    $var: uint64 i <- 0;
+    $var: uint64 rows <- kids.len() as uint64;
+    $var: bool show_self <- kids.len() > 0 && call_tree_should_hide(self_ns, t.node_total[0], permille) == 0 && self_ns > 0;
+    $var: uint64 keep <- prefix.len() as uint64;
+    $var: bool last <- false;
+    $if (show_self) { rows += 1; }
+    $while (i < rows) {
+        last <- i + 1 == rows;
+        probe_bytes(out, prefix);
+        $if (last) { probe_text(out, "└─ "); } $else { probe_text(out, "├─ "); }
+        $if (i < kids.len() as uint64) {
+            call_tree_seconds(out, t.node_total[kids[i]]); out.push(32); probe_bytes(out, &t.names[t.node_name[kids[i]]]);
+            $if (t.node_calls[kids[i]] > 1) { probe_text(out, "  (x"); probe_u64(out, t.node_calls[kids[i]]); out.push(')'); }
+            out.push(10);
+            $if (last) { probe_text(prefix, "   "); } $else { probe_text(prefix, "│  "); }
+            call_tree_text_node(t, kids[i], permille, prefix, out);
+            $while (prefix.len() as uint64 > keep) { prefix.pop(); }
+        } $else {
+            call_tree_seconds(out, self_ns); probe_text(out, " [self]\n");
+        }
+        i += 1;
+    }
+}
+$fn:"call_tree_output_text"(&CallTree t, uint64 permille, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] prefix <- [];
+    $var: uint64 calls <- 0;
+    $var: uint64 i <- 1;
+    $if (t.running || t.node_name.len() == 0) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
+    $while (i < t.node_name.len()) { calls += t.node_calls[i]; i += 1; }
+    probe_text(out, "Duration: "); call_tree_seconds(out, t.node_total[0]); probe_text(out, "s  Calls: "); probe_u64(out, calls); probe_text(out, "\n\n");
+    call_tree_seconds(out, t.node_total[0]); probe_text(out, " <session>\n");
+    call_tree_text_node(t, 0, permille, &mut prefix, out);
+    $ret 0;
+}
+$fn:"call_tree_hex"(uint8 v) -> uint8 { $if (v < 10) { $ret '0' + v; } $ret 'a' + v - 10; }
+$fn:"call_tree_escape"(&mut $list[uint8] out, &$list[uint8] s, bool json) -> void {
+    $var: uint64 i <- 0;
+    $var: uint8 c <- 0;
+    $while (i < s.len()) {
+        c <- s[i];
+        $if (json) {
+            $if (c == 34 || c == 92) { out.push(92); out.push(c); }
+            $elif (c < 32) { probe_text(out, "\\u00"); out.push(call_tree_hex(c / 16)); out.push(call_tree_hex(c % 16)); }
+            $else { out.push(c); }
+        } $else {
+            $if (c == '&') { probe_text(out, "&amp;"); }
+            $elif (c == '<') { probe_text(out, "&lt;"); }
+            $elif (c == '>') { probe_text(out, "&gt;"); }
+            $else { out.push(c); }
+        }
+        i += 1;
+    }
+}
+$fn:"call_tree_html_node"(&CallTree t, uint64 node, uint64 permille, &mut $list[uint8] out) -> void {
+    $var: $list[uint64] kids <- call_tree_children(t, node, permille);
+    $var: uint64 i <- 0;
+    $var: uint64 pct <- 0;
+    call_tree_percent_x100(t.node_total[node], t.node_total[0], &pct);
+    $if (kids.len() > 0) { probe_text(out, "<details open><summary>"); } $else { probe_text(out, "<div>"); }
+    call_tree_seconds(out, t.node_total[node]); probe_text(out, "s "); probe_fixed(out, pct, 2, 0); probe_text(out, "% ");
+    $if (node == 0) { probe_text(out, "&lt;session&gt;"); } $else { call_tree_escape(out, &t.names[t.node_name[node]], false); }
+    $if (kids.len() == 0) { probe_text(out, "</div>\n"); $ret; }
+    probe_text(out, "</summary>\n");
+    $while (i < kids.len()) { call_tree_html_node(t, kids[i], permille, out); i += 1; }
+    probe_text(out, "</details>\n");
+}
+$fn:"call_tree_output_html"(&CallTree t, uint64 permille, &mut $list[uint8] out) -> int64 {
+    $if (t.running || t.node_name.len() == 0 || t.node_total[0] == 0) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
+    probe_text(out, "<!DOCTYPE html>\n<meta charset=\"utf-8\"><title>call tree</title>\n<style>body{font-family:monospace}details>details,details>div{margin-left:1.5em}</style>\n<body>\n");
+    call_tree_html_node(t, 0, permille, out);
+    probe_text(out, "</body>\n");
+    $ret 0;
+}
+$fn:"call_tree_output_viewer_json"(&CallTree t, &mut $list[uint8] out) -> int64 {
+    $var: uint64 i <- 0;
+    $if (t.running || t.node_name.len() == 0) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
+    probe_text(out, "{\"$schema\":\"https://www.speedscope.app/file-format-schema.json\",\"shared\":{\"frames\":[");
+    $while (i < t.names.len()) {
+        $if (i > 0) { out.push(','); }
+        probe_text(out, "{\"name\":\""); call_tree_escape(out, &t.names[i], true); probe_text(out, "\"}");
+        i += 1;
+    }
+    probe_text(out, "]},\"profiles\":[{\"type\":\"evented\",\"name\":\"session\",\"unit\":\"nanoseconds\",\"startValue\":0,\"endValue\":");
+    probe_u64(out, t.ended - t.began); probe_text(out, ",\"events\":[");
+    i <- 0;
+    $while (i < t.ev_at.len()) {
+        $if (i > 0) { out.push(','); }
+        $if (t.ev_open[i] == 1) { probe_text(out, "{\"type\":\"O\",\"frame\":"); } $else { probe_text(out, "{\"type\":\"C\",\"frame\":"); }
+        probe_u64(out, t.ev_name[i]); probe_text(out, ",\"at\":"); probe_u64(out, t.ev_at[i] - t.began); out.push('}');
+        i += 1;
+    }
+    probe_text(out, "]}]}\n");
+    $ret 0;
+}
+# one line per function: calls, self seconds, total seconds (a recursive call's time counted once), largest self time first
+$fn:"call_tree_output_statistics"(&CallTree t, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint64] calls <- [];
+    $var: $list[uint64] self_ns <- [];
+    $var: $list[uint64] total <- [];
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 x <- 0;
+    $var: bool nested <- false;
+    $if (t.running || t.node_name.len() == 0) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
+    $while (i < t.names.len()) { calls.push(0); self_ns.push(0); total.push(0); order.push(i); i += 1; }
+    i <- 1;
+    $while (i < t.node_name.len()) {
+        f <- t.node_name[i];
+        calls[f] <- calls[f] + t.node_calls[i];
+        self_ns[f] <- self_ns[f] + (t.node_total[i] - t.node_child[i]);
+        nested <- false; p <- t.node_parent[i];
+        $while (p != 0) { $if (t.node_name[p] == f) { nested <- true; } p <- t.node_parent[p]; }
+        $if (!nested) { total[f] <- total[f] + t.node_total[i]; }
+        i += 1;
+    }
+    i <- 1;
+    $while (i < order.len()) {
+        j <- i;
+        $while (j > 0 && self_ns[order[j]] > self_ns[order[j - 1]]) { x <- order[j]; order[j] <- order[j - 1]; order[j - 1] <- x; j -= 1; }
+        i += 1;
+    }
+    probe_text(out, "   calls     self    total  function\n");
+    i <- 0;
+    $while (i < order.len()) {
+        f <- order[i];
+        probe_fixed(out, calls[f], 0, 8); out.push(32);
+        probe_fixed(out, (self_ns[f] + 500000) // 1000000, 3, 8); out.push(32);
+        probe_fixed(out, (total[f] + 500000) // 1000000, 3, 8); probe_text(out, "  ");
+        probe_bytes(out, &t.names[f]); out.push(10);
+        i += 1;
+    }
+    $ret 0;
+}
