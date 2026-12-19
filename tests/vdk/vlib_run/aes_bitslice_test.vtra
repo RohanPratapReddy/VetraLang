@@ -1,0 +1,39 @@
+$lang: 6;
+# aes_bitslice_test.vtra : FIPS 197 appendix C for the three key sizes, the four block form, and the S-box over all bytes. The exit status is the failing check.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/cipher/aes/core;
+
+$static: Arr[uint8:240] want;
+
+$fn: digit(c: uint8) -> uint8 { $if (c <= '9') { $ret c - '0'; } $ret c - 'a' + 10; }
+$fn:"unhex"(str s, &mut [uint8] out) { $var: uint64 i <- 0; $while (2 * i < s.len) { out[i] <- digit(s[2 * i]) * 16 + digit(s[2 * i + 1]); i += 1; } $ret; }
+$fn: main() -> int32 {
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:64] plain;
+    $var: Arr[uint8:64] ct;
+    $var: Arr[uint8:64] back;
+    $var: Arr[uint8:16] one;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
+    $while (i < 32) { key[i] <- i as uint8; i += 1; }
+    unhex("00112233445566778899aabbccddeeff", one[0:16]);
+    i <- 0; $while (i < 64) { plain[i] <- one[i % 16]; i += 1; }
+    $while (n < 3) {
+        $var: AesKey k;
+        $if (n == 0) { unhex("69c4e0d86a7b0430d8cdb78070b4c55a", want[0:16]); }
+        $elif (n == 1) { unhex("dda97ca4864cdfe06eaf70a0ec0d7191", want[0:16]); }
+        $else { unhex("8ea2b7ca516745bfeafc49904b496089", want[0:16]); }
+        $if (aes_key_init(&mut k, key[0:16 + 8 * n]) != 0) { $ret 1; }
+        aes_encrypt_block(&mut k, one[0:16], ct[0:16]);
+        i <- 0; $while (i < 16) { $if (ct[i] != want[i]) { $ret 2; } i += 1; }
+        aes_decrypt_block(&mut k, ct[0:16], back[0:16]);
+        i <- 0; $while (i < 16) { $if (back[i] != one[i]) { $ret 3; } i += 1; }
+        aes_encrypt_blocks4(&mut k, plain[0:64], ct[0:64]);
+        i <- 0; $while (i < 64) { $if (ct[i] != want[i % 16]) { $ret 4; } i += 1; }
+        aes_key_wipe(&mut k);
+        n += 1;
+    }
+    $while (b < 256) { $if (aes_inv_sbox(aes_sbox(b)) != b) { $ret 5; } b += 1; }
+    $if (aes_sbox(0) != 0x63 || aes_sbox(0x53) != 0xed) { $ret 6; }
+    $ret 0;
+}

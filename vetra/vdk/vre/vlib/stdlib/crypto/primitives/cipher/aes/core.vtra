@@ -1,206 +1,430 @@
 $lang: 6;
-# aes.vtra : the AES block cipher (FIPS 197), 128, 192 and 256 bit keys, WITHOUT lookup tables.
-#   $struct:AesKey { rk[240] rounds }     aes_key_init(&AesKey, &[uint8] key) -> status (CRYPTO_E_INVALID_LENGTH unless 16, 24 or 32 bytes)
+# aes.vtra : the AES block cipher (FIPS 197), 128, 192 and 256 bit keys, bitsliced: no lookup tables, no secret dependent branch or address.
+#   $struct:AesKey { sk[120] rounds }     aes_key_init(&AesKey, &[uint8] key) -> status (CRYPTO_E_INVALID_LENGTH unless 16, 24 or 32 bytes)
 #   aes_encrypt_block(&AesKey, &[uint8] in16, &[uint8] out16)      aes_decrypt_block(...)      in and out may be the same slice
+#   aes_encrypt_blocks4(&AesKey, &[uint8] in64, &[uint8] out64)    four blocks at the price of one, for counter modes
 #   aes_key_wipe(&AesKey)
-#   aes_sbox(uint64 x) -> uint64     aes_inv_sbox(uint64 x) -> uint64     arithmetic S-box
-# Side channel posture: the S-box is computed, not looked up: inversion in GF(2^8) as x^254 (square and multiply with a fixed schedule) followed by the affine
-# map, every step an xor, shift or mask of byte values, so no memory address and no branch depends on key or data. This is the constant-time answer of a
-# language with no vector or AES instruction access; the cost is about two hundred word operations per S-box. It is NOT a bitsliced implementation and makes no claim
-# about power or electromagnetic leakage, speculative execution or the compiler: the bootstrap compiler emits the expressions as written (no table, no secret
-# dependent jump), which is a review level guarantee only. Round keys are wiped by aes_key_wipe, which every mode calls before returning.
+#   aes_sbox(uint64 x) -> uint64     aes_inv_sbox(uint64 x) -> uint64     the S-box of one byte
+# Side channel posture: the state of four blocks is held as eight 64 bit words, one per bit position, and the S-box is the Boyar-Peralta circuit of xor and
+# and gates (the construction of BearSSL's aes_ct64). This is the constant-time answer of a language with no vector or AES instruction access; it makes no
+# claim about power or electromagnetic leakage, speculative execution or the compiler: the bootstrap compiler emits the expressions as written, which is a
+# review level guarantee only. Round keys are wiped by aes_key_wipe, which every mode calls before returning.
 $import: ../../../core/errors;
 $import: ../../../core/secret;
 
 $struct: AesKey {
-    Arr[uint8:240] rk;
+    Arr[uint64:120] sk;          # eight bitsliced words per round key
     uint64 rounds;
 }
 
-# multiplication in GF(2^8) modulo x^8 + x^4 + x^3 + x + 1, constant time
-$const_time $fn:"aes_gmul"($secret uint64 a, $secret uint64 b) -> uint64 {
-    $var: uint64 r <- 0;
+$const_time $fn:"aes_bs_sbox"($secret &[uint64] q) {
+    $var: uint64 x0 <- q[7];
+    $var: uint64 x1 <- q[6];
+    $var: uint64 x2 <- q[5];
+    $var: uint64 x3 <- q[4];
+    $var: uint64 x4 <- q[3];
+    $var: uint64 x5 <- q[2];
+    $var: uint64 x6 <- q[1];
+    $var: uint64 x7 <- q[0];
+    $var: uint64 y14 <- x3 ^ x5;
+    $var: uint64 y13 <- x0 ^ x6;
+    $var: uint64 y9 <- x0 ^ x3;
+    $var: uint64 y8 <- x0 ^ x5;
+    $var: uint64 t0 <- x1 ^ x2;
+    $var: uint64 y1 <- t0 ^ x7;
+    $var: uint64 y4 <- y1 ^ x3;
+    $var: uint64 y12 <- y13 ^ y14;
+    $var: uint64 y2 <- y1 ^ x0;
+    $var: uint64 y5 <- y1 ^ x6;
+    $var: uint64 y3 <- y5 ^ y8;
+    $var: uint64 t1 <- x4 ^ y12;
+    $var: uint64 y15 <- t1 ^ x5;
+    $var: uint64 y20 <- t1 ^ x1;
+    $var: uint64 y6 <- y15 ^ x7;
+    $var: uint64 y10 <- y15 ^ t0;
+    $var: uint64 y11 <- y20 ^ y9;
+    $var: uint64 y7 <- x7 ^ y11;
+    $var: uint64 y17 <- y10 ^ y11;
+    $var: uint64 y19 <- y10 ^ y8;
+    $var: uint64 y16 <- t0 ^ y11;
+    $var: uint64 y21 <- y13 ^ y16;
+    $var: uint64 y18 <- x0 ^ y16;
+    $var: uint64 t2 <- y12 & y15;
+    $var: uint64 t3 <- y3 & y6;
+    $var: uint64 t4 <- t3 ^ t2;
+    $var: uint64 t5 <- y4 & x7;
+    $var: uint64 t6 <- t5 ^ t2;
+    $var: uint64 t7 <- y13 & y16;
+    $var: uint64 t8 <- y5 & y1;
+    $var: uint64 t9 <- t8 ^ t7;
+    $var: uint64 t10 <- y2 & y7;
+    $var: uint64 t11 <- t10 ^ t7;
+    $var: uint64 t12 <- y9 & y11;
+    $var: uint64 t13 <- y14 & y17;
+    $var: uint64 t14 <- t13 ^ t12;
+    $var: uint64 t15 <- y8 & y10;
+    $var: uint64 t16 <- t15 ^ t12;
+    $var: uint64 t17 <- t4 ^ t14;
+    $var: uint64 t18 <- t6 ^ t16;
+    $var: uint64 t19 <- t9 ^ t14;
+    $var: uint64 t20 <- t11 ^ t16;
+    $var: uint64 t21 <- t17 ^ y20;
+    $var: uint64 t22 <- t18 ^ y19;
+    $var: uint64 t23 <- t19 ^ y21;
+    $var: uint64 t24 <- t20 ^ y18;
+    $var: uint64 t25 <- t21 ^ t22;
+    $var: uint64 t26 <- t21 & t23;
+    $var: uint64 t27 <- t24 ^ t26;
+    $var: uint64 t28 <- t25 & t27;
+    $var: uint64 t29 <- t28 ^ t22;
+    $var: uint64 t30 <- t23 ^ t24;
+    $var: uint64 t31 <- t22 ^ t26;
+    $var: uint64 t32 <- t31 & t30;
+    $var: uint64 t33 <- t32 ^ t24;
+    $var: uint64 t34 <- t23 ^ t33;
+    $var: uint64 t35 <- t27 ^ t33;
+    $var: uint64 t36 <- t24 & t35;
+    $var: uint64 t37 <- t36 ^ t34;
+    $var: uint64 t38 <- t27 ^ t36;
+    $var: uint64 t39 <- t29 & t38;
+    $var: uint64 t40 <- t25 ^ t39;
+    $var: uint64 t41 <- t40 ^ t37;
+    $var: uint64 t42 <- t29 ^ t33;
+    $var: uint64 t43 <- t29 ^ t40;
+    $var: uint64 t44 <- t33 ^ t37;
+    $var: uint64 t45 <- t42 ^ t41;
+    $var: uint64 z0 <- t44 & y15;
+    $var: uint64 z1 <- t37 & y6;
+    $var: uint64 z2 <- t33 & x7;
+    $var: uint64 z3 <- t43 & y16;
+    $var: uint64 z4 <- t40 & y1;
+    $var: uint64 z5 <- t29 & y7;
+    $var: uint64 z6 <- t42 & y11;
+    $var: uint64 z7 <- t45 & y17;
+    $var: uint64 z8 <- t41 & y10;
+    $var: uint64 z9 <- t44 & y12;
+    $var: uint64 z10 <- t37 & y3;
+    $var: uint64 z11 <- t33 & y4;
+    $var: uint64 z12 <- t43 & y13;
+    $var: uint64 z13 <- t40 & y5;
+    $var: uint64 z14 <- t29 & y2;
+    $var: uint64 z15 <- t42 & y9;
+    $var: uint64 z16 <- t45 & y14;
+    $var: uint64 z17 <- t41 & y8;
+    $var: uint64 t46 <- z15 ^ z16;
+    $var: uint64 t47 <- z10 ^ z11;
+    $var: uint64 t48 <- z5 ^ z13;
+    $var: uint64 t49 <- z9 ^ z10;
+    $var: uint64 t50 <- z2 ^ z12;
+    $var: uint64 t51 <- z2 ^ z5;
+    $var: uint64 t52 <- z7 ^ z8;
+    $var: uint64 t53 <- z0 ^ z3;
+    $var: uint64 t54 <- z6 ^ z7;
+    $var: uint64 t55 <- z16 ^ z17;
+    $var: uint64 t56 <- z12 ^ t48;
+    $var: uint64 t57 <- t50 ^ t53;
+    $var: uint64 t58 <- z4 ^ t46;
+    $var: uint64 t59 <- z3 ^ t54;
+    $var: uint64 t60 <- t46 ^ t57;
+    $var: uint64 t61 <- z14 ^ t57;
+    $var: uint64 t62 <- t52 ^ t58;
+    $var: uint64 t63 <- t49 ^ t58;
+    $var: uint64 t64 <- z4 ^ t59;
+    $var: uint64 t65 <- t61 ^ t62;
+    $var: uint64 t66 <- z1 ^ t63;
+    $var: uint64 s0 <- t59 ^ t63;
+    $var: uint64 s6 <- t56 ^ t62 ^ 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 s7 <- t48 ^ t60 ^ 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 t67 <- t64 ^ t65;
+    $var: uint64 s3 <- t53 ^ t66;
+    $var: uint64 s4 <- t51 ^ t66;
+    $var: uint64 s5 <- t47 ^ t65;
+    $var: uint64 s1 <- t64 ^ s3 ^ 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 s2 <- t55 ^ t67 ^ 0xFFFFFFFFFFFFFFFF;
+    q[7] <- s0;
+    q[6] <- s1;
+    q[5] <- s2;
+    q[4] <- s3;
+    q[3] <- s4;
+    q[2] <- s5;
+    q[1] <- s6;
+    q[0] <- s7;
+    $ret;
+}
+
+$const_time $fn:"aes_bs_mix_columns"($secret &[uint64] q) {
+    $var: uint64 q0 <- q[0];
+    $var: uint64 q1 <- q[1];
+    $var: uint64 q2 <- q[2];
+    $var: uint64 q3 <- q[3];
+    $var: uint64 q4 <- q[4];
+    $var: uint64 q5 <- q[5];
+    $var: uint64 q6 <- q[6];
+    $var: uint64 q7 <- q[7];
+    $var: uint64 r0 <- (q0 >&s 16) | (q0 <&s 48);
+    $var: uint64 r1 <- (q1 >&s 16) | (q1 <&s 48);
+    $var: uint64 r2 <- (q2 >&s 16) | (q2 <&s 48);
+    $var: uint64 r3 <- (q3 >&s 16) | (q3 <&s 48);
+    $var: uint64 r4 <- (q4 >&s 16) | (q4 <&s 48);
+    $var: uint64 r5 <- (q5 >&s 16) | (q5 <&s 48);
+    $var: uint64 r6 <- (q6 >&s 16) | (q6 <&s 48);
+    $var: uint64 r7 <- (q7 >&s 16) | (q7 <&s 48);
+    q[0] <- q7 ^ r7 ^ r0 ^ aes_bs_rot32(q0 ^ r0);
+    q[1] <- q0 ^ r0 ^ q7 ^ r7 ^ r1 ^ aes_bs_rot32(q1 ^ r1);
+    q[2] <- q1 ^ r1 ^ r2 ^ aes_bs_rot32(q2 ^ r2);
+    q[3] <- q2 ^ r2 ^ q7 ^ r7 ^ r3 ^ aes_bs_rot32(q3 ^ r3);
+    q[4] <- q3 ^ r3 ^ q7 ^ r7 ^ r4 ^ aes_bs_rot32(q4 ^ r4);
+    q[5] <- q4 ^ r4 ^ r5 ^ aes_bs_rot32(q5 ^ r5);
+    q[6] <- q5 ^ r5 ^ r6 ^ aes_bs_rot32(q6 ^ r6);
+    q[7] <- q6 ^ r6 ^ r7 ^ aes_bs_rot32(q7 ^ r7);
+    $ret;
+}
+$const_time $fn:"aes_bs_inv_mix_columns"($secret &[uint64] q) {
+    $var: uint64 q0 <- q[0];
+    $var: uint64 q1 <- q[1];
+    $var: uint64 q2 <- q[2];
+    $var: uint64 q3 <- q[3];
+    $var: uint64 q4 <- q[4];
+    $var: uint64 q5 <- q[5];
+    $var: uint64 q6 <- q[6];
+    $var: uint64 q7 <- q[7];
+    $var: uint64 r0 <- (q0 >&s 16) | (q0 <&s 48);
+    $var: uint64 r1 <- (q1 >&s 16) | (q1 <&s 48);
+    $var: uint64 r2 <- (q2 >&s 16) | (q2 <&s 48);
+    $var: uint64 r3 <- (q3 >&s 16) | (q3 <&s 48);
+    $var: uint64 r4 <- (q4 >&s 16) | (q4 <&s 48);
+    $var: uint64 r5 <- (q5 >&s 16) | (q5 <&s 48);
+    $var: uint64 r6 <- (q6 >&s 16) | (q6 <&s 48);
+    $var: uint64 r7 <- (q7 >&s 16) | (q7 <&s 48);
+    q[0] <- q5 ^ q6 ^ q7 ^ r0 ^ r5 ^ r7 ^ aes_bs_rot32(q0 ^ q5 ^ q6 ^ r0 ^ r5);
+    q[1] <- q0 ^ q5 ^ r0 ^ r1 ^ r5 ^ r6 ^ r7 ^ aes_bs_rot32(q1 ^ q5 ^ q7 ^ r1 ^ r5 ^ r6);
+    q[2] <- q0 ^ q1 ^ q6 ^ r1 ^ r2 ^ r6 ^ r7 ^ aes_bs_rot32(q0 ^ q2 ^ q6 ^ r2 ^ r6 ^ r7);
+    q[3] <- q0 ^ q1 ^ q2 ^ q5 ^ q6 ^ r0 ^ r2 ^ r3 ^ r5 ^ aes_bs_rot32(q0 ^ q1 ^ q3 ^ q5 ^ q6 ^ q7 ^ r0 ^ r3 ^ r5 ^ r7);
+    q[4] <- q1 ^ q2 ^ q3 ^ q5 ^ r1 ^ r3 ^ r4 ^ r5 ^ r6 ^ r7 ^ aes_bs_rot32(q1 ^ q2 ^ q4 ^ q5 ^ q7 ^ r1 ^ r4 ^ r5 ^ r6);
+    q[5] <- q2 ^ q3 ^ q4 ^ q6 ^ r2 ^ r4 ^ r5 ^ r6 ^ r7 ^ aes_bs_rot32(q2 ^ q3 ^ q5 ^ q6 ^ r2 ^ r5 ^ r6 ^ r7);
+    q[6] <- q3 ^ q4 ^ q5 ^ q7 ^ r3 ^ r5 ^ r6 ^ r7 ^ aes_bs_rot32(q3 ^ q4 ^ q6 ^ q7 ^ r3 ^ r6 ^ r7);
+    q[7] <- q4 ^ q5 ^ q6 ^ r4 ^ r6 ^ r7 ^ aes_bs_rot32(q4 ^ q5 ^ q7 ^ r4 ^ r7);
+    $ret;
+}
+
+$const_time $fn:"aes_bs_rot32"($secret uint64 x) -> uint64 { $ret (x <&s 32) | (x >&s 32); }
+
+# exchanges the bit groups selected by the masks between q[i] and q[j]
+$const_time $fn:"aes_bs_swap"($secret &[uint64] q, uint64 i, uint64 j, uint64 low, uint64 s) {
+    $var: uint64 high <- low <&s s;
+    $var: uint64 a <- q[i];
+    $var: uint64 b <- q[j];
+    q[i] <- (a & low) | ((b & low) <&s s);
+    q[j] <- ((a & high) >&s s) | (b & high);
+    $ret;
+}
+# between the byte oriented and the bitsliced representation (its own inverse)
+$const_time $fn:"aes_bs_ortho"($secret &[uint64] q) {
+    $var: uint64 i <- 0;
+    $while (i < 8) { aes_bs_swap(q, i, i + 1, 0x5555555555555555, 1); i += 2; }
+    i <- 0;
+    $while (i < 8) { aes_bs_swap(q, i, i + 2, 0x3333333333333333, 2); aes_bs_swap(q, i + 1, i + 3, 0x3333333333333333, 2); i += 4; }
+    i <- 0;
+    $while (i < 4) { aes_bs_swap(q, i, i + 4, 0x0F0F0F0F0F0F0F0F, 4); i += 1; }
+    $ret;
+}
+$const_time $fn:"aes_bs_spread"($secret uint64 w) -> uint64 {
+    $var: uint64 x <- (w | (w <&s 16)) & 0x0000FFFF0000FFFF;
+    $ret (x | (x <&s 8)) & 0x00FF00FF00FF00FF;
+}
+# the four little endian words of block i go to q[i] and q[i + 4]
+$const_time $fn:"aes_bs_load"($secret &[uint64] q, uint64 i, $secret uint64 w0, $secret uint64 w1, $secret uint64 w2, $secret uint64 w3) {
+    q[i] <- aes_bs_spread(w0) | (aes_bs_spread(w2) <&s 8);
+    q[i + 4] <- aes_bs_spread(w1) | (aes_bs_spread(w3) <&s 8);
+    $ret;
+}
+$const_time $fn:"aes_bs_gather"($secret uint64 x) -> uint64 {
+    $var: uint64 y <- x & 0x00FF00FF00FF00FF;
+    y <- (y | (y >&s 8)) & 0x0000FFFF0000FFFF;
+    $ret (y | (y >&s 16)) & 0xFFFFFFFF;
+}
+$const_time $fn:"aes_bs_word"($secret &[uint8] b, uint64 at) -> uint64 {
+    $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8) | ((b[at + 2] as uint64) <&s 16) | ((b[at + 3] as uint64) <&s 24);
+}
+$const_time $fn:"aes_bs_put"($secret &[uint8] b, uint64 at, $secret uint64 w) {
+    b[at] <- (w & 255) as uint8; b[at + 1] <- ((w >&s 8) & 255) as uint8; b[at + 2] <- ((w >&s 16) & 255) as uint8; b[at + 3] <- ((w >&s 24) & 255) as uint8;
+    $ret;
+}
+
+$const_time $fn:"aes_bs_add_key"($secret &[uint64] q, &AesKey k, uint64 r) {
+    $var: uint64 i <- 0;
+    $while (i < 8) { q[i] <- q[i] ^ k.sk[8 * r + i]; i += 1; }
+    $ret;
+}
+$const_time $fn:"aes_bs_shift_rows"($secret &[uint64] q) {
     $var: uint64 i <- 0;
     $while (i < 8) {
-        r <- r ^ (a & wrapping_sub(0, b & 1));
-        a <- ((a <&s 1) ^ (0x11b & wrapping_sub(0, (a >&s 7) & 1))) & 255;
-        b <- b >&s 1;
+        $var: uint64 x <- q[i];
+        q[i] <- (x & 0x000000000000FFFF) | ((x & 0x00000000FFF00000) >&s 4) | ((x & 0x00000000000F0000) <&s 12) | ((x & 0x0000FF0000000000) >&s 8)
+            | ((x & 0x000000FF00000000) <&s 8) | ((x & 0xF000000000000000) >&s 12) | ((x & 0x0FFF000000000000) <&s 4);
         i += 1;
     }
-    $ret r;
+    $ret;
+}
+$const_time $fn:"aes_bs_inv_shift_rows"($secret &[uint64] q) {
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $var: uint64 x <- q[i];
+        q[i] <- (x & 0x000000000000FFFF) | ((x & 0x000000000FFF0000) <&s 4) | ((x & 0x00000000F0000000) >&s 12) | ((x & 0x000000FF00000000) <&s 8)
+            | ((x & 0x0000FF0000000000) >&s 8) | ((x & 0x000F000000000000) <&s 12) | ((x & 0xFFF0000000000000) >&s 4);
+        i += 1;
+    }
+    $ret;
+}
+# the inverse affine map, on both sides of the forward circuit
+$const_time $fn:"aes_bs_inv_affine"($secret &[uint64] q) {
+    $var: uint64 q0 <- q[0] ^ 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 q1 <- q[1] ^ 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 q2 <- q[2];
+    $var: uint64 q3 <- q[3];
+    $var: uint64 q4 <- q[4];
+    $var: uint64 q5 <- q[5] ^ 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 q6 <- q[6] ^ 0xFFFFFFFFFFFFFFFF;
+    $var: uint64 q7 <- q[7];
+    q[7] <- q1 ^ q4 ^ q6; q[6] <- q0 ^ q3 ^ q5; q[5] <- q7 ^ q2 ^ q4; q[4] <- q6 ^ q1 ^ q3;
+    q[3] <- q5 ^ q0 ^ q2; q[2] <- q4 ^ q7 ^ q1; q[1] <- q3 ^ q6 ^ q0; q[0] <- q2 ^ q5 ^ q7;
+    $ret;
+}
+$const_time $fn:"aes_bs_inv_sbox"($secret &[uint64] q) {
+    aes_bs_inv_affine(q);
+    aes_bs_sbox(q);
+    aes_bs_inv_affine(q);
+    $ret;
 }
 
-# x^254 = x^-1 (0 maps to 0)
-$const_time $fn:"aes_inv_gf"($secret uint64 x) -> uint64 {
-    $var: uint64 x2 <- aes_gmul(x, x);
-    $var: uint64 x3 <- aes_gmul(x2, x);
-    $var: uint64 x6 <- aes_gmul(x3, x3);
-    $var: uint64 x12 <- aes_gmul(x6, x6);
-    $var: uint64 x15 <- aes_gmul(x12, x3);
-    $var: uint64 x30 <- aes_gmul(x15, x15);
-    $var: uint64 x60 <- aes_gmul(x30, x30);
-    $var: uint64 x120 <- aes_gmul(x60, x60);
-    $var: uint64 x126 <- aes_gmul(x120, x6);
-    $var: uint64 x127 <- aes_gmul(x126, x);
-    $var: uint64 x254 <- aes_gmul(x127, x127);
-    $ret x254;
+# the S-box of each of the four bytes of w
+$const_time $fn:"aes_sub_word"($secret uint64 w) -> uint64 {
+    $var: Arr[uint64:8] q;
+    $var: uint64 i <- 0;
+    $while (i < 8) { q[i] <- 0; i += 1; }
+    q[0] <- w;
+    aes_bs_ortho(q[0:8]);
+    aes_bs_sbox(q[0:8]);
+    aes_bs_ortho(q[0:8]);
+    $ret q[0] & 0xFFFFFFFF;
 }
-
-$const_time $fn:"aes_rotl8"($secret uint64 x, uint64 r) -> uint64 {
-    $ret ((x <&s r) | (x >&s (8 - r))) & 255;
-}
-
-$const_time $fn:"aes_sbox"($secret uint64 x) -> uint64 {
-    $var: uint64 b <- aes_inv_gf(x & 255);
-    $ret (b ^ aes_rotl8(b, 1) ^ aes_rotl8(b, 2) ^ aes_rotl8(b, 3) ^ aes_rotl8(b, 4) ^ 0x63) & 255;
-}
-
+$const_time $fn:"aes_sbox"($secret uint64 x) -> uint64 { $ret aes_sub_word(x & 255) & 255; }
 $const_time $fn:"aes_inv_sbox"($secret uint64 y) -> uint64 {
-    $var: uint64 b <- (aes_rotl8(y, 1) ^ aes_rotl8(y, 3) ^ aes_rotl8(y, 6) ^ 0x05) & 255;
-    $ret aes_inv_gf(b);
+    $var: Arr[uint64:8] q;
+    $var: uint64 i <- 0;
+    $while (i < 8) { q[i] <- 0; i += 1; }
+    q[0] <- y & 255;
+    aes_bs_ortho(q[0:8]);
+    aes_bs_inv_sbox(q[0:8]);
+    aes_bs_ortho(q[0:8]);
+    $ret q[0] & 255;
 }
 
 $const_time $fn:"aes_key_init"(&mut AesKey k, $secret &[uint8] key) -> int64 {
+    $var: Arr[uint64:60] w;
+    $var: Arr[uint64:8] q;
     $var: uint64 nk <- key.len() // 4;
     $var: uint64 total <- 0;
     $var: uint64 i <- 0;
-    $var: uint64 rcon <- 1;
-    $var: Arr[uint8:4] t;
     $var: uint64 j <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 rcon <- 1;
+    $var: uint64 t <- 0;
     $if (key.len() != 16 && key.len() != 24 && key.len() != 32) {
         $ret CRYPTO_E_INVALID_LENGTH;
     }
     k.rounds <- nk + 6;
     total <- 4 * (k.rounds + 1);
-    i <- 0;
-    $while (i < key.len()) { k.rk[i] <- key[i]; i += 1; }
-    i <- nk;
+    $while (i < nk) { w[i] <- aes_bs_word(key, 4 * i); i += 1; }
     $while (i < total) {
-        j <- 0;
-        $while (j < 4) { t[j] <- k.rk[4 * (i - 1) + j]; j += 1; }
+        t <- w[i - 1];
         $if (i % nk == 0) {
-            j <- t[0] as uint64;
-            t[0] <- (aes_sbox(t[1] as uint64) ^ rcon) as uint8;
-            t[1] <- aes_sbox(t[2] as uint64) as uint8;
-            t[2] <- aes_sbox(t[3] as uint64) as uint8;
-            t[3] <- aes_sbox(j) as uint8;
-            rcon <- aes_gmul(rcon, 2);
+            t <- aes_sub_word(((t <&s 24) | (t >&s 8)) & 0xFFFFFFFF) ^ rcon;
+            rcon <- ((rcon <&s 1) ^ (0x11b & wrapping_sub(0, (rcon >&s 7) & 1))) & 255;
         } $else {
-            $if (nk > 6 && i % nk == 4) {
-                j <- 0;
-                $while (j < 4) { t[j] <- aes_sbox(t[j] as uint64) as uint8; j += 1; }
-            }
+            $if (nk > 6 && i % nk == 4) { t <- aes_sub_word(t); }
         }
-        j <- 0;
-        $while (j < 4) { k.rk[4 * i + j] <- k.rk[4 * (i - nk) + j] ^ t[j]; j += 1; }
+        w[i] <- w[i - nk] ^ t;
         i += 1;
     }
-    secure_zero_u8(t[0:4]);
+    # each round key, repeated for the four blocks, in bitsliced form
+    $while (r <= k.rounds) {
+        j <- 0;
+        $while (j < 4) { aes_bs_load(q[0:8], j, w[4 * r], w[4 * r + 1], w[4 * r + 2], w[4 * r + 3]); j += 1; }
+        aes_bs_ortho(q[0:8]);
+        j <- 0;
+        $while (j < 8) { k.sk[8 * r + j] <- q[j]; j += 1; }
+        r += 1;
+    }
+    i <- 0;
+    $while (i < 60) { w[i] <- 0; i += 1; }
     $ret 0;
 }
 
 $const_time $fn:"aes_key_wipe"(&mut AesKey k) {
-    secure_zero_u8(k.rk[0:240]);
+    $var: uint64 i <- 0;
+    $while (i < 120) { k.sk[i] <- 0; i += 1; }
     k.rounds <- 0;
     $ret;
 }
 
-$const_time $fn:"aes_add_round_key"(&[uint8] s, &AesKey k, uint64 r) {
-    $var: uint64 i <- 0;
-    $while (i < 16) { s[i] <- s[i] ^ k.rk[16 * r + i]; i += 1; }
-    $ret;
-}
-
-$const_time $fn:"aes_encrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) {
-    $var: Arr[uint8:16] s;
-    $var: Arr[uint8:16] t;
+$const_time $fn:"aes_bs_encrypt"(&AesKey k, $secret &[uint64] q) {
     $var: uint64 r <- 1;
-    $var: uint64 i <- 0;
-    $var: uint64 c <- 0;
-    $var: uint64 a0 <- 0;
-    $var: uint64 a1 <- 0;
-    $var: uint64 a2 <- 0;
-    $var: uint64 a3 <- 0;
-    $while (i < 16) { s[i] <- src[i]; i += 1; }
-    aes_add_round_key(s[0:16], k, 0);
-    $while (r <= k.rounds) {
-        i <- 0;
-        $while (i < 16) { s[i] <- aes_sbox(s[i] as uint64) as uint8; i += 1; }
-        # shift rows: column c, row j takes s[4 * ((c + j) % 4) + j]
-        c <- 0;
-        $while (c < 4) {
-            t[4 * c] <- s[4 * c];
-            t[4 * c + 1] <- s[4 * ((c + 1) % 4) + 1];
-            t[4 * c + 2] <- s[4 * ((c + 2) % 4) + 2];
-            t[4 * c + 3] <- s[4 * ((c + 3) % 4) + 3];
-            c += 1;
-        }
-        $if (r < k.rounds) {
-            c <- 0;
-            $while (c < 4) {
-                a0 <- t[4 * c] as uint64; a1 <- t[4 * c + 1] as uint64; a2 <- t[4 * c + 2] as uint64; a3 <- t[4 * c + 3] as uint64;
-                s[4 * c] <- (aes_gmul(a0, 2) ^ aes_gmul(a1, 3) ^ a2 ^ a3) as uint8;
-                s[4 * c + 1] <- (a0 ^ aes_gmul(a1, 2) ^ aes_gmul(a2, 3) ^ a3) as uint8;
-                s[4 * c + 2] <- (a0 ^ a1 ^ aes_gmul(a2, 2) ^ aes_gmul(a3, 3)) as uint8;
-                s[4 * c + 3] <- (aes_gmul(a0, 3) ^ a1 ^ a2 ^ aes_gmul(a3, 2)) as uint8;
-                c += 1;
-            }
-        } $else {
-            i <- 0;
-            $while (i < 16) { s[i] <- t[i]; i += 1; }
-        }
-        aes_add_round_key(s[0:16], k, r);
+    aes_bs_add_key(q, k, 0);
+    $while (r < k.rounds) {
+        aes_bs_sbox(q);
+        aes_bs_shift_rows(q);
+        aes_bs_mix_columns(q);
+        aes_bs_add_key(q, k, r);
         r += 1;
     }
-    i <- 0;
-    $while (i < 16) { out[i] <- s[i]; i += 1; }
-    secure_zero_u8(s[0:16]);
-    secure_zero_u8(t[0:16]);
+    aes_bs_sbox(q);
+    aes_bs_shift_rows(q);
+    aes_bs_add_key(q, k, k.rounds);
+    $ret;
+}
+$const_time $fn:"aes_bs_decrypt"(&AesKey k, $secret &[uint64] q) {
+    $var: uint64 r <- k.rounds;
+    aes_bs_add_key(q, k, r);
+    r -= 1;
+    $while (r > 0) {
+        aes_bs_inv_shift_rows(q);
+        aes_bs_inv_sbox(q);
+        aes_bs_add_key(q, k, r);
+        aes_bs_inv_mix_columns(q);
+        r -= 1;
+    }
+    aes_bs_inv_shift_rows(q);
+    aes_bs_inv_sbox(q);
+    aes_bs_add_key(q, k, 0);
     $ret;
 }
 
-$const_time $fn:"aes_decrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) {
-    $var: Arr[uint8:16] s;
-    $var: Arr[uint8:16] t;
-    $var: uint64 r <- 0;
+# `blocks` (1 or 4) blocks of src into out
+$const_time $fn:"aes_bs_run"(&AesKey k, &[uint8] src, &[uint8] out, uint64 blocks, bool decrypt) {
+    $var: Arr[uint64:8] q;
     $var: uint64 i <- 0;
-    $var: uint64 c <- 0;
-    $var: uint64 a0 <- 0;
-    $var: uint64 a1 <- 0;
-    $var: uint64 a2 <- 0;
-    $var: uint64 a3 <- 0;
-    $while (i < 16) { s[i] <- src[i]; i += 1; }
-    aes_add_round_key(s[0:16], k, k.rounds);
-    r <- k.rounds;
-    $while (r > 0) {
-        r -= 1;
-        # inverse shift rows: column c, row j takes s[4 * ((c - j) % 4) + j]
-        c <- 0;
-        $while (c < 4) {
-            t[4 * c] <- s[4 * c];
-            t[4 * c + 1] <- s[4 * ((c + 3) % 4) + 1];
-            t[4 * c + 2] <- s[4 * ((c + 2) % 4) + 2];
-            t[4 * c + 3] <- s[4 * ((c + 1) % 4) + 3];
-            c += 1;
-        }
-        i <- 0;
-        $while (i < 16) { s[i] <- aes_inv_sbox(t[i] as uint64) as uint8; i += 1; }
-        aes_add_round_key(s[0:16], k, r);
-        $if (r > 0) {
-            c <- 0;
-            $while (c < 4) {
-                a0 <- s[4 * c] as uint64; a1 <- s[4 * c + 1] as uint64; a2 <- s[4 * c + 2] as uint64; a3 <- s[4 * c + 3] as uint64;
-                s[4 * c] <- (aes_gmul(a0, 14) ^ aes_gmul(a1, 11) ^ aes_gmul(a2, 13) ^ aes_gmul(a3, 9)) as uint8;
-                s[4 * c + 1] <- (aes_gmul(a0, 9) ^ aes_gmul(a1, 14) ^ aes_gmul(a2, 11) ^ aes_gmul(a3, 13)) as uint8;
-                s[4 * c + 2] <- (aes_gmul(a0, 13) ^ aes_gmul(a1, 9) ^ aes_gmul(a2, 14) ^ aes_gmul(a3, 11)) as uint8;
-                s[4 * c + 3] <- (aes_gmul(a0, 11) ^ aes_gmul(a1, 13) ^ aes_gmul(a2, 9) ^ aes_gmul(a3, 14)) as uint8;
-                c += 1;
-            }
-        }
+    $while (i < 8) { q[i] <- 0; i += 1; }
+    i <- 0;
+    $while (i < blocks) {
+        aes_bs_load(q[0:8], i, aes_bs_word(src, 16 * i), aes_bs_word(src, 16 * i + 4), aes_bs_word(src, 16 * i + 8), aes_bs_word(src, 16 * i + 12));
+        i += 1;
+    }
+    aes_bs_ortho(q[0:8]);
+    $if (decrypt) { aes_bs_decrypt(k, q[0:8]); } $else { aes_bs_encrypt(k, q[0:8]); }
+    aes_bs_ortho(q[0:8]);
+    i <- 0;
+    $while (i < blocks) {
+        aes_bs_put(out, 16 * i, aes_bs_gather(q[i]));
+        aes_bs_put(out, 16 * i + 4, aes_bs_gather(q[i + 4]));
+        aes_bs_put(out, 16 * i + 8, aes_bs_gather(q[i] >&s 8));
+        aes_bs_put(out, 16 * i + 12, aes_bs_gather(q[i + 4] >&s 8));
+        i += 1;
     }
     i <- 0;
-    $while (i < 16) { out[i] <- s[i]; i += 1; }
-    secure_zero_u8(s[0:16]);
-    secure_zero_u8(t[0:16]);
+    $while (i < 8) { q[i] <- 0; i += 1; }
     $ret;
 }
+$const_time $fn:"aes_encrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_run(k, src, out, 1, false); $ret; }
+$const_time $fn:"aes_encrypt_blocks4"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_run(k, src, out, 4, false); $ret; }
+$const_time $fn:"aes_decrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_run(k, src, out, 1, true); $ret; }

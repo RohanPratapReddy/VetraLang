@@ -4,8 +4,6 @@ const http = require('http'), https = require('https'), http2 = require('http2')
 const dir = process.argv[2];
 const key = fs.readFileSync(dir + '/key.pem'), cert = fs.readFileSync(dir + '/cert.pem');
 const log = (s) => fs.appendFileSync(dir + '/proxy.log', s + '\n');
-// vlib's AES-GCM is slow (bit by bit S-box), so the large transfers are served with ChaCha20; h1s keeps node's default, AES
-const fast = { key, cert, ciphers: 'TLS_CHACHA20_POLY1305_SHA256', honorCipherOrder: true };
 const big = Buffer.alloc(3000000); for (let i = 0; i < big.length; i++) big[i] = (i * 13 + 5) % 256;
 
 function h2handler(stream, headers) {
@@ -118,12 +116,12 @@ function socks(auth) {
 
 const servers = {
   h2c: http2.createServer().on('stream', h2handler),
-  h2s: http2.createSecureServer(Object.assign({ allowHTTP1: false }, fast)).on('stream', h2handler),
+  h2s: http2.createSecureServer({ key, cert, allowHTTP1: false }).on('stream', h2handler),
   h1: http.createServer(h1handler),
   h1s: https.createServer({ key, cert }, h1handler),
   proxy: http.createServer(forward('http')).on('connect', tunnel('http', false)),
   auth_proxy: http.createServer(forward('auth')).on('connect', tunnel('auth', true)),
-  tls_proxy: https.createServer(fast, forward('https')).on('connect', tunnel('https', false)),
+  tls_proxy: https.createServer({ key, cert, ciphers: 'TLS_CHACHA20_POLY1305_SHA256' }, forward('https')).on('connect', tunnel('https', false)),
   socks: socks(false),
   socks_auth: socks(true),
 };

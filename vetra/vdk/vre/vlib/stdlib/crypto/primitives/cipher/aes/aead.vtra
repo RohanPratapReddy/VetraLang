@@ -9,7 +9,7 @@ $lang: 6;
 #   aes_cmac(key, msg, tag_out16) -> status        aes_cmac_verify(key, msg, tag16) -> bool
 #   aes_siv_seal(key, ad_count, ad1, ad2, pt, out) -> status           key 32, 48 or 64 bytes (S2V half then CTR half); out = 16 byte synthetic IV || ciphertext; ad_count 0, 1 or 2 (RFC 5297 A.2 passes the nonce as the last component)
 #   aes_siv_open(key, ad_count, ad1, ad2, in, out) -> status           CRYPTO_E_VERIFICATION_FAILED, out wiped
-# GHASH multiplies by shift and conditional xor with masks (no table, no secret dependent branch): about 128 word steps per block. GCM and CCM nonce uniqueness is the
+# GHASH multiplies with integer multiplication over masked words (no table, no secret dependent branch). GCM and CCM nonce uniqueness is the
 # caller's duty (see the document's nonce policy); GCM nonce reuse leaks the authentication key.
 $import: ../../../../../_base/crypto/hash/bytes;
 $import: ../../../core/errors;
@@ -27,27 +27,65 @@ $struct: Ghash {
     uint64 yl;
 }
 
+# the low 64 bits of the carryless product, with integer multiplication: the holes between the kept bits absorb the carries
+$fn:"ghash_bmul"(uint64 x, uint64 y) -> uint64 {
+    $var: uint64 x0 <- x & 0x1111111111111111;
+    $var: uint64 x1 <- x & 0x2222222222222222;
+    $var: uint64 x2 <- x & 0x4444444444444444;
+    $var: uint64 x3 <- x & 0x8888888888888888;
+    $var: uint64 y0 <- y & 0x1111111111111111;
+    $var: uint64 y1 <- y & 0x2222222222222222;
+    $var: uint64 y2 <- y & 0x4444444444444444;
+    $var: uint64 y3 <- y & 0x8888888888888888;
+    $var: uint64 z0 <- (x0 *% y0) ^ (x1 *% y3) ^ (x2 *% y2) ^ (x3 *% y1);
+    $var: uint64 z1 <- (x0 *% y1) ^ (x1 *% y0) ^ (x2 *% y3) ^ (x3 *% y2);
+    $var: uint64 z2 <- (x0 *% y2) ^ (x1 *% y1) ^ (x2 *% y0) ^ (x3 *% y3);
+    $var: uint64 z3 <- (x0 *% y3) ^ (x1 *% y2) ^ (x2 *% y1) ^ (x3 *% y0);
+    $ret (z0 & 0x1111111111111111) | (z1 & 0x2222222222222222) | (z2 & 0x4444444444444444) | (z3 & 0x8888888888888888);
+}
+$fn:"ghash_rev"(uint64 v) -> uint64 {
+    $var: uint64 x <- v;
+    x <- ((x & 0x5555555555555555) <&s 1) | ((x >&s 1) & 0x5555555555555555);
+    x <- ((x & 0x3333333333333333) <&s 2) | ((x >&s 2) & 0x3333333333333333);
+    x <- ((x & 0x0F0F0F0F0F0F0F0F) <&s 4) | ((x >&s 4) & 0x0F0F0F0F0F0F0F0F);
+    x <- ((x & 0x00FF00FF00FF00FF) <&s 8) | ((x >&s 8) & 0x00FF00FF00FF00FF);
+    x <- ((x & 0x0000FFFF0000FFFF) <&s 16) | ((x >&s 16) & 0x0000FFFF0000FFFF);
+    $ret (x <&s 32) | (x >&s 32);
+}
+# y <- y * h in GF(2^128): Karatsuba over 64 bit halves, the high halves of the products from the bit reversed operands (BearSSL ghash_ctmul64)
 $fn:"ghash_mul"(&mut Ghash g) {
-    $var: uint64 zh <- 0;
-    $var: uint64 zl <- 0;
-    $var: uint64 vh <- g.hh;
-    $var: uint64 vl <- g.hl;
-    $var: uint64 i <- 0;
-    $var: uint64 bit <- 0;
-    $var: uint64 m <- 0;
-    $var: uint64 lsb <- 0;
-    $while (i < 128) {
-        $if (i < 64) { bit <- (g.yh >&s (63 - i)) & 1; } $else { bit <- (g.yl >&s (127 - i)) & 1; }
-        m <- wrapping_sub(0, bit);
-        zh <- zh ^ (vh & m);
-        zl <- zl ^ (vl & m);
-        lsb <- vl & 1;
-        vl <- (vl >&s 1) | (vh <&s 63);
-        vh <- (vh >&s 1) ^ (0xE100000000000000 & wrapping_sub(0, lsb));
-        i += 1;
-    }
-    g.yh <- zh;
-    g.yl <- zl;
+    $var: uint64 y1 <- g.yh;
+    $var: uint64 y0 <- g.yl;
+    $var: uint64 h1 <- g.hh;
+    $var: uint64 h0 <- g.hl;
+    $var: uint64 y0r <- ghash_rev(y0);
+    $var: uint64 y1r <- ghash_rev(y1);
+    $var: uint64 h0r <- ghash_rev(h0);
+    $var: uint64 h1r <- ghash_rev(h1);
+    $var: uint64 z0 <- ghash_bmul(y0, h0);
+    $var: uint64 z1 <- ghash_bmul(y1, h1);
+    $var: uint64 z2 <- ghash_bmul(y0 ^ y1, h0 ^ h1) ^ z0 ^ z1;
+    $var: uint64 w0 <- ghash_bmul(y0r, h0r);
+    $var: uint64 w1 <- ghash_bmul(y1r, h1r);
+    $var: uint64 w2 <- ghash_bmul(y0r ^ y1r, h0r ^ h1r) ^ w0 ^ w1;
+    w0 <- ghash_rev(w0) >&s 1;
+    w1 <- ghash_rev(w1) >&s 1;
+    w2 <- ghash_rev(w2) >&s 1;
+    $var: uint64 v0 <- z0;
+    $var: uint64 v1 <- w0 ^ z2;
+    $var: uint64 v2 <- z1 ^ w2;
+    $var: uint64 v3 <- w1;
+    v3 <- (v3 <&s 1) | (v2 >&s 63);
+    v2 <- (v2 <&s 1) | (v1 >&s 63);
+    v1 <- (v1 <&s 1) | (v0 >&s 63);
+    v0 <- v0 <&s 1;
+    # reduction modulo x^128 + x^7 + x^2 + x + 1 in the reflected representation
+    v2 <- v2 ^ v0 ^ (v0 >&s 1) ^ (v0 >&s 2) ^ (v0 >&s 7);
+    v1 <- v1 ^ (v0 <&s 63) ^ (v0 <&s 62) ^ (v0 <&s 57);
+    v3 <- v3 ^ v1 ^ (v1 >&s 1) ^ (v1 >&s 2) ^ (v1 >&s 7);
+    v2 <- v2 ^ (v1 <&s 63) ^ (v1 <&s 62) ^ (v1 <&s 57);
+    g.yl <- v2;
+    g.yh <- v3;
     $ret;
 }
 
@@ -55,20 +93,18 @@ $fn:"ghash_mul"(&mut Ghash g) {
 $fn:"ghash_update"(&mut Ghash g, &[uint8] data) {
     $var: Arr[uint8:16] b;
     $var: uint64 pos <- 0;
-    $var: uint64 n <- 0;
     $var: uint64 i <- 0;
-    $while (pos < data.len()) {
-        n <- data.len() - pos;
-        $if (n > 16) { n <- 16; }
-        i <- 0;
-        $while (i < 16) {
-            $if (i < n) { b[i] <- data[pos + i]; } $else { b[i] <- 0; }
-            i += 1;
-        }
+    $while (data.len() - pos >= 16) {
+        g.yh <- g.yh ^ hash_load_be64(data, pos);
+        g.yl <- g.yl ^ hash_load_be64(data, pos + 8);
+        ghash_mul(g);
+        pos += 16;
+    }
+    $if (pos < data.len()) {
+        $while (i < 16) { $if (i < data.len() - pos) { b[i] <- data[pos + i]; } $else { b[i] <- 0; } i += 1; }
         g.yh <- g.yh ^ hash_load_be64(b[0:16], 0);
         g.yl <- g.yl ^ hash_load_be64(b[0:16], 8);
         ghash_mul(g);
-        pos += 16;
     }
     $ret;
 }
@@ -116,21 +152,30 @@ $fn:"gcm_setup"(&AesKey k, &[uint8] nonce, &mut Ghash g, &[uint8] j0) {
 
 $fn:"gcm_ctr"(&AesKey k, &[uint8] j0, &[uint8] src, &[uint8] out) {
     $var: Arr[uint8:16] cb;
-    $var: Arr[uint8:16] ks;
+    $var: Arr[uint8:64] blocks;
+    $var: Arr[uint8:64] ks;
     $var: uint64 pos <- 0;
     $var: uint64 n <- 0;
     $var: uint64 i <- 0;
+    $var: uint64 b <- 0;
     $while (i < 16) { cb[i] <- j0[i]; i += 1; }
     $while (pos < src.len()) {
-        gcm_inc32(cb[0:16]);
-        aes_encrypt_block(k, cb[0:16], ks[0:16]);
+        # four counter blocks cost one pass of the bitsliced cipher
+        b <- 0;
+        $while (b < 4) {
+            gcm_inc32(cb[0:16]);
+            i <- 0;
+            $while (i < 16) { blocks[16 * b + i] <- cb[i]; i += 1; }
+            b += 1;
+        }
+        aes_encrypt_blocks4(k, blocks[0:64], ks[0:64]);
         n <- src.len() - pos;
-        $if (n > 16) { n <- 16; }
+        $if (n > 64) { n <- 64; }
         i <- 0;
         $while (i < n) { out[pos + i] <- src[pos + i] ^ ks[i]; i += 1; }
-        pos += 16;
+        pos += n;
     }
-    secure_zero_u8(ks[0:16]);
+    secure_zero_u8(ks[0:64]);
     $ret;
 }
 
