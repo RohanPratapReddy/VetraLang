@@ -1,0 +1,370 @@
+$lang: 6;
+# sfnt_cff.vtra : outlines of OpenType fonts with CFF data ('OTTO'): the Compact Font Format table (Adobe Technical Note 5176) and Type 2 charstrings (Technical Note
+# 5177): INDEX structures, the Top DICT, the Private DICT with local subroutines, CID keyed fonts (FDArray and FDSelect formats 0 and 3), and a charstring
+# interpreter for all path, hint, subroutine and flex operators. A glyph comes back as the SfGlyph of sfnt_glyf with every point on the curve: each cubic
+# Bezier segment is cut into 8 straight pieces, so no control points appear. Not read: CFF2 (variable fonts), the arithmetic and storage operators of Type 2
+# (rare, they make the glyph not ok), the deprecated accent form of endchar, glyph names and the charset (glyphs are addressed by glyph index).
+#   sf_cff_open(d, f) -> SfCff        sf_cff_glyph(d, cff, gid) -> SfGlyph        sf_cff_count(cff) -> glyph count
+$import: ./sfnt_core;
+$import: ./sfnt_glyf;
+
+$struct: SfCff {
+    bool ok; uint64 base; uint64 charstrings; uint64 n_glyphs; uint64 gsubrs;
+    $list[uint64] subrs;          # absolute offset of the local subroutine INDEX per font dict (0: none)
+    uint64 fdselect; bool cid;
+}
+$fn: sf_cff_count(c: &SfCff) -> uint64 { $ret c.n_glyphs; }
+$fn: _cf_u(d: &$list[uint8], o: uint64, n: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- (v <&s 8) | sf_u8(d, o + i); i <- i + 1; }
+    $ret v;
+}
+# an INDEX at offset o: the number of objects; the object i as an absolute (start, length); the offset just past the whole INDEX
+$fn: _cf_count(d: &$list[uint8], o: uint64) -> uint64 { $ret sf_u16(d, o); }
+$fn: _cf_entry(d: &$list[uint8], o: uint64, i: uint64, start: &mut uint64, len: &mut uint64) -> bool {
+    $var: uint64 n <- sf_u16(d, o);
+    $if (n == 0 || i >= n) { $ret false; }
+    $var: uint64 os <- sf_u8(d, o + 2);
+    $if (os < 1 || os > 4) { $ret false; }
+    $var: uint64 arr <- o + 3;
+    $var: uint64 a <- _cf_u(d, arr + i * os, os);
+    $var: uint64 b <- _cf_u(d, arr + (i + 1) * os, os);
+    $var: uint64 data <- arr + (n + 1) * os - 1;
+    $if (b < a || data + b > d.len()) { $ret false; }
+    *start <- data + a;
+    *len <- b - a;
+    $ret true;
+}
+$fn: _cf_end(d: &$list[uint8], o: uint64) -> uint64 {
+    $var: uint64 n <- sf_u16(d, o);
+    $if (n == 0) { $ret o + 2; }
+    $var: uint64 os <- sf_u8(d, o + 2);
+    $ret o + 3 + (n + 1) * os - 1 + _cf_u(d, o + 3 + n * os, os);
+}
+# the operands and operators of a DICT at (start, len): calls back by filling a list of (operator, operand0, operand1) triples; operator 12 x is 1200 + x
+$fn: _cf_dict(d: &$list[uint8], start: uint64, len: uint64, out: &mut $list[int64]) -> void {
+    $var: uint64 p <- start;
+    $var: $list[int64] ops <- [];
+    $while (p < start + len && p < d.len()) {
+        $var: uint64 b <- d[p] as uint64;
+        $if (b <= 21) {
+            $var: int64 op <- b as int64;
+            p <- p + 1;
+            $if (b == 12) { op <- 1200 + (sf_u8(d, p) as int64); p <- p + 1; }
+            out.push(op);
+            out.push(ops.len() as int64);
+            $if (ops.len() >= 1) { out.push(ops[ops.len() - 1]); } $else { out.push(0); }
+            $if (ops.len() >= 2) { out.push(ops[ops.len() - 2]); } $else { out.push(0); }
+            ops <- [];
+        } $elif (b == 28) { ops.push(sf_i16(d, p + 1)); p <- p + 3; }
+        $elif (b == 29) { ops.push(sf_i32(d, p + 1)); p <- p + 5; }
+        $elif (b == 30) {
+            # a real number: not needed for the offsets read here; skip its nibbles
+            p <- p + 1;
+            $var: bool done <- false;
+            $while (!done && p < start + len) { $var: uint64 v <- d[p] as uint64; p <- p + 1; $if ((v & 15) == 15 || (v >&s 4) == 15) { done <- true; } }
+            ops.push(0);
+        }
+        $elif (b >= 32 && b <= 246) { ops.push((b as int64) - 139); p <- p + 1; }
+        $elif (b >= 247 && b <= 250) { ops.push(((b as int64) - 247) * 256 + (sf_u8(d, p + 1) as int64) + 108); p <- p + 2; }
+        $elif (b >= 251 && b <= 254) { ops.push(0 - ((b as int64) - 251) * 256 - (sf_u8(d, p + 1) as int64) - 108); p <- p + 2; }
+        $else { p <- p + 1; }
+    }
+}
+# the last operand list of an operator: (count, last operand, one before) as _cf_dict stores them
+$fn: _cf_find(dict: &$list[int64], op: int64, count: &mut int64, a: &mut int64, b: &mut int64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i + 3 < dict.len() + 0) {
+        $if (dict[i] == op) { *count <- dict[i + 1]; *a <- dict[i + 2]; *b <- dict[i + 3]; $ret true; }
+        i <- i + 4;
+    }
+    $ret false;
+}
+$fn: _cf_private_subrs(d: &$list[uint8], base: uint64, size: uint64, off: uint64) -> uint64 {
+    $var: $list[int64] pd <- [];
+    _cf_dict(d, base + off, size, &mut pd);
+    $var: int64 n <- 0; $var: int64 a <- 0; $var: int64 b <- 0;
+    $if (_cf_find(&pd, 19, &mut n, &mut a, &mut b) && a > 0) { $ret base + off + (a as uint64); }
+    $ret 0;
+}
+$fn: sf_cff_open(d: &$list[uint8], f: &SfFont) -> SfCff {
+    $var: SfCff c <- SfCff { ok: false, base: 0, charstrings: 0, n_glyphs: 0, gsubrs: 0, subrs: [], fdselect: 0, cid: false };
+    $var: SfSpan sp <- sf_span(f, "CFF ");
+    $if (!sp.found || sp.length < 4 + 8) { $ret c; }
+    $var: uint64 base <- sp.offset;
+    $var: uint64 hdr <- sf_u8(d, base + 2);
+    $if (sf_u8(d, base) != 1) { $ret c; }
+    $var: uint64 name_idx <- base + hdr;
+    $var: uint64 top_idx <- _cf_end(d, name_idx);
+    $var: uint64 str_idx <- _cf_end(d, top_idx);
+    $var: uint64 gs_idx <- _cf_end(d, str_idx);
+    $var: uint64 ts <- 0; $var: uint64 tl <- 0;
+    $if (!_cf_entry(d, top_idx, 0, &mut ts, &mut tl)) { $ret c; }
+    $var: $list[int64] top <- [];
+    _cf_dict(d, ts, tl, &mut top);
+    $var: int64 n <- 0; $var: int64 a <- 0; $var: int64 b <- 0;
+    $if (!_cf_find(&top, 17, &mut n, &mut a, &mut b) || a <= 0) { $ret c; }
+    c.base <- base;
+    c.charstrings <- base + (a as uint64);
+    c.n_glyphs <- _cf_count(d, c.charstrings);
+    c.gsubrs <- gs_idx;
+    c.cid <- _cf_find(&top, 1230, &mut n, &mut a, &mut b);
+    $if (c.cid) {
+        $var: int64 fa <- 0;
+        $if (!_cf_find(&top, 1236, &mut n, &mut fa, &mut b) || fa <= 0) { $ret c; }
+        $var: int64 fs <- 0;
+        $if (!_cf_find(&top, 1237, &mut n, &mut fs, &mut b) || fs <= 0) { $ret c; }
+        c.fdselect <- base + (fs as uint64);
+        $var: uint64 fdn <- _cf_count(d, base + (fa as uint64));
+        $var: uint64 i <- 0;
+        $while (i < fdn) {
+            $var: uint64 es <- 0; $var: uint64 el <- 0;
+            $if (_cf_entry(d, base + (fa as uint64), i, &mut es, &mut el)) {
+                $var: $list[int64] fd <- [];
+                _cf_dict(d, es, el, &mut fd);
+                $var: int64 pc <- 0; $var: int64 poff <- 0; $var: int64 psize <- 0;
+                $if (_cf_find(&fd, 18, &mut pc, &mut poff, &mut psize)) { c.subrs.push(_cf_private_subrs(d, base, psize as uint64, poff as uint64)); }
+                $else { c.subrs.push(0); }
+            } $else { c.subrs.push(0); }
+            i <- i + 1;
+        }
+    } $else {
+        $var: int64 pc2 <- 0; $var: int64 poff2 <- 0; $var: int64 psize2 <- 0;
+        $if (_cf_find(&top, 18, &mut pc2, &mut poff2, &mut psize2)) { c.subrs.push(_cf_private_subrs(d, base, psize2 as uint64, poff2 as uint64)); }
+        $else { c.subrs.push(0); }
+    }
+    c.ok <- c.n_glyphs > 0 && c.subrs.len() > 0;
+    $ret c;
+}
+$fn: _cf_fd_of(d: &$list[uint8], c: &SfCff, gid: uint64) -> uint64 {
+    $if (!c.cid) { $ret 0; }
+    $var: uint64 fmt <- sf_u8(d, c.fdselect);
+    $if (fmt == 0) { $ret sf_u8(d, c.fdselect + 1 + gid); }
+    $if (fmt == 3) {
+        $var: uint64 nr <- sf_u16(d, c.fdselect + 1);
+        $var: uint64 r <- 0;
+        $while (r < nr) {
+            $var: uint64 first <- sf_u16(d, c.fdselect + 3 + r * 3);
+            $var: uint64 next <- sf_u16(d, c.fdselect + 3 + (r + 1) * 3);
+            $if (gid >= first && gid < next) { $ret sf_u8(d, c.fdselect + 5 + r * 3); }
+            r <- r + 1;
+        }
+    }
+    $ret 0;
+}
+
+# ---- the interpreter
+$struct: _CfSt {
+    $list[float64] stack;
+    float64 x; float64 y;
+    $list[int64] xs; $list[int64] ys; $list[uint8] on; $list[uint64] ends;
+    uint64 contour_start; bool open;
+    uint64 nstems; bool have_width; bool done; bool bad;
+    uint64 fd_subrs; uint64 steps;
+}
+$fn: _cf_bias(n: uint64) -> int64 { $if (n < 1240) { $ret 107; } $if (n < 33900) { $ret 1131; } $ret 32768; }
+$fn: _cf_round(v: float64) -> int64 { $if (v >= 0.0) { $ret (v + 0.5) as int64; } $ret 0 - ((0.0 - v + 0.5) as int64); }
+$fn: _cf_close(s: &mut _CfSt) -> void {
+    $if (s.open && s.xs.len() as uint64 > s.contour_start) { s.ends.push((s.xs.len() - 1) as uint64); }
+    s.open <- false;
+}
+$fn: _cf_move(s: &mut _CfSt, dx: float64, dy: float64) -> void {
+    _cf_close(s);
+    s.x <- s.x + dx; s.y <- s.y + dy;
+    s.contour_start <- s.xs.len() as uint64;
+    s.xs.push(_cf_round(s.x)); s.ys.push(_cf_round(s.y)); s.on.push(1);
+    s.open <- true;
+}
+$fn: _cf_line(s: &mut _CfSt, dx: float64, dy: float64) -> void {
+    $if (!s.open) { s.contour_start <- s.xs.len() as uint64; s.xs.push(_cf_round(s.x)); s.ys.push(_cf_round(s.y)); s.on.push(1); s.open <- true; }
+    s.x <- s.x + dx; s.y <- s.y + dy;
+    s.xs.push(_cf_round(s.x)); s.ys.push(_cf_round(s.y)); s.on.push(1);
+}
+$fn: _cf_curve(s: &mut _CfSt, dx1: float64, dy1: float64, dx2: float64, dy2: float64, dx3: float64, dy3: float64) -> void {
+    $if (!s.open) { s.contour_start <- s.xs.len() as uint64; s.xs.push(_cf_round(s.x)); s.ys.push(_cf_round(s.y)); s.on.push(1); s.open <- true; }
+    $var: float64 x0 <- s.x; $var: float64 y0 <- s.y;
+    $var: float64 x1 <- x0 + dx1; $var: float64 y1 <- y0 + dy1;
+    $var: float64 x2 <- x1 + dx2; $var: float64 y2 <- y1 + dy2;
+    $var: float64 x3 <- x2 + dx3; $var: float64 y3 <- y2 + dy3;
+    $var: int64 i <- 1;
+    $while (i <= 8) {
+        $var: float64 t <- (i as float64) / 8.0;
+        $var: float64 u <- 1.0 - t;
+        $var: float64 px <- u * u * u * x0 + 3.0 * u * u * t * x1 + 3.0 * u * t * t * x2 + t * t * t * x3;
+        $var: float64 py <- u * u * u * y0 + 3.0 * u * u * t * y1 + 3.0 * u * t * t * y2 + t * t * t * y3;
+        s.xs.push(_cf_round(px)); s.ys.push(_cf_round(py)); s.on.push(1);
+        i <- i + 1;
+    }
+    s.x <- x3; s.y <- y3;
+}
+# drops the width operand when the argument count shows one: have is the number the operator wants (even counts for stems: any odd count means a width)
+$fn: _cf_width(s: &mut _CfSt, want: uint64, stems: bool) -> void {
+    $if (s.have_width) { $ret; }
+    s.have_width <- true;
+    $var: uint64 n <- s.stack.len();
+    $var: bool extra <- false;
+    $if (stems) { extra <- (n % 2) == 1; } $else { extra <- n > want; }
+    $if (extra) {
+        $var: $list[float64] rest <- [];
+        $var: uint64 i <- 1;
+        $while (i < n) { rest.push(s.stack[i]); i <- i + 1; }
+        s.stack <- rest;
+    }
+}
+$fn: _cf_run(d: &$list[uint8], c: &SfCff, start: uint64, len: uint64, s: &mut _CfSt, depth: uint64) -> void {
+    $if (depth > 10) { s.bad <- true; $ret; }
+    $var: uint64 p <- start;
+    $var: uint64 end <- start + len;
+    $while (p < end && !s.done && !s.bad) {
+        s.steps <- s.steps + 1;
+        $if (s.steps > 200000) { s.bad <- true; $ret; }
+        $var: uint64 b <- d[p] as uint64;
+        $if (b >= 32 || b == 28) {
+            $if (b == 28) { s.stack.push(sf_i16(d, p + 1) as float64); p <- p + 3; }
+            $elif (b <= 246) { s.stack.push(((b as int64) - 139) as float64); p <- p + 1; }
+            $elif (b <= 250) { s.stack.push((((b as int64) - 247) * 256 + (sf_u8(d, p + 1) as int64) + 108) as float64); p <- p + 2; }
+            $elif (b <= 254) { s.stack.push((0 - ((b as int64) - 251) * 256 - (sf_u8(d, p + 1) as int64) - 108) as float64); p <- p + 2; }
+            $else { s.stack.push((sf_i32(d, p + 1) as float64) / 65536.0); p <- p + 5; }
+            $if (s.stack.len() > 96) { s.bad <- true; $ret; }
+        } $else {
+            p <- p + 1;
+            $var: uint64 n <- s.stack.len();
+            $if (b == 1 || b == 3 || b == 18 || b == 23) { _cf_width(s, 0, true); s.nstems <- s.nstems + s.stack.len() as uint64 // 2; s.stack <- []; }
+            $elif (b == 19 || b == 20) {
+                _cf_width(s, 0, true);
+                s.nstems <- s.nstems + s.stack.len() as uint64 // 2;
+                s.stack <- [];
+                p <- p + (s.nstems + 7) // 8;
+            }
+            $elif (b == 21) { _cf_width(s, 2, false); $if (s.stack.len() >= 2) { _cf_move(s, s.stack[0], s.stack[1]); } s.stack <- []; }
+            $elif (b == 22) { _cf_width(s, 1, false); $if (s.stack.len() >= 1) { _cf_move(s, s.stack[0], 0.0); } s.stack <- []; }
+            $elif (b == 4) { _cf_width(s, 1, false); $if (s.stack.len() >= 1) { _cf_move(s, 0.0, s.stack[0]); } s.stack <- []; }
+            $elif (b == 5) { $var: uint64 i <- 0; $while (i + 1 < n) { _cf_line(s, s.stack[i], s.stack[i + 1]); i <- i + 2; } s.stack <- []; }
+            $elif (b == 6 || b == 7) {
+                $var: bool horiz <- b == 6;
+                $var: uint64 i2 <- 0;
+                $while (i2 < n) { $if (horiz) { _cf_line(s, s.stack[i2], 0.0); } $else { _cf_line(s, 0.0, s.stack[i2]); } horiz <- !horiz; i2 <- i2 + 1; }
+                s.stack <- [];
+            }
+            $elif (b == 8) {
+                $var: uint64 i3 <- 0;
+                $while (i3 + 5 < n) { _cf_curve(s, s.stack[i3], s.stack[i3 + 1], s.stack[i3 + 2], s.stack[i3 + 3], s.stack[i3 + 4], s.stack[i3 + 5]); i3 <- i3 + 6; }
+                s.stack <- [];
+            }
+            $elif (b == 24) {
+                $var: uint64 i4 <- 0;
+                $while (i4 + 7 < n) { _cf_curve(s, s.stack[i4], s.stack[i4 + 1], s.stack[i4 + 2], s.stack[i4 + 3], s.stack[i4 + 4], s.stack[i4 + 5]); i4 <- i4 + 6; }
+                $if (i4 + 1 < n) { _cf_line(s, s.stack[i4], s.stack[i4 + 1]); }
+                s.stack <- [];
+            }
+            $elif (b == 25) {
+                $var: uint64 i5 <- 0;
+                $while (i5 + 7 < n) { _cf_line(s, s.stack[i5], s.stack[i5 + 1]); i5 <- i5 + 2; }
+                $if (i5 + 5 < n) { _cf_curve(s, s.stack[i5], s.stack[i5 + 1], s.stack[i5 + 2], s.stack[i5 + 3], s.stack[i5 + 4], s.stack[i5 + 5]); }
+                s.stack <- [];
+            }
+            $elif (b == 26) {
+                $var: uint64 i6 <- 0;
+                $var: float64 dx1 <- 0.0;
+                $if (n % 4 == 1) { dx1 <- s.stack[0]; i6 <- 1; }
+                $while (i6 + 3 < n) { _cf_curve(s, dx1, s.stack[i6], s.stack[i6 + 1], s.stack[i6 + 2], 0.0, s.stack[i6 + 3]); dx1 <- 0.0; i6 <- i6 + 4; }
+                s.stack <- [];
+            }
+            $elif (b == 27) {
+                $var: uint64 i7 <- 0;
+                $var: float64 dy1 <- 0.0;
+                $if (n % 4 == 1) { dy1 <- s.stack[0]; i7 <- 1; }
+                $while (i7 + 3 < n) { _cf_curve(s, s.stack[i7], dy1, s.stack[i7 + 1], s.stack[i7 + 2], s.stack[i7 + 3], 0.0); dy1 <- 0.0; i7 <- i7 + 4; }
+                s.stack <- [];
+            }
+            $elif (b == 30 || b == 31) {
+                # alternating vertical/horizontal (30) or horizontal/vertical (31) starts; the last curve may carry one extra coordinate
+                $var: bool hor <- b == 31;
+                $var: uint64 i8 <- 0;
+                $while (i8 + 3 < n) {
+                    $var: float64 extra <- 0.0;
+                    $if (n - i8 == 5) { extra <- s.stack[i8 + 4]; }
+                    $if (hor) { _cf_curve(s, s.stack[i8], 0.0, s.stack[i8 + 1], s.stack[i8 + 2], extra, s.stack[i8 + 3]); }
+                    $else { _cf_curve(s, 0.0, s.stack[i8], s.stack[i8 + 1], s.stack[i8 + 2], s.stack[i8 + 3], extra); }
+                    hor <- !hor;
+                    i8 <- i8 + 4;
+                }
+                s.stack <- [];
+            }
+            $elif (b == 10 || b == 29) {
+                $if (n == 0) { s.bad <- true; $ret; }
+                $var: float64 top <- s.stack[n - 1];
+                s.stack.pop();
+                $var: uint64 idx <- 0;
+                $var: uint64 table <- s.fd_subrs;
+                $if (b == 29) { table <- c.gsubrs; }
+                $if (table == 0) { s.bad <- true; $ret; }
+                $var: int64 k <- (top as int64) + _cf_bias(_cf_count(d, table));
+                $if (k < 0) { s.bad <- true; $ret; }
+                idx <- k as uint64;
+                $var: uint64 ss <- 0; $var: uint64 sl <- 0;
+                $if (!_cf_entry(d, table, idx, &mut ss, &mut sl)) { s.bad <- true; $ret; }
+                _cf_run(d, c, ss, sl, s, depth + 1);
+            }
+            $elif (b == 11) { $ret; }
+            $elif (b == 14) {
+                _cf_width(s, 0, false);
+                $if (s.stack.len() >= 4) { s.bad <- true; $ret; }
+                _cf_close(s);
+                s.done <- true;
+            }
+            $elif (b == 12) {
+                $var: uint64 e <- sf_u8(d, p);
+                p <- p + 1;
+                $if (e == 35 && n >= 12) {
+                    _cf_curve(s, s.stack[0], s.stack[1], s.stack[2], s.stack[3], s.stack[4], s.stack[5]);
+                    _cf_curve(s, s.stack[6], s.stack[7], s.stack[8], s.stack[9], s.stack[10], s.stack[11]);
+                } $elif (e == 34 && n >= 7) {
+                    _cf_curve(s, s.stack[0], 0.0, s.stack[1], s.stack[2], s.stack[3], 0.0);
+                    _cf_curve(s, s.stack[4], 0.0, s.stack[5], 0.0 - s.stack[2], s.stack[6], 0.0);
+                } $elif (e == 36 && n >= 9) {
+                    _cf_curve(s, s.stack[0], s.stack[1], s.stack[2], s.stack[3], s.stack[4], 0.0);
+                    _cf_curve(s, s.stack[5], 0.0, s.stack[6], s.stack[7], s.stack[8], 0.0 - (s.stack[1] + s.stack[3] + s.stack[7]));
+                } $elif (e == 37 && n >= 11) {
+                    $var: float64 dx <- s.stack[0] + s.stack[2] + s.stack[4] + s.stack[6] + s.stack[8];
+                    $var: float64 dy <- s.stack[1] + s.stack[3] + s.stack[5] + s.stack[7] + s.stack[9];
+                    $var: float64 ax <- dx; $if (ax < 0.0) { ax <- 0.0 - ax; }
+                    $var: float64 ay <- dy; $if (ay < 0.0) { ay <- 0.0 - ay; }
+                    _cf_curve(s, s.stack[0], s.stack[1], s.stack[2], s.stack[3], s.stack[4], s.stack[5]);
+                    $if (ax > ay) { _cf_curve(s, s.stack[6], s.stack[7], s.stack[8], s.stack[9], s.stack[10], 0.0 - dy); }
+                    $else { _cf_curve(s, s.stack[6], s.stack[7], s.stack[8], s.stack[9], 0.0 - dx, s.stack[10]); }
+                } $else { s.bad <- true; $ret; }
+                s.stack <- [];
+            }
+            $else { s.bad <- true; $ret; }
+        }
+    }
+}
+$fn: sf_cff_glyph(d: &$list[uint8], c: &SfCff, gid: uint64) -> SfGlyph {
+    $var: SfGlyph g <- sf_glyph_new();
+    $if (!c.ok || gid >= c.n_glyphs) { $ret g; }
+    $var: uint64 cs <- 0; $var: uint64 cl <- 0;
+    $if (!_cf_entry(d, c.charstrings, gid, &mut cs, &mut cl)) { $ret g; }
+    $var: uint64 fd <- _cf_fd_of(d, c, gid);
+    $if (fd >= c.subrs.len()) { $ret g; }
+    $var: _CfSt s <- _CfSt { stack: [], x: 0.0, y: 0.0, xs: [], ys: [], on: [], ends: [], contour_start: 0, open: false, nstems: 0, have_width: false, done: false, bad: false, fd_subrs: c.subrs[fd], steps: 0 };
+    _cf_run(d, c, cs, cl, &mut s, 0);
+    $if (s.bad) { $ret g; }
+    _cf_close(&mut s);
+    g.ok <- true;
+    g.xs <- s.xs; g.ys <- s.ys; g.on <- s.on; g.ends <- s.ends;
+    g.n_contours_header <- g.ends.len() as int64;
+    $var: uint64 i <- 0;
+    $if (g.xs.len() > 0) { g.xmin <- g.xs[0]; g.xmax <- g.xs[0]; g.ymin <- g.ys[0]; g.ymax <- g.ys[0]; }
+    $while (i < g.xs.len()) {
+        $if (g.xs[i] < g.xmin) { g.xmin <- g.xs[i]; } $if (g.xs[i] > g.xmax) { g.xmax <- g.xs[i]; }
+        $if (g.ys[i] < g.ymin) { g.ymin <- g.ys[i]; } $if (g.ys[i] > g.ymax) { g.ymax <- g.ys[i]; }
+        i <- i + 1;
+    }
+    g.metrics_gid <- gid;
+    g.metrics_xmin <- g.xmin;
+    g.components <- 1;
+    $ret g;
+}
+$export: $all;

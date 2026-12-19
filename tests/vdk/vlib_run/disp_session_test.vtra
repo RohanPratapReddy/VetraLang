@@ -5,6 +5,9 @@ $import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/disp/session;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/disp/errors;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/disp/core;
 $import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$import: ../../../vetra/vdk/tools/tool_support/host_dev::*;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/font_formats/sfnt_cff;
+$import: ../../../vetra/vdk/vre/vlib/_base/encoding/font_formats/sfnt_glyf;
 $fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
 $var: int64 bad;
 $fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
@@ -99,6 +102,58 @@ $fn: main() -> int32 {
         disp_canvas_end(&mut c);
     } $else { say("text tests skipped: no DejaVu font\n"); }
 
+    # kerning and ligature shaping with the font's own tables (HarfBuzz gives 59.0 for AVAT at 24px with DejaVu Sans), and CFF outlines
+    $if (fr == 0) {
+        $var: DispImage ki <- disp_image_new();
+        disp_image_make(&mut ki, 120, 40, 0);
+        $var: DispCanvas kc <- disp_canvas_new();
+        disp_canvas_begin(&mut kc, &ki);
+        $var: float64 a1 <- 0.0; $var: float64 a2 <- 0.0; $var: float64 sum <- 0.0; $var: float64 t1 <- 0.0;
+        check(disp_canvas_draw_text(&kc, &mut ki, &font, 24.0, 2.0, 30.0, 255, &lit("AVAT"), &mut a1) == 0, "shaped run");
+        check(a1 > 58.9 && a1 < 59.1, "AVAT advance matches HarfBuzz (kerning applied)");
+        $var: $list[uint8] letters <- lit("AVAT");
+        $var: uint64 li <- 0;
+        $while (li < 4) { $var: $list[uint8] one <- [letters[li]]; disp_canvas_draw_text(&kc, &mut ki, &font, 24.0, 2.0, 30.0, 255, &one, &mut t1); sum <- sum + t1; li <- li + 1; }
+        check(sum > a1 + 3.0, "kerning pairs tighten the run");
+        disp_canvas_end(&mut kc);
+    }
+    $var: $list[uint8] otf <- [];
+    $if (h_read_file("tests/vdk/vlib_run/data/cff_test.otf", 65536, &mut otf) == 0) {
+        $var: DispImage oi <- disp_image_new();
+        disp_image_make(&mut oi, 100, 60, 0);
+        $var: uint64 oy <- 0;
+        $while (oy < 60) { $var: uint64 ox <- 0; $while (ox < 100) { disp_image_put(&mut oi, ox, oy, 0xFFFFFFFF); ox <- ox + 1; } oy <- oy + 1; }
+        $var: DispCanvas oc <- disp_canvas_new();
+        disp_canvas_begin(&mut oc, &oi);
+        $var: float64 oadv <- 0.0;
+        check(disp_canvas_draw_text(&oc, &mut oi, &otf, 40.0, 0.0, 50.0, 0x000000FF, &lit("A"), &mut oadv) == 0 && oadv == 28.0, "CFF glyph with width from hmtx");
+        $var: float64 ink <- 0.0;
+        oy <- 0;
+        $while (oy < 60) { $var: uint64 ox2 <- 0; $while (ox2 < 100) { ink <- ink + (255.0 - (((disp_image_get(&oi, ox2, oy) >&s 24) & 255) as float64)) / 255.0; ox2 <- ox2 + 1; } oy <- oy + 1; }
+        check(ink > 399.9 && ink < 400.1, "the 500 by 500 unit square covers 400 pixels at 40 px");
+        check(disp_image_get(&oi, 10, 35) == 0x000000FF && disp_image_get(&oi, 2, 35) == 0xFFFFFFFF, "inside and outside the square");
+        disp_canvas_end(&mut oc);
+        # the circle of glyph B: area pi r^2 = 452.4 pixels, a cubic outline cut into pieces comes within 1 percent
+        oy <- 0;
+        $while (oy < 60) { $var: uint64 ox3 <- 0; $while (ox3 < 100) { disp_image_put(&mut oi, ox3, oy, 0xFFFFFFFF); ox3 <- ox3 + 1; } oy <- oy + 1; }
+        disp_canvas_begin(&mut oc, &oi);
+        disp_canvas_draw_text(&oc, &mut oi, &otf, 40.0, 0.0, 50.0, 0x000000FF, &lit("B"), &mut oadv);
+        ink <- 0.0;
+        oy <- 0;
+        $while (oy < 60) { $var: uint64 ox4 <- 0; $while (ox4 < 100) { ink <- ink + (255.0 - (((disp_image_get(&oi, ox4, oy) >&s 24) & 255) as float64)) / 255.0; ox4 <- ox4 + 1; } oy <- oy + 1; }
+        check(ink > 447.0 && ink < 457.0, "circle area from cubic curves");
+        disp_canvas_end(&mut oc);
+    } $else { say("CFF test skipped: run from the repository root\n"); }
+    $var: $list[uint8] cid <- [];
+    $if (h_read_file("tests/vdk/vlib_run/data/cid_test.otf", 65536, &mut cid) == 0) {
+        $var: SfFace cf <- sf_face(&cid, 0);
+        $var: SfCff cc <- sf_cff_open(&cid, &cf.font);
+        check(cc.ok && cc.cid && cc.n_glyphs == 5 && cc.subrs.len() == 2, "CID keyed CFF opens with two font dicts");
+        $var: SfGlyph cg <- sf_cff_glyph(&cid, &cc, 3);
+        check(cg.ok && cg.ends.len() == 1 && cg.xs.len() > 20, "glyph from the second font dict");
+        check(!sf_cff_glyph(&cid, &cc, 9).ok, "glyph index out of range");
+    }
+
     # the command queue
     $var: DispDevice dev <- disp_device_new();
     $var: uint64 t0 <- 0; $var: uint64 t1 <- 0;
@@ -168,6 +223,102 @@ $fn: main() -> int32 {
     $var: DispRect bad_r <- DispRect { x: 70, y: 0, w: 20, h: 5 };
     check(disp_compositor_commit(&s, &mut scr, &bad_r) == ERR_DISP_DAMAGE_RECT_INVALID, "damage outside");
     check(disp_window_close(&mut s, w2) == 0 && disp_window_set_title(&mut s, w2, "x") == ERR_DISP_SURFACE_LOST, "close");
+
+    # float formats: half floats keep values above 1, Rgb10A2 quantizes to 10 bits and 2 bits of alpha
+    $var: DispImage hf <- disp_image_new();
+    check(disp_image_make(&mut hf, 3, 3, 3) == 0 && hf.px.len() == 72, "half float image");
+    disp_image_put_f(&mut hf, 1, 1, 2.5, 0.5, 0.0, 1.0);
+    $var: $list[float64] fv <- [];
+    disp_image_get_f(&hf, 1, 1, &mut fv);
+    check(fv[0] == 2.5 && fv[1] == 0.5 && fv[2] == 0.0 && fv[3] == 1.0, "half float round trip");
+    disp_image_put_f(&mut hf, 0, 0, 0.1, 0.0 - 1.5, 65504.0, 1.0);
+    disp_image_get_f(&hf, 0, 0, &mut fv);
+    check(fv[0] > 0.0999 && fv[0] < 0.1001 && fv[1] == 0.0 - 1.5 && fv[2] == 65504.0, "half float precision, sign and maximum");
+    check(disp_image_get(&hf, 1, 1) == 0xFF8000FF, "8 bit read clamps the HDR value");
+    disp_image_put(&mut hf, 2, 2, 0x80402010);
+    disp_image_get_f(&hf, 2, 2, &mut fv);
+    check(fv[0] > 0.50 && fv[0] < 0.505 && fv[3] > 0.06 && fv[3] < 0.065, "8 bit write");
+    $var: DispImage tn <- disp_image_new();
+    disp_image_make(&mut tn, 2, 2, 2);
+    disp_image_put_f(&mut tn, 0, 1, 1.0, 0.5, 0.25, 2.0 / 3.0);
+    disp_image_get_f(&tn, 0, 1, &mut fv);
+    check(fv[0] == 1.0 && fv[1] > 0.4995 && fv[1] < 0.5005 && fv[2] > 0.2495 && fv[2] < 0.2505 && fv[3] > 0.66 && fv[3] < 0.67, "Rgb10A2 round trip");
+    check(tn.px[(1 * 2 + 0) * 4 + 3] >= 128 && tn.px.len() == 16, "Rgb10A2 layout");
+    disp_image_put_f(&mut hf, 0, 2, 4.0, 4.0, 4.0, 1.0);
+    $var: DispCanvas c2 <- disp_canvas_new();
+    check(disp_canvas_begin(&mut c2, &hf) == 0, "canvas on half float");
+    $var: DispImage red <- disp_image_new();
+    disp_image_make(&mut red, 1, 1, 0);
+    disp_image_put(&mut red, 0, 0, 0xFF000080);
+    check(disp_canvas_draw_image(&c2, &mut hf, &red, 0, 2, 1, 1, 255) == 0, "blit onto half float");
+    disp_image_get_f(&hf, 0, 2, &mut fv);
+    check(fv[0] > 2.4 && fv[0] < 2.6 && fv[1] > 1.9 && fv[1] < 2.1, "blend in float keeps HDR (4.0 under half red)");
+    disp_canvas_end(&mut c2);
+
+    # input devices: decode raw evdev bytes
+    $var: DispSession is_ <- disp_session_new();
+    $var: $list[uint8] rawev <- [];
+    $var: uint64 q2 <- 0;
+    $var: $list[uint64] recs <- [1, 30, 1, 1, 272, 1, 2, 0, 5, 2, 1, 4294967293, 0, 0, 0, 1, 272, 0];
+    $while (q2 < recs.len()) {
+        $var: uint64 z <- 0;
+        $while (z < 16) { rawev.push(0); z <- z + 1; }
+        rawev.push((recs[q2] & 255) as uint8); rawev.push(0);
+        rawev.push((recs[q2 + 1] & 255) as uint8); rawev.push((recs[q2 + 1] >&s 8) as uint8);
+        rawev.push((recs[q2 + 2] & 255) as uint8); rawev.push(((recs[q2 + 2] >&s 8) & 255) as uint8); rawev.push(((recs[q2 + 2] >&s 16) & 255) as uint8); rawev.push(((recs[q2 + 2] >&s 24) & 255) as uint8);
+        q2 <- q2 + 3;
+    }
+    $var: $list[uint8] first_half <- [];
+    $var: $list[uint8] second_half <- [];
+    $var: uint64 cut <- 24 * 3 + 10;
+    $var: uint64 rr <- 0;
+    $while (rr < rawev.len()) { $if (rr < cut) { first_half.push(rawev[rr]); } $else { second_half.push(rawev[rr]); } rr <- rr + 1; }
+    check(disp_input_decode(&mut is_, &first_half) == 3 && disp_input_decode(&mut is_, &second_half) == 3, "decode, with an event cut in two reads");
+    $var: DispEvent ie <- DispEvent { kind: 0, window: 0, a: 0, b: 0, c: 0, d: 0 };
+    check(disp_event_poll(&mut is_, &mut ie) == 1 && ie.kind == 1 && ie.a == 30 && ie.b == 1, "key down");
+    check(disp_event_poll(&mut is_, &mut ie) == 1 && ie.kind == 4 && ie.a == 0, "left button down");
+    check(disp_event_poll(&mut is_, &mut ie) == 1 && ie.kind == 3 && ie.a == 5 && ie.b == 0 - 3 && ie.c == 0, "relative motion at the sync");
+    check(disp_event_poll(&mut is_, &mut ie) == 1 && ie.kind == 5 && ie.a == 0 && disp_event_poll(&mut is_, &mut ie) == 0, "left button up, then nothing");
+    check(disp_event_wait(&mut is_, &mut ie, 5) == ERR_DISP_NO_DISPLAY, "wait without devices");
+    $if (disp_input_attach(&mut is_, "/dev/input/event0") == 0) {
+        check(disp_event_wait(&mut is_, &mut ie, 30) == ERR_DISP_SWAPCHAIN_TIMEOUT, "wait on a quiet device times out");
+        disp_input_detach_all(&mut is_);
+    } $else { say("input device test skipped: cannot open /dev/input/event0\n"); }
+    check(disp_input_attach(&mut is_, "/dev/input/no-such-device") == ERR_DISP_NO_DISPLAY, "missing device");
+
+    # state shared through a file
+    $var: DispSession sa <- disp_session_new();
+    $var: DispSession sb <- disp_session_new();
+    disp_clipboard_set(&mut sa, "text/plain", &lit("shared text"));
+    $var: uint64 wa <- 0;
+    disp_window_create(&mut sa, "w", 0, 0, 10, 10, &mut wa);
+    disp_dnd_begin(&mut sa, wa, "text/uri-list", &lit("file:///a"));
+    check(disp_share_save(&sa, "disp_share_test.tmp") == 0 && disp_share_load(&mut sb, "disp_share_test.tmp") == 0, "share save and load");
+    $var: $list[uint8] got <- [];
+    check(disp_clipboard_get(&sb, "text/plain", &mut got) == 0 && got.len() == 11 && got[0] == 115 && sb.dnd_active && sb.dnd_payload.len() == 9, "clipboard and drag offer arrive in the other session");
+    h_unlink("disp_share_test.tmp");
+    check(disp_share_load(&mut sb, "disp_share_test.tmp") == ERR_DISP_SURFACE_LOST, "missing share file");
+    $var: $list[uint8] junk <- lit("not a share file at all");
+    h_write_atomic("disp_share_test.tmp", &junk, 384);
+    check(disp_share_load(&mut sb, "disp_share_test.tmp") == ERR_DISP_INVALID_STATE, "bad share file");
+    h_unlink("disp_share_test.tmp");
+
+    # frame buffer encoding and writing
+    $var: DispFb fb <- DispFb { w: 3, h: 2, bpp: 32, stride: 16 };
+    $var: DispImage fs <- disp_image_new();
+    disp_image_make(&mut fs, 2, 2, 0);
+    disp_image_put(&mut fs, 1, 0, 0x102030FF);
+    $var: $list[uint8] fbytes <- [];
+    check(disp_fb_encode(&fb, &fs, &mut fbytes) == 0 && fbytes.len() == 32 && fbytes[4] == 0x30 && fbytes[5] == 0x20 && fbytes[6] == 0x10 && fbytes[7] == 255, "32 bit frame, BGRX");
+    fb.bpp <- 16; fb.stride <- 8;
+    check(disp_fb_encode(&fb, &fs, &mut fbytes) == 0 && fbytes.len() == 16 && fbytes[2] == 0x06 && fbytes[3] == 0x11, "16 bit frame, RGB565");
+    check(disp_fb_present("disp_fb_test.tmp", &fb, &fs, true) == 0 && disp_fb_present("/nonexistent-dir/fb", &fb, &fs, false) == ERR_DISP_DRM_MASTER_DENIED, "write the frame");
+    $var: $list[uint8] back <- [];
+    h_read_file("disp_fb_test.tmp", 1000, &mut back);
+    check(back.len() == 16 && back[2] == 0x06, "file holds the frame");
+    h_unlink("disp_fb_test.tmp");
+    $var: DispFb info <- DispFb { w: 0, h: 0, bpp: 0, stride: 0 };
+    $if (disp_fb_info("/sys/class/graphics/fb0", &mut info) == 0) { check(info.w > 0 && info.h > 0 && info.stride >= info.w * (info.bpp // 8), "fb0 info"); }
 
     # monitors
     $var: $list[DispMonitor] mons <- [];

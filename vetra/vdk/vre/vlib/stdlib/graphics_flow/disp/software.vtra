@@ -16,6 +16,9 @@ $import: ./errors;
 $import: ./core;
 $import: ../../../_base/encoding/font_formats/sfnt_glyf;
 $import: ../../../_base/encoding/font_formats/sfnt_cmap;
+$import: ../../../_base/encoding/font_formats/sfnt_cff;
+$import: ../../../_base/encoding/font_formats/sfnt_layout;
+$import: ../../../_base/encoding/font_formats/sfnt_tables;
 
 $struct: DispImage { uint64 w; uint64 h; uint64 fmt; $list[uint8] px; }
 $fn: disp_image_new() -> DispImage { $ret DispImage { w: 0, h: 0, fmt: 0, px: [] }; }
@@ -31,10 +34,91 @@ $fn: disp_image_make(img: &mut DispImage, w: uint64, h: uint64, fmt: uint64) -> 
     $while (i < n) { img.px.push(0); i <- i + 1; }
     $ret 0;
 }
-$fn: _dp_eight(img: &DispImage) -> bool { $ret img.fmt <= 1 && img.w > 0; }
+$fn: _dp_eight(img: &DispImage) -> bool { $ret img.fmt <= 3 && img.w > 0; }
+# ---- float pixels: Rgb10A2 holds R in bits 0..9, G 10..19, B 20..29 and a 2 bit alpha in 30..31 of a little endian word; Rgba16Float holds four IEEE half floats
+# (values above 1 are kept: that is the HDR range; the 8 bit accessors clamp to 1)
+$fn: _dp_pow2(k: int64) -> float64 {
+    $var: float64 v <- 1.0;
+    $var: int64 i <- 0;
+    $if (k >= 0) { $while (i < k) { v <- v * 2.0; i <- i + 1; } }
+    $else { $while (i < 0 - k) { v <- v * 0.5; i <- i + 1; } }
+    $ret v;
+}
+$fn: _dp_h2f(h: uint64) -> float64 {
+    $var: float64 sign <- 1.0;
+    $if ((h & 32768) != 0) { sign <- 0.0 - 1.0; }
+    $var: int64 e <- ((h >&s 10) & 31) as int64;
+    $var: float64 m <- ((h & 1023) as float64) / 1024.0;
+    $if (e == 0) { $ret sign * m * _dp_pow2(0 - 14); }
+    $if (e == 31) { $ret sign * 65504.0; }
+    $ret sign * (1.0 + m) * _dp_pow2(e - 15);
+}
+$fn: _dp_f2h(f0: float64) -> uint64 {
+    $var: uint64 sign <- 0;
+    $var: float64 f <- f0;
+    $if (f < 0.0) { sign <- 32768; f <- 0.0 - f; }
+    $if (!(f > 0.0)) { $ret sign; }
+    $if (f >= 65504.0) { $ret sign | 31743; }
+    $if (f < _dp_pow2(0 - 14)) {
+        $var: uint64 sub <- (f * _dp_pow2(24) + 0.5) as uint64;
+        $ret sign | sub;
+    }
+    $var: int64 e <- 0;
+    $var: float64 g <- f;
+    $while (g >= 2.0) { g <- g * 0.5; e <- e + 1; }
+    $while (g < 1.0) { g <- g * 2.0; e <- e - 1; }
+    $var: uint64 m <- ((g - 1.0) * 1024.0 + 0.5) as uint64;
+    $if (m >= 1024) { m <- 0; e <- e + 1; }
+    $if (e + 15 >= 31) { $ret sign | 31743; }
+    $ret sign | (((e + 15) as uint64) <&s 10) | m;
+}
+$fn: _dp_clamp01(v: float64) -> float64 { $if (v < 0.0) { $ret 0.0; } $if (v > 1.0) { $ret 1.0; } $ret v; }
+# the four channels (r, g, b, a) of a pixel as floats
+$fn: disp_image_get_f(img: &DispImage, x: uint64, y: uint64, out: &mut $list[float64]) -> void {
+    *out <- [0.0, 0.0, 0.0, 0.0];
+    $if (!_dp_eight(img) || x >= img.w || y >= img.h) { $ret; }
+    $var: uint64 o <- (y * img.w + x) * disp_bytes_per_pixel(img.fmt);
+    $if (img.fmt <= 1) {
+        $var: uint64 c <- disp_image_get(img, x, y);
+        out[0] <- ((c >&s 24) & 255) as float64 / 255.0; out[1] <- ((c >&s 16) & 255) as float64 / 255.0;
+        out[2] <- ((c >&s 8) & 255) as float64 / 255.0; out[3] <- (c & 255) as float64 / 255.0;
+    } $elif (img.fmt == 2) {
+        $var: uint64 w <- (img.px[o] as uint64) | ((img.px[o + 1] as uint64) <&s 8) | ((img.px[o + 2] as uint64) <&s 16) | ((img.px[o + 3] as uint64) <&s 24);
+        out[0] <- (w & 1023) as float64 / 1023.0; out[1] <- ((w >&s 10) & 1023) as float64 / 1023.0;
+        out[2] <- ((w >&s 20) & 1023) as float64 / 1023.0; out[3] <- ((w >&s 30) & 3) as float64 / 3.0;
+    } $else {
+        $var: uint64 k <- 0;
+        $while (k < 4) { out[k] <- _dp_h2f((img.px[o + 2 * k] as uint64) | ((img.px[o + 2 * k + 1] as uint64) <&s 8)); k <- k + 1; }
+    }
+}
+$fn: disp_image_put_f(img: &mut DispImage, x: uint64, y: uint64, r: float64, g: float64, b: float64, a: float64) -> void {
+    $if (!_dp_eight(img) || x >= img.w || y >= img.h) { $ret; }
+    $var: uint64 o <- (y * img.w + x) * disp_bytes_per_pixel(img.fmt);
+    $if (img.fmt <= 1) {
+        $var: uint64 c <- ((_dp_clamp01(r) * 255.0 + 0.5) as uint64 <&s 24) | ((_dp_clamp01(g) * 255.0 + 0.5) as uint64 <&s 16) | ((_dp_clamp01(b) * 255.0 + 0.5) as uint64 <&s 8) | ((_dp_clamp01(a) * 255.0 + 0.5) as uint64);
+        disp_image_put(img, x, y, c);
+    } $elif (img.fmt == 2) {
+        $var: uint64 w <- ((_dp_clamp01(r) * 1023.0 + 0.5) as uint64) | (((_dp_clamp01(g) * 1023.0 + 0.5) as uint64) <&s 10) | (((_dp_clamp01(b) * 1023.0 + 0.5) as uint64) <&s 20) | (((_dp_clamp01(a) * 3.0 + 0.5) as uint64) <&s 30);
+        img.px[o] <- (w & 255) as uint8; img.px[o + 1] <- ((w >&s 8) & 255) as uint8; img.px[o + 2] <- ((w >&s 16) & 255) as uint8; img.px[o + 3] <- ((w >&s 24) & 255) as uint8;
+    } $else {
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $var: float64 v <- r;
+            $if (k == 1) { v <- g; } $elif (k == 2) { v <- b; } $elif (k == 3) { v <- _dp_clamp01(a); }
+            $var: uint64 h <- _dp_f2h(v);
+            img.px[o + 2 * k] <- (h & 255) as uint8; img.px[o + 2 * k + 1] <- ((h >&s 8) & 255) as uint8;
+            k <- k + 1;
+        }
+    }
+}
 # the pixel as 0xRRGGBBAA whatever the byte order of the format
 $fn: disp_image_get(img: &DispImage, x: uint64, y: uint64) -> uint64 {
     $if (!_dp_eight(img) || x >= img.w || y >= img.h) { $ret 0; }
+    $if (img.fmt >= 2) {
+        $var: $list[float64] f <- [];
+        disp_image_get_f(img, x, y, &mut f);
+        $ret ((_dp_clamp01(f[0]) * 255.0 + 0.5) as uint64 <&s 24) | ((_dp_clamp01(f[1]) * 255.0 + 0.5) as uint64 <&s 16) | ((_dp_clamp01(f[2]) * 255.0 + 0.5) as uint64 <&s 8) | ((_dp_clamp01(f[3]) * 255.0 + 0.5) as uint64);
+    }
     $var: uint64 o <- (y * img.w + x) * 4;
     $var: uint64 a <- img.px[o] as uint64; $var: uint64 b <- img.px[o + 1] as uint64; $var: uint64 c <- img.px[o + 2] as uint64; $var: uint64 d <- img.px[o + 3] as uint64;
     $if (img.fmt == 1) { $ret (c <&s 24) | (b <&s 16) | (a <&s 8) | d; }
@@ -42,6 +126,10 @@ $fn: disp_image_get(img: &DispImage, x: uint64, y: uint64) -> uint64 {
 }
 $fn: disp_image_put(img: &mut DispImage, x: uint64, y: uint64, rgba: uint64) -> void {
     $if (!_dp_eight(img) || x >= img.w || y >= img.h) { $ret; }
+    $if (img.fmt >= 2) {
+        disp_image_put_f(img, x, y, ((rgba >&s 24) & 255) as float64 / 255.0, ((rgba >&s 16) & 255) as float64 / 255.0, ((rgba >&s 8) & 255) as float64 / 255.0, (rgba & 255) as float64 / 255.0);
+        $ret;
+    }
     $var: uint64 o <- (y * img.w + x) * 4;
     $var: uint8 r <- ((rgba >&s 24) & 255) as uint8; $var: uint8 g <- ((rgba >&s 16) & 255) as uint8; $var: uint8 b <- ((rgba >&s 8) & 255) as uint8; $var: uint8 a <- (rgba & 255) as uint8;
     $if (img.fmt == 1) { img.px[o] <- b; img.px[o + 1] <- g; img.px[o + 2] <- r; img.px[o + 3] <- a; }
@@ -51,6 +139,18 @@ $fn: disp_image_put(img: &mut DispImage, x: uint64, y: uint64, rgba: uint64) -> 
 $fn: _dp_blend(img: &mut DispImage, x: uint64, y: uint64, rgba: uint64, cov: uint64) -> void {
     $var: uint64 sa <- ((rgba & 255) * cov + 127) // 255;
     $if (sa == 0) { $ret; }
+    $if (img.fmt >= 2) {
+        # float blend (keeps values above 1 in the destination of a half float image)
+        $var: $list[float64] f <- [];
+        disp_image_get_f(img, x, y, &mut f);
+        $var: float64 a <- (sa as float64) / 255.0;
+        $var: float64 oa2 <- a + f[3] * (1.0 - a);
+        $var: float64 r <- (((rgba >&s 24) & 255) as float64 / 255.0 * a + f[0] * f[3] * (1.0 - a)) / oa2;
+        $var: float64 g <- (((rgba >&s 16) & 255) as float64 / 255.0 * a + f[1] * f[3] * (1.0 - a)) / oa2;
+        $var: float64 b <- (((rgba >&s 8) & 255) as float64 / 255.0 * a + f[2] * f[3] * (1.0 - a)) / oa2;
+        disp_image_put_f(img, x, y, r, g, b, oa2);
+        $ret;
+    }
     $var: uint64 d <- disp_image_get(img, x, y);
     $var: uint64 da <- d & 255;
     $var: uint64 oa <- sa * 255 + da * (255 - sa);                       # scaled by 255
@@ -376,61 +476,82 @@ $fn: _dp_fill(edges: &$list[float64], bx: int64, by: int64, bw: int64, bh: int64
         row <- row + 1;
     }
 }
-# draws UTF-8 text with the first face of a TrueType font; size is the em size in pixels, (x, baseline) the pen start; advance receives the width drawn in pixels
-$fn: disp_canvas_draw_text(c: &DispCanvas, img: &mut DispImage, font: &$list[uint8], size: float64, x: float64, baseline: float64, rgba: uint64, text: &$list[uint8], advance: &mut float64) -> int64 {
+# one glyph outline filled at a pen position: (x, baseline) in pixels
+$fn: _dp_draw_glyph(c: &DispCanvas, img: &mut DispImage, g: &SfGlyph, scale: float64, x: float64, baseline: float64, rgba: uint64) -> void {
+    $if (!g.ok || g.ends.len() == 0) { $ret; }
+    $var: $list[float64] edges <- [];
+    _dp_outline(g, scale, x, baseline, &mut edges);
+    $var: float64 minx <- 1.0e30; $var: float64 miny <- 1.0e30; $var: float64 maxx <- 0.0 - 1.0e30; $var: float64 maxy <- 0.0 - 1.0e30;
+    $var: uint64 e <- 0;
+    $while (e + 3 < edges.len()) {
+        $if (edges[e] < minx) { minx <- edges[e]; } $if (edges[e + 2] < minx) { minx <- edges[e + 2]; }
+        $if (edges[e] > maxx) { maxx <- edges[e]; } $if (edges[e + 2] > maxx) { maxx <- edges[e + 2]; }
+        $if (edges[e + 1] < miny) { miny <- edges[e + 1]; } $if (edges[e + 3] < miny) { miny <- edges[e + 3]; }
+        $if (edges[e + 1] > maxy) { maxy <- edges[e + 1]; } $if (edges[e + 3] > maxy) { maxy <- edges[e + 3]; }
+        e <- e + 4;
+    }
+    $if (edges.len() < 8 || maxx - minx >= 8192.0 || maxy - miny >= 8192.0) { $ret; }
+    $var: int64 bx <- _dp_floor(minx); $var: int64 by <- _dp_floor(miny);
+    $var: int64 bw <- _dp_floor(maxx) - bx + 1; $var: int64 bh <- _dp_floor(maxy) - by + 1;
+    $var: $list[float64] cov <- [];
+    $var: int64 q <- 0;
+    $while (q < bw * bh) { cov.push(0.0); q <- q + 1; }
+    _dp_fill(&edges, bx, by, bw, bh, &mut cov);
+    $var: int64 j <- 0;
+    $while (j < bh) {
+        $var: int64 i <- 0;
+        $while (i < bw) {
+            $var: float64 v <- cov[(j * bw + i) as uint64];
+            $if (v > 0.0 && bx + i >= 0 && by + j >= 0 && _dp_in_clip(c, bx + i, by + j)) {
+                $if (v > 1.0) { v <- 1.0; }
+                _dp_blend(img, (bx + i) as uint64, (by + j) as uint64, rgba, (v * 255.0 + 0.5) as uint64);
+            }
+            i <- i + 1;
+        }
+        j <- j + 1;
+    }
+}
+# the glyph for a glyph index from either outline format
+$fn: _dp_glyph(font: &$list[uint8], fc: &SfFace, cff: &SfCff, gid: uint64) -> SfGlyph {
+    $if (fc.has_glyf) { $ret sf_glyph(font, fc, gid); }
+    $ret sf_cff_glyph(font, cff, gid);
+}
+$fn: _dp_codepoints(text: &$list[uint8]) -> $list[uint64] {
+    $var: $list[uint64] cps <- [];
+    $var: uint64 at <- 0;
+    $while (at < text.len()) { cps.push(_dp_utf8(text, &mut at)); }
+    $ret cps;
+}
+# draws UTF-8 text with the first face of a TrueType or OpenType (CFF) font, shaped with the font's own GSUB and GPOS tables (ligatures, kerning, mark
+# positioning, contextual forms) for the script and direction given; size is the em size in pixels, (x, baseline) the pen start (for right to left text the pen
+# start is the left edge of the run, which is drawn in visual order); advance receives the width drawn in pixels. script is a four letter tag such as "latn".
+$fn: disp_canvas_draw_text_script(c: &DispCanvas, img: &mut DispImage, font: &$list[uint8], size: float64, x: float64, baseline: float64, rgba: uint64, text: &$list[uint8], script: str, rtl: bool, advance: &mut float64) -> int64 {
     $if (!c.open) { $ret ERR_DISP_CANVAS_NO_TARGET; }
     $if (!_dp_eight(img)) { $ret ERR_DISP_UNSUPPORTED_COLOR_FORMAT; }
     $if (!(size > 0.0) || size > 2048.0) { $ret ERR_DISP_PATH_INVALID; }
     $var: SfFace fc <- sf_face(font, 0);
-    $if (!fc.ok || !fc.has_glyf) { $ret ERR_DISP_FONT_NOT_FOUND; }
-    $var: int64 ci <- sf_cmap_unicode(font, &fc.font);
-    $if (ci < 0) { $ret ERR_DISP_FONT_NOT_FOUND; }
-    $var: SfCmapRec rec <- sf_cmap_record(font, &fc.font, ci as uint64);
+    $if (!fc.ok) { $ret ERR_DISP_FONT_NOT_FOUND; }
+    $var: SfCff cff <- sf_cff_open(font, &fc.font);
+    $if (!fc.has_glyf && !cff.ok) { $ret ERR_DISP_FONT_NOT_FOUND; }
+    $if (sf_cmap_unicode(font, &fc.font) < 0) { $ret ERR_DISP_FONT_NOT_FOUND; }
+    $var: SfLayout ly <- sf_layout(font, &fc.font);
+    $var: $list[uint64] feats <- [sf_tag("ccmp"), sf_tag("locl"), sf_tag("rlig"), sf_tag("liga"), sf_tag("clig"), sf_tag("calt"), sf_tag("kern"), sf_tag("mark"), sf_tag("mkmk"), sf_tag("curs"), sf_tag("rclt")];
+    $var: $list[uint64] cps <- _dp_codepoints(text);
+    $var: SfBuf buf <- sf_shape_dir(font, &fc, &ly, &cps, sf_tag(script), 0, &feats, rtl);
     $var: float64 scale <- size / (fc.head.units_per_em as float64);
     $var: float64 pen <- x;
-    $var: uint64 at <- 0;
-    $while (at < text.len()) {
-        $var: uint64 cp <- _dp_utf8(text, &mut at);
-        $var: uint64 gid <- sf_cmap_lookup(font, &rec, cp);
-        $var: SfGlyph g <- sf_glyph(font, &fc, gid);
-        $if (g.ok && g.ends.len() > 0) {
-            $var: $list[float64] edges <- [];
-            _dp_outline(&g, scale, pen, baseline, &mut edges);
-            $var: float64 minx <- 1.0e30; $var: float64 miny <- 1.0e30; $var: float64 maxx <- 0.0 - 1.0e30; $var: float64 maxy <- 0.0 - 1.0e30;
-            $var: uint64 e <- 0;
-            $while (e + 3 < edges.len()) {
-                $if (edges[e] < minx) { minx <- edges[e]; } $if (edges[e + 2] < minx) { minx <- edges[e + 2]; }
-                $if (edges[e] > maxx) { maxx <- edges[e]; } $if (edges[e + 2] > maxx) { maxx <- edges[e + 2]; }
-                $if (edges[e + 1] < miny) { miny <- edges[e + 1]; } $if (edges[e + 3] < miny) { miny <- edges[e + 3]; }
-                $if (edges[e + 1] > maxy) { maxy <- edges[e + 1]; } $if (edges[e + 3] > maxy) { maxy <- edges[e + 3]; }
-                e <- e + 4;
-            }
-            $if (edges.len() >= 8 && maxx - minx < 8192.0 && maxy - miny < 8192.0) {
-                $var: int64 bx <- _dp_floor(minx); $var: int64 by <- _dp_floor(miny);
-                $var: int64 bw <- _dp_floor(maxx) - bx + 1; $var: int64 bh <- _dp_floor(maxy) - by + 1;
-                $var: $list[float64] cov <- [];
-                $var: int64 q <- 0;
-                $while (q < bw * bh) { cov.push(0.0); q <- q + 1; }
-                _dp_fill(&edges, bx, by, bw, bh, &mut cov);
-                $var: int64 j <- 0;
-                $while (j < bh) {
-                    $var: int64 i <- 0;
-                    $while (i < bw) {
-                        $var: float64 v <- cov[(j * bw + i) as uint64];
-                        $if (v > 0.0 && bx + i >= 0 && by + j >= 0 && _dp_in_clip(c, bx + i, by + j)) {
-                            $if (v > 1.0) { v <- 1.0; }
-                            _dp_blend(img, (bx + i) as uint64, (by + j) as uint64, rgba, (v * 255.0 + 0.5) as uint64);
-                        }
-                        i <- i + 1;
-                    }
-                    j <- j + 1;
-                }
-            }
-        }
-        pen <- pen + (sf_face_advance(font, &fc, gid) as float64) * scale;
+    $var: uint64 i <- 0;
+    $while (i < buf.gid.len()) {
+        $var: SfGlyph g <- _dp_glyph(font, &fc, &cff, buf.gid[i]);
+        _dp_draw_glyph(c, img, &g, scale, pen + (buf.xoff[i] as float64) * scale, baseline - (buf.yoff[i] as float64) * scale, rgba);
+        pen <- pen + (buf.xadv[i] as float64) * scale;
+        i <- i + 1;
     }
     *advance <- pen - x;
     $ret 0;
+}
+$fn: disp_canvas_draw_text(c: &DispCanvas, img: &mut DispImage, font: &$list[uint8], size: float64, x: float64, baseline: float64, rgba: uint64, text: &$list[uint8], advance: &mut float64) -> int64 {
+    $ret disp_canvas_draw_text_script(c, img, font, size, x, baseline, rgba, text, "latn", false, advance);
 }
 
 # ---------------------------------------------------------------- the command queue of the software device

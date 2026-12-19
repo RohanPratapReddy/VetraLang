@@ -1,0 +1,33 @@
+$lang: 6;
+# host_dev.vtra : device and plain file descriptors for the display and input code: open a path for reading (non blocking, for event devices) or for writing
+# (frame buffers, created when missing), write all bytes, read with a time limit (hn_recv of host_net works on these descriptors too), close.
+# It lives under tools/ because the file words are host words.
+$import: ./host_io::*;
+$import: ./host_net::*;
+
+# a read only, non blocking descriptor, or -1
+$fn: hd_open_read(path: str) -> int64 { $ret $sys_open(h_cstr(path), 2048, 0); }
+# a write only descriptor (truncating when create is set, which also makes a missing file), or -1; a device is opened with create false
+$fn: hd_open_write(path: str, create: bool) -> int64 {
+    $if (create) { $ret $sys_open(h_cstr(path), 1 + 64 + 512, 420); }
+    $ret $sys_open(h_cstr(path), 1, 0);
+}
+$fn: hd_write(fd: int64, data: &$list[uint8]) -> bool {
+    $if (data.len() == 0) { $ret true; }
+    $var: ptr buf <- $sys_mmap(65536) as ptr;
+    $var: uint64 at <- 0;
+    $var: bool ok <- true;
+    $while (ok && at < data.len()) {
+        $var: uint64 n <- data.len() - at;
+        $if (n > 65536) { n <- 65536; }
+        $var: uint64 i <- 0;
+        $while (i < n) { store_u8(buf + i, data[at + i]); i <- i + 1; }
+        ok <- h_write_fd(fd, buf, n);
+        at <- at + n;
+    }
+    $sys_munmap(buf, 65536);
+    $ret ok;
+}
+$fn: hd_read(fd: int64, out: &mut $list[uint8], max: uint64, timeout_ms: int64) -> int64 { $ret hn_recv(fd, out, max, timeout_ms); }
+$fn: hd_close(fd: int64) -> void { $sys_close(fd); }
+$export: $all;

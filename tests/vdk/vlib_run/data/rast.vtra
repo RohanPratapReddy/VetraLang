@@ -1,0 +1,29 @@
+$lang: 6;
+# rast FONT TEXT SIZE OUT : renders the text black on white at pen (4, ascent) into a 96 x 48 image and writes the red channel as bytes
+$import: /root/projects/Vetra/vetra/vdk/vre/vlib/stdlib/graphics_flow/disp/session;
+$import: /root/projects/Vetra/vetra/vdk/tools/tool_support/host_io::*;
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] a <- h_args(argc, argv);
+    $if (a.len() < 5) { $ret 2; }
+    $var: $list[uint8] font <- [];
+    $if (h_read_file(a[1], 8388608, &mut font) != H_READ_OK) { $ret 3; }
+    $var: uint64 size <- h_parse_count(a[3]) as uint64;
+    $var: DispImage im <- disp_image_new();
+    disp_image_make(&mut im, 96, 48, 0);
+    $var: uint64 y <- 0;
+    $while (y < 48) { $var: uint64 x <- 0; $while (x < 96) { disp_image_put(&mut im, x, y, 0xFFFFFFFF); x <- x + 1; } y <- y + 1; }
+    $var: DispCanvas c <- disp_canvas_new();
+    disp_canvas_begin(&mut c, &im);
+    $var: $list[uint8] t <- h_bytes(a[2]);
+    $var: float64 adv <- 0.0;
+    $var: int64 rc <- disp_canvas_draw_text(&c, &mut im, &font, size as float64, 4.0, 32.0, 0x000000FF, &t, &mut adv);
+    $if (rc != 0) { $ret 4; }
+    $var: $list[uint8] out <- [];
+    y <- 0;
+    $while (y < 48) { $var: uint64 x <- 0; $while (x < 96) { out.push(((disp_image_get(&im, x, y) >&s 24) & 255) as uint8); x <- x + 1; } y <- y + 1; }
+    # the advance in 1/64 pixel as 4 bytes at the end
+    $var: uint64 av <- (adv * 64.0 + 0.5) as uint64;
+    out.push((av & 255) as uint8); out.push(((av >&s 8) & 255) as uint8); out.push(((av >&s 16) & 255) as uint8); out.push(0);
+    $if (!h_write_atomic(a[4], &out, 420)) { $ret 5; }
+    $ret 0;
+}

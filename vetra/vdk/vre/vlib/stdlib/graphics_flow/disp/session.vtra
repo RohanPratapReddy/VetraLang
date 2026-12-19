@@ -17,6 +17,8 @@ $import: ./errors;
 $import: ./core;
 $import: ./software;
 $import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_dev::*;
+$import: ../../../../../tools/tool_support/host_net::*;
 
 # ---------------------------------------------------------------- monitors
 $struct: DispMonitor { $list[uint8] name; bool connected; bool enabled; uint64 edid_bytes; $list[uint64] widths; $list[uint64] heights; }
@@ -90,9 +92,11 @@ $struct: DispSession {
     $list[uint8] ime_text;
     bool dnd_active; $list[uint8] dnd_mime; $list[uint8] dnd_payload; uint64 dnd_source;
     uint64 focus;
+    $list[int64] input_fds; $list[uint8] input_buf;
+    int64 pend_dx; int64 pend_dy; bool pend_rel; int64 abs_x; int64 abs_y; bool pend_abs;
 }
 $fn: disp_session_new() -> DispSession {
-    $ret DispSession { windows: [], z: [], queue: [], next_id: 1, clip_mime: [], clip_data: [], clip_set: false, ime_text: [], dnd_active: false, dnd_mime: [], dnd_payload: [], dnd_source: 0, focus: 0 };
+    $ret DispSession { windows: [], z: [], queue: [], next_id: 1, clip_mime: [], clip_data: [], clip_set: false, ime_text: [], dnd_active: false, dnd_mime: [], dnd_payload: [], dnd_source: 0, focus: 0, input_fds: [], input_buf: [], pend_dx: 0, pend_dy: 0, pend_rel: false, abs_x: 0, abs_y: 0, pend_abs: false };
 }
 $fn: _ds_find(s: &DispSession, id: uint64) -> int64 {
     $var: uint64 i <- 0;
@@ -117,10 +121,26 @@ $fn: disp_event_poll(s: &mut DispSession, ev: &mut DispEvent) -> int64 {
     s.queue <- rest;
     $ret 1;
 }
-# the session is driven by one routine, so no other producer can post while this waits: an empty queue is answered at once instead of blocking forever
+# waits up to timeout_ms for an event: events already queued first, then the attached input devices (disp_input_attach). With no device attached nothing
+# can produce an event while this routine waits, so an empty queue is answered at once with ERR_DISP_NO_DISPLAY; with devices, a quiet period is
+# ERR_DISP_SWAPCHAIN_TIMEOUT
 $fn: disp_event_wait(s: &mut DispSession, ev: &mut DispEvent, timeout_ms: int64) -> int64 {
     $if (disp_event_poll(s, ev) == 1) { $ret 0; }
-    $ret ERR_DISP_NO_DISPLAY;
+    $if (s.input_fds.len() == 0) { $ret ERR_DISP_NO_DISPLAY; }
+    $var: int64 left <- timeout_ms;
+    $while (true) {
+        $var: int64 slice <- left;
+        $if (slice > 20) { slice <- 20; }
+        $var: uint64 i <- 0;
+        $while (i < s.input_fds.len()) {
+            disp_input_pump(s, i, slice);
+            $if (disp_event_poll(s, ev) == 1) { $ret 0; }
+            i <- i + 1;
+        }
+        left <- left - slice * (s.input_fds.len() as int64);
+        $if (left <= 0) { $ret ERR_DISP_SWAPCHAIN_TIMEOUT; }
+    }
+    $ret ERR_DISP_SWAPCHAIN_TIMEOUT;
 }
 
 # ---------------------------------------------------------------- windows
@@ -290,7 +310,7 @@ $fn: disp_dnd_cancel(s: &mut DispSession) -> int64 {
 # redraws the damage rectangle of the screen: a black opaque background, then every visible window from bottom to top at its position, source over
 $fn: disp_compositor_commit(s: &DispSession, screen: &mut DispImage, damage: &DispRect) -> int64 {
     $if (screen.w == 0) { $ret ERR_DISP_CANVAS_NO_TARGET; }
-    $if (screen.fmt > 1) { $ret ERR_DISP_UNSUPPORTED_COLOR_FORMAT; }
+    $if (screen.fmt > 3) { $ret ERR_DISP_UNSUPPORTED_COLOR_FORMAT; }
     $var: int64 sw <- screen.w as int64; $var: int64 sh <- screen.h as int64;
     $var: int64 rc <- disp_damage_check(damage, sw, sh);
     $if (rc != 0) { $ret rc; }
@@ -323,6 +343,194 @@ $fn: disp_compositor_commit(s: &DispSession, screen: &mut DispImage, damage: &Di
         }
         k <- k + 1;
     }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- input devices (Linux evdev)
+# an event device such as /dev/input/event3 is opened for reading; its events become session events for the focused window: 1 key down (a: key code, b: 1 press or
+# 2 repeat), 2 key up, 4 and 5 button down and up (a: 0 left, 1 right, 2 middle, 3 side, 4 extra), 3 pointer move at each sync (a, b: relative motion, c 0; or
+# a, b: absolute position, c 1), 12 scroll (a: notches, positive up)
+$fn: disp_input_attach(s: &mut DispSession, path: str) -> int64 {
+    $var: int64 fd <- hd_open_read(path);
+    $if (fd < 0) { $ret ERR_DISP_NO_DISPLAY; }
+    s.input_fds.push(fd);
+    $ret 0;
+}
+$fn: disp_input_detach_all(s: &mut DispSession) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.input_fds.len()) { hd_close(s.input_fds[i]); i <- i + 1; }
+    s.input_fds <- [];
+    s.input_buf <- [];
+}
+$fn: _ds_le(d: &$list[uint8], o: uint64, n: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- n;
+    $while (i > 0) { i <- i - 1; v <- (v <&s 8) | (d[o + i] as uint64); }
+    $ret v;
+}
+# one struct input_event (24 bytes on a 64 bit kernel: time 16, type 2, code 2, value 4)
+$fn: _ds_input_one(s: &mut DispSession, type_: uint64, code: uint64, value: int64) -> void {
+    $if (type_ == 1) {
+        $if (code >= 272 && code <= 276) {
+            $if (value == 1) { _ds_post(s, 4, s.focus, (code - 272) as int64, 0); }
+            $elif (value == 0) { _ds_post(s, 5, s.focus, (code - 272) as int64, 0); }
+        } $else {
+            $if (value == 0) { _ds_post(s, 2, s.focus, code as int64, 0); } $else { _ds_post(s, 1, s.focus, code as int64, value); }
+        }
+    } $elif (type_ == 2) {
+        $if (code == 0) { s.pend_dx <- s.pend_dx + value; s.pend_rel <- true; }
+        $elif (code == 1) { s.pend_dy <- s.pend_dy + value; s.pend_rel <- true; }
+        $elif (code == 8) { _ds_post(s, 12, s.focus, value, 0); }
+    } $elif (type_ == 3) {
+        $if (code == 0) { s.abs_x <- value; s.pend_abs <- true; }
+        $elif (code == 1) { s.abs_y <- value; s.pend_abs <- true; }
+    } $elif (type_ == 0 && code == 0) {
+        $if (s.pend_rel) { disp_event_post(s, &DispEvent { kind: 3, window: s.focus, a: s.pend_dx, b: s.pend_dy, c: 0, d: 0 }); s.pend_rel <- false; s.pend_dx <- 0; s.pend_dy <- 0; }
+        $if (s.pend_abs) { disp_event_post(s, &DispEvent { kind: 3, window: s.focus, a: s.abs_x, b: s.abs_y, c: 1, d: 0 }); s.pend_abs <- false; }
+    }
+}
+# decodes raw bytes of an event device (kept across calls when the last event is cut) into session events
+$fn: disp_input_decode(s: &mut DispSession, data: &$list[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { s.input_buf.push(data[i]); i <- i + 1; }
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $while (at + 24 <= s.input_buf.len()) {
+        $var: uint64 raw <- _ds_le(&s.input_buf, at + 20, 4);
+        $var: int64 val <- raw as int64;
+        $if (raw >= 2147483648) { val <- (raw as int64) - 4294967296; }
+        _ds_input_one(s, _ds_le(&s.input_buf, at + 16, 2), _ds_le(&s.input_buf, at + 18, 2), val);
+        at <- at + 24;
+        n <- n + 1;
+    }
+    $var: $list[uint8] rest <- [];
+    $while (at < s.input_buf.len()) { rest.push(s.input_buf[at]); at <- at + 1; }
+    s.input_buf <- rest;
+    $ret n;
+}
+# reads what device number dev has within timeout_ms and decodes it; the count of input events read, 0 when quiet, or a negative error
+$fn: disp_input_pump(s: &mut DispSession, dev: uint64, timeout_ms: int64) -> int64 {
+    $if (dev >= s.input_fds.len()) { $ret ERR_DISP_INVALID_STATE; }
+    $var: $list[uint8] raw <- [];
+    $var: int64 r <- hd_read(s.input_fds[dev], &mut raw, 4096, timeout_ms);
+    $if (r == HN_TIMEOUT) { $ret 0; }
+    $if (r < 0) { $ret ERR_DISP_DEVICE_LOST; }
+    $if (r == 0) { $ret 0; }
+    $ret disp_input_decode(s, &raw) as int64;
+}
+
+# ---------------------------------------------------------------- state shared between programs
+# the clipboard and the drag offer are written to a file that another program loads (a directory both can reach, for example /run/user/<uid> or any shared
+# folder): disp_share_save(s, path), disp_share_load(s, path). Layout: "DSH1", clipboard flag, mime, data, drag flag, mime, payload (lengths are 32 bit big endian).
+$fn: _ds_put32(o: &mut $list[uint8], v: uint64) -> void {
+    o.push(((v >&s 24) & 255) as uint8); o.push(((v >&s 16) & 255) as uint8); o.push(((v >&s 8) & 255) as uint8); o.push((v & 255) as uint8);
+}
+$fn: _ds_putl(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    _ds_put32(o, b.len() as uint64);
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+}
+$fn: disp_share_save(s: &DispSession, path: str) -> int64 {
+    $var: $list[uint8] o <- [68, 83, 72, 49];
+    $if (s.clip_set) { o.push(1); } $else { o.push(0); }
+    _ds_putl(&mut o, &s.clip_mime);
+    _ds_putl(&mut o, &s.clip_data);
+    $if (s.dnd_active) { o.push(1); } $else { o.push(0); }
+    _ds_putl(&mut o, &s.dnd_mime);
+    _ds_putl(&mut o, &s.dnd_payload);
+    $if (!h_write_atomic(path, &o, 384)) { $ret ERR_DISP_SURFACE_LOST; }
+    $ret 0;
+}
+$fn: _ds_getl(d: &$list[uint8], at: &mut uint64, out: &mut $list[uint8]) -> bool {
+    $if (*at + 4 > d.len()) { $ret false; }
+    $var: uint64 n <- (d[*at] as uint64 <&s 24) | (d[*at + 1] as uint64 <&s 16) | (d[*at + 2] as uint64 <&s 8) | (d[*at + 3] as uint64);
+    *at <- *at + 4;
+    $if (n > d.len() - *at) { $ret false; }
+    *out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(d[*at + i]); i <- i + 1; }
+    *at <- *at + n;
+    $ret true;
+}
+$fn: disp_share_load(s: &mut DispSession, path: str) -> int64 {
+    $var: $list[uint8] d <- [];
+    $if (h_read_file(path, 134217728, &mut d) != H_READ_OK) { $ret ERR_DISP_SURFACE_LOST; }
+    $if (d.len() < 5 || d[0] != 68 || d[1] != 83 || d[2] != 72 || d[3] != 49) { $ret ERR_DISP_INVALID_STATE; }
+    $var: uint64 at <- 5;
+    $var: bool clip <- d[4] != 0;
+    $var: $list[uint8] cm <- []; $var: $list[uint8] cd <- []; $var: $list[uint8] dm <- []; $var: $list[uint8] dp <- [];
+    $if (!_ds_getl(&d, &mut at, &mut cm) || !_ds_getl(&d, &mut at, &mut cd) || at >= d.len()) { $ret ERR_DISP_INVALID_STATE; }
+    $var: bool drag <- d[at] != 0;
+    at <- at + 1;
+    $if (!_ds_getl(&d, &mut at, &mut dm) || !_ds_getl(&d, &mut at, &mut dp)) { $ret ERR_DISP_INVALID_STATE; }
+    s.clip_set <- clip; s.clip_mime <- cm; s.clip_data <- cd;
+    s.dnd_active <- drag; s.dnd_mime <- dm; s.dnd_payload <- dp;
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- the Linux frame buffer
+# info is read from the sysfs directory of the device (/sys/class/graphics/fb0): size, bits per pixel, line length; pixels are written as B, G, R, X for 32 bits,
+# B, G, R for 24 bits and RGB565 for 16 bits (the usual little endian layouts; the kernel has no sysfs file for the channel offsets)
+$struct: DispFb { uint64 w; uint64 h; uint64 bpp; uint64 stride; }
+$fn: _ds_uint(d: &$list[uint8], at: &mut uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $while (*at < d.len() && d[*at] >= 48 && d[*at] <= 57) { v <- v * 10 + ((d[*at] - 48) as uint64); *at <- *at + 1; }
+    $ret v;
+}
+$fn: disp_fb_info(dir: str, fb: &mut DispFb) -> int64 {
+    $var: $list[uint8] vs <- _ds_read(dir + "/virtual_size");
+    $var: $list[uint8] bp <- _ds_read(dir + "/bits_per_pixel");
+    $var: $list[uint8] st <- _ds_read(dir + "/stride");
+    $if (vs.len() == 0 || bp.len() == 0 || st.len() == 0) { $ret ERR_DISP_NO_DISPLAY; }
+    $var: uint64 at <- 0;
+    fb.w <- _ds_uint(&vs, &mut at);
+    at <- at + 1;
+    fb.h <- _ds_uint(&vs, &mut at);
+    at <- 0;
+    fb.bpp <- _ds_uint(&bp, &mut at);
+    at <- 0;
+    fb.stride <- _ds_uint(&st, &mut at);
+    $if (fb.w == 0 || fb.h == 0 || (fb.bpp != 16 && fb.bpp != 24 && fb.bpp != 32) || fb.stride < fb.w * (fb.bpp // 8)) { $ret ERR_DISP_UNSUPPORTED_COLOR_FORMAT; }
+    $ret 0;
+}
+# the bytes of the whole frame for the device; the screen is cropped to the device size and the rest is black
+$fn: disp_fb_encode(fb: &DispFb, screen: &DispImage, out: &mut $list[uint8]) -> int64 {
+    $if (screen.w == 0 || screen.fmt > 3) { $ret ERR_DISP_UNSUPPORTED_COLOR_FORMAT; }
+    $var: uint64 bytes <- fb.bpp // 8;
+    $if (fb.stride * fb.h > 268435456) { $ret ERR_DISP_OUT_OF_VRAM; }
+    *out <- [];
+    $var: uint64 y <- 0;
+    $while (y < fb.h) {
+        $var: uint64 x <- 0;
+        $while (x < fb.w) {
+            $var: uint64 p <- 255;
+            $if (x < screen.w && y < screen.h) { p <- disp_image_get(screen, x, y); }
+            $var: uint64 r <- (p >&s 24) & 255; $var: uint64 g <- (p >&s 16) & 255; $var: uint64 b <- (p >&s 8) & 255;
+            $if (fb.bpp == 16) {
+                $var: uint64 v <- ((r >&s 3) <&s 11) | ((g >&s 2) <&s 5) | (b >&s 3);
+                out.push((v & 255) as uint8); out.push((v >&s 8) as uint8);
+            } $else {
+                out.push(b as uint8); out.push(g as uint8); out.push(r as uint8);
+                $if (bytes == 4) { out.push(255); }
+            }
+            x <- x + 1;
+        }
+        $var: uint64 pad <- fb.stride - fb.w * bytes;
+        $while (pad > 0) { out.push(0); pad <- pad - 1; }
+        y <- y + 1;
+    }
+    $ret 0;
+}
+# writes the frame to the device (or to any file, which is how it is tested); the descriptor is opened and closed here
+$fn: disp_fb_present(path: str, fb: &DispFb, screen: &DispImage, create: bool) -> int64 {
+    $var: $list[uint8] frame <- [];
+    $var: int64 rc <- disp_fb_encode(fb, screen, &mut frame);
+    $if (rc != 0) { $ret rc; }
+    $var: int64 fd <- hd_open_write(path, create);
+    $if (fd < 0) { $ret ERR_DISP_DRM_MASTER_DENIED; }
+    $var: bool ok <- hd_write(fd, &frame);
+    hd_close(fd);
+    $if (!ok) { $ret ERR_DISP_ATOMIC_COMMIT_FAILED; }
     $ret 0;
 }
 $export: $all;
