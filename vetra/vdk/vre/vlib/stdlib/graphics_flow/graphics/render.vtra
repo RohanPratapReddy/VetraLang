@@ -1,0 +1,519 @@
+$lang: 6;
+# render.vtra : scene, camera, Whitted ray tracer, Monte Carlo path tracer, edge avoiding denoiser and the frame state machine.
+#   Triangles: 9 numbers each (three corners). Materials: 10 numbers per triangle, in the order of the triangles:
+#       albedo r g b, roughness (0..1), metal (0..1), emission r g b, transparency (0..1), index of refraction.
+#   gfx_scene_build(tris, mats, scene) -> int64        median split BVH (ray.vtra) over the triangles
+#   gfx_camera(eye, target, up, fovy, w, h, cam) -> int64     pinhole camera, fovy in radians; cam holds 14 numbers
+#   gfx_whitted_trace(scene, cam, light, w, h, depth, bg, out) -> int64
+#       Whitted ray tracing: one point light (position x y z, then intensity r g b), Lambert diffuse albedo * I * cos / d^2 with no 1/pi, Blinn Phong highlight
+#       (exponent 2 / rough^2 - 2), hard shadows, a small ambient term (0.03 * albedo), mirror reflection weighted by metal (tinted by albedo) and by the Schlick
+#       Fresnel term of a transparent surface, refraction through transparent surfaces (index of refraction ior, total internal reflection handled), recursion
+#       to the given depth. bg is the colour of a ray that hits nothing. out gets r g b per pixel, row 0 at the top.
+#   gfx_pathtrace_render(scene, cam, bg, w, h, spp, bounces, nee, seed, color, albedo, normal) -> int64
+#       unidirectional path tracing of the rendering equation with the Cook Torrance GGX plus Lambert model of gfx_bsdf_eval: lobes picked at random (diffuse cosine
+#       sampling, GGX half vector sampling), emissive triangles as area lights, Russian roulette from the fourth bounce, and, when nee is 1, next event estimation
+#       to a point on a light triangle chosen by area, combined with the BSDF samples by the power heuristic; with nee 0 lights are found by BSDF samples only.
+#       Transparency is not traced (a transparent triangle is treated as opaque). color is the radiance mean of spp samples per pixel; albedo and normal receive
+#       the first hit values (the guides of the denoiser). The generator is a 32 bit xorshift seeded from the pixel, the sample number and seed, so a render repeats exactly.
+#   gfx_denoise(color, albedo, normal, w, h, iters, sigma_c, sigma_a, sigma_n, out) -> int64
+#       edge avoiding a trous wavelet filter (Dammertz et al. 2010): iters passes of the 5 by 5 B spline kernel with taps 2^i apart, weights from the colour,
+#       albedo and normal differences; the guides are not filtered.
+#   gfx_render_fsm_step(state, flags, spp_done, target_spp) -> int64    the frame state machine of the document (section 9.2)
+$import: ./errors;
+$import: ./fmath;
+$import: ./vecmath;
+$import: ./ray;
+
+$struct: GfxScene { $list[float64] tris; $list[float64] mats; $list[int64] order; $list[float64] bb; $list[int64] ln; $list[int64] info; int64 ntri; }
+
+$fn: gfx_scene_build(tris: &$list[float64], mats: &$list[float64], s: &mut GfxScene) -> int64 {
+    $var: int64 n <- (tris.len() // 9) as int64;
+    $if (n < 1 || (tris.len() % 9) != 0) { $ret ERR_GFX_EMPTY_INPUT; }
+    $if (mats.len() < ((n * 10) as uint64)) { $ret ERR_GFX_BUFFER_MISMATCH; }
+    s.tris <- tris.clone();
+    s.mats <- mats.clone();
+    s.order <- [];
+    s.bb <- [];
+    s.ln <- [];
+    s.info <- [0];
+    s.ntri <- n;
+    $var: uint64 i <- 0;
+    $while (i < (n as uint64)) { s.order.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < ((n * 12) as uint64)) { s.bb.push(0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < ((n * 6) as uint64)) { s.ln.push(0); i <- i + 1; }
+    $var: int64 rc <- gfx_bvh_build(s.tris[0:s.tris.len()], n, s.order[0:s.order.len()], s.bb[0:s.bb.len()], s.ln[0:s.ln.len()], s.info[0:1]);
+    $if (rc < 0) { $ret rc; }
+    $ret 0;
+}
+$fn: gfx_camera(eye: &$list[float64], target: &$list[float64], up: &$list[float64], fovy: float64, w: int64, h: int64, cam: &mut $list[float64]) -> int64 {
+    $if (w < 1 || h < 1 || fovy <= 0.0 || fovy >= 3.0) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $var: $list[float64] f <- [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+    $var: $list[float64] fn <- [0.0, 0.0, 0.0];
+    $if (gfx_vec_normalize(f[0:3], fn[0:3]) != 0) { $ret ERR_GFX_DEGENERATE_GEOMETRY; }
+    $var: $list[float64] r <- [0.0, 0.0, 0.0];
+    gfx_vec_cross(fn[0:3], up[0:3], r[0:3]);
+    $var: $list[float64] rn <- [0.0, 0.0, 0.0];
+    $if (gfx_vec_normalize(r[0:3], rn[0:3]) != 0) { $ret ERR_GFX_DEGENERATE_GEOMETRY; }
+    $var: $list[float64] u <- [0.0, 0.0, 0.0];
+    gfx_vec_cross(rn[0:3], fn[0:3], u[0:3]);
+    *cam <- [eye[0], eye[1], eye[2], rn[0], rn[1], rn[2], u[0], u[1], u[2], fn[0], fn[1], fn[2], gfx_sin(fovy * 0.5) / gfx_cos(fovy * 0.5), (w as float64) / (h as float64)];
+    $ret 0;
+}
+# ray through pixel position (px, py) in pixels (0.5, 0.5 is the middle of the first pixel)
+$fn: _rt_ray(cam: &$list[float64], w: int64, h: int64, px: float64, py: float64, o: &mut $list[float64], d: &mut $list[float64]) -> void {
+    $var: float64 sx <- (2.0 * px / (w as float64) - 1.0) * cam[12] * cam[13];
+    $var: float64 sy <- (1.0 - 2.0 * py / (h as float64)) * cam[12];
+    $var: float64 dx <- cam[9] + cam[3] * sx + cam[6] * sy;
+    $var: float64 dy <- cam[10] + cam[4] * sx + cam[7] * sy;
+    $var: float64 dz <- cam[11] + cam[5] * sx + cam[8] * sy;
+    $var: float64 l <- sqrt(dx * dx + dy * dy + dz * dz);
+    o[0] <- cam[0]; o[1] <- cam[1]; o[2] <- cam[2];
+    d[0] <- dx / l; d[1] <- dy / l; d[2] <- dz / l;
+}
+# nearest hit: the triangle index or -1; hit = t u v
+$fn: _rt_hit(s: &GfxScene, o: &$list[float64], d: &$list[float64], hit: &mut $list[float64]) -> int64 {
+    $ret gfx_bvh_intersect(s.tris[0:s.tris.len()], s.order[0:s.order.len()], s.bb[0:s.bb.len()], s.ln[0:s.ln.len()], o[0:3], d[0:3], hit[0:3]);
+}
+# unit geometric normal of triangle t
+$fn: _rt_normal(s: &GfxScene, t: int64, n: &mut $list[float64]) -> void {
+    $var: uint64 b <- (t * 9) as uint64;
+    $var: float64 ux <- s.tris[b + 3] - s.tris[b]; $var: float64 uy <- s.tris[b + 4] - s.tris[b + 1]; $var: float64 uz <- s.tris[b + 5] - s.tris[b + 2];
+    $var: float64 vx <- s.tris[b + 6] - s.tris[b]; $var: float64 vy <- s.tris[b + 7] - s.tris[b + 1]; $var: float64 vz <- s.tris[b + 8] - s.tris[b + 2];
+    $var: float64 x <- uy * vz - uz * vy; $var: float64 y <- uz * vx - ux * vz; $var: float64 z <- ux * vy - uy * vx;
+    $var: float64 l <- sqrt(x * x + y * y + z * z);
+    $if (l == 0.0) { n[0] <- 0.0; n[1] <- 1.0; n[2] <- 0.0; $ret; }
+    n[0] <- x / l; n[1] <- y / l; n[2] <- z / l;
+}
+
+# ---------------------------------------------------------------- Whitted
+$fn: _wt_shade(s: &GfxScene, o: &$list[float64], d: &$list[float64], light: &$list[float64], bg: &$list[float64], depth: int64, out: &mut $list[float64]) -> void {
+    $var: $list[float64] hit <- [0.0, 0.0, 0.0];
+    $var: int64 t <- _rt_hit(s, o, d, &mut hit);
+    $if (t < 0) { out[0] <- bg[0]; out[1] <- bg[1]; out[2] <- bg[2]; $ret; }
+    $var: uint64 m <- (t * 10) as uint64;
+    $var: float64 ar <- s.mats[m]; $var: float64 ag <- s.mats[m + 1]; $var: float64 ab <- s.mats[m + 2];
+    $var: float64 rough <- s.mats[m + 3]; $var: float64 metal <- s.mats[m + 4];
+    $var: float64 trans <- s.mats[m + 8]; $var: float64 ior <- s.mats[m + 9];
+    $var: $list[float64] n <- [0.0, 0.0, 0.0];
+    _rt_normal(s, t, &mut n);
+    $var: bool inside <- false;
+    $if (gfx_vec_dot(n[0:3], d[0:3]) > 0.0) { n[0] <- 0.0 - n[0]; n[1] <- 0.0 - n[1]; n[2] <- 0.0 - n[2]; inside <- true; }
+    $var: $list[float64] p <- [o[0] + d[0] * hit[0], o[1] + d[1] * hit[0], o[2] + d[2] * hit[0]];
+    $var: float64 eps <- 1.0e-6 * (1.0 + hit[0]);
+    $var: float64 cr <- s.mats[m + 5] + 0.03 * ar;
+    $var: float64 cg <- s.mats[m + 6] + 0.03 * ag;
+    $var: float64 cb <- s.mats[m + 7] + 0.03 * ab;
+    # direct light with a shadow ray
+    $var: float64 lx <- light[0] - p[0]; $var: float64 ly <- light[1] - p[1]; $var: float64 lz <- light[2] - p[2];
+    $var: float64 ld2 <- lx * lx + ly * ly + lz * lz;
+    $var: float64 ld <- sqrt(ld2);
+    $if (ld > 0.0 && trans < 1.0) {
+        $var: $list[float64] ldir <- [lx / ld, ly / ld, lz / ld];
+        $var: float64 nl <- gfx_vec_dot(n[0:3], ldir[0:3]);
+        $if (nl > 0.0) {
+            $var: $list[float64] so <- [p[0] + n[0] * eps * 10.0, p[1] + n[1] * eps * 10.0, p[2] + n[2] * eps * 10.0];
+            $var: $list[float64] sh <- [0.0, 0.0, 0.0];
+            $var: int64 blocker <- _rt_hit(s, &so, &ldir, &mut sh);
+            $if (blocker < 0 || sh[0] > ld) {
+                $var: float64 k <- (1.0 - trans) * (1.0 - metal);
+                cr <- cr + k * ar * light[3] * nl / ld2; cg <- cg + k * ag * light[4] * nl / ld2; cb <- cb + k * ab * light[5] * nl / ld2;
+                $var: float64 ex <- 2.0 / (rough * rough + 1.0e-4) - 2.0;
+                $if (ex < 1.0) { ex <- 1.0; }
+                $var: $list[float64] hv <- [ldir[0] - d[0], ldir[1] - d[1], ldir[2] - d[2]];
+                $var: $list[float64] hn <- [0.0, 0.0, 0.0];
+                $if (gfx_vec_normalize(hv[0:3], hn[0:3]) == 0) {
+                    $var: float64 nh <- gfx_vec_dot(n[0:3], hn[0:3]);
+                    $if (nh > 0.0) {
+                        $var: float64 sp <- gfx_pow(nh, ex) * (1.0 - rough) * k / ld2;
+                        cr <- cr + sp * light[3]; cg <- cg + sp * light[4]; cb <- cb + sp * light[5];
+                    }
+                }
+            }
+        }
+    }
+    $if (depth > 0 && (metal > 0.0 || trans > 0.0)) {
+        $var: float64 cosi <- 0.0 - gfx_vec_dot(n[0:3], d[0:3]);
+        $var: float64 fr <- metal;
+        $var: float64 tr <- 0.0;
+        $var: $list[float64] rd <- [0.0, 0.0, 0.0];
+        gfx_vec_reflect(d[0:3], n[0:3], rd[0:3]);
+        $if (trans > 0.0) {
+            $var: float64 n1 <- 1.0; $var: float64 n2 <- ior;
+            $if (inside) { n1 <- ior; n2 <- 1.0; }
+            $var: float64 r0 <- (n1 - n2) / (n1 + n2); r0 <- r0 * r0;
+            $var: float64 w5 <- 1.0 - cosi; w5 <- w5 * w5 * w5 * w5 * w5;
+            $var: float64 fz <- r0 + (1.0 - r0) * w5;
+            $var: $list[float64] td <- [0.0, 0.0, 0.0];
+            $if (gfx_vec_refract(d[0:3], n[0:3], n1 / n2, td[0:3]) == 0) {
+                tr <- trans * (1.0 - fz);
+                fr <- fr + trans * fz;
+                $var: $list[float64] to <- [p[0] - n[0] * eps * 10.0, p[1] - n[1] * eps * 10.0, p[2] - n[2] * eps * 10.0];
+                $var: $list[float64] tc <- [0.0, 0.0, 0.0];
+                _wt_shade(s, &to, &td, light, bg, depth - 1, &mut tc);
+                cr <- cr * (1.0 - tr) + tr * tc[0]; cg <- cg * (1.0 - tr) + tr * tc[1]; cb <- cb * (1.0 - tr) + tr * tc[2];
+            } $else { fr <- fr + trans; }
+        }
+        $if (fr > 0.0) {
+            $var: $list[float64] ro <- [p[0] + n[0] * eps * 10.0, p[1] + n[1] * eps * 10.0, p[2] + n[2] * eps * 10.0];
+            $var: $list[float64] rc <- [0.0, 0.0, 0.0];
+            _wt_shade(s, &ro, &rd, light, bg, depth - 1, &mut rc);
+            $var: float64 tint <- 1.0;
+            $if (trans == 0.0) {
+                cr <- cr * (1.0 - fr) + fr * rc[0] * ar; cg <- cg * (1.0 - fr) + fr * rc[1] * ag; cb <- cb * (1.0 - fr) + fr * rc[2] * ab;
+            } $else {
+                cr <- cr * (1.0 - fr) + fr * rc[0]; cg <- cg * (1.0 - fr) + fr * rc[1]; cb <- cb * (1.0 - fr) + fr * rc[2];
+            }
+        }
+    }
+    out[0] <- cr; out[1] <- cg; out[2] <- cb;
+}
+$fn: gfx_whitted_trace(s: &GfxScene, cam: &$list[float64], light: &$list[float64], w: int64, h: int64, depth: int64, bg: &$list[float64], out: &mut $list[float64]) -> int64 {
+    $if (w < 1 || h < 1 || depth < 0 || depth > 16 || light.len() < 6 || bg.len() < 3 || cam.len() < 14) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $if (w > 16384 || h > 16384) { $ret ERR_GFX_LIMIT_EXCEEDED; }
+    *out <- [];
+    $var: $list[float64] o <- [0.0, 0.0, 0.0];
+    $var: $list[float64] d <- [0.0, 0.0, 0.0];
+    $var: $list[float64] c <- [0.0, 0.0, 0.0];
+    $var: int64 y <- 0;
+    $while (y < h) {
+        $var: int64 x <- 0;
+        $while (x < w) {
+            _rt_ray(cam, w, h, (x as float64) + 0.5, (y as float64) + 0.5, &mut o, &mut d);
+            _wt_shade(s, &o, &d, light, bg, depth, &mut c);
+            out.push(c[0]); out.push(c[1]); out.push(c[2]);
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- path tracing
+$fn: _pt_next(st: &mut $list[uint64]) -> uint64 {
+    $var: uint64 x <- st[0];
+    x <- (x ^ (x <&s 13)) & 4294967295;
+    x <- x ^ (x >&s 17);
+    x <- (x ^ (x <&s 5)) & 4294967295;
+    st[0] <- x;
+    $ret x;
+}
+# uniform in [0, 1)
+$fn: _pt_rand(st: &mut $list[uint64]) -> float64 { $ret (_pt_next(st) as float64) / 4294967296.0; }
+# the state for a pixel and sample: mixes the numbers with a few rounds of xorshift and an odd multiplier below 2^32
+$fn: _pt_seed(seed: uint64, px: uint64, sample: uint64) -> uint64 {
+    $var: uint64 x <- (seed * 2654435761 + px * 40503 + sample * 7919 + 1) & 4294967295;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        x <- (x ^ (x <&s 13)) & 4294967295;
+        x <- x ^ (x >&s 17);
+        x <- (x ^ (x <&s 5)) & 4294967295;
+        x <- (x * 1664525 + 1013904223) & 4294967295;
+        i <- i + 1;
+    }
+    $if (x == 0) { $ret 2463534242; }
+    $ret x;
+}
+# an orthonormal basis (t, b) around the unit vector n
+$fn: _pt_basis(n: &$list[float64], t: &mut $list[float64], b: &mut $list[float64]) -> void {
+    $var: float64 sx <- 1.0; $var: float64 sy <- 0.0; $var: float64 sz <- 0.0;
+    $var: float64 ax <- n[0]; $if (ax < 0.0) { ax <- 0.0 - ax; }
+    $if (ax > 0.9) { sx <- 0.0; sy <- 1.0; }
+    $var: $list[float64] a <- [sx, sy, sz];
+    $var: $list[float64] c <- [0.0, 0.0, 0.0];
+    gfx_vec_cross(n[0:3], a[0:3], c[0:3]);
+    gfx_vec_normalize(c[0:3], t[0:3]);
+    gfx_vec_cross(n[0:3], t[0:3], b[0:3]);
+}
+# GGX normal distribution, with a = rough^2
+$fn: _pt_ggx(nh: float64, rough: float64) -> float64 {
+    $var: float64 a2 <- rough * rough * rough * rough;
+    $var: float64 dd <- nh * nh * (a2 - 1.0) + 1.0;
+    $ret a2 / (gfx_pi() * dd * dd);
+}
+# probability density (solid angle) of sampling direction l by the lobe mixture: diffuse with 1 - ps, GGX with ps
+$fn: _pt_pdf(n: &$list[float64], v: &$list[float64], l: &$list[float64], rough: float64, ps: float64) -> float64 {
+    $var: float64 nl <- gfx_vec_dot(n[0:3], l[0:3]);
+    $if (nl <= 0.0) { $ret 0.0; }
+    $var: $list[float64] hv <- [v[0] + l[0], v[1] + l[1], v[2] + l[2]];
+    $var: $list[float64] h <- [0.0, 0.0, 0.0];
+    $var: float64 spec <- 0.0;
+    $if (gfx_vec_normalize(hv[0:3], h[0:3]) == 0) {
+        $var: float64 nh <- gfx_vec_dot(n[0:3], h[0:3]);
+        $var: float64 vh <- gfx_vec_dot(v[0:3], h[0:3]);
+        $if (nh > 0.0 && vh > 0.0) { spec <- _pt_ggx(nh, rough) * nh / (4.0 * vh); }
+    }
+    $ret (1.0 - ps) * nl / gfx_pi() + ps * spec;
+}
+$fn: gfx_pathtrace_render(s: &GfxScene, cam: &$list[float64], bg: &$list[float64], w: int64, h: int64, spp: int64, bounces: int64, nee: int64, seed: int64, color: &mut $list[float64], albedo: &mut $list[float64], normal: &mut $list[float64]) -> int64 {
+    $if (w < 1 || h < 1 || spp < 1 || bounces < 1 || bounces > 64 || bg.len() < 3 || cam.len() < 14 || seed < 0) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $if (w > 16384 || h > 16384) { $ret ERR_GFX_LIMIT_EXCEEDED; }
+    # the emissive triangles and their areas
+    $var: $list[int64] lt <- [];
+    $var: $list[float64] la <- [];
+    $var: float64 atot <- 0.0;
+    $var: int64 ti <- 0;
+    $while (ti < s.ntri) {
+        $var: uint64 mm <- (ti * 10) as uint64;
+        $if (s.mats[mm + 5] > 0.0 || s.mats[mm + 6] > 0.0 || s.mats[mm + 7] > 0.0) {
+            $var: $list[float64] nn <- [0.0, 0.0, 0.0];
+            $var: uint64 b <- (ti * 9) as uint64;
+            $var: float64 ux <- s.tris[b + 3] - s.tris[b]; $var: float64 uy <- s.tris[b + 4] - s.tris[b + 1]; $var: float64 uz <- s.tris[b + 5] - s.tris[b + 2];
+            $var: float64 vx <- s.tris[b + 6] - s.tris[b]; $var: float64 vy <- s.tris[b + 7] - s.tris[b + 1]; $var: float64 vz <- s.tris[b + 8] - s.tris[b + 2];
+            $var: float64 cx <- uy * vz - uz * vy; $var: float64 cy <- uz * vx - ux * vz; $var: float64 cz <- ux * vy - uy * vx;
+            $var: float64 area <- 0.5 * sqrt(cx * cx + cy * cy + cz * cz);
+            $if (area > 0.0) { lt.push(ti); atot <- atot + area; la.push(atot); }
+        }
+        ti <- ti + 1;
+    }
+    $var: bool use_nee <- nee == 1 && lt.len() > 0;
+    *color <- []; *albedo <- []; *normal <- [];
+    $var: $list[uint64] rs <- [1];
+    $var: $list[float64] o <- [0.0, 0.0, 0.0];
+    $var: $list[float64] d <- [0.0, 0.0, 0.0];
+    $var: $list[float64] hit <- [0.0, 0.0, 0.0];
+    $var: $list[float64] n <- [0.0, 0.0, 0.0];
+    $var: $list[float64] v <- [0.0, 0.0, 0.0];
+    $var: $list[float64] tb <- [0.0, 0.0, 0.0];
+    $var: $list[float64] bt <- [0.0, 0.0, 0.0];
+    $var: $list[float64] l <- [0.0, 0.0, 0.0];
+    $var: $list[float64] f <- [0.0, 0.0, 0.0];
+    $var: $list[float64] alb <- [0.0, 0.0, 0.0];
+    $var: $list[float64] lh <- [0.0, 0.0, 0.0];
+    $var: $list[float64] so <- [0.0, 0.0, 0.0];
+    $var: $list[float64] sd <- [0.0, 0.0, 0.0];
+    $var: $list[float64] ln <- [0.0, 0.0, 0.0];
+    $var: int64 y <- 0;
+    $while (y < h) {
+        $var: int64 x <- 0;
+        $while (x < w) {
+            $var: float64 sr <- 0.0; $var: float64 sg <- 0.0; $var: float64 sb <- 0.0;
+            $var: float64 gar <- 0.0; $var: float64 gag <- 0.0; $var: float64 gab <- 0.0;
+            $var: float64 gnx <- 0.0; $var: float64 gny <- 0.0; $var: float64 gnz <- 0.0;
+            $var: int64 sample <- 0;
+            $while (sample < spp) {
+                rs[0] <- _pt_seed(seed as uint64, (y * w + x) as uint64, sample as uint64);
+                _rt_ray(cam, w, h, (x as float64) + _pt_rand(&mut rs), (y as float64) + _pt_rand(&mut rs), &mut o, &mut d);
+                $var: float64 tr <- 1.0; $var: float64 tg <- 1.0; $var: float64 tb2 <- 1.0;
+                $var: float64 lr <- 0.0; $var: float64 lg <- 0.0; $var: float64 lb <- 0.0;
+                $var: bool last_bsdf <- false;
+                $var: float64 last_pdf <- 0.0;
+                $var: int64 bounce <- 0;
+                $var: bool alive <- true;
+                $while (alive && bounce < bounces) {
+                    $var: int64 t <- _rt_hit(s, &o, &d, &mut hit);
+                    $if (t < 0) {
+                        lr <- lr + tr * bg[0]; lg <- lg + tg * bg[1]; lb <- lb + tb2 * bg[2];
+                        alive <- false;
+                        $break;
+                    }
+                    $var: uint64 m <- (t * 10) as uint64;
+                    _rt_normal(s, t, &mut n);
+                    $if (gfx_vec_dot(n[0:3], d[0:3]) > 0.0) { n[0] <- 0.0 - n[0]; n[1] <- 0.0 - n[1]; n[2] <- 0.0 - n[2]; }
+                    $var: float64 px <- o[0] + d[0] * hit[0]; $var: float64 py <- o[1] + d[1] * hit[0]; $var: float64 pz <- o[2] + d[2] * hit[0];
+                    $if (bounce == 0) {
+                        gar <- gar + s.mats[m]; gag <- gag + s.mats[m + 1]; gab <- gab + s.mats[m + 2];
+                        gnx <- gnx + n[0]; gny <- gny + n[1]; gnz <- gnz + n[2];
+                    }
+                    $var: float64 er <- s.mats[m + 5]; $var: float64 eg <- s.mats[m + 6]; $var: float64 eb <- s.mats[m + 7];
+                    $if (er > 0.0 || eg > 0.0 || eb > 0.0) {
+                        $var: float64 wgt <- 1.0;
+                        $if (use_nee && last_bsdf) {
+                            # density of having picked this point by next event estimation, in solid angle
+                            $var: uint64 tb9 <- (t * 9) as uint64;
+                            $var: float64 ux <- s.tris[tb9 + 3] - s.tris[tb9]; $var: float64 uy <- s.tris[tb9 + 4] - s.tris[tb9 + 1]; $var: float64 uz <- s.tris[tb9 + 5] - s.tris[tb9 + 2];
+                            $var: float64 vx <- s.tris[tb9 + 6] - s.tris[tb9]; $var: float64 vy <- s.tris[tb9 + 7] - s.tris[tb9 + 1]; $var: float64 vz <- s.tris[tb9 + 8] - s.tris[tb9 + 2];
+                            $var: float64 cx <- uy * vz - uz * vy; $var: float64 cy <- uz * vx - ux * vz; $var: float64 cz <- ux * vy - uy * vx;
+                            $var: float64 area <- 0.5 * sqrt(cx * cx + cy * cy + cz * cz);
+                            $var: float64 cosl <- 0.0 - gfx_vec_dot(n[0:3], d[0:3]);
+                            $if (cosl > 0.0 && area > 0.0) {
+                                $var: float64 pl <- (hit[0] * hit[0]) / (cosl * atot);
+                                $var: float64 b2 <- last_pdf * last_pdf;
+                                wgt <- b2 / (b2 + pl * pl);
+                            }
+                        }
+                        lr <- lr + tr * er * wgt; lg <- lg + tg * eg * wgt; lb <- lb + tb2 * eb * wgt;
+                    }
+                    $var: float64 rough <- s.mats[m + 3]; $if (rough < 0.05) { rough <- 0.05; } $if (rough > 1.0) { rough <- 1.0; }
+                    $var: float64 metal <- s.mats[m + 4];
+                    alb[0] <- s.mats[m]; alb[1] <- s.mats[m + 1]; alb[2] <- s.mats[m + 2];
+                    v[0] <- 0.0 - d[0]; v[1] <- 0.0 - d[1]; v[2] <- 0.0 - d[2];
+                    $var: float64 ps <- 0.25 + 0.5 * metal;
+                    $var: float64 ox <- px + n[0] * 1.0e-5; $var: float64 oy <- py + n[1] * 1.0e-5; $var: float64 oz <- pz + n[2] * 1.0e-5;
+                    # next event estimation
+                    $if (use_nee) {
+                        $var: float64 pick <- _pt_rand(&mut rs) * atot;
+                        $var: uint64 li <- 0;
+                        $while (li + 1 < la.len() && la[li] < pick) { li <- li + 1; }
+                        $var: int64 lti <- lt[li];
+                        $var: float64 u1 <- _pt_rand(&mut rs); $var: float64 u2 <- _pt_rand(&mut rs);
+                        $var: float64 su <- sqrt(u1);
+                        $var: float64 b0 <- 1.0 - su; $var: float64 b1 <- su * (1.0 - u2); $var: float64 b2w <- su * u2;
+                        $var: uint64 lb9 <- (lti * 9) as uint64;
+                        $var: float64 qx <- b0 * s.tris[lb9] + b1 * s.tris[lb9 + 3] + b2w * s.tris[lb9 + 6];
+                        $var: float64 qy <- b0 * s.tris[lb9 + 1] + b1 * s.tris[lb9 + 4] + b2w * s.tris[lb9 + 7];
+                        $var: float64 qz <- b0 * s.tris[lb9 + 2] + b1 * s.tris[lb9 + 5] + b2w * s.tris[lb9 + 8];
+                        $var: float64 dx <- qx - ox; $var: float64 dy <- qy - oy; $var: float64 dz <- qz - oz;
+                        $var: float64 dist2 <- dx * dx + dy * dy + dz * dz;
+                        $var: float64 dist <- sqrt(dist2);
+                        $if (dist > 1.0e-6) {
+                            l[0] <- dx / dist; l[1] <- dy / dist; l[2] <- dz / dist;
+                            _rt_normal(s, lti, &mut ln);
+                            $var: float64 cosl2 <- 0.0 - gfx_vec_dot(ln[0:3], l[0:3]);
+                            $if (cosl2 < 0.0) { cosl2 <- 0.0 - cosl2; }
+                            $if (gfx_vec_dot(n[0:3], l[0:3]) > 0.0 && cosl2 > 1.0e-9) {
+                                so[0] <- ox; so[1] <- oy; so[2] <- oz;
+                                sd[0] <- l[0]; sd[1] <- l[1]; sd[2] <- l[2];
+                                $var: int64 blk <- _rt_hit(s, &so, &sd, &mut lh);
+                                $if (blk < 0 || blk == lti || lh[0] > dist - 1.0e-4) {
+                                    $if (gfx_bsdf_eval(n[0:3], v[0:3], l[0:3], alb[0:3], rough, metal, f[0:3]) == 0) {
+                                        $var: float64 pl2 <- dist2 / (cosl2 * atot);
+                                        $var: float64 pb <- _pt_pdf(&n, &v, &l, rough, ps);
+                                        $var: float64 wn <- pl2 * pl2 / (pl2 * pl2 + pb * pb);
+                                        $var: uint64 lm <- (lti * 10) as uint64;
+                                        $var: float64 sc <- wn / pl2;
+                                        lr <- lr + tr * f[0] * s.mats[lm + 5] * sc; lg <- lg + tg * f[1] * s.mats[lm + 6] * sc; lb <- lb + tb2 * f[2] * s.mats[lm + 7] * sc;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    # sample the BSDF
+                    _pt_basis(&n, &mut tb, &mut bt);
+                    $var: float64 u3 <- _pt_rand(&mut rs); $var: float64 u4 <- _pt_rand(&mut rs); $var: float64 u5 <- _pt_rand(&mut rs);
+                    $if (u5 < ps) {
+                        $var: float64 a2 <- rough * rough * rough * rough;
+                        $var: float64 cth <- sqrt((1.0 - u3) / (1.0 + (a2 - 1.0) * u3));
+                        $var: float64 sth <- sqrt(1.0 - cth * cth);
+                        $var: float64 phi <- 2.0 * gfx_pi() * u4;
+                        $var: float64 hx <- sth * gfx_cos(phi); $var: float64 hy <- sth * gfx_sin(phi);
+                        $var: float64 hw0 <- tb[0] * hx + bt[0] * hy + n[0] * cth;
+                        $var: float64 hw1 <- tb[1] * hx + bt[1] * hy + n[1] * cth;
+                        $var: float64 hw2 <- tb[2] * hx + bt[2] * hy + n[2] * cth;
+                        $var: float64 vh <- v[0] * hw0 + v[1] * hw1 + v[2] * hw2;
+                        l[0] <- 2.0 * vh * hw0 - v[0]; l[1] <- 2.0 * vh * hw1 - v[1]; l[2] <- 2.0 * vh * hw2 - v[2];
+                    } $else {
+                        $var: float64 r <- sqrt(u3);
+                        $var: float64 phi2 <- 2.0 * gfx_pi() * u4;
+                        $var: float64 lx <- r * gfx_cos(phi2); $var: float64 ly <- r * gfx_sin(phi2); $var: float64 lz <- sqrt(1.0 - u3);
+                        l[0] <- tb[0] * lx + bt[0] * ly + n[0] * lz; l[1] <- tb[1] * lx + bt[1] * ly + n[1] * lz; l[2] <- tb[2] * lx + bt[2] * ly + n[2] * lz;
+                    }
+                    $var: float64 pdf <- _pt_pdf(&n, &v, &l, rough, ps);
+                    $if (pdf <= 1.0e-9 || gfx_vec_dot(n[0:3], l[0:3]) <= 0.0 || gfx_bsdf_eval(n[0:3], v[0:3], l[0:3], alb[0:3], rough, metal, f[0:3]) != 0) { alive <- false; $break; }
+                    tr <- tr * f[0] / pdf; tg <- tg * f[1] / pdf; tb2 <- tb2 * f[2] / pdf;
+                    last_bsdf <- true;
+                    last_pdf <- pdf;
+                    o[0] <- ox; o[1] <- oy; o[2] <- oz;
+                    d[0] <- l[0]; d[1] <- l[1]; d[2] <- l[2];
+                    bounce <- bounce + 1;
+                    $if (bounce >= 3) {
+                        $var: float64 q <- tr; $if (tg > q) { q <- tg; } $if (tb2 > q) { q <- tb2; }
+                        $if (q > 0.95) { q <- 0.95; }
+                        $if (q < 0.05) { q <- 0.05; }
+                        $if (_pt_rand(&mut rs) > q) { alive <- false; $break; }
+                        tr <- tr / q; tg <- tg / q; tb2 <- tb2 / q;
+                    }
+                }
+                sr <- sr + lr; sg <- sg + lg; sb <- sb + lb;
+                sample <- sample + 1;
+            }
+            $var: float64 inv <- 1.0 / (spp as float64);
+            color.push(sr * inv); color.push(sg * inv); color.push(sb * inv);
+            albedo.push(gar * inv); albedo.push(gag * inv); albedo.push(gab * inv);
+            normal.push(gnx * inv); normal.push(gny * inv); normal.push(gnz * inv);
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- denoising
+$fn: gfx_denoise(color: &$list[float64], albedo: &$list[float64], normal: &$list[float64], w: int64, h: int64, iters: int64, sigma_c: float64, sigma_a: float64, sigma_n: float64, out: &mut $list[float64]) -> int64 {
+    $if (w < 1 || h < 1 || iters < 1 || iters > 8 || sigma_c <= 0.0 || sigma_a <= 0.0 || sigma_n <= 0.0) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $var: uint64 np <- ((w * h) as uint64) * 3;
+    $if (color.len() < np || albedo.len() < np || normal.len() < np) { $ret ERR_GFX_BUFFER_MISMATCH; }
+    $var: $list[float64] cur <- color.clone();
+    $var: $list[float64] nxt <- [];
+    $var: uint64 q <- 0;
+    $while (q < np) { nxt.push(0.0); q <- q + 1; }
+    $var: $list[float64] kern <- [0.0625, 0.25, 0.375, 0.25, 0.0625];
+    $var: int64 it <- 0;
+    $while (it < iters) {
+        $var: int64 step <- 1;
+        $var: int64 si <- 0;
+        $while (si < it) { step <- step * 2; si <- si + 1; }
+        $var: float64 sc2 <- sigma_c * sigma_c / ((1 <&s (2 * it)) as float64);
+        $var: int64 y <- 0;
+        $while (y < h) {
+            $var: int64 x <- 0;
+            $while (x < w) {
+                $var: uint64 p <- ((y * w + x) * 3) as uint64;
+                $var: float64 sr <- 0.0; $var: float64 sg <- 0.0; $var: float64 sb <- 0.0; $var: float64 sw <- 0.0;
+                $var: int64 dy <- 0 - 2;
+                $while (dy <= 2) {
+                    $var: int64 yy <- y + dy * step;
+                    $if (yy >= 0 && yy < h) {
+                        $var: int64 dx <- 0 - 2;
+                        $while (dx <= 2) {
+                            $var: int64 xx <- x + dx * step;
+                            $if (xx >= 0 && xx < w) {
+                                $var: uint64 r <- ((yy * w + xx) * 3) as uint64;
+                                $var: float64 e0 <- cur[p] - cur[r]; $var: float64 e1 <- cur[p + 1] - cur[r + 1]; $var: float64 e2 <- cur[p + 2] - cur[r + 2];
+                                $var: float64 wc <- gfx_exp(0.0 - (e0 * e0 + e1 * e1 + e2 * e2) / sc2);
+                                $var: float64 a0 <- albedo[p] - albedo[r]; $var: float64 a1 <- albedo[p + 1] - albedo[r + 1]; $var: float64 a2 <- albedo[p + 2] - albedo[r + 2];
+                                $var: float64 wa <- gfx_exp(0.0 - (a0 * a0 + a1 * a1 + a2 * a2) / (sigma_a * sigma_a));
+                                $var: float64 n0 <- normal[p] - normal[r]; $var: float64 n1 <- normal[p + 1] - normal[r + 1]; $var: float64 n2 <- normal[p + 2] - normal[r + 2];
+                                $var: float64 wn <- gfx_exp(0.0 - (n0 * n0 + n1 * n1 + n2 * n2) / (sigma_n * sigma_n));
+                                $var: float64 wt <- kern[(dx + 2) as uint64] * kern[(dy + 2) as uint64] * wc * wa * wn;
+                                sr <- sr + wt * cur[r]; sg <- sg + wt * cur[r + 1]; sb <- sb + wt * cur[r + 2]; sw <- sw + wt;
+                            }
+                            dx <- dx + 1;
+                        }
+                    }
+                    dy <- dy + 1;
+                }
+                $if (sw > 0.0) { nxt[p] <- sr / sw; nxt[p + 1] <- sg / sw; nxt[p + 2] <- sb / sw; }
+                $else { nxt[p] <- cur[p]; nxt[p + 1] <- cur[p + 1]; nxt[p + 2] <- cur[p + 2]; }
+                x <- x + 1;
+            }
+            y <- y + 1;
+        }
+        $var: $list[float64] tmp <- cur;
+        cur <- nxt;
+        nxt <- tmp;
+        it <- it + 1;
+    }
+    *out <- cur;
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- the frame state machine
+# states: 0 idle, 1 evaluating animation, 2 tessellating curves, 3 building BVH, 4 raster pass, 5 path tracing samples, 6 upscaling, 7 denoising and tone mapping,
+#         8 variable frame generation, 9 presenting
+# flags: 1 begin_frame, 2 anim_solved, 4 use_raytracing, 8 bvh_ready, 16 raster_complete, 32 upscale_enabled, 64 upscale_complete, 128 post_fx_done,
+#        256 vfg_enabled, 512 vfg_subframes_ready, 1024 swapchain_retired
+# returns the state after one step: the first transition of the document whose guard holds, otherwise the same state; a negative error for a state outside 0..9
+$fn: gfx_render_fsm_step(state: int64, flags: int64, spp_done: int64, target_spp: int64) -> int64 {
+    $if (state < 0 || state > 9) { $ret 0 - ERR_GFX_PIPELINE_STATE; }
+    $var: bool begin <- (flags & 1) != 0; $var: bool anim <- (flags & 2) != 0; $var: bool rt <- (flags & 4) != 0; $var: bool bvh <- (flags & 8) != 0;
+    $var: bool rast <- (flags & 16) != 0; $var: bool up <- (flags & 32) != 0; $var: bool upd <- (flags & 64) != 0; $var: bool post <- (flags & 128) != 0;
+    $var: bool vfg <- (flags & 256) != 0; $var: bool vfgr <- (flags & 512) != 0; $var: bool ret <- (flags & 1024) != 0;
+    $if (state == 0 && begin) { $ret 1; }
+    $if (state == 1 && anim) { $ret 2; }
+    $if (state == 2 && rt) { $ret 3; }
+    $if (state == 2 && !rt) { $ret 4; }
+    $if (state == 3 && bvh) { $ret 5; }
+    $if (state == 4 && rast && up) { $ret 6; }
+    $if (state == 4 && rast && !up) { $ret 7; }
+    $if (state == 5 && spp_done >= target_spp && up) { $ret 6; }
+    $if (state == 5 && spp_done >= target_spp && !up) { $ret 7; }
+    $if (state == 6 && upd) { $ret 7; }
+    $if (state == 7 && post && vfg) { $ret 8; }
+    $if (state == 7 && post && !vfg) { $ret 9; }
+    $if (state == 8 && vfgr) { $ret 9; }
+    $if (state == 9 && ret) { $ret 0; }
+    $ret state;
+}
+$export: $all;

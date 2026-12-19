@@ -1,0 +1,318 @@
+$lang: 6;
+# post.vtra : GPU identification, spatial upscaling with sharpening, and motion compensated frame interpolation.
+#   gfx_hwcaps_probe(gpus) -> int64        lists the display adapters the Linux kernel reports under /sys/class/drm (one GfxGpu per card with a PCI vendor
+#       and device id; render node present or not; whether the vendor driver is loaded); the result is the count, or a negative error. This is identification only:
+#       tensor cores, ray tracing units, optical flow engines and the like cannot be read from the kernel without the vendor library, so no capability flags are claimed.
+#   gfx_vendor_of(vendor_id) -> int64      0 unknown, 1 NVIDIA (0x10de), 2 AMD (0x1002 and 0x1022), 3 Intel (0x8086), 4 Apple (0x106b), 5 Qualcomm (0x5143), 6 ARM (0x13b5)
+#   gfx_parse_hex_id(text) -> int64        "0x10de\n" -> 4318; -1 when the text is not a hexadecimal number
+#   gfx_upscale_lanczos(src, sw, sh, dw, dh, lobes, out) -> int64
+#       separable Lanczos resampling (2 or 3 lobes) of an rgb float image, any ratio including downscaling (the kernel widens by the ratio when shrinking); edges are clamped
+#   gfx_cas_sharpen(src, w, h, sharpness, out) -> int64
+#       contrast adaptive sharpening on the five point cross of each pixel, as the published CAS algorithm: amp = sqrt(clamp(min(mn, 1 - mx) / mx)), weight
+#       = -amp / mix(8, 5, sharpness), result = (weight * (up + down + left + right) + centre) / (1 + 4 weight); values are expected in 0..1
+#   gfx_frame_interpolate(a, b, w, h, t, block, radius, out) -> int64
+#       a frame at time t (0 < t < 1) between frames a and b: full search block matching of a against b (sum of absolute luma differences, block by block, within
+#       radius pixels), then each block of the new frame is taken from a displaced by -t of its motion and from b displaced by (1 - t) of it and the two are mixed
+#       with weights (1 - t) and t; a block whose best match is poor (mean luma error above 0.1) is plainly mixed without motion.
+#       This is what a frame generator does in its first step; it has no occlusion handling and no learned model.
+$import: ./errors;
+$import: ./fmath;
+$import: ../../../../../tools/tool_support/host_io::*;
+
+$struct: GfxGpu { int64 vendor_id; int64 device_id; int64 vendor; bool render_node; bool driver_loaded; $list[uint8] name; }
+
+$fn: gfx_vendor_of(id: int64) -> int64 {
+    $if (id == 4318) { $ret 1; }
+    $if (id == 4098 || id == 4130) { $ret 2; }
+    $if (id == 32902) { $ret 3; }
+    $if (id == 4203) { $ret 4; }
+    $if (id == 20803) { $ret 5; }
+    $if (id == 5045) { $ret 6; }
+    $ret 0;
+}
+$fn: gfx_parse_hex_id(t: &$list[uint8]) -> int64 {
+    $var: uint64 p <- 0;
+    $while (p < t.len() && (t[p] == 32 || t[p] == 9 || t[p] == 10)) { p <- p + 1; }
+    $if (p + 1 < t.len() && t[p] == 48 && (t[p + 1] == 120 || t[p + 1] == 88)) { p <- p + 2; }
+    $var: int64 v <- 0;
+    $var: int64 n <- 0;
+    $while (p < t.len()) {
+        $var: uint8 c <- t[p];
+        $var: int64 dv <- 0 - 1;
+        $if (c >= 48 && c <= 57) { dv <- (c - 48) as int64; }
+        $elif (c >= 97 && c <= 102) { dv <- (c - 87) as int64; }
+        $elif (c >= 65 && c <= 70) { dv <- (c - 55) as int64; }
+        $else { $break; }
+        $if (n >= 8) { $ret 0 - 1; }
+        v <- v * 16 + dv;
+        n <- n + 1;
+        p <- p + 1;
+    }
+    $while (p < t.len() && (t[p] == 32 || t[p] == 9 || t[p] == 10)) { p <- p + 1; }
+    $if (n == 0 || p != t.len()) { $ret 0 - 1; }
+    $ret v;
+}
+$fn: gfx_hwcaps_probe(gpus: &mut $list[GfxGpu]) -> int64 {
+    *gpus <- [];
+    $var: $list[str] names <- [];
+    $if (!h_list_dir("/sys/class/drm", 1024, &mut names)) { $ret 0; }
+    $var: uint64 i <- 0;
+    $var: bool nvidia_driver <- h_stat("/proc/driver/nvidia/version").kind == H_FILE;
+    $var: bool amd_driver <- h_stat("/sys/module/amdgpu").kind != H_MISSING;
+    $var: bool i915_driver <- h_stat("/sys/module/i915").kind != H_MISSING || h_stat("/sys/module/xe").kind != H_MISSING;
+    $var: bool render_any <- false;
+    $while (i < names.len()) {
+        $var: str nm <- names[i];
+        $if (nm.len >= 5 && nm[0] == 114 && nm[1] == 101 && nm[2] == 110 && nm[3] == 100 && nm[4] == 101) { render_any <- true; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < names.len()) {
+        $var: str nm2 <- names[i];
+        # cardN, not cardN-HDMI-A-1 and the like
+        $var: bool is_card <- nm2.len >= 5 && nm2[0] == 99 && nm2[1] == 97 && nm2[2] == 114 && nm2[3] == 100;
+        $var: uint64 k <- 4;
+        $while (is_card && k < nm2.len) { $if (nm2[k] < 48 || nm2[k] > 57) { is_card <- false; } k <- k + 1; }
+        $if (is_card) {
+            $var: $list[uint8] vtxt <- [];
+            $var: $list[uint8] dtxt <- [];
+            $var: str base <- "/sys/class/drm/" + nm2 + "/device/";
+            $if (h_read_file(base + "vendor", 64, &mut vtxt) == H_READ_OK && h_read_file(base + "device", 64, &mut dtxt) == H_READ_OK) {
+                $var: int64 vid <- gfx_parse_hex_id(&vtxt);
+                $var: int64 did <- gfx_parse_hex_id(&dtxt);
+                $if (vid >= 0 && did >= 0) {
+                    $var: int64 ven <- gfx_vendor_of(vid);
+                    $var: bool drv <- false;
+                    $if (ven == 1) { drv <- nvidia_driver; } $elif (ven == 2) { drv <- amd_driver; } $elif (ven == 3) { drv <- i915_driver; }
+                    $var: $list[uint8] nb <- [];
+                    $var: uint64 q <- 0;
+                    $while (q < nm2.len) { nb.push(nm2[q]); q <- q + 1; }
+                    gpus.push(GfxGpu { vendor_id: vid, device_id: did, vendor: ven, render_node: render_any, driver_loaded: drv, name: nb });
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret gpus.len() as int64;
+}
+
+# ---------------------------------------------------------------- Lanczos
+$fn: _po_sinc(x: float64) -> float64 {
+    $if (x == 0.0) { $ret 1.0; }
+    $var: float64 px <- gfx_pi() * x;
+    $ret gfx_sin(px) / px;
+}
+$fn: _po_lanczos(x: float64, a: float64) -> float64 {
+    $var: float64 ax <- x; $if (ax < 0.0) { ax <- 0.0 - ax; }
+    $if (ax >= a) { $ret 0.0; }
+    $ret _po_sinc(ax) * _po_sinc(ax / a);
+}
+# one axis: for destination index i of dn samples from sn samples: the first source index, and the weights (normalised) into wts
+$fn: _po_taps(i: int64, sn: int64, dn: int64, a: float64, first: &mut int64, wts: &mut $list[float64]) -> int64 {
+    $var: float64 scale <- (sn as float64) / (dn as float64);
+    $var: float64 filt <- 1.0;
+    $if (scale > 1.0) { filt <- scale; }
+    $var: float64 centre <- ((i as float64) + 0.5) * scale - 0.5;
+    $var: float64 radius <- a * filt;
+    $var: int64 lo <- (centre - radius) as int64 - 1;
+    $var: int64 hi <- (centre + radius) as int64 + 1;
+    $var: int64 n <- 0;
+    $var: float64 sum <- 0.0;
+    $var: int64 j <- lo;
+    *first <- lo;
+    $while (j <= hi && n < 64) {
+        $var: float64 w <- _po_lanczos(((j as float64) - centre) / filt, a);
+        wts[n as uint64] <- w;
+        sum <- sum + w;
+        n <- n + 1;
+        j <- j + 1;
+    }
+    $if (sum == 0.0) { wts[0] <- 1.0; sum <- 1.0; *first <- (centre + 0.5) as int64; n <- 1; }
+    $var: int64 q <- 0;
+    $while (q < n) { wts[q as uint64] <- wts[q as uint64] / sum; q <- q + 1; }
+    $ret n;
+}
+$fn: gfx_upscale_lanczos(src: &$list[float64], sw: int64, sh: int64, dw: int64, dh: int64, lobes: int64, out: &mut $list[float64]) -> int64 {
+    $if (sw < 1 || sh < 1 || dw < 1 || dh < 1 || (lobes != 2 && lobes != 3) || sw > 16384 || sh > 16384 || dw > 16384 || dh > 16384) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $if (src.len() < ((sw * sh * 3) as uint64)) { $ret ERR_GFX_BUFFER_MISMATCH; }
+    $var: float64 a <- lobes as float64;
+    $var: $list[float64] wts <- [];
+    $var: int64 z <- 0;
+    $while (z < 64) { wts.push(0.0); z <- z + 1; }
+    # horizontal pass into a dw by sh image
+    $var: $list[float64] mid <- [];
+    $var: int64 y <- 0;
+    $while (y < sh) {
+        $var: int64 x <- 0;
+        $while (x < dw) {
+            $var: int64 first <- 0;
+            $var: int64 n <- _po_taps(x, sw, dw, a, &mut first, &mut wts);
+            $var: float64 r <- 0.0; $var: float64 g <- 0.0; $var: float64 b <- 0.0;
+            $var: int64 j <- 0;
+            $while (j < n) {
+                $var: int64 sx <- first + j;
+                $if (sx < 0) { sx <- 0; } $if (sx > sw - 1) { sx <- sw - 1; }
+                $var: uint64 p <- ((y * sw + sx) * 3) as uint64;
+                r <- r + wts[j as uint64] * src[p]; g <- g + wts[j as uint64] * src[p + 1]; b <- b + wts[j as uint64] * src[p + 2];
+                j <- j + 1;
+            }
+            mid.push(r); mid.push(g); mid.push(b);
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+    *out <- [];
+    y <- 0;
+    $while (y < dh) {
+        $var: int64 first2 <- 0;
+        $var: int64 n2 <- _po_taps(y, sh, dh, a, &mut first2, &mut wts);
+        $var: int64 x2 <- 0;
+        $while (x2 < dw) {
+            $var: float64 r2 <- 0.0; $var: float64 g2 <- 0.0; $var: float64 b2 <- 0.0;
+            $var: int64 j2 <- 0;
+            $while (j2 < n2) {
+                $var: int64 sy <- first2 + j2;
+                $if (sy < 0) { sy <- 0; } $if (sy > sh - 1) { sy <- sh - 1; }
+                $var: uint64 p2 <- ((sy * dw + x2) * 3) as uint64;
+                r2 <- r2 + wts[j2 as uint64] * mid[p2]; g2 <- g2 + wts[j2 as uint64] * mid[p2 + 1]; b2 <- b2 + wts[j2 as uint64] * mid[p2 + 2];
+                j2 <- j2 + 1;
+            }
+            out.push(r2); out.push(g2); out.push(b2);
+            x2 <- x2 + 1;
+        }
+        y <- y + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- contrast adaptive sharpening
+$fn: gfx_cas_sharpen(src: &$list[float64], w: int64, h: int64, sharpness: float64, out: &mut $list[float64]) -> int64 {
+    $if (w < 1 || h < 1 || sharpness < 0.0 || sharpness > 1.0 || w > 16384 || h > 16384) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $if (src.len() < ((w * h * 3) as uint64)) { $ret ERR_GFX_BUFFER_MISMATCH; }
+    $var: float64 peak <- 0.0 - 1.0 / (8.0 + (5.0 - 8.0) * sharpness);
+    *out <- [];
+    $var: int64 y <- 0;
+    $while (y < h) {
+        $var: int64 x <- 0;
+        $while (x < w) {
+            $var: int64 xl <- x - 1; $if (xl < 0) { xl <- 0; }
+            $var: int64 xr <- x + 1; $if (xr > w - 1) { xr <- w - 1; }
+            $var: int64 yu <- y - 1; $if (yu < 0) { yu <- 0; }
+            $var: int64 yd <- y + 1; $if (yd > h - 1) { yd <- h - 1; }
+            $var: uint64 pc <- ((y * w + x) * 3) as uint64;
+            $var: uint64 pl <- ((y * w + xl) * 3) as uint64;
+            $var: uint64 pr <- ((y * w + xr) * 3) as uint64;
+            $var: uint64 pu <- ((yu * w + x) * 3) as uint64;
+            $var: uint64 pd <- ((yd * w + x) * 3) as uint64;
+            $var: uint64 c <- 0;
+            $while (c < 3) {
+                $var: float64 e <- src[pc + c]; $var: float64 l <- src[pl + c]; $var: float64 r <- src[pr + c]; $var: float64 u <- src[pu + c]; $var: float64 d <- src[pd + c];
+                $var: float64 mn <- e; $if (l < mn) { mn <- l; } $if (r < mn) { mn <- r; } $if (u < mn) { mn <- u; } $if (d < mn) { mn <- d; }
+                $var: float64 mx <- e; $if (l > mx) { mx <- l; } $if (r > mx) { mx <- r; } $if (u > mx) { mx <- u; } $if (d > mx) { mx <- d; }
+                $var: float64 amp <- 0.0;
+                $if (mx > 0.0) {
+                    $var: float64 room <- 1.0 - mx; $if (mn < room) { room <- mn; }
+                    $if (room < 0.0) { room <- 0.0; }
+                    amp <- sqrt(room / mx);
+                    $if (amp > 1.0) { amp <- 1.0; }
+                }
+                $var: float64 wt <- amp * peak;
+                out.push((wt * (l + r + u + d) + e) / (1.0 + 4.0 * wt));
+                c <- c + 1;
+            }
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- frame interpolation
+$fn: _po_luma(f: &$list[float64], p: uint64) -> float64 { $ret 0.2126 * f[p] + 0.7152 * f[p + 1] + 0.0722 * f[p + 2]; }
+$fn: _po_sample(f: &$list[float64], w: int64, h: int64, x: int64, y: int64, c: uint64) -> float64 {
+    $var: int64 xx <- x; $if (xx < 0) { xx <- 0; } $if (xx > w - 1) { xx <- w - 1; }
+    $var: int64 yy <- y; $if (yy < 0) { yy <- 0; } $if (yy > h - 1) { yy <- h - 1; }
+    $ret f[((yy * w + xx) * 3) as uint64 + c];
+}
+$fn: gfx_frame_interpolate(a: &$list[float64], b: &$list[float64], w: int64, h: int64, t: float64, block: int64, radius: int64, out: &mut $list[float64]) -> int64 {
+    $if (w < 1 || h < 1 || !(t > 0.0 && t < 1.0) || block < 2 || block > 64 || radius < 0 || radius > 64 || w > 16384 || h > 16384) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $var: uint64 np <- ((w * h * 3) as uint64);
+    $if (a.len() < np || b.len() < np) { $ret ERR_GFX_BUFFER_MISMATCH; }
+    $var: $list[float64] res <- [];
+    $var: uint64 z <- 0;
+    $while (z < np) { res.push(0.0); z <- z + 1; }
+    $var: int64 by <- 0;
+    $while (by < h) {
+        $var: int64 bx <- 0;
+        $while (bx < w) {
+            $var: int64 bw <- block; $if (bx + bw > w) { bw <- w - bx; }
+            $var: int64 bh <- block; $if (by + bh > h) { bh <- h - by; }
+            # best displacement (dx, dy) of the block content from a to b: a(x, y) matches b(x + dx, y + dy)
+            $var: float64 best <- 1.0e300;
+            $var: int64 bdx <- 0; $var: int64 bdy <- 0;
+            $var: int64 dy <- 0 - radius;
+            $while (dy <= radius) {
+                $var: int64 dx <- 0 - radius;
+                $while (dx <= radius) {
+                    $var: float64 sad <- 0.0;
+                    $var: int64 yy <- 0;
+                    $while (yy < bh) {
+                        $var: int64 xx <- 0;
+                        $while (xx < bw) {
+                            $var: float64 la <- _po_luma(a, ((((by + yy) * w + (bx + xx)) * 3) as uint64));
+                            $var: int64 ux <- bx + xx + dx; $var: int64 uy <- by + yy + dy;
+                            $if (ux < 0) { ux <- 0; } $if (ux > w - 1) { ux <- w - 1; }
+                            $if (uy < 0) { uy <- 0; } $if (uy > h - 1) { uy <- h - 1; }
+                            $var: float64 lb <- _po_luma(b, (((uy * w + ux) * 3) as uint64));
+                            $var: float64 df <- la - lb; $if (df < 0.0) { df <- 0.0 - df; }
+                            sad <- sad + df;
+                            xx <- xx + 1;
+                        }
+                        yy <- yy + 1;
+                    }
+                    # prefer the smaller displacement on ties
+                    $var: float64 pen <- 1.0e-6 * ((dx * dx + dy * dy) as float64);
+                    $if (sad + pen < best) { best <- sad + pen; bdx <- dx; bdy <- dy; }
+                    dx <- dx + 1;
+                }
+                dy <- dy + 1;
+            }
+            $var: float64 err <- best / ((bw * bh) as float64);
+            $if (err > 0.1) { bdx <- 0; bdy <- 0; }
+            # the block of the new frame at (x, y) is a(x - t dx) and b(x + (1 - t) dx)
+            $var: float64 ax <- 0.0 - t * (bdx as float64);
+            $var: float64 ay <- 0.0 - t * (bdy as float64);
+            $var: float64 cx <- (1.0 - t) * (bdx as float64);
+            $var: float64 cy <- (1.0 - t) * (bdy as float64);
+            $var: int64 yy2 <- 0;
+            $while (yy2 < bh) {
+                $var: int64 xx2 <- 0;
+                $while (xx2 < bw) {
+                    $var: int64 px <- bx + xx2; $var: int64 py <- by + yy2;
+                    $var: uint64 c <- 0;
+                    $while (c < 3) {
+                        $var: float64 va <- _po_bilinear(a, w, h, (px as float64) + ax, (py as float64) + ay, c);
+                        $var: float64 vb <- _po_bilinear(b, w, h, (px as float64) + cx, (py as float64) + cy, c);
+                        res[(((py * w + px) * 3) as uint64) + c] <- (1.0 - t) * va + t * vb;
+                        c <- c + 1;
+                    }
+                    xx2 <- xx2 + 1;
+                }
+                yy2 <- yy2 + 1;
+            }
+            bx <- bx + block;
+        }
+        by <- by + block;
+    }
+    *out <- res;
+    $ret 0;
+}
+$fn: _po_bilinear(f: &$list[float64], w: int64, h: int64, x: float64, y: float64, c: uint64) -> float64 {
+    $var: float64 fx <- gfx_floor(x); $var: float64 fy <- gfx_floor(y);
+    $var: int64 x0 <- fx as int64; $var: int64 y0 <- fy as int64;
+    $var: float64 tx <- x - fx; $var: float64 ty <- y - fy;
+    $var: float64 v00 <- _po_sample(f, w, h, x0, y0, c); $var: float64 v10 <- _po_sample(f, w, h, x0 + 1, y0, c);
+    $var: float64 v01 <- _po_sample(f, w, h, x0, y0 + 1, c); $var: float64 v11 <- _po_sample(f, w, h, x0 + 1, y0 + 1, c);
+    $ret (v00 * (1.0 - tx) + v10 * tx) * (1.0 - ty) + (v01 * (1.0 - tx) + v11 * tx) * ty;
+}
+$export: $all;

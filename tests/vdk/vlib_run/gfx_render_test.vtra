@@ -1,0 +1,190 @@
+$lang: 6;
+# gfx_render_test.vtra : Whitted tracer (worked out pixel values, shadow, mirror, straight refraction), path tracer (emitter seen directly, two estimators of the
+# same floor radiance agree, repeatability), denoiser (noise falls, an edge in the guides stays) and the frame state machine.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/graphics/render;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/graphics/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: absf(x: float64) -> float64 { $if (x < 0.0) { $ret 0.0 - x; } $ret x; }
+
+# a quad as two triangles with a material
+$fn: quad(t: &mut $list[float64], m: &mut $list[float64], a: &$list[float64], b: &$list[float64], c: &$list[float64], d: &$list[float64], mat: &$list[float64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 3) { t.push(a[i]); i <- i + 1; } i <- 0;
+    $while (i < 3) { t.push(b[i]); i <- i + 1; } i <- 0;
+    $while (i < 3) { t.push(c[i]); i <- i + 1; } i <- 0;
+    $while (i < 3) { t.push(a[i]); i <- i + 1; } i <- 0;
+    $while (i < 3) { t.push(c[i]); i <- i + 1; } i <- 0;
+    $while (i < 3) { t.push(d[i]); i <- i + 1; } i <- 0;
+    $var: int64 k <- 0;
+    $while (k < 2) { i <- 0; $while (i < 10) { m.push(mat[i]); i <- i + 1; } k <- k + 1; }
+}
+$fn: tri(t: &mut $list[float64], m: &mut $list[float64], a: &$list[float64], b: &$list[float64], c: &$list[float64], mat: &$list[float64]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 3) { t.push(a[i]); i <- i + 1; } i <- 0;
+    $while (i < 3) { t.push(b[i]); i <- i + 1; } i <- 0;
+    $while (i < 3) { t.push(c[i]); i <- i + 1; } i <- 0;
+    $while (i < 10) { m.push(mat[i]); i <- i + 1; }
+}
+
+$fn: main() -> int32 {
+    $var: $list[float64] floor_mat <- [0.8, 0.8, 0.8, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5];
+    $var: $list[float64] tris <- [];
+    $var: $list[float64] mats <- [];
+    quad(&mut tris, &mut mats, &[0.0 - 10.0, 0.0, 0.0 - 10.0], &[10.0, 0.0, 0.0 - 10.0], &[10.0, 0.0, 10.0], &[0.0 - 10.0, 0.0, 10.0], &floor_mat);
+    $var: GfxScene sc <- GfxScene { tris: [], mats: [], order: [], bb: [], ln: [], info: [], ntri: 0 };
+    check(gfx_scene_build(&tris, &mats, &mut sc) == 0 && sc.ntri == 2, "scene");
+    $var: $list[float64] cam <- [];
+    # straight down: the middle pixel of a 5 by 5 image looks at the origin
+    check(gfx_camera(&[0.0, 3.0, 0.0], &[0.0, 0.0, 0.0], &[0.0, 0.0, 0.0 - 1.0], 1.0, 5, 5, &mut cam) == 0, "camera");
+    $var: $list[float64] img <- [];
+    $var: $list[float64] light <- [0.0, 2.0, 0.0, 4.0, 4.0, 4.0];
+    $var: $list[float64] bg <- [0.0, 0.0, 0.0];
+    check(gfx_whitted_trace(&sc, &cam, &light, 5, 5, 3, &bg, &mut img) == 0 && img.len() == 75, "whitted floor");
+    # diffuse 0.8 * 4 / 4, ambient 0.024, highlight 0.1
+    check(absf(img[36] - 0.924) < 1.0e-6 && absf(img[37] - 0.924) < 1.0e-6, "lit floor pixel");
+
+    # shadow: a small triangle between the light and the origin; the camera sits beside it
+    $var: $list[float64] tris2 <- tris.clone();
+    $var: $list[float64] mats2 <- mats.clone();
+    $var: $list[float64] occ_mat <- [0.5, 0.5, 0.5, 0.9, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5];
+    tri(&mut tris2, &mut mats2, &[0.0 - 1.0, 1.0, 0.0 - 1.0], &[1.0, 1.0, 0.0 - 1.0], &[0.0, 1.0, 1.0], &occ_mat);
+    $var: GfxScene sc2 <- GfxScene { tris: [], mats: [], order: [], bb: [], ln: [], info: [], ntri: 0 };
+    check(gfx_scene_build(&tris2, &mats2, &mut sc2) == 0, "scene with occluder");
+    $var: $list[float64] cam2 <- [];
+    check(gfx_camera(&[0.0, 3.0, 6.0], &[0.0, 0.0, 0.0], &[0.0, 1.0, 0.0], 0.6, 5, 5, &mut cam2) == 0, "side camera");
+    $var: $list[float64] a <- [];
+    $var: $list[float64] b <- [];
+    check(gfx_whitted_trace(&sc, &cam2, &light, 5, 5, 3, &bg, &mut a) == 0 && gfx_whitted_trace(&sc2, &cam2, &light, 5, 5, 3, &bg, &mut b) == 0, "whitted side");
+    check(a[36] > 0.7, "unshadowed floor is bright");
+    check(absf(b[36] - 0.024) < 1.0e-6, "shadowed floor shows only the ambient term");
+
+    # mirror floor reflecting a red emitter
+    $var: $list[float64] tris3 <- [];
+    $var: $list[float64] mats3 <- [];
+    $var: $list[float64] mirror <- [0.9, 0.9, 0.9, 0.1, 1.0, 0.0, 0.0, 0.0, 0.0, 1.5];
+    $var: $list[float64] wall <- [0.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 1.5];
+    quad(&mut tris3, &mut mats3, &[0.0 - 10.0, 0.0, 0.0 - 10.0], &[10.0, 0.0, 0.0 - 10.0], &[10.0, 0.0, 10.0], &[0.0 - 10.0, 0.0, 10.0], &mirror);
+    quad(&mut tris3, &mut mats3, &[0.0 - 50.0, 0.0 - 1.0, 0.0 - 20.0], &[50.0, 0.0 - 1.0, 0.0 - 20.0], &[50.0, 60.0, 0.0 - 20.0], &[0.0 - 50.0, 60.0, 0.0 - 20.0], &wall);
+    $var: GfxScene sc3 <- GfxScene { tris: [], mats: [], order: [], bb: [], ln: [], info: [], ntri: 0 };
+    check(gfx_scene_build(&tris3, &mats3, &mut sc3) == 0, "mirror scene");
+    $var: $list[float64] c3 <- [];
+    check(gfx_whitted_trace(&sc3, &cam2, &light, 5, 5, 3, &bg, &mut c3) == 0, "mirror trace");
+    check(absf(c3[36] - 1.8) < 1.0e-6 && absf(c3[37]) < 1.0e-6, "mirror shows the emitter times the albedo");
+    check(gfx_whitted_trace(&sc3, &cam2, &light, 5, 5, 0, &bg, &mut c3) == 0 && c3[36] < 0.1, "depth 0 does not reflect");
+
+    # a pane of index 1 is invisible
+    $var: $list[float64] tris4 <- [];
+    $var: $list[float64] mats4 <- [];
+    $var: $list[float64] pane <- [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0];
+    quad(&mut tris4, &mut mats4, &[0.0 - 5.0, 0.0 - 5.0, 2.0], &[5.0, 0.0 - 5.0, 2.0], &[5.0, 5.0, 2.0], &[0.0 - 5.0, 5.0, 2.0], &pane);
+    quad(&mut tris4, &mut mats4, &[0.0 - 50.0, 0.0 - 50.0, 0.0 - 5.0], &[50.0, 0.0 - 50.0, 0.0 - 5.0], &[50.0, 50.0, 0.0 - 5.0], &[0.0 - 50.0, 50.0, 0.0 - 5.0], &wall);
+    $var: GfxScene sc4 <- GfxScene { tris: [], mats: [], order: [], bb: [], ln: [], info: [], ntri: 0 };
+    check(gfx_scene_build(&tris4, &mats4, &mut sc4) == 0, "pane scene");
+    $var: $list[float64] cam4 <- [];
+    check(gfx_camera(&[0.0, 0.0, 5.0], &[0.0, 0.0, 0.0], &[0.0, 1.0, 0.0], 0.5, 5, 5, &mut cam4) == 0, "pane camera");
+    $var: $list[float64] d4 <- [];
+    check(gfx_whitted_trace(&sc4, &cam4, &light, 5, 5, 4, &bg, &mut d4) == 0, "pane trace");
+    check(absf(d4[36] - 2.0) < 1.0e-6 && absf(d4[37]) < 1.0e-6, "straight through the pane");
+    check(gfx_whitted_trace(&sc4, &cam4, &light, 0, 5, 4, &bg, &mut d4) == ERR_GFX_INVALID_PARAMETER, "bad size");
+
+    # path tracing: a floor of albedo 0.5 under an emissive ceiling of radiance 1
+    $var: $list[float64] tris5 <- [];
+    $var: $list[float64] mats5 <- [];
+    $var: $list[float64] fl <- [0.5, 0.5, 0.5, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.5];
+    $var: $list[float64] ce <- [0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.5];
+    quad(&mut tris5, &mut mats5, &[0.0 - 200.0, 0.0, 0.0 - 200.0], &[200.0, 0.0, 0.0 - 200.0], &[200.0, 0.0, 200.0], &[0.0 - 200.0, 0.0, 200.0], &fl);
+    quad(&mut tris5, &mut mats5, &[0.0 - 200.0, 1.0, 0.0 - 200.0], &[200.0, 1.0, 0.0 - 200.0], &[200.0, 1.0, 200.0], &[0.0 - 200.0, 1.0, 200.0], &ce);
+    $var: GfxScene sc5 <- GfxScene { tris: [], mats: [], order: [], bb: [], ln: [], info: [], ntri: 0 };
+    check(gfx_scene_build(&tris5, &mats5, &mut sc5) == 0, "path scene");
+    $var: $list[float64] cd <- [];
+    $var: $list[float64] cu <- [];
+    check(gfx_camera(&[0.0, 0.5, 0.0], &[0.0, 0.0, 0.0], &[0.0, 0.0, 0.0 - 1.0], 0.5, 8, 8, &mut cd) == 0, "camera down");
+    check(gfx_camera(&[0.0, 0.5, 0.0], &[0.0, 1.0, 0.0], &[0.0, 0.0, 0.0 - 1.0], 0.5, 8, 8, &mut cu) == 0, "camera up");
+    $var: $list[float64] col <- [];
+    $var: $list[float64] alb <- [];
+    $var: $list[float64] nor <- [];
+    check(gfx_pathtrace_render(&sc5, &cu, &bg, 8, 8, 4, 4, 1, 7, &mut col, &mut alb, &mut nor) == 0 && col.len() == 192, "look at the emitter");
+    # the emitter reflects a little too (a dielectric with 4 percent specular), so the value is 1 plus a small positive amount
+    check(col[0] >= 1.0 && col[0] < 1.06 && col[100] >= 1.0 && col[100] < 1.06, "an emitter seen directly");
+    $var: $list[float64] colA <- [];
+    $var: $list[float64] colB <- [];
+    check(gfx_pathtrace_render(&sc5, &cd, &bg, 8, 8, 64, 3, 1, 11, &mut colA, &mut alb, &mut nor) == 0, "floor with next event estimation");
+    check(gfx_pathtrace_render(&sc5, &cd, &bg, 8, 8, 64, 3, 0, 11, &mut colB, &mut alb, &mut nor) == 0, "floor with BSDF samples only");
+    $var: float64 ma <- 0.0; $var: float64 mb <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < 192) { ma <- ma + colA[i]; mb <- mb + colB[i]; i <- i + 3; }
+    ma <- ma / 64.0; mb <- mb / 64.0;
+    check(ma > 0.4 && ma < 0.56, "floor radiance near albedo times the emitter");
+    check(absf(ma - mb) < 0.06 * ma, "the two estimators agree");
+    check(alb[0] == 0.5 && absf(nor[1] - 1.0) < 1.0e-9, "guides of the floor");
+    $var: $list[float64] colC <- [];
+    check(gfx_pathtrace_render(&sc5, &cd, &bg, 8, 8, 64, 3, 1, 11, &mut colC, &mut alb, &mut nor) == 0, "repeat");
+    $var: bool same <- true;
+    i <- 0;
+    $while (i < 192) { $if (colA[i] != colC[i]) { same <- false; } i <- i + 1; }
+    check(same, "same seed, same image");
+    check(gfx_pathtrace_render(&sc5, &cd, &bg, 8, 8, 64, 3, 1, 12, &mut colC, &mut alb, &mut nor) == 0 && colC[5] != colA[5], "another seed, another image");
+
+    # the denoiser on a flat image with noise, and with an edge in the guides
+    $var: $list[float64] noisy <- [];
+    $var: $list[float64] g_alb <- [];
+    $var: $list[float64] g_nor <- [];
+    $var: int64 y <- 0;
+    $var: uint64 h <- 12345;
+    $while (y < 16) {
+        $var: int64 x <- 0;
+        $while (x < 16) {
+            h <- (h * 1664525 + 1013904223) % 4294967296;
+            $var: float64 nz <- ((h // 65536) % 1000) as float64 / 1000.0 - 0.5;
+            $var: float64 base <- 0.2;
+            $if (x >= 8) { base <- 0.8; }
+            noisy.push(base + 0.2 * nz); noisy.push(base + 0.2 * nz); noisy.push(base + 0.2 * nz);
+            g_alb.push(base); g_alb.push(base); g_alb.push(base);
+            g_nor.push(0.0); g_nor.push(1.0); g_nor.push(0.0);
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+    $var: $list[float64] clean <- [];
+    check(gfx_denoise(&noisy, &g_alb, &g_nor, 16, 16, 3, 0.5, 0.1, 0.1, &mut clean) == 0 && clean.len() == 768, "denoise");
+    $var: float64 e0 <- 0.0; $var: float64 e1 <- 0.0; $var: float64 cl <- 0.0; $var: float64 cr <- 0.0;
+    y <- 2;
+    $while (y < 14) {
+        $var: int64 x2 <- 0;
+        $while (x2 < 16) {
+            $var: uint64 p <- ((y * 16 + x2) * 3) as uint64;
+            $var: float64 truth <- 0.2; $if (x2 >= 8) { truth <- 0.8; }
+            $var: float64 en <- noisy[p] - truth; $var: float64 ec <- clean[p] - truth;
+            e0 <- e0 + en * en; e1 <- e1 + ec * ec;
+            $if (x2 == 7) { cl <- cl + clean[p]; } $if (x2 == 8) { cr <- cr + clean[p]; }
+            x2 <- x2 + 1;
+        }
+        y <- y + 1;
+    }
+    check(e1 < 0.25 * e0, "noise power falls to a quarter or less");
+    check((cr - cl) / 12.0 > 0.5, "the edge of the guides stays sharp");
+    check(gfx_denoise(&noisy, &g_alb, &g_nor, 16, 16, 0, 0.5, 0.1, 0.1, &mut clean) == ERR_GFX_INVALID_PARAMETER, "denoise iterations");
+
+    # the frame state machine: ray traced path with upscaling and frame generation, then the raster path without them
+    $var: int64 st <- 0;
+    st <- gfx_render_fsm_step(st, 0, 0, 0); check(st == 0, "idle waits");
+    st <- gfx_render_fsm_step(st, 1, 0, 0); check(st == 1, "begin");
+    st <- gfx_render_fsm_step(st, 2, 0, 0); check(st == 2, "animation solved");
+    st <- gfx_render_fsm_step(st, 4, 0, 0); check(st == 3, "ray tracing selected");
+    st <- gfx_render_fsm_step(st, 8, 0, 0); check(st == 5, "bvh ready");
+    st <- gfx_render_fsm_step(st, 32, 3, 8); check(st == 5, "samples missing");
+    st <- gfx_render_fsm_step(st, 32, 8, 8); check(st == 6, "samples done, upscale on");
+    st <- gfx_render_fsm_step(st, 0, 0, 0); check(st == 6, "upscale pending");
+    st <- gfx_render_fsm_step(st, 64, 0, 0); check(st == 7, "upscale complete");
+    st <- gfx_render_fsm_step(st, 128 + 256, 0, 0); check(st == 8, "post fx done with frame generation");
+    st <- gfx_render_fsm_step(st, 512, 0, 0); check(st == 9, "subframes ready");
+    st <- gfx_render_fsm_step(st, 1024, 0, 0); check(st == 0, "swapchain retired");
+    st <- gfx_render_fsm_step(1, 2, 0, 0); st <- gfx_render_fsm_step(st, 0, 0, 0); check(st == 4, "raster path when ray tracing is off");
+    st <- gfx_render_fsm_step(st, 16, 0, 0); check(st == 7, "raster complete without upscale");
+    st <- gfx_render_fsm_step(st, 128, 0, 0); check(st == 9, "post fx done without frame generation");
+    check(gfx_render_fsm_step(12, 0, 0, 0) == 0 - ERR_GFX_PIPELINE_STATE, "state out of range");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

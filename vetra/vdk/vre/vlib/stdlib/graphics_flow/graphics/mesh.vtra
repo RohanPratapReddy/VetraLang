@@ -1,0 +1,622 @@
+$lang: 6;
+# mesh.vtra : triangle mesh loading and simplification.
+#   gfx_mesh_load(src, verts, tris) -> int64
+#       Wavefront OBJ (v and f lines; f entries v, v/vt, v//vn, v/vt/vn, negative indices, polygons cut as fans), STL ascii and binary (equal corners are welded),
+#       PLY ascii, binary_little_endian and binary_big_endian (vertex x y z as float or double, other vertex properties skipped, faces as a list property named
+#       vertex_indices or vertex_index, polygons cut as fans, other elements skipped). verts gets 3 numbers per vertex, tris 3 indices per triangle.
+#       0, or ERR_GFX_FORMAT_PARSE, ERR_GFX_EMPTY_INPUT, ERR_GFX_LIMIT_EXCEEDED (more than 16 million vertices or triangles).
+#       Decimal numbers are read as a mantissa of up to 19 digits scaled by a power of ten: within a few units of the last digit, not correctly rounded.
+#   gfx_mesh_simplify(verts, tris, target) -> int64
+#       edge collapse by quadric error metrics (Garland and Heckbert): the quadric of a vertex is the sum of the squared distances to the planes of its
+#       triangles, a boundary edge also adds a plane through it perpendicular to its triangle (weight 1000) so open borders stay put, a collapse puts the
+#       new vertex where the summed quadric is smallest (or at an end or the middle when the system is singular) and is refused when it would flip a
+#       neighbouring triangle. Stops at target triangles or when no collapse is allowed. Result: triangle count, or a negative error.
+#       The cheapest edge is found by scanning every triangle, so the cost is quadratic in the triangle count: meant for meshes up to some tens of thousands of triangles.
+$import: ./errors;
+
+$fn: _ms_pow10(e: int64) -> float64 {
+    $var: float64 r <- 1.0;
+    $var: float64 b <- 10.0;
+    $var: int64 n <- e;
+    $if (n < 0) { n <- 0 - n; }
+    $while (n > 0) {
+        $if ((n & 1) == 1) { r <- r * b; }
+        b <- b * b;
+        n <- n >&s 1;
+    }
+    $ret r;
+}
+$fn: _ms_blank(c: uint8) -> bool { $ret c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12; }
+# a decimal number at s[at ..]; at moves past it; false when there is none
+$fn: _ms_num(s: &$list[uint8], at: &mut uint64, end: uint64, out: &mut float64) -> bool {
+    $var: uint64 p <- *at;
+    $while (p < end && _ms_blank(s[p])) { p <- p + 1; }
+    $var: bool neg <- false;
+    $if (p < end && (s[p] == 45 || s[p] == 43)) { neg <- s[p] == 45; p <- p + 1; }
+    $var: uint64 mant <- 0;
+    $var: int64 ex <- 0;
+    $var: int64 digits <- 0;
+    $var: int64 seen <- 0;
+    $while (p < end && s[p] >= 48 && s[p] <= 57) {
+        seen <- seen + 1;
+        $if (digits < 19) { mant <- mant * 10 + ((s[p] - 48) as uint64); $if (mant != 0) { digits <- digits + 1; } } $else { ex <- ex + 1; }
+        p <- p + 1;
+    }
+    $if (p < end && s[p] == 46) {
+        p <- p + 1;
+        $while (p < end && s[p] >= 48 && s[p] <= 57) {
+            seen <- seen + 1;
+            $if (digits < 19) { mant <- mant * 10 + ((s[p] - 48) as uint64); $if (mant != 0) { digits <- digits + 1; } ex <- ex - 1; }
+            p <- p + 1;
+        }
+    }
+    $if (seen == 0) { $ret false; }
+    $if (p < end && (s[p] == 101 || s[p] == 69)) {
+        $var: uint64 q <- p + 1;
+        $var: bool eneg <- false;
+        $if (q < end && (s[q] == 45 || s[q] == 43)) { eneg <- s[q] == 45; q <- q + 1; }
+        $var: int64 ev <- 0;
+        $var: int64 es <- 0;
+        $while (q < end && s[q] >= 48 && s[q] <= 57) { $if (ev < 10000) { ev <- ev * 10 + ((s[q] - 48) as int64); } es <- es + 1; q <- q + 1; }
+        $if (es > 0) { $if (eneg) { ex <- ex - ev; } $else { ex <- ex + ev; } p <- q; }
+    }
+    $var: float64 v <- mant as float64;
+    $if (ex > 0) { $if (ex > 330) { ex <- 330; } v <- v * _ms_pow10(ex); }
+    $elif (ex < 0) {
+        $if (ex < 0 - 330) { v <- 0.0; } $else { v <- v / _ms_pow10(ex); }
+    }
+    $if (neg) { v <- 0.0 - v; }
+    *out <- v;
+    *at <- p;
+    $ret true;
+}
+$fn: _ms_int(s: &$list[uint8], at: &mut uint64, end: uint64, out: &mut int64) -> bool {
+    $var: uint64 p <- *at;
+    $var: bool neg <- false;
+    $if (p < end && (s[p] == 45 || s[p] == 43)) { neg <- s[p] == 45; p <- p + 1; }
+    $var: int64 v <- 0;
+    $var: int64 n <- 0;
+    $while (p < end && s[p] >= 48 && s[p] <= 57) {
+        $if (v > 100000000000000) { $ret false; }
+        v <- v * 10 + ((s[p] - 48) as int64);
+        n <- n + 1;
+        p <- p + 1;
+    }
+    $if (n == 0) { $ret false; }
+    $if (neg) { v <- 0 - v; }
+    *out <- v;
+    *at <- p;
+    $ret true;
+}
+$fn: _ms_word(s: &$list[uint8], at: uint64, end: uint64, w: str) -> bool {
+    $if (at > end || w.len > end - at) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (s[at + i] != w[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the end of the line that starts at p (the position of the newline or the end of the data)
+$fn: _ms_eol(s: &$list[uint8], p: uint64) -> uint64 {
+    $var: uint64 q <- p;
+    $while (q < s.len() && s[q] != 10) { q <- q + 1; }
+    $ret q;
+}
+$fn: _ms_skip(s: &$list[uint8], p: uint64, end: uint64) -> uint64 {
+    $var: uint64 q <- p;
+    $while (q < end && _ms_blank(s[q])) { q <- q + 1; }
+    $ret q;
+}
+
+# ---------------------------------------------------------------- OBJ
+$fn: _ms_obj(s: &$list[uint8], verts: &mut $list[float64], tris: &mut $list[int64]) -> int64 {
+    $var: uint64 p <- 0;
+    $while (p < s.len()) {
+        $var: uint64 e <- _ms_eol(s, p);
+        $var: uint64 q <- _ms_skip(s, p, e);
+        $if (q + 1 < e && s[q] == 118 && _ms_blank(s[q + 1])) {
+            $var: float64 x <- 0.0; $var: float64 y <- 0.0; $var: float64 z <- 0.0;
+            q <- q + 1;
+            $if (!_ms_num(s, &mut q, e, &mut x) || !_ms_num(s, &mut q, e, &mut y) || !_ms_num(s, &mut q, e, &mut z)) { $ret ERR_GFX_FORMAT_PARSE; }
+            $if (verts.len() >= 48000000) { $ret ERR_GFX_LIMIT_EXCEEDED; }
+            verts.push(x); verts.push(y); verts.push(z);
+        } $elif (q + 1 < e && s[q] == 102 && _ms_blank(s[q + 1])) {
+            q <- q + 1;
+            $var: $list[int64] face <- [];
+            $while (true) {
+                q <- _ms_skip(s, q, e);
+                $if (q >= e) { $break; }
+                $var: int64 vi <- 0;
+                $if (!_ms_int(s, &mut q, e, &mut vi)) { $ret ERR_GFX_FORMAT_PARSE; }
+                $var: int64 nv <- (verts.len() // 3) as int64;
+                $if (vi < 0) { vi <- nv + vi; } $else { vi <- vi - 1; }
+                $if (vi < 0 || vi >= nv) { $ret ERR_GFX_FORMAT_PARSE; }
+                face.push(vi);
+                # skip /vt and /vn
+                $while (q < e && !_ms_blank(s[q])) { q <- q + 1; }
+            }
+            $if (face.len() < 3) { $ret ERR_GFX_FORMAT_PARSE; }
+            $var: uint64 k <- 1;
+            $while (k + 1 < face.len()) {
+                $if (tris.len() >= 48000000) { $ret ERR_GFX_LIMIT_EXCEEDED; }
+                tris.push(face[0]); tris.push(face[k]); tris.push(face[k + 1]);
+                k <- k + 1;
+            }
+        }
+        p <- e + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- welding of equal corners (STL)
+$fn: _ms_weld(raw: &$list[float64], verts: &mut $list[float64], tris: &mut $list[int64]) -> int64 {
+    $var: uint64 n <- raw.len() // 3;
+    $var: uint64 cap <- 16;
+    $while (cap < n * 2) { cap <- cap * 2; }
+    $var: $list[int64] table <- [];
+    $var: uint64 i <- 0;
+    $while (i < cap) { table.push(0 - 1); i <- i + 1; }
+    i <- 0;
+    $while (i < n) {
+        $var: float64 x <- raw[i * 3]; $var: float64 y <- raw[i * 3 + 1]; $var: float64 z <- raw[i * 3 + 2];
+        # the hash comes from the values scaled to integers; equal values give equal hashes
+        $var: uint64 h <- 7;
+        $var: uint64 k <- 0;
+        $while (k < 3) {
+            $var: float64 c <- raw[i * 3 + k];
+            $var: float64 cs <- c * 1000000.0;
+            $if (!(cs < 9.0e18 && cs > 0.0 - 9.0e18)) { cs <- 0.0; }
+            $var: int64 iv <- cs as int64;
+            $var: int64 im <- iv % 1000003; $if (im < 0) { im <- im + 1000003; }
+            h <- (h * 1000003 + (im as uint64)) % 2147483647;
+            k <- k + 1;
+        }
+        $var: uint64 slot <- h & (cap - 1);
+        $var: int64 found <- 0 - 1;
+        $while (table[slot] >= 0) {
+            $var: uint64 o <- (table[slot] as uint64) * 3;
+            $if (verts[o] == x && verts[o + 1] == y && verts[o + 2] == z) { found <- table[slot]; $break; }
+            slot <- (slot + 1) & (cap - 1);
+        }
+        $if (found < 0) {
+            found <- (verts.len() // 3) as int64;
+            table[slot] <- found;
+            verts.push(x); verts.push(y); verts.push(z);
+        }
+        tris.push(found);
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: _ms_f32(b: uint64) -> float64 {
+    $var: uint64 mant <- b & 8388607;
+    $var: uint64 ex <- (b >&s 23) & 255;
+    $var: float64 v <- 0.0;
+    $if (ex == 255) { v <- _ms_pow2(1000) * _ms_pow2(1000); $if (mant != 0) { v <- v - v; } }
+    $elif (ex == 0) { v <- (mant as float64) * _ms_pow2(0 - 149); }
+    $else { v <- ((8388608 + mant) as float64) * _ms_pow2((ex as int64) - 150); }
+    $if ((b >&s 31) == 1) { $ret 0.0 - v; }
+    $ret v;
+}
+$fn: _ms_pow2(e: int64) -> float64 {
+    $var: float64 r <- 1.0;
+    $var: int64 n <- e;
+    $while (n > 0) { r <- r * 2.0; n <- n - 1; }
+    $while (n < 0) { r <- r * 0.5; n <- n + 1; }
+    $ret r;
+}
+$fn: _ms_f64(b: uint64) -> float64 {
+    $var: uint64 mant <- b & 4503599627370495;
+    $var: uint64 ex <- (b >&s 52) & 2047;
+    $var: float64 v <- 0.0;
+    $if (ex == 2047) { v <- _ms_pow2(1000) * _ms_pow2(1000); $if (mant != 0) { v <- v - v; } }
+    $elif (ex == 0) { v <- (mant as float64) * _ms_pow2(0 - 1074); }
+    $else { v <- ((4503599627370496 + mant) as float64) * _ms_pow2((ex as int64) - 1075); }
+    $if ((b >&s 63) == 1) { $ret 0.0 - v; }
+    $ret v;
+}
+$fn: _ms_rd(s: &$list[uint8], at: uint64, n: uint64, big: bool) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (big) { v <- (v <&s 8) | (s[at + i] as uint64); } $else { v <- v | ((s[at + i] as uint64) <&s (8 * i)); }
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: _ms_stl_binary(s: &$list[uint8], verts: &mut $list[float64], tris: &mut $list[int64]) -> int64 {
+    $var: uint64 n <- _ms_rd(s, 80, 4, false);
+    $if (n > 16000000 || s.len() < 84 + n * 50) { $ret ERR_GFX_FORMAT_PARSE; }
+    $var: $list[float64] raw <- [];
+    $var: uint64 t <- 0;
+    $while (t < n) {
+        $var: uint64 o <- 84 + t * 50 + 12;
+        $var: uint64 k <- 0;
+        $while (k < 9) { raw.push(_ms_f32(_ms_rd(s, o + k * 4, 4, false))); k <- k + 1; }
+        t <- t + 1;
+    }
+    $ret _ms_weld(&raw, verts, tris);
+}
+$fn: _ms_stl_ascii(s: &$list[uint8], verts: &mut $list[float64], tris: &mut $list[int64]) -> int64 {
+    $var: $list[float64] raw <- [];
+    $var: uint64 p <- 0;
+    $while (p < s.len()) {
+        $var: uint64 e <- _ms_eol(s, p);
+        $var: uint64 q <- _ms_skip(s, p, e);
+        $if (_ms_word(s, q, e, "vertex")) {
+            q <- q + 6;
+            $var: float64 x <- 0.0; $var: float64 y <- 0.0; $var: float64 z <- 0.0;
+            $if (!_ms_num(s, &mut q, e, &mut x) || !_ms_num(s, &mut q, e, &mut y) || !_ms_num(s, &mut q, e, &mut z)) { $ret ERR_GFX_FORMAT_PARSE; }
+            raw.push(x); raw.push(y); raw.push(z);
+        }
+        p <- e + 1;
+    }
+    $if (raw.len() == 0 || (raw.len() % 9) != 0) { $ret ERR_GFX_FORMAT_PARSE; }
+    $ret _ms_weld(&raw, verts, tris);
+}
+
+# ---------------------------------------------------------------- PLY
+$struct: PlyProp { $list[uint8] name; uint64 kind; uint64 size; bool list; uint64 count_size; }
+$struct: PlyElem { $list[uint8] name; uint64 count; $list[PlyProp] props; }
+$fn: _ms_is(t: &$list[uint8], w: str) -> bool {
+    $if (t.len() != w.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < w.len) { $if (t[i] != w[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _ms_ply_size(t: &$list[uint8]) -> uint64 {
+    $if (_ms_is(t, "char") || _ms_is(t, "uchar") || _ms_is(t, "int8") || _ms_is(t, "uint8")) { $ret 1; }
+    $if (_ms_is(t, "short") || _ms_is(t, "ushort") || _ms_is(t, "int16") || _ms_is(t, "uint16")) { $ret 2; }
+    $if (_ms_is(t, "int") || _ms_is(t, "uint") || _ms_is(t, "float") || _ms_is(t, "int32") || _ms_is(t, "uint32") || _ms_is(t, "float32")) { $ret 4; }
+    $if (_ms_is(t, "double") || _ms_is(t, "float64") || _ms_is(t, "int64") || _ms_is(t, "uint64")) { $ret 8; }
+    $ret 0;
+}
+# 0 unsigned, 1 signed, 2 float
+$fn: _ms_ply_kind(t: &$list[uint8]) -> uint64 {
+    $if (_ms_is(t, "char") || _ms_is(t, "short") || _ms_is(t, "int") || _ms_is(t, "int8") || _ms_is(t, "int16") || _ms_is(t, "int32") || _ms_is(t, "int64")) { $ret 1; }
+    $if (_ms_is(t, "float") || _ms_is(t, "double") || _ms_is(t, "float32") || _ms_is(t, "float64")) { $ret 2; }
+    $ret 0;
+}
+$fn: _ms_token(s: &$list[uint8], at: &mut uint64, end: uint64) -> $list[uint8] {
+    $var: uint64 p <- *at;
+    $while (p < end && _ms_blank(s[p])) { p <- p + 1; }
+    $var: uint64 b <- p;
+    $while (p < end && !_ms_blank(s[p])) { p <- p + 1; }
+    *at <- p;
+    $var: $list[uint8] t <- [];
+    $var: uint64 i <- b;
+    $while (i < p) { t.push(s[i]); i <- i + 1; }
+    $ret t;
+}
+# one value of a PLY property as float64 (binary), or the next ascii token
+$fn: _ms_ply_value(s: &$list[uint8], at: &mut uint64, kind: uint64, size: uint64, mode: uint64, out: &mut float64) -> bool {
+    $if (mode == 0) { $var: uint64 e <- s.len(); $ret _ms_num(s, at, e, out); }
+    $if (*at + size > s.len()) { $ret false; }
+    $var: uint64 raw <- _ms_rd(s, *at, size, mode == 2);
+    *at <- *at + size;
+    $if (kind == 2) { $if (size == 4) { *out <- _ms_f32(raw); } $else { *out <- _ms_f64(raw); } $ret true; }
+    $if (kind == 1 && size < 8 && ((raw >&s (size * 8 - 1)) & 1) == 1) { *out <- 0.0 - (((1 <&s (size * 8)) - raw) as float64); $ret true; }
+    *out <- raw as float64;
+    $ret true;
+}
+$fn: _ms_ply(s: &$list[uint8], verts: &mut $list[float64], tris: &mut $list[int64]) -> int64 {
+    $var: uint64 p <- 0;
+    $var: $list[PlyElem] elems <- [];
+    $var: uint64 mode <- 3;
+    $var: bool done <- false;
+    $while (p < s.len() && !done) {
+        $var: uint64 e <- _ms_eol(s, p);
+        $var: uint64 q <- p;
+        $var: $list[uint8] w <- _ms_token(s, &mut q, e);
+        $if (_ms_is(&w, "format")) {
+            $var: $list[uint8] f <- _ms_token(s, &mut q, e);
+            $if (_ms_is(&f, "ascii")) { mode <- 0; } $elif (_ms_is(&f, "binary_little_endian")) { mode <- 1; } $elif (_ms_is(&f, "binary_big_endian")) { mode <- 2; } $else { $ret ERR_GFX_FORMAT_PARSE; }
+        } $elif (_ms_is(&w, "element")) {
+            $var: $list[uint8] nm <- _ms_token(s, &mut q, e);
+            $var: float64 cnt <- 0.0;
+            $if (!_ms_num(s, &mut q, e, &mut cnt) || cnt < 0.0 || cnt > 16000000.0) { $ret ERR_GFX_FORMAT_PARSE; }
+            elems.push(PlyElem { name: nm, count: cnt as uint64, props: [] });
+        } $elif (_ms_is(&w, "property")) {
+            $if (elems.len() == 0) { $ret ERR_GFX_FORMAT_PARSE; }
+            $var: $list[uint8] t1 <- _ms_token(s, &mut q, e);
+            $var: PlyProp pr <- PlyProp { name: [], kind: 0, size: 0, list: false, count_size: 0 };
+            $if (_ms_is(&t1, "list")) {
+                $var: $list[uint8] ct <- _ms_token(s, &mut q, e);
+                $var: $list[uint8] it <- _ms_token(s, &mut q, e);
+                pr.list <- true;
+                pr.count_size <- _ms_ply_size(&ct);
+                pr.size <- _ms_ply_size(&it);
+                pr.kind <- _ms_ply_kind(&it);
+                pr.name <- _ms_token(s, &mut q, e);
+                $if (pr.count_size == 0 || pr.size == 0) { $ret ERR_GFX_FORMAT_PARSE; }
+            } $else {
+                pr.size <- _ms_ply_size(&t1);
+                pr.kind <- _ms_ply_kind(&t1);
+                pr.name <- _ms_token(s, &mut q, e);
+                $if (pr.size == 0) { $ret ERR_GFX_FORMAT_PARSE; }
+            }
+            elems[elems.len() - 1].props.push(pr);
+        } $elif (_ms_is(&w, "end_header")) { done <- true; }
+        p <- e + 1;
+    }
+    $if (!done || mode == 3) { $ret ERR_GFX_FORMAT_PARSE; }
+    $var: uint64 at <- p;
+    $var: uint64 ei <- 0;
+    $while (ei < elems.len()) {
+        $var: uint64 r <- 0;
+        $while (r < elems[ei].count) {
+            $var: uint64 pi <- 0;
+            $var: float64 xyz0 <- 0.0; $var: float64 xyz1 <- 0.0; $var: float64 xyz2 <- 0.0;
+            $var: $list[int64] face <- [];
+            $while (pi < elems[ei].props.len()) {
+                $var: PlyProp pr2 <- elems[ei].props[pi];
+                $if (pr2.list) {
+                    $var: float64 cn <- 0.0;
+                    $if (!_ms_ply_value(s, &mut at, 0, pr2.count_size, mode, &mut cn)) { $ret ERR_GFX_FORMAT_PARSE; }
+                    $if (cn < 0.0 || cn > 1000000.0) { $ret ERR_GFX_FORMAT_PARSE; }
+                    $var: uint64 c <- 0;
+                    $while (c < (cn as uint64)) {
+                        $var: float64 iv <- 0.0;
+                        $if (!_ms_ply_value(s, &mut at, pr2.kind, pr2.size, mode, &mut iv)) { $ret ERR_GFX_FORMAT_PARSE; }
+                        $if (_ms_is(&elems[ei].name, "face") && (_ms_is(&pr2.name, "vertex_indices") || _ms_is(&pr2.name, "vertex_index"))) { face.push(iv as int64); }
+                        c <- c + 1;
+                    }
+                } $else {
+                    $var: float64 v <- 0.0;
+                    $if (!_ms_ply_value(s, &mut at, pr2.kind, pr2.size, mode, &mut v)) { $ret ERR_GFX_FORMAT_PARSE; }
+                    $if (_ms_is(&elems[ei].name, "vertex")) {
+                        $if (_ms_is(&pr2.name, "x")) { xyz0 <- v; } $elif (_ms_is(&pr2.name, "y")) { xyz1 <- v; } $elif (_ms_is(&pr2.name, "z")) { xyz2 <- v; }
+                    }
+                }
+                pi <- pi + 1;
+            }
+            $if (_ms_is(&elems[ei].name, "vertex")) { verts.push(xyz0); verts.push(xyz1); verts.push(xyz2); }
+            $if (face.len() >= 3) {
+                $var: int64 nv <- (verts.len() // 3) as int64;
+                $var: uint64 k <- 1;
+                $while (k + 1 < face.len()) {
+                    $if (face[0] < 0 || face[k] < 0 || face[k + 1] < 0 || face[0] >= nv || face[k] >= nv || face[k + 1] >= nv) { $ret ERR_GFX_FORMAT_PARSE; }
+                    tris.push(face[0]); tris.push(face[k]); tris.push(face[k + 1]);
+                    k <- k + 1;
+                }
+            }
+            r <- r + 1;
+        }
+        ei <- ei + 1;
+    }
+    $ret 0;
+}
+
+$fn: gfx_mesh_load(src: &$list[uint8], verts: &mut $list[float64], tris: &mut $list[int64]) -> int64 {
+    $if (src.len() == 0) { $ret ERR_GFX_EMPTY_INPUT; }
+    *verts <- [];
+    *tris <- [];
+    $var: int64 rc <- 0;
+    $if (_ms_word(src, 0, src.len(), "ply")) { rc <- _ms_ply(src, verts, tris); }
+    $elif (src.len() >= 84 && 84 + _ms_rd(src, 80, 4, false) * 50 == src.len()) { rc <- _ms_stl_binary(src, verts, tris); }
+    $elif (_ms_word(src, _ms_skip(src, 0, src.len()), src.len(), "solid")) { rc <- _ms_stl_ascii(src, verts, tris); }
+    $else { rc <- _ms_obj(src, verts, tris); }
+    $if (rc != 0) { $ret rc; }
+    $if (verts.len() == 0 || tris.len() == 0) { $ret ERR_GFX_EMPTY_INPUT; }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- simplification
+# the quadric of a plane (a, b, c, d) with weight w, added into q (10 numbers per vertex: aa ab ac ad bb bc bd cc cd dd)
+$fn: _ms_qadd(q: &mut $list[float64], v: uint64, a: float64, b: float64, c: float64, d: float64, w: float64) -> void {
+    $var: uint64 o <- v * 10;
+    q[o] <- q[o] + w * a * a; q[o + 1] <- q[o + 1] + w * a * b; q[o + 2] <- q[o + 2] + w * a * c; q[o + 3] <- q[o + 3] + w * a * d;
+    q[o + 4] <- q[o + 4] + w * b * b; q[o + 5] <- q[o + 5] + w * b * c; q[o + 6] <- q[o + 6] + w * b * d;
+    q[o + 7] <- q[o + 7] + w * c * c; q[o + 8] <- q[o + 8] + w * c * d; q[o + 9] <- q[o + 9] + w * d * d;
+}
+# error of the summed quadric q (at offset o, plus the one at o2) at the point (x, y, z)
+$fn: _ms_qerr(q: &$list[float64], o: uint64, o2: uint64, x: float64, y: float64, z: float64) -> float64 {
+    $var: float64 aa <- q[o] + q[o2]; $var: float64 ab <- q[o + 1] + q[o2 + 1]; $var: float64 ac <- q[o + 2] + q[o2 + 2]; $var: float64 ad <- q[o + 3] + q[o2 + 3];
+    $var: float64 bb <- q[o + 4] + q[o2 + 4]; $var: float64 bc <- q[o + 5] + q[o2 + 5]; $var: float64 bd <- q[o + 6] + q[o2 + 6];
+    $var: float64 cc <- q[o + 7] + q[o2 + 7]; $var: float64 cd <- q[o + 8] + q[o2 + 8]; $var: float64 dd <- q[o + 9] + q[o2 + 9];
+    $ret aa * x * x + 2.0 * ab * x * y + 2.0 * ac * x * z + 2.0 * ad * x + bb * y * y + 2.0 * bc * y * z + 2.0 * bd * y + cc * z * z + 2.0 * cd * z + dd;
+}
+# the best position for the summed quadric: solves the 3 by 3 system; false when it is (nearly) singular
+$fn: _ms_qbest(q: &$list[float64], o: uint64, o2: uint64, out: &mut $list[float64]) -> bool {
+    $var: float64 aa <- q[o] + q[o2]; $var: float64 ab <- q[o + 1] + q[o2 + 1]; $var: float64 ac <- q[o + 2] + q[o2 + 2]; $var: float64 ad <- q[o + 3] + q[o2 + 3];
+    $var: float64 bb <- q[o + 4] + q[o2 + 4]; $var: float64 bc <- q[o + 5] + q[o2 + 5]; $var: float64 bd <- q[o + 6] + q[o2 + 6];
+    $var: float64 cc <- q[o + 7] + q[o2 + 7]; $var: float64 cd <- q[o + 8] + q[o2 + 8];
+    $var: float64 det <- aa * (bb * cc - bc * bc) - ab * (ab * cc - bc * ac) + ac * (ab * bc - bb * ac);
+    $var: float64 scale <- aa * bb * cc;
+    $if (scale < 0.0) { scale <- 0.0 - scale; }
+    $var: float64 ad2 <- det; $if (ad2 < 0.0) { ad2 <- 0.0 - ad2; }
+    $if (ad2 <= 1.0e-10 * scale || ad2 < 1.0e-300) { $ret false; }
+    # Cramer's rule for A p = -(ad, bd, cd)
+    $var: float64 r0 <- 0.0 - ad; $var: float64 r1 <- 0.0 - bd; $var: float64 r2 <- 0.0 - cd;
+    out[0] <- (r0 * (bb * cc - bc * bc) - ab * (r1 * cc - bc * r2) + ac * (r1 * bc - bb * r2)) / det;
+    out[1] <- (aa * (r1 * cc - bc * r2) - r0 * (ab * cc - bc * ac) + ac * (ab * r2 - r1 * ac)) / det;
+    out[2] <- (aa * (bb * r2 - r1 * bc) - ab * (ab * r2 - r1 * ac) + r0 * (ab * bc - bb * ac)) / det;
+    $ret true;
+}
+$fn: _ms_normal(v: &$list[float64], a: uint64, b: uint64, c: uint64, out: &mut $list[float64]) -> void {
+    $var: float64 ux <- v[b * 3] - v[a * 3]; $var: float64 uy <- v[b * 3 + 1] - v[a * 3 + 1]; $var: float64 uz <- v[b * 3 + 2] - v[a * 3 + 2];
+    $var: float64 wx <- v[c * 3] - v[a * 3]; $var: float64 wy <- v[c * 3 + 1] - v[a * 3 + 1]; $var: float64 wz <- v[c * 3 + 2] - v[a * 3 + 2];
+    out[0] <- uy * wz - uz * wy; out[1] <- uz * wx - ux * wz; out[2] <- ux * wy - uy * wx;
+}
+# would moving vertex a to (x, y, z) (and b to the same place) turn a triangle that survives the collapse over or make it a sliver?
+$fn: _ms_flips(v: &mut $list[float64], t: &$list[int64], alive: &$list[bool], a: uint64, b: uint64, x: float64, y: float64, z: float64, sc: &mut $list[float64]) -> bool {
+    $var: uint64 k <- 0;
+    $var: uint64 nt <- t.len() // 3;
+    $while (k < nt) {
+        $if (alive[k]) {
+            $var: uint64 i0 <- t[k * 3] as uint64; $var: uint64 i1 <- t[k * 3 + 1] as uint64; $var: uint64 i2 <- t[k * 3 + 2] as uint64;
+            $var: bool ha <- i0 == a || i1 == a || i2 == a;
+            $var: bool hb <- i0 == b || i1 == b || i2 == b;
+            $if ((ha || hb) && !(ha && hb)) {
+                _ms_normal(v, i0, i1, i2, sc);
+                $var: float64 n0x <- sc[0]; $var: float64 n0y <- sc[1]; $var: float64 n0z <- sc[2];
+                $var: uint64 which <- 0;
+                $if (i0 == a || i0 == b) { which <- 0; } $elif (i1 == a || i1 == b) { which <- 1; } $else { which <- 2; }
+                $var: uint64 vi <- t[k * 3 + which] as uint64;
+                $var: float64 sx <- v[vi * 3]; $var: float64 sy <- v[vi * 3 + 1]; $var: float64 sz <- v[vi * 3 + 2];
+                v[vi * 3] <- x; v[vi * 3 + 1] <- y; v[vi * 3 + 2] <- z;
+                _ms_normal(v, i0, i1, i2, sc);
+                v[vi * 3] <- sx; v[vi * 3 + 1] <- sy; v[vi * 3 + 2] <- sz;
+                $var: float64 dot <- n0x * sc[0] + n0y * sc[1] + n0z * sc[2];
+                $var: float64 l0 <- n0x * n0x + n0y * n0y + n0z * n0z;
+                $var: float64 l1 <- sc[0] * sc[0] + sc[1] * sc[1] + sc[2] * sc[2];
+                $if (dot <= 0.0 || (l0 > 0.0 && l1 < l0 * 1.0e-6)) { $ret true; }
+            }
+        }
+        k <- k + 1;
+    }
+    $ret false;
+}
+$fn: gfx_mesh_simplify(verts: &mut $list[float64], tris: &mut $list[int64], target: int64) -> int64 {
+    $if (verts.len() < 9 || tris.len() < 3 || (verts.len() % 3) != 0 || (tris.len() % 3) != 0 || target < 1) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $var: uint64 nv <- verts.len() // 3;
+    $var: uint64 nt <- tris.len() // 3;
+    $if (nt > 200000) { $ret ERR_GFX_LIMIT_EXCEEDED; }
+    $var: uint64 k <- 0;
+    $while (k < tris.len()) { $if (tris[k] < 0 || (tris[k] as uint64) >= nv) { $ret ERR_GFX_INVALID_PARAMETER; } k <- k + 1; }
+    $var: $list[float64] q <- [];
+    k <- 0;
+    $while (k < nv * 10) { q.push(0.0); k <- k + 1; }
+    $var: $list[bool] alive <- [];
+    $var: $list[float64] sc <- [0.0, 0.0, 0.0];
+    $var: uint64 live <- 0;
+    $var: uint64 f <- 0;
+    $while (f < nt) {
+        $var: uint64 a <- tris[f * 3] as uint64; $var: uint64 b <- tris[f * 3 + 1] as uint64; $var: uint64 c <- tris[f * 3 + 2] as uint64;
+        _ms_normal(verts, a, b, c, &mut sc);
+        $var: float64 len2 <- sc[0] * sc[0] + sc[1] * sc[1] + sc[2] * sc[2];
+        $if (a == b || b == c || a == c || len2 <= 0.0) { alive.push(false); }
+        $else {
+            alive.push(true);
+            live <- live + 1;
+            $var: float64 len <- sqrt(len2);
+            $var: float64 nx <- sc[0] / len; $var: float64 ny <- sc[1] / len; $var: float64 nz <- sc[2] / len;
+            $var: float64 d <- 0.0 - (nx * verts[a * 3] + ny * verts[a * 3 + 1] + nz * verts[a * 3 + 2]);
+            _ms_qadd(&mut q, a, nx, ny, nz, d, 1.0);
+            _ms_qadd(&mut q, b, nx, ny, nz, d, 1.0);
+            _ms_qadd(&mut q, c, nx, ny, nz, d, 1.0);
+        }
+        f <- f + 1;
+    }
+    # border edges: an edge used by exactly one live triangle gets a plane through it, perpendicular to that triangle
+    f <- 0;
+    $while (f < nt) {
+        $if (alive[f]) {
+            $var: uint64 e <- 0;
+            $while (e < 3) {
+                $var: uint64 a2 <- tris[f * 3 + e] as uint64;
+                $var: uint64 b2 <- tris[f * 3 + (e + 1) % 3] as uint64;
+                $var: uint64 shared <- 0;
+                $var: uint64 g <- 0;
+                $while (g < nt) {
+                    $if (alive[g] && g != f) {
+                        $var: bool ha <- (tris[g * 3] as uint64) == a2 || (tris[g * 3 + 1] as uint64) == a2 || (tris[g * 3 + 2] as uint64) == a2;
+                        $var: bool hb <- (tris[g * 3] as uint64) == b2 || (tris[g * 3 + 1] as uint64) == b2 || (tris[g * 3 + 2] as uint64) == b2;
+                        $if (ha && hb) { shared <- shared + 1; }
+                    }
+                    g <- g + 1;
+                }
+                $if (shared == 0) {
+                    _ms_normal(verts, tris[f * 3] as uint64, tris[f * 3 + 1] as uint64, tris[f * 3 + 2] as uint64, &mut sc);
+                    $var: float64 fl <- sqrt(sc[0] * sc[0] + sc[1] * sc[1] + sc[2] * sc[2]);
+                    $var: float64 fx <- sc[0] / fl; $var: float64 fy <- sc[1] / fl; $var: float64 fz <- sc[2] / fl;
+                    $var: float64 ex <- verts[b2 * 3] - verts[a2 * 3]; $var: float64 ey <- verts[b2 * 3 + 1] - verts[a2 * 3 + 1]; $var: float64 ez <- verts[b2 * 3 + 2] - verts[a2 * 3 + 2];
+                    $var: float64 px <- fy * ez - fz * ey; $var: float64 py <- fz * ex - fx * ez; $var: float64 pz <- fx * ey - fy * ex;
+                    $var: float64 pl <- sqrt(px * px + py * py + pz * pz);
+                    $if (pl > 0.0) {
+                        px <- px / pl; py <- py / pl; pz <- pz / pl;
+                        $var: float64 pd <- 0.0 - (px * verts[a2 * 3] + py * verts[a2 * 3 + 1] + pz * verts[a2 * 3 + 2]);
+                        _ms_qadd(&mut q, a2, px, py, pz, pd, 1000.0);
+                        _ms_qadd(&mut q, b2, px, py, pz, pd, 1000.0);
+                    }
+                }
+                e <- e + 1;
+            }
+        }
+        f <- f + 1;
+    }
+    $var: $list[float64] best <- [0.0, 0.0, 0.0];
+    $var: $list[float64] cand <- [0.0, 0.0, 0.0];
+    $var: $list[uint64] banned <- [];
+    $while ((live as int64) > target) {
+        # the cheapest edge that is not banned
+        $var: float64 bcost <- 1.0e300;
+        $var: uint64 ba <- 0; $var: uint64 bb <- 0;
+        $var: bool have <- false;
+        $var: float64 bx <- 0.0; $var: float64 by <- 0.0; $var: float64 bz <- 0.0;
+        f <- 0;
+        $while (f < nt) {
+            $if (alive[f]) {
+                $var: uint64 e2 <- 0;
+                $while (e2 < 3) {
+                    $var: uint64 a3 <- tris[f * 3 + e2] as uint64;
+                    $var: uint64 b3 <- tris[f * 3 + (e2 + 1) % 3] as uint64;
+                    $var: uint64 lo <- a3; $var: uint64 hi <- b3;
+                    $if (hi < lo) { lo <- b3; hi <- a3; }
+                    $var: bool skip <- false;
+                    $var: uint64 bi <- 0;
+                    $while (bi + 1 < banned.len()) { $if (banned[bi] == lo && banned[bi + 1] == hi) { skip <- true; } bi <- bi + 2; }
+                    $if (!skip && lo != hi) {
+                        $var: uint64 o1 <- lo * 10; $var: uint64 o2 <- hi * 10;
+                        $var: float64 cx <- 0.0; $var: float64 cy <- 0.0; $var: float64 cz <- 0.0;
+                        $var: float64 cc <- 1.0e300;
+                        $if (_ms_qbest(&q, o1, o2, &mut cand)) { cx <- cand[0]; cy <- cand[1]; cz <- cand[2]; cc <- _ms_qerr(&q, o1, o2, cx, cy, cz); }
+                        $var: float64 ec <- _ms_qerr(&q, o1, o2, verts[lo * 3], verts[lo * 3 + 1], verts[lo * 3 + 2]);
+                        $if (ec < cc) { cc <- ec; cx <- verts[lo * 3]; cy <- verts[lo * 3 + 1]; cz <- verts[lo * 3 + 2]; }
+                        ec <- _ms_qerr(&q, o1, o2, verts[hi * 3], verts[hi * 3 + 1], verts[hi * 3 + 2]);
+                        $if (ec < cc) { cc <- ec; cx <- verts[hi * 3]; cy <- verts[hi * 3 + 1]; cz <- verts[hi * 3 + 2]; }
+                        $var: float64 mx <- (verts[lo * 3] + verts[hi * 3]) * 0.5; $var: float64 my <- (verts[lo * 3 + 1] + verts[hi * 3 + 1]) * 0.5; $var: float64 mz <- (verts[lo * 3 + 2] + verts[hi * 3 + 2]) * 0.5;
+                        ec <- _ms_qerr(&q, o1, o2, mx, my, mz);
+                        $if (ec < cc) { cc <- ec; cx <- mx; cy <- my; cz <- mz; }
+                        $if (cc < bcost) { bcost <- cc; ba <- lo; bb <- hi; bx <- cx; by <- cy; bz <- cz; have <- true; }
+                    }
+                    e2 <- e2 + 1;
+                }
+            }
+            f <- f + 1;
+        }
+        $if (!have) { $break; }
+        $if (_ms_flips(verts, tris, &alive, ba, bb, bx, by, bz, &mut sc) || _ms_flips(verts, tris, &alive, bb, ba, bx, by, bz, &mut sc)) {
+            banned.push(ba); banned.push(bb);
+            $continue;
+        }
+        # collapse bb into ba
+        verts[ba * 3] <- bx; verts[ba * 3 + 1] <- by; verts[ba * 3 + 2] <- bz;
+        $var: uint64 qi <- 0;
+        $while (qi < 10) { q[ba * 10 + qi] <- q[ba * 10 + qi] + q[bb * 10 + qi]; qi <- qi + 1; }
+        f <- 0;
+        $while (f < nt) {
+            $if (alive[f]) {
+                $var: uint64 w <- 0;
+                $while (w < 3) { $if ((tris[f * 3 + w] as uint64) == bb) { tris[f * 3 + w] <- ba as int64; } w <- w + 1; }
+                $if (tris[f * 3] == tris[f * 3 + 1] || tris[f * 3 + 1] == tris[f * 3 + 2] || tris[f * 3] == tris[f * 3 + 2]) { alive[f] <- false; live <- live - 1; }
+            }
+            f <- f + 1;
+        }
+        banned <- [];
+    }
+    # compact
+    $var: $list[int64] remap <- [];
+    k <- 0;
+    $while (k < nv) { remap.push(0 - 1); k <- k + 1; }
+    $var: $list[float64] nverts <- [];
+    $var: $list[int64] ntris <- [];
+    f <- 0;
+    $while (f < nt) {
+        $if (alive[f]) {
+            $var: uint64 w2 <- 0;
+            $while (w2 < 3) {
+                $var: uint64 vi2 <- tris[f * 3 + w2] as uint64;
+                $if (remap[vi2] < 0) {
+                    remap[vi2] <- (nverts.len() // 3) as int64;
+                    nverts.push(verts[vi2 * 3]); nverts.push(verts[vi2 * 3 + 1]); nverts.push(verts[vi2 * 3 + 2]);
+                }
+                ntris.push(remap[vi2]);
+                w2 <- w2 + 1;
+            }
+        }
+        f <- f + 1;
+    }
+    *verts <- nverts;
+    *tris <- ntris;
+    $ret (ntris.len() // 3) as int64;
+}
+$export: $all;

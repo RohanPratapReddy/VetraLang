@@ -1,6 +1,6 @@
 # graphics module: interfaces and conventions
 
-Facade `../graphics.vtra`, parts `errors`, `core`, `stubs` in this folder. Import `$import: $sg::graphics;` (compile with `--root sg=<vetra>/std/graphics_flow`). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else a band code from `errors.vtra`); `Result[T, E]`, enums with payloads, classes and floats of the doc become status codes, out parameters, `uint64` records and functions `gfx_*`.
+Facade `../graphics.vtra`, parts `errors`, `core`, `fmath`, `vecmath`, `color`, `curves`, `raster`, `ray`, `anim`, `isosurface`, `mesh`, `dynamics`, `render`, `post` in this folder. Import `$import: $sg::graphics;` (compile with `--root sg=<vetra>/std/graphics_flow`). Nothing allocates and nothing calls the operating system: every buffer is the caller's. Status is an `int64` (0 success, else a band code from `errors.vtra`); `Result[T, E]`, enums with payloads, classes and floats of the doc become status codes, out parameters, `uint64` records and functions `gfx_*`.
 
 Functions (core): gfx_line_pixels gfx_spread_three gfx_morton_three gfx_box_overlap gfx_box_area gfx_target_check 
 

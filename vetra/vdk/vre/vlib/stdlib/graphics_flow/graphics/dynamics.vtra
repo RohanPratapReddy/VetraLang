@@ -1,0 +1,115 @@
+$lang: 6;
+# dynamics.vtra : particles and cloth.
+#   gfx_particles_step(pos, vel, age, life, n, dt, g, drag, floor_y, restitution, friction) -> int64
+#       one semi implicit Euler step of n particles (pos and vel hold x y z per particle): v += g dt, v *= exp(-drag dt), x += v dt, age += dt; a particle
+#       whose age has reached its life is dead and is left alone; a live particle that ends below the plane y = floor_y is put on it, its normal speed is
+#       reflected times restitution and its tangential speed is scaled by (1 - friction) (both between 0 and 1). The result is the number of live particles.
+#   gfx_xpbd_cloth(pos, vel, inv_mass, n, pairs, rest, m, compliance, g, dt, substeps, iters, sphere) -> int64
+#       extended position based dynamics (Macklin, Muller and Chentanez 2016): n points with inverse masses (0 pins a point), m distance constraints between the
+#       point pairs in pairs (2 per constraint) with rest lengths in rest and one compliance (0 is rigid; units of metre per newton), gravity g (3 numbers), time step
+#       dt split into substeps, iters Gauss Seidel passes per substep. sphere is x y z radius of a fixed ball the points are pushed out of (radius 0 or less: none).
+#       Bending is made by adding constraints between points two apart. Result: 0 or a negative error.
+$import: ./errors;
+$import: ./fmath;
+
+$fn:"gfx_particles_step"(&[float64] pos, &[float64] vel, &[float64] age, &[float64] life, int64 n, float64 dt, &[float64] g, float64 drag, float64 floor_y, float64 restitution, float64 friction) -> int64 {
+    $if (n < 0 || dt < 0.0 || drag < 0.0 || restitution < 0.0 || restitution > 1.0 || friction < 0.0 || friction > 1.0) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $if ((pos.len() as int64) < 3 * n || (vel.len() as int64) < 3 * n || (age.len() as int64) < n || (life.len() as int64) < n || g.len() < 3) { $ret ERR_GFX_BUFFER_MISMATCH; }
+    $var: float64 damp <- gfx_exp(0.0 - drag * dt);
+    $var: int64 alive <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: uint64 u <- i as uint64;
+        $if (age[u] < life[u]) {
+            $var: uint64 o <- (i * 3) as uint64;
+            vel[o] <- (vel[o] + g[0] * dt) * damp;
+            vel[o + 1] <- (vel[o + 1] + g[1] * dt) * damp;
+            vel[o + 2] <- (vel[o + 2] + g[2] * dt) * damp;
+            pos[o] <- pos[o] + vel[o] * dt;
+            pos[o + 1] <- pos[o + 1] + vel[o + 1] * dt;
+            pos[o + 2] <- pos[o + 2] + vel[o + 2] * dt;
+            $if (pos[o + 1] < floor_y) {
+                pos[o + 1] <- floor_y;
+                $if (vel[o + 1] < 0.0) { vel[o + 1] <- 0.0 - vel[o + 1] * restitution; }
+                vel[o] <- vel[o] * (1.0 - friction);
+                vel[o + 2] <- vel[o + 2] * (1.0 - friction);
+            }
+            age[u] <- age[u] + dt;
+            $if (age[u] < life[u]) { alive <- alive + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret alive;
+}
+
+$fn:"gfx_xpbd_cloth"(&[float64] pos, &[float64] vel, &[float64] inv_mass, int64 n, &[int64] pairs, &[float64] rest, int64 m, float64 compliance, &[float64] g, float64 dt, int64 substeps, int64 iters, &[float64] sphere) -> int64 {
+    $if (n < 1 || m < 0 || dt <= 0.0 || substeps < 1 || iters < 1 || compliance < 0.0) { $ret ERR_GFX_INVALID_PARAMETER; }
+    $if ((pos.len() as int64) < 3 * n || (vel.len() as int64) < 3 * n || (inv_mass.len() as int64) < n || (pairs.len() as int64) < 2 * m || (rest.len() as int64) < m || g.len() < 3 || sphere.len() < 4) { $ret ERR_GFX_BUFFER_MISMATCH; }
+    $var: int64 c <- 0;
+    $while (c < 2 * m) { $if (pairs[c as uint64] < 0 || pairs[c as uint64] >= n) { $ret ERR_GFX_INVALID_PARAMETER; } c <- c + 1; }
+    $var: float64 h <- dt / (substeps as float64);
+    $var: float64 alpha <- compliance / (h * h);
+    $var: $list[float64] prev <- [];
+    $var: $list[float64] lambda <- [];
+    c <- 0;
+    $while (c < 3 * n) { prev.push(0.0); c <- c + 1; }
+    c <- 0;
+    $while (c < m) { lambda.push(0.0); c <- c + 1; }
+    $var: int64 s <- 0;
+    $while (s < substeps) {
+        $var: int64 i <- 0;
+        $while (i < n) {
+            $var: uint64 o <- (i * 3) as uint64;
+            prev[o] <- pos[o]; prev[o + 1] <- pos[o + 1]; prev[o + 2] <- pos[o + 2];
+            $if (inv_mass[i as uint64] > 0.0) {
+                vel[o] <- vel[o] + g[0] * h; vel[o + 1] <- vel[o + 1] + g[1] * h; vel[o + 2] <- vel[o + 2] + g[2] * h;
+                pos[o] <- pos[o] + vel[o] * h; pos[o + 1] <- pos[o + 1] + vel[o + 1] * h; pos[o + 2] <- pos[o + 2] + vel[o + 2] * h;
+            }
+            i <- i + 1;
+        }
+        c <- 0;
+        $while (c < m) { lambda[c as uint64] <- 0.0; c <- c + 1; }
+        $var: int64 it <- 0;
+        $while (it < iters) {
+            c <- 0;
+            $while (c < m) {
+                $var: uint64 a <- (pairs[(2 * c) as uint64] * 3) as uint64;
+                $var: uint64 b <- (pairs[(2 * c + 1) as uint64] * 3) as uint64;
+                $var: float64 wa <- inv_mass[pairs[(2 * c) as uint64] as uint64];
+                $var: float64 wb <- inv_mass[pairs[(2 * c + 1) as uint64] as uint64];
+                $var: float64 dx <- pos[a] - pos[b]; $var: float64 dy <- pos[a + 1] - pos[b + 1]; $var: float64 dz <- pos[a + 2] - pos[b + 2];
+                $var: float64 len <- sqrt(dx * dx + dy * dy + dz * dz);
+                $if (len > 1.0e-12 && wa + wb > 0.0) {
+                    $var: float64 cv <- len - rest[c as uint64];
+                    $var: float64 dl <- (0.0 - cv - alpha * lambda[c as uint64]) / (wa + wb + alpha);
+                    lambda[c as uint64] <- lambda[c as uint64] + dl;
+                    $var: float64 nx <- dx / len; $var: float64 ny <- dy / len; $var: float64 nz <- dz / len;
+                    pos[a] <- pos[a] + wa * dl * nx; pos[a + 1] <- pos[a + 1] + wa * dl * ny; pos[a + 2] <- pos[a + 2] + wa * dl * nz;
+                    pos[b] <- pos[b] - wb * dl * nx; pos[b + 1] <- pos[b + 1] - wb * dl * ny; pos[b + 2] <- pos[b + 2] - wb * dl * nz;
+                }
+                c <- c + 1;
+            }
+            it <- it + 1;
+        }
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 o2 <- (i * 3) as uint64;
+            $if (inv_mass[i as uint64] > 0.0) {
+                $if (sphere[3] > 0.0) {
+                    $var: float64 sx <- pos[o2] - sphere[0]; $var: float64 sy <- pos[o2 + 1] - sphere[1]; $var: float64 sz <- pos[o2 + 2] - sphere[2];
+                    $var: float64 sl <- sqrt(sx * sx + sy * sy + sz * sz);
+                    $if (sl < sphere[3]) {
+                        $if (sl > 1.0e-12) {
+                            pos[o2] <- sphere[0] + sx / sl * sphere[3]; pos[o2 + 1] <- sphere[1] + sy / sl * sphere[3]; pos[o2 + 2] <- sphere[2] + sz / sl * sphere[3];
+                        } $else { pos[o2 + 1] <- sphere[1] + sphere[3]; }
+                    }
+                }
+                vel[o2] <- (pos[o2] - prev[o2]) / h; vel[o2 + 1] <- (pos[o2 + 1] - prev[o2 + 1]) / h; vel[o2 + 2] <- (pos[o2 + 2] - prev[o2 + 2]) / h;
+            }
+            i <- i + 1;
+        }
+        s <- s + 1;
+    }
+    $ret 0;
+}
+$export: $all;

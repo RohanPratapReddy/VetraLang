@@ -1,0 +1,124 @@
+$lang: 6;
+# gfx_dynamics_test.vtra : particles (ballistic motion against the closed form, drag, floor bounce, life) and XPBD cloth (pinned corners, rest lengths kept, sphere collider).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/graphics/dynamics;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/graphics/errors;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/graphics/fmath;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: absf(x: float64) -> float64 { $if (x < 0.0) { $ret 0.0 - x; } $ret x; }
+
+$fn: main() -> int32 {
+    # two particles in free fall; the second is dead from the start
+    $var: $list[float64] pos <- [0.0, 10.0, 0.0, 5.0, 5.0, 5.0];
+    $var: $list[float64] vel <- [2.0, 0.0, 0.0, 9.0, 9.0, 9.0];
+    $var: $list[float64] age <- [0.0, 5.0];
+    $var: $list[float64] life <- [100.0, 5.0];
+    $var: $list[float64] g <- [0.0, 0.0 - 10.0, 0.0];
+    $var: int64 i <- 0;
+    $var: int64 alive <- 0;
+    $while (i < 100) { alive <- gfx_particles_step(pos[0:6], vel[0:6], age[0:2], life[0:2], 2, 0.01, g[0:3], 0.0, 0.0 - 1000.0, 0.5, 0.1); i <- i + 1; }
+    check(alive == 1, "one live particle");
+    check(absf(pos[0] - 2.0) < 1.0e-9, "x after 1 s");
+    # semi implicit Euler: y = 10 - 10 * dt^2 * n (n + 1) / 2 for n steps of dt
+    check(absf(pos[1] - (10.0 - 10.0 * 0.0001 * 100.0 * 101.0 / 2.0)) < 1.0e-9, "y after 1 s");
+    check(pos[3] == 5.0 && vel[3] == 9.0 && age[1] == 5.0, "dead particle untouched");
+    # drag: with no gravity the speed falls like exp(-drag t)
+    $var: $list[float64] p2 <- [0.0, 1.0, 0.0];
+    $var: $list[float64] v2 <- [4.0, 0.0, 0.0];
+    $var: $list[float64] a2 <- [0.0];
+    $var: $list[float64] l2 <- [10.0];
+    $var: $list[float64] g0 <- [0.0, 0.0, 0.0];
+    i <- 0;
+    $while (i < 100) { gfx_particles_step(p2[0:3], v2[0:3], a2[0:1], l2[0:1], 1, 0.01, g0[0:3], 2.0, 0.0 - 1000.0, 0.5, 0.0); i <- i + 1; }
+    check(absf(v2[0] - 4.0 * gfx_exp(0.0 - 2.0)) < 1.0e-6, "drag");
+    # a ball dropped on the floor keeps bouncing lower and never goes below it
+    $var: $list[float64] p3 <- [0.0, 2.0, 0.0];
+    $var: $list[float64] v3 <- [0.0, 0.0, 0.0];
+    $var: $list[float64] a3 <- [0.0];
+    $var: $list[float64] l3 <- [1000.0];
+    $var: float64 low <- 1000.0;
+    $var: float64 high2 <- 0.0;
+    i <- 0;
+    $while (i < 600) {
+        gfx_particles_step(p3[0:3], v3[0:3], a3[0:1], l3[0:1], 1, 0.005, g[0:3], 0.0, 0.0, 0.6, 0.0);
+        $if (p3[1] < low) { low <- p3[1]; }
+        $if (i > 300 && p3[1] > high2) { high2 <- p3[1]; }
+        i <- i + 1;
+    }
+    check(low >= 0.0 && high2 < 2.0, "bounce stays above the floor and loses height");
+    check(gfx_particles_step(pos[0:6], vel[0:6], age[0:2], life[0:2], 2, 0.01, g[0:3], 0.0, 0.0, 1.5, 0.0) == ERR_GFX_INVALID_PARAMETER, "restitution above 1");
+    check(gfx_particles_step(pos[0:3], vel[0:6], age[0:2], life[0:2], 2, 0.01, g[0:3], 0.0, 0.0, 0.5, 0.0) == ERR_GFX_BUFFER_MISMATCH, "short buffer");
+
+    # a 7 by 7 cloth of unit spacing, the two top corners pinned, structure and shear constraints
+    $var: int64 w <- 7;
+    $var: $list[float64] cp <- [];
+    $var: $list[float64] cv <- [];
+    $var: $list[float64] im <- [];
+    $var: int64 y <- 0;
+    $while (y < w) {
+        $var: int64 x <- 0;
+        $while (x < w) {
+            cp.push(x as float64 * 0.5); cp.push(0.0); cp.push(y as float64 * 0.5);
+            cv.push(0.0); cv.push(0.0); cv.push(0.0);
+            $if (y == 0 && (x == 0 || x == w - 1)) { im.push(0.0); } $else { im.push(1.0); }
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+    $var: $list[int64] pr <- [];
+    $var: $list[float64] rest <- [];
+    y <- 0;
+    $while (y < w) {
+        $var: int64 x2 <- 0;
+        $while (x2 < w) {
+            $var: int64 id <- y * w + x2;
+            $if (x2 + 1 < w) { pr.push(id); pr.push(id + 1); rest.push(0.5); }
+            $if (y + 1 < w) { pr.push(id); pr.push(id + w); rest.push(0.5); }
+            $if (x2 + 1 < w && y + 1 < w) { pr.push(id); pr.push(id + w + 1); rest.push(0.5 * 1.4142135623730951); pr.push(id + 1); pr.push(id + w); rest.push(0.5 * 1.4142135623730951); }
+            x2 <- x2 + 1;
+        }
+        y <- y + 1;
+    }
+    $var: int64 m <- (rest.len()) as int64;
+    $var: $list[float64] cg <- [0.0, 0.0 - 9.81, 0.0];
+    $var: $list[float64] none <- [0.0, 0.0, 0.0, 0.0];
+    $var: int64 step <- 0;
+    $var: int64 rc <- 0;
+    $while (step < 120) { rc <- gfx_xpbd_cloth(cp[0:cp.len()], cv[0:cv.len()], im[0:im.len()], 49, pr[0:pr.len()], rest[0:rest.len()], m, 0.0, cg[0:3], 1.0 / 60.0, 4, 8, none[0:4]); step <- step + 1; }
+    check(rc == 0, "cloth step status");
+    check(cp[0] == 0.0 && cp[1] == 0.0 && cp[2] == 0.0 && cp[18] == 3.0 && cp[19] == 0.0, "pinned corners did not move");
+    $var: float64 worst <- 0.0;
+    $var: int64 c <- 0;
+    $while (c < m) {
+        $var: uint64 a <- (pr[(2 * c) as uint64] * 3) as uint64;
+        $var: uint64 b <- (pr[(2 * c + 1) as uint64] * 3) as uint64;
+        $var: float64 dx <- cp[a] - cp[b]; $var: float64 dy <- cp[a + 1] - cp[b + 1]; $var: float64 dz <- cp[a + 2] - cp[b + 2];
+        $var: float64 e <- absf(sqrt(dx * dx + dy * dy + dz * dz) - rest[c as uint64]) / rest[c as uint64];
+        $if (e > worst) { worst <- e; }
+        c <- c + 1;
+    }
+    check(worst < 0.05, "rest lengths are kept");
+    check(cp[(3 * 24) as uint64 + 1] < 0.0 - 0.3, "the free middle sags");
+    # a ball under the cloth holds it up
+    $var: $list[float64] cp2 <- [];
+    $var: $list[float64] cv2 <- [];
+    y <- 0;
+    $while (y < w) { $var: int64 x3 <- 0; $while (x3 < w) { cp2.push(x3 as float64 * 0.5); cp2.push(1.0); cp2.push(y as float64 * 0.5); cv2.push(0.0); cv2.push(0.0); cv2.push(0.0); x3 <- x3 + 1; } y <- y + 1; }
+    $var: $list[float64] ball <- [1.5, 0.0, 1.5, 0.9];
+    step <- 0;
+    $while (step < 120) { rc <- gfx_xpbd_cloth(cp2[0:cp2.len()], cv2[0:cv2.len()], im[0:im.len()], 49, pr[0:pr.len()], rest[0:rest.len()], m, 0.0, cg[0:3], 1.0 / 60.0, 4, 8, ball[0:4]); step <- step + 1; }
+    $var: float64 closest <- 100.0;
+    $var: int64 k <- 0;
+    $while (k < 49) {
+        $var: uint64 o <- (k * 3) as uint64;
+        $var: float64 dx2 <- cp2[o] - 1.5; $var: float64 dy2 <- cp2[o + 1]; $var: float64 dz2 <- cp2[o + 2] - 1.5;
+        $var: float64 dist <- sqrt(dx2 * dx2 + dy2 * dy2 + dz2 * dz2);
+        $if (dist < closest) { closest <- dist; }
+        k <- k + 1;
+    }
+    check(closest > 0.9 - 1.0e-9, "no point inside the ball");
+    check(gfx_xpbd_cloth(cp2[0:3], cv2[0:3], im[0:1], 1, pr[0:2], rest[0:1], 1, 0.0, cg[0:3], 0.0, 4, 8, ball[0:4]) == ERR_GFX_INVALID_PARAMETER, "zero time step");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}
