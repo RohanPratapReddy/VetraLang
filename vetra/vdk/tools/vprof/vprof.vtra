@@ -1,0 +1,49 @@
+$lang: 6;
+# vprof.vtra : profiles, traces or debugs a Vetra program without any change to its source.
+#   vprof TOOL [-o report] [--vlib dir] [--compiler compile_native.sh] program.vtra
+# TOOL: calls (cProfile), tree (pyinstrument), lines (line_profiler), memory (memory_profiler), resource (scalene), pdb, snoop, dap (debugpy).
+# The report goes to standard error unless -o names a file (a name ending .stats or .lprof gets the file `calls` or `lines` statistics load again); `tree` and `resource` write HTML or JSON when the name ends so. The folders default to
+# VETRA_VLIB and VETRA_COMPILE, else vetra/vdk/vre/vlib and vetra/vdk/tools/vetrac/compile_native.sh under the current folder.
+$import: ../../vre/vlib/stdlib/devtools/instrument/vpi;
+$import: ../tool_support/host_io::*;
+
+$fn: say(text: str) -> void { $var: $list[uint8] m <- h_bytes(text); h_write_fd(2, m.data, m.len()); }
+$fn: setting(argc: int64, argv: ptr, name: str, fallback: str) -> str {
+    $var: str v <- h_env(argc, argv, name);
+    $if (v.len == 0) { $ret fallback; }
+    $ret v;
+}
+$fn: same(a: str, b: str) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: $list[str] env <- h_environment(argc, argv);
+    $var: str vlib <- setting(argc, argv, "VETRA_VLIB", "vetra/vdk/vre/vlib");
+    $var: str compiler <- setting(argc, argv, "VETRA_COMPILE", "vetra/vdk/tools/vetrac/compile_native.sh");
+    $var: str report <- "";
+    $var: str source <- "";
+    $var: uint64 tool <- 0;
+    $var: uint64 i <- 2;
+    $var: int64 code <- 0;
+    $if (args.len() >= 2) { tool <- instrument_tool_id(args[1]); }
+    $while (i < args.len() as uint64) {
+        $if (same(args[i], "-o") && i + 1 < args.len() as uint64) { report <- args[i + 1]; i += 2; }
+        $elif (same(args[i], "--vlib") && i + 1 < args.len() as uint64) { vlib <- args[i + 1]; i += 2; }
+        $elif (same(args[i], "--compiler") && i + 1 < args.len() as uint64) { compiler <- args[i + 1]; i += 2; }
+        $else { source <- args[i]; i += 1; }
+    }
+    $if (tool == 0 || source.len == 0) { say("usage: vprof calls|tree|lines|memory|resource|pdb|snoop|dap [-o report] [--vlib dir] [--compiler compile_native.sh] program.vtra\n"); $ret 2; }
+    # the generated imports must not depend on where the program lies
+    $var: $list[uint8] root <- [];
+    $if (vlib.len > 0 && vlib[0] != '/') { $var: str here <- h_working_folder(); instrument_text(&mut root, here); root.push('/'); }
+    instrument_text(&mut root, vlib);
+    $var: int64 st <- instrument_run(source, tool, root[0:root.len()], compiler, report, &env, &code);
+    $if (st == ERR_INSTRUMENT_NO_MAIN) { say("vprof: the program has no main\n"); $ret 2; }
+    $if (st == ERR_INSTRUMENT_BUILD) { say("vprof: the instrumented program did not compile\n"); $ret 2; }
+    $if (st != 0) { say("vprof: cannot read or instrument the program\n"); $ret 2; }
+    $ret code;
+}

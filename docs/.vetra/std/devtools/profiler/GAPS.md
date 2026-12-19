@@ -2,6 +2,10 @@
 
 The module merges the parts below; each part keeps its own checklist.
 
+## Marking a program automatically (`vprof`, `stdlib/devtools/instrument`)
+
+`vprof calls|tree|lines|memory|resource program.vtra` inserts the marks below into a copy of the program, compiles it and runs it, so nothing is marked by hand. It is the counterpart of `python -m cProfile`, `pyinstrument`, `kernprof -l -v`, `mprof run` and `scalene`. Checked by `tests/vdk/vlib_run/data/vprof_check.py`. Limits: the instrumentation is in the source, so only the functions of the given file are marked (not those of imported files); a program that ends through an exit call loses the report; a return through `?` is not seen; at most 512 functions.
+
 ## Part `allocation_profile` (converted from memray)
 
 Allocations are reported by the program. Checked by `tests/vdk/vlib_run/allocation_parts_test.vtra`.
@@ -40,7 +44,8 @@ The language has no profile hook, so functions are marked explicitly (`call_coun
 | `strip_dirs` | built | names of the form `path/file:line(function)` |
 | `calibrate`, `bias` | built | mean cost of an enter/exit pair |
 | `python -m pstats file` | subset | `call_count_main("file [sortkey]")` prints the table; no interactive browser |
-| `run`, `runctx`, `runcall`, `builtins`, `subcalls` options, `python -m cProfile script` | out-of-scope | need a profile hook and callables |
+| `run`, `python -m cProfile script` | built | `vprof calls`; `-o name.stats` writes the statistics file |
+| `runctx`, `runcall`, `builtins`, `subcalls` options | out-of-scope | need callables and an interpreter |
 
 ## Part `call_tree` (converted from pyinstrument)
 
@@ -55,7 +60,9 @@ The language has no profile hook or sampler thread, so functions are marked expl
 | flat statistics | built | calls, self, total per function |
 | `filter_threshold` | built | permille argument of the renderers |
 | percentages, self time, sample count arithmetic | built | `frames.vtra` |
-| sampling mode, `interval`, async mode, processors, `open_in_browser`, `pyinstrument` command, Django/Flask hooks, `%%pyinstrument` | out-of-scope | need a profile hook, callables or a host application |
+| `open_in_browser` | built | `call_tree_open_in_browser` (xdg-open); checked with a stand-in by `data/open_browser_check.py` |
+| `pyinstrument` command | built | `vprof tree`; `-o` ending `.html` or `.json` picks the renderer |
+| sampling mode, `interval`, async mode, processors, Django/Flask hooks, `%%pyinstrument` | out-of-scope | need a sampler thread, callables or a host application |
 
 ## Part `line_cost` (converted from line_profiler)
 
@@ -69,7 +76,8 @@ The language has no trace hook, so lines are marked explicitly (`line_cost_line`
 | `dump_stats`, `load_stats`, stats addition | subset | own text file (`LINESTATS 1`), not pickle |
 | `kernprof -l -v` viewing | subset | `line_cost_runner_main(statsfile)` prints a dumped file |
 | timer unit, `% Time`, `Per Hit`, merge, hottest line, total | built | `stats.vtra` |
-| `run`, `runcall`, decorators, `kernprof` script runner, autoprofile, IPython magics, TOML config | out-of-scope | need a trace hook, callables or a host application |
+| `run`, `kernprof` script runner | built | `vprof lines`; `-o name.lprof` writes the statistics file |
+| `runcall`, decorators, autoprofile, IPython magics, TOML config | out-of-scope | need callables or a host application |
 
 ## Part `line_resource` (converted from scalene)
 
@@ -84,9 +92,11 @@ Per line figures need explicit marks; a run program is sampled over time from `/
 | time split, growth trigger, leak score, copy rate arithmetic | built | `core.vtra` |
 | signal-based CPU sampling, Python/native split per line, copy volume collection, allocator interposition, LLM optimisation proposals | out-of-scope | need interpreter and allocator hooks or a model service |
 
+`line_resource_gpu_sample` has been checked only against a stand-in `nvidia-smi` (`data/remote_paths_check.py`), never against a GPU.
+
 ## Part `memory_line` (converted from memory_profiler)
 
-Reads `/proc`. Line profiling uses explicit marks (the language has no trace hook). Checked by `tests/vdk/vlib_run/memory_line_test.vtra`.
+Reads `/proc`. Line profiling uses line marks (`vprof memory` inserts them; the language has no trace hook). Checked by `tests/vdk/vlib_run/memory_line_test.vtra`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
@@ -101,15 +111,16 @@ Reads `/proc`. Line profiling uses explicit marks (the language has no trace hoo
 
 ## Part `stack_sampler` (converted from py-spy)
 
-Native stacks on x86_64 Linux: ptrace stop, frame pointer walk, ELF symbols. Checked by `tests/vdk/vlib_run/data/stack_sampler_check.py`.
+x86_64 Linux: ptrace stop. A CPython 3.14 process (with the GIL) shows its Python frames as `qualname (file:line)`; any other thread is unwound with the `.eh_frame` call frame tables, so no frame pointers are needed (frame pointer chain where there are no tables), and named from ELF symbols. Checked by `tests/vdk/vlib_run/data/stack_sampler_check.py` (C, `-O2`, no frame pointers) and `stack_sampler_python_check.py`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
 | `dump`, `record`, `top` | subset | all threads of one process; record writes folded stacks |
 | flamegraph, speedscope output | built | SVG and "sampled" profile |
 | process memory reading | built | `/proc/PID/mem` |
-| native unwinding | subset | frame pointers only; no DWARF unwind tables, so code without frame pointers loses frames |
+| native unwinding | built | `.eh_frame`, else frame pointers |
 | maps line, version, supported versions, line table, interval | built | `target.vtra` |
-| CPython frame decoding (interpreter state discovery and structure layouts) | not built | Python processes show their native C stack only |
+| CPython frame decoding | subset | 3.14 only, through `_Py_DebugOffsets`; free threaded builds and older versions show the native stack |
+| `--native` (C and Python frames mixed), DWARF expressions in call frame tables | not built | a frame with an expression rule is walked by the frame pointer |
 | `--subprocesses`, `--idle`, `--gil`, chrome trace output, interactive top screen, other architectures | not built | |
 

@@ -1,0 +1,52 @@
+$lang: 6;
+# probe_text.vtra : byte list helpers of the instrumenter.
+$fn:"instrument_text"(&mut $list[uint8] out, str s) -> void { $var: uint64 i <- 0; $while (i < s.len) { out.push(s[i]); i += 1; } }
+$fn:"instrument_bytes"(&mut $list[uint8] out, &$list[uint8] s) -> void { $var: uint64 i <- 0; $while (i < s.len()) { out.push(s[i]); i += 1; } }
+$fn:"instrument_u64"(&mut $list[uint8] out, uint64 v) -> void { $if (v >= 10) { instrument_u64(out, v // 10); } out.push('0' + (v % 10) as uint8); }
+$fn:"instrument_copy"(&[uint8] s) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < s.len()) { o.push(s[i]); i += 1; } $ret o; }
+$fn:"instrument_eq"(&[uint8] a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len) { $ret false; }
+    $while (i < b.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"instrument_ends"(&$list[uint8] a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() < b.len) { $ret false; }
+    $while (i < b.len) { $if (a[a.len() - b.len + i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# the body of a string literal
+$fn:"instrument_escape"(&mut $list[uint8] out, &[uint8] s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { $if (s[i] == '"' || s[i] == 92) { out.push(92); } out.push(s[i]); i += 1; }
+}
+# stable merge sort of the indexes by key
+$fn:"instrument_sort"(&mut $list[uint64] order, &$list[uint64] key) -> void {
+    $var: uint64 n <- order.len() as uint64;
+    $var: uint64 width <- 1;
+    $var: $list[uint64] buf <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { buf.push(0); i += 1; }
+    $while (width < n) {
+        $var: uint64 lo <- 0;
+        $while (lo < n) {
+            $var: uint64 mid <- lo + width;
+            $if (mid > n) { mid <- n; }
+            $var: uint64 hi <- mid + width;
+            $if (hi > n) { hi <- n; }
+            $var: uint64 a <- lo;
+            $var: uint64 b <- mid;
+            i <- lo;
+            $while (i < hi) {
+                $var: bool left <- a < mid;
+                $if (left && b < hi) { left <- key[order[a]] <= key[order[b]]; }
+                $if (left) { buf[i] <- order[a]; a += 1; } $else { buf[i] <- order[b]; b += 1; }
+                i += 1;
+            }
+            lo <- hi;
+        }
+        i <- 0; $while (i < n) { order[i] <- buf[i]; i += 1; }
+        width <- width * 2;
+    }
+}

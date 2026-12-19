@@ -59,6 +59,9 @@ $struct:DebugSession {
     bool restart;
     bool pm_on_exception;
     bool returning;
+    $list[$list[uint8]] known_func;    # functions told by debug_function: break finds them before they run
+    $list[$list[uint8]] known_file;
+    $list[uint64] known_first;
 }
 
 $fn:"debug_copy"(&[uint8] s) -> $list[uint8] {
@@ -106,6 +109,9 @@ $fn:"debug_read"(&mut DebugSession s, &mut $list[uint8] line) -> bool {
 
 # ---- the program's marks
 $fn:"debug_depth"(&DebugSession s) -> uint64 { $ret s.stack.func.len() as uint64; }
+$fn:"debug_function"(&mut DebugSession s, &[uint8] func, &[uint8] file, uint64 first) -> void {
+    s.known_func.push(debug_copy(func)); s.known_file.push(debug_copy(file)); s.known_first.push(first);
+}
 $fn:"debug_enter"(&mut DebugSession s, &[uint8] func, &[uint8] file, uint64 first) -> void {
     s.stack.func.push(debug_copy(func)); s.stack.file.push(debug_copy(file)); s.stack.first.push(first); s.stack.line.push(first);
     s.stack.vstart.push(s.stack.name.len() as uint64);
@@ -273,9 +279,11 @@ $fn:"debug_check"(&mut DebugSession s, uint64 line, &uint64 hit) -> uint64 {
     $var: uint64 i <- 0;
     *hit <- 0;
     $if (n == 0 || s.quit) { $ret DEBUG_STOP_NONE; }
+    # a breakpoint on the `def` line (break function) stops at the first line the frame runs
+    $var: bool entering <- s.stack.line[n - 1] == s.stack.first[n - 1];
     s.stack.line[n - 1] <- line;
     $while (i < s.b_line.len()) {
-        $if (s.b_line[i] == line && s.b_enabled[i] == 1 && *hit == 0 && debug_file_matches(&s.stack.file[n - 1], &s.b_file[i])) {
+        $if ((s.b_line[i] == line || entering && s.b_line[i] == s.stack.first[n - 1]) && s.b_enabled[i] == 1 && *hit == 0 && debug_file_matches(&s.stack.file[n - 1], &s.b_file[i])) {
             $if (s.b_cond[i].len() == 0 || debug_truth(&s.stack, n - 1, &s.b_cond[i])) {
                 s.b_hits[i] <- s.b_hits[i] + 1;
                 $if (s.b_ignore[i] > 0) { s.b_ignore[i] <- s.b_ignore[i] - 1; } $else { *hit <- i + 1; }
@@ -393,7 +401,9 @@ $fn:"debug_cmd_break"(&mut DebugSession s, &[uint8] arg, bool temporary) -> void
         $if (debug_depth(s) == 0) { debug_error(s, "no current file"); $ret; }
         file <- debug_copy(s.stack.file[f][0:s.stack.file[f].len()]);
     } $else {
-        # a function: the first line of a frame of that name
+        # a function: the first line of a frame of that name, else of the function as told by debug_function
+        i <- 0;
+        $while (i < s.known_func.len()) { $if (debug_same(&s.known_func[i], where[0:where.len()])) { line <- s.known_first[i]; file <- debug_copy(s.known_file[i][0:s.known_file[i].len()]); } i += 1; }
         i <- 0;
         $while (i < debug_depth(s)) { $if (debug_same(&s.stack.func[i], where[0:where.len()])) { line <- s.stack.first[i]; file <- debug_copy(s.stack.file[i][0:s.stack.file[i].len()]); } i += 1; }
     }

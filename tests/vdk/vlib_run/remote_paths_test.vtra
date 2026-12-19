@@ -1,0 +1,35 @@
+$lang: 6;
+# remote_paths_test.vtra : the paths that need another process: the pudb-style remote terminal, the debug adapter connecting out, and the GPU
+# utilisation sample through nvidia-smi. data/remote_paths_check.py is the other side (it writes rport.txt and cport.txt and puts a stand-in nvidia-smi on PATH).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/debugger/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/line/resource/session;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: read_port(name: str) -> uint64 {
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $if (h_read_file_follow(name, 64, &mut d) < 0) { $ret 0; }
+    $while (i < d.len() as uint64 && d[i] >= '0' && d[i] <= '9') { v <- v * 10 + (d[i] - '0') as uint64; i += 1; }
+    $ret v;
+}
+$fn: main() -> int32 {
+    $var: ConsoleDebug c;
+    $var: DebugAdapter a;
+    $var: uint64 util <- 0;
+    $var: $list[uint8] ep <- h_bytes("127.0.0.1:");
+    $var: $list[uint8] port <- [];
+    $if (line_resource_gpu_sample(&util) != 0 || util != 350) { $ret 1; }
+    debug_enter(&mut c.s, "main", "prog.src", 1);
+    debug_var(&mut c.s, "total", "41");
+    $if (console_debug_remote_set_trace(&mut c, read_port("rport.txt"), 20000) != 0) { $ret 2; }
+    $if (console_debug_line(&mut c, 2) != 0) { $ret 3; }
+    $if (console_debug_line(&mut c, 3) != 1) { $ret 4; }
+    $if (h_read_file_follow("cport.txt", 64, &mut port) < 0) { $ret 5; }
+    $var: uint64 i <- 0;
+    $while (i < port.len() as uint64) { ep.push(port[i]); i += 1; }
+    $if (debug_adapter_connect(&mut a, ep[0:ep.len()]) != 0 || !debug_adapter_is_client_connected(&a)) { $ret 6; }
+    debug_adapter_enter(&mut a, "main", "prog.src", 1);
+    debug_adapter_line(&mut a, 3);
+    debug_adapter_close(&mut a);
+    $ret 0;
+}

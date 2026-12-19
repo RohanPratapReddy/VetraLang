@@ -1,0 +1,45 @@
+$lang: 6;
+# instrument_run.vtra : `python -m cProfile script` and its relatives: instruments a program beside itself (so that its relative imports keep working),
+# compiles it with compile_native.sh and runs it. The instrumented source and the program are removed afterwards.
+$import: ./instrument;
+$import: ../probe_text;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_proc::*;
+
+$fn:"instrument_run_path"(&$list[uint8] p) -> str { $ret h_str_range(p, 0, p.len() as uint64); }
+# source: the program; compiler: compile_native.sh (COMPL and PBC come from the environment); report: a file or empty. exit_code receives the status of the program.
+$fn:"instrument_run"(&[uint8] source, uint64 tool, &[uint8] vlib, &[uint8] compiler, &[uint8] report, &$list[str] env, &int64 exit_code) -> int64 {
+    $var: $list[uint8] path <- instrument_copy(source);
+    $var: $list[uint8] src <- [];
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] made <- [];
+    $var: $list[uint8] program <- [];
+    $var: $list[uint8] pid <- [];
+    *exit_code <- 0;
+    $if (h_read_file_follow(instrument_run_path(&path), 16777216, &mut src) < 0) { $ret ERR_INSTRUMENT_IO; }
+    $var: int64 st <- instrument_source(&src, tool, vlib, source, report, &mut out);
+    $if (st != 0) { $ret st; }
+    instrument_u64(&mut pid, h_pid() as uint64);
+    # <stem>_vinstr<pid>.vtra: a module file name takes no further dots
+    $var: uint64 stem <- path.len() as uint64;
+    $if (instrument_ends(&path, ".vtra")) { stem <- stem - 5; }
+    $var: uint64 k <- 0;
+    $while (k < stem) { program.push(path[k]); k += 1; }
+    instrument_text(&mut program, "_vinstr"); instrument_bytes(&mut program, &pid);
+    instrument_bytes(&mut made, &program); instrument_text(&mut made, ".vtra");
+    $if (program.len() > 0 && program[0] != '/') { $var: $list[uint8] dot <- instrument_copy("./"); instrument_bytes(&mut dot, &program); program <- dot; }
+    $if (!h_write_atomic(instrument_run_path(&made), &out, 420)) { $ret ERR_INSTRUMENT_IO; }
+    $var: $list[uint8] cc <- instrument_copy(compiler);
+    $var: $list[str] build <- [];
+    build.push("/bin/sh"); build.push(instrument_run_path(&cc)); build.push(instrument_run_path(&made)); build.push("-o"); build.push(instrument_run_path(&program));
+    $var: int64 child <- hp_spawn(&build, env);
+    st <- h_wait(child);
+    h_unlink(instrument_run_path(&made));
+    $if (st != 0) { $ret ERR_INSTRUMENT_BUILD; }
+    $var: $list[str] argv <- [];
+    argv.push(instrument_run_path(&program));
+    child <- hp_spawn(&argv, env);
+    *exit_code <- h_wait(child);
+    h_unlink(instrument_run_path(&program));
+    $ret 0;
+}

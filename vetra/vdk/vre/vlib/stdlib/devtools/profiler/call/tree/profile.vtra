@@ -9,6 +9,8 @@ $lang: 6;
 $import: ./errors;
 $import: ./frames;
 $import: ../../probe;
+$import: ../../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../../tools/tool_support/host_proc::*;
 
 $struct:CallTree {
     $list[$list[uint8]] names;     # function names (the frames of the timeline)
@@ -237,5 +239,35 @@ $fn:"call_tree_output_statistics"(&CallTree t, &mut $list[uint8] out) -> int64 {
         probe_bytes(out, &t.names[f]); out.push(10);
         i += 1;
     }
+    $ret 0;
+}
+# writes the HTML to a new file in the temporary folder (returned in `path`) and opens it with xdg-open
+$fn:"call_tree_open_in_browser"(&CallTree t, uint64 permille, &mut $list[uint8] path) -> int64 {
+    $var: $list[str] env <- probe_environment();
+    $var: $list[uint8] html <- [];
+    $var: $list[str] argv <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- call_tree_output_html(t, permille, &mut html);
+    $if (st != 0) { $ret st; }
+    # the temporary folder: TMPDIR, else /tmp
+    $while (i < env.len() as uint64) {
+        $var: str e <- env[i];
+        $if (e.len > 7 && e[0] == 'T' && e[1] == 'M' && e[2] == 'P' && e[3] == 'D' && e[4] == 'I' && e[5] == 'R' && e[6] == '=') {
+            $while (path.len() > 0) { path.pop(); }
+            k <- 7;
+            $while (k < e.len) { path.push(e[k]); k += 1; }
+        }
+        i += 1;
+    }
+    $if (path.len() == 0) { probe_text(path, "/tmp"); }
+    $var: str program <- probe_find_program("xdg-open", &env);
+    $if (program.len == 0) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
+    probe_text(path, "/call_tree_"); probe_u64(path, h_pid() as uint64); probe_text(path, "_"); probe_u64(path, probe_now_ns()); probe_text(path, ".html");
+    $var: str file <- h_str_range(path, 0, path.len() as uint64);
+    # a new file only the owner can read: an existing file or link of that name is not written through
+    $if (!h_write_new(file, html.data, html.len(), 384)) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
+    argv.push(program); argv.push(file);
+    $if (h_wait(hp_spawn(&argv, &env)) != 0) { $ret ERR_CALL_TREE_INVALID_ARGUMENT; }
     $ret 0;
 }

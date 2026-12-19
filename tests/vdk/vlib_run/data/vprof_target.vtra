@@ -1,0 +1,52 @@
+$lang: 6;
+# vprof_target.vtra : an unmarked program for vprof: recursion, early returns, a void function, a method-free struct, loops, a switch and strings.
+$import: ../../../../vetra/vdk/tools/tool_support/host_io::*;
+
+$struct: Tally { uint64 n; $list[uint64] seen; }
+$fn: fib(n: uint64) -> uint64 {
+    $if (n < 2) { $ret n; }
+    $ret fib(n - 1) + fib(n - 2);
+}
+$fn: note(t: &mut Tally, v: uint64) {
+    $if (v == 0) {
+        $ret;
+    } $elif (v > 100) {
+        t.n += 2;
+    } $else {
+        t.n += 1;
+    }
+    t.seen.push(v);
+}
+$fn: kind(v: uint64) -> str {
+    $switch (v % 3) {
+        $case 0: $ret "zero";
+        $case 1: $ret "one";
+        else: $ret "two";
+    }
+}
+$fn: fresh() -> Tally { $var: Tally t; $ret t; }
+$fn:"total"(&$list[uint64] xs) -> uint64 {
+    $var: uint64 sum <- 0;
+    $var: uint64 i <- 0;
+    $while (i < xs.len()) {
+        sum += xs[i];
+        i += 1;
+    }
+    $ret sum;
+}
+$fn: main() -> int32 {
+    $var: Tally t <- fresh();
+    $var: int64 balance <- 0 - 7;
+    $var: str label <- "";
+    $for i in 0..6 {
+        $var: uint64 f <- fib(i as uint64);
+        note(&mut t, f);
+        label <- kind(f);
+    }
+    $var: uint64 s <- total(&t.seen);
+    $var: bool ok <- s == 12 && t.n == 5;
+    $var: $list[uint8] m <- h_bytes("ran\n");
+    h_out_bytes(&m);
+    $if (!ok) { $ret 1; }
+    $ret 3;
+}

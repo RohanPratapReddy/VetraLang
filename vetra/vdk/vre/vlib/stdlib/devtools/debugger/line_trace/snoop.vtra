@@ -35,14 +35,11 @@ $fn:"line_trace_now_us"(&LineTrace t) -> uint64 {
 }
 $fn:"line_trace_flush"(&mut LineTrace t) -> void {
     $var: $list[uint8] none <- [];
-    $var: $list[uint8] old <- [];
     $if (t.keep || t.out.len() == 0) { $ret; }
     $if (t.path.len() == 0) { h_write_fd(2, t.out.data, t.out.len()); }
     $else {
         $var: str p <- h_str_range(&t.path, 0, t.path.len() as uint64);
-        h_read_file_follow(p, 67108864, &mut old);
-        debug_bytes(&mut old, &t.out);
-        h_write_atomic(p, &old, 420);
+        h_append(p, &t.out, 420);
     }
     t.out <- none;
 }

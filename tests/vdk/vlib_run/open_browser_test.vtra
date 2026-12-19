@@ -1,0 +1,15 @@
+$lang: 6;
+# open_browser_test.vtra : call_tree_open_in_browser with a stand-in xdg-open on PATH (data/open_browser_check.py).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: main() -> int32 {
+    $var: CallTree t;
+    $var: $list[uint8] path <- [];
+    call_tree_start(&mut t);
+    call_tree_enter(&mut t, "work");
+    call_tree_exit(&mut t);
+    call_tree_stop(&mut t);
+    $if (call_tree_open_in_browser(&t, 0, &mut path) != 0) { $ret 1; }
+    $if (!h_write_atomic("path.txt", &path, 420)) { $ret 2; }
+    $ret 0;
+}

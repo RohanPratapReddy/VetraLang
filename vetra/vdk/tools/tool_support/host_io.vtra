@@ -548,6 +548,14 @@ $fn: h_read_file(path: str, limit: uint64, out: &mut $list[uint8]) -> int64 {
     $sys_close(fd);
     $ret status;
 }
+# adds the bytes of data at the end of a file, creating it (O_WRONLY, O_CREAT, O_APPEND)
+$fn: h_append(path: str, data: &$list[uint8], mode: int64) -> bool {
+    $var: int64 fd <- $sys_open(h_cstr(path), 1089, mode);
+    $if (fd < 0) { $ret false; }
+    $var: bool ok <- h_write_fd(fd, data.data, data.len());
+    $sys_close(fd);
+    $ret ok;
+}
 # creates a file that must not exist yet (O_CREAT, O_EXCL, O_NOFOLLOW) with the n bytes at p
 $fn: h_write_new(path: str, p: ptr, n: uint64, mode: int64) -> bool {
     $var: int64 fd <- $sys_open(h_cstr(path), 131265, mode);

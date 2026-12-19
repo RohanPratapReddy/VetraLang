@@ -1,0 +1,527 @@
+$lang: 6;
+# instrument.vtra : inserts the marks of the profilers and debuggers into a Vetra program, so that no function, line or variable is marked by hand.
+#   instrument_source(source, tool, vlib, path, report, &mut out)   the program with its marks
+# Every function with a body gets an enter mark and an exit mark at each `$ret` and at its end, every statement a line mark, and for the debuggers the
+# integer, bool and str parameters and local variables are reported before each line. `main` is renamed and a new `main` starts the tool, calls it and
+# writes the report to `report` (standard error when empty). A call that ends the process (exit) loses the report, and a return through `?` is not seen.
+$import: ../../../../../tools/vfmt/format::*;
+$import: ../probe_text;
+
+$const: uint64 INSTRUMENT_CALLS <- 1;
+$const: uint64 INSTRUMENT_TREE <- 2;
+$const: uint64 INSTRUMENT_LINES <- 3;
+$const: uint64 INSTRUMENT_MEMORY <- 4;
+$const: uint64 INSTRUMENT_RESOURCE <- 5;
+$const: uint64 INSTRUMENT_PDB <- 6;
+$const: uint64 INSTRUMENT_SNOOP <- 7;
+$const: uint64 INSTRUMENT_DAP <- 8;
+$const: uint64 INSTRUMENT_MAX_FUNCTIONS <- 512;
+
+$const: int64 ERR_INSTRUMENT_BAD_TOOL <- 9801;
+$const: int64 ERR_INSTRUMENT_PARSE <- 9802;
+$const: int64 ERR_INSTRUMENT_NO_MAIN <- 9803;
+$const: int64 ERR_INSTRUMENT_TOO_MANY <- 9804;
+$const: int64 ERR_INSTRUMENT_IO <- 9805;
+$const: int64 ERR_INSTRUMENT_BUILD <- 9806;
+
+$fn:"instrument_tool_id"(&[uint8] name) -> uint64 {
+    $if (instrument_eq(name, "calls")) { $ret INSTRUMENT_CALLS; }
+    $if (instrument_eq(name, "tree")) { $ret INSTRUMENT_TREE; }
+    $if (instrument_eq(name, "lines")) { $ret INSTRUMENT_LINES; }
+    $if (instrument_eq(name, "memory")) { $ret INSTRUMENT_MEMORY; }
+    $if (instrument_eq(name, "resource")) { $ret INSTRUMENT_RESOURCE; }
+    $if (instrument_eq(name, "pdb")) { $ret INSTRUMENT_PDB; }
+    $if (instrument_eq(name, "snoop")) { $ret INSTRUMENT_SNOOP; }
+    $if (instrument_eq(name, "dap")) { $ret INSTRUMENT_DAP; }
+    $ret 0;
+}
+
+$struct:InstrumentEdits {
+    $list[uint64] at;
+    $list[uint64] drop;
+    $list[$list[uint8]] text;
+}
+$struct:InstrumentState {
+    uint64 tool;
+    InstrumentEdits edits;
+    $list[uint64] line;            # per token
+    $list[uint8] path;             # of the source, as a string literal body
+    # the function being instrumented
+    $list[$list[uint8]] var_name;
+    $list[uint64] var_kind;        # 1 unsigned, 2 signed, 3 bool, 4 str
+    uint64 fn_kind;                # of the return type: 0 none, else as var_kind, 5 other
+    $list[uint8] setup;            # statements of the new main that run before the program
+}
+
+# ---- tokens
+$fn:"instrument_is"(&VfFmt f, uint64 i, str word) -> bool {
+    $if (i >= f.kind.len() as uint64) { $ret false; }
+    $var: uint64 a <- f.start[i] as uint64;
+    $if (f.stop[i] as uint64 - a != word.len) { $ret false; }
+    $var: uint64 k <- 0;
+    $while (k < word.len) { $if (f.src[a + k] != word[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+$fn:"instrument_token"(&VfFmt f, uint64 i, &mut $list[uint8] out) -> void {
+    $var: uint64 a <- f.start[i] as uint64;
+    $while (a < f.stop[i] as uint64) { out.push(f.src[a]); a += 1; }
+}
+# the token after i, comments skipped
+$fn:"instrument_next"(&VfFmt f, uint64 i) -> uint64 {
+    i += 1;
+    $while (i < f.kind.len() as uint64 && f.kind[i] == VF_K_CMT) { i += 1; }
+    $ret i;
+}
+$fn:"instrument_opens"(&VfFmt f, uint64 i, uint8 c) -> bool { $ret i < f.kind.len() as uint64 && f.kind[i] == VF_K_OPEN && f.src[f.start[i] as uint64] == c; }
+# past the group that opens at i, else the next token
+$fn:"instrument_skip"(&VfFmt f, uint64 i) -> uint64 {
+    $if (i < f.kind.len() as uint64 && f.kind[i] == VF_K_OPEN && f.mate[i] > 0) { $ret instrument_next(f, f.mate[i] as uint64); }
+    $ret instrument_next(f, i);
+}
+$fn:"instrument_type_kind"(&VfFmt f, uint64 i) -> uint64 {
+    $if (instrument_is(f, i, "uint8") || instrument_is(f, i, "uint16") || instrument_is(f, i, "uint32") || instrument_is(f, i, "uint64")) { $ret 1; }
+    $if (instrument_is(f, i, "int8") || instrument_is(f, i, "int16") || instrument_is(f, i, "int32") || instrument_is(f, i, "int64")) { $ret 2; }
+    $if (instrument_is(f, i, "bool")) { $ret 3; }
+    $if (instrument_is(f, i, "str")) { $ret 4; }
+    $ret 0;
+}
+$fn:"instrument_edit"(&mut InstrumentState s, uint64 at, uint64 drop, &$list[uint8] text) -> void {
+    s.edits.at.push(at); s.edits.drop.push(drop); s.edits.text.push(instrument_copy(text[0:text.len()]));
+}
+
+# ---- hooks
+# name(value) reports for the variables in scope
+$fn:"instrument_variables"(&InstrumentState s, &mut $list[uint8] out) -> void {
+    $var: uint64 i <- 0;
+    $if (s.tool < INSTRUMENT_PDB) { $ret; }
+    $while (i < s.var_name.len() as uint64) {
+        $var: uint64 k <- s.var_kind[i];
+        $if (k == 1) { instrument_text(out, "vi_u(\""); } $elif (k == 2) { instrument_text(out, "vi_i(\""); }
+        $elif (k == 3) { instrument_text(out, "vi_b(\""); } $else { instrument_text(out, "vi_t(\""); }
+        instrument_bytes(out, &s.var_name[i]);
+        instrument_text(out, "\", ");
+        instrument_bytes(out, &s.var_name[i]);
+        $if (k == 1) { instrument_text(out, " as uint64"); } $elif (k == 2) { instrument_text(out, " as int64"); }
+        instrument_text(out, "); ");
+        i += 1;
+    }
+}
+$fn:"instrument_line_mark"(&InstrumentState s, uint64 line, &mut $list[uint8] out) -> void {
+    instrument_variables(s, out);
+    $if (s.tool == INSTRUMENT_LINES) { instrument_text(out, "line_cost_line(&mut vi_s, "); }
+    $elif (s.tool == INSTRUMENT_MEMORY) { instrument_text(out, "memory_line_mark(&mut vi_s, "); }
+    $elif (s.tool == INSTRUMENT_RESOURCE) { instrument_text(out, "line_resource_mark(&mut vi_s, "); }
+    $elif (s.tool == INSTRUMENT_PDB) { instrument_text(out, "vi_step("); }
+    $elif (s.tool == INSTRUMENT_SNOOP) { instrument_text(out, "line_trace_line(&mut vi_s, "); }
+    $elif (s.tool == INSTRUMENT_DAP) { instrument_text(out, "debug_adapter_line(&mut vi_s, "); }
+    $else { $ret; }
+    instrument_u64(out, line);
+    instrument_text(out, "); ");
+}
+$fn:"instrument_exit_mark"(&InstrumentState s, bool has_value, &mut $list[uint8] out) -> void {
+    instrument_variables(s, out);
+    $if (s.tool == INSTRUMENT_CALLS) { instrument_text(out, "call_count_exit(&mut vi_s); "); }
+    $elif (s.tool == INSTRUMENT_TREE) { instrument_text(out, "call_tree_exit(&mut vi_s); "); }
+    $elif (s.tool == INSTRUMENT_LINES) { instrument_text(out, "line_cost_exit(&mut vi_s); "); }
+    $elif (s.tool == INSTRUMENT_DAP) { instrument_text(out, "debug_adapter_exit(&mut vi_s); "); }
+    $elif (s.tool == INSTRUMENT_PDB || s.tool == INSTRUMENT_SNOOP) {
+        $if (has_value && s.fn_kind >= 1 && s.fn_kind <= 3) {
+            $if (s.fn_kind == 1) { instrument_text(out, "$var: $list[uint8] vi_v <- vi_utext(vi_r as uint64); "); }
+            $elif (s.fn_kind == 2) { instrument_text(out, "$var: $list[uint8] vi_v <- vi_itext(vi_r as int64); "); }
+            $else { instrument_text(out, "$var: $list[uint8] vi_v <- vi_btext(vi_r); "); }
+        } $else { instrument_text(out, "$var: $list[uint8] vi_v <- []; "); }
+        $if (s.tool == INSTRUMENT_PDB) { instrument_text(out, "step_debug_exit(&mut vi_s, vi_v[0:vi_v.len()]); "); }
+        $else { instrument_text(out, "line_trace_snoop_exit(&mut vi_s, vi_v[0:vi_v.len()]); "); }
+    }
+}
+$fn:"instrument_enter_mark"(&mut InstrumentState s, &$list[uint8] name, uint64 line, uint64 index, &mut $list[uint8] out) -> void {
+    $if (s.tool == INSTRUMENT_CALLS || s.tool == INSTRUMENT_TREE) {
+        $if (s.tool == INSTRUMENT_CALLS) { instrument_text(out, " call_count_enter(&mut vi_s, \""); } $else { instrument_text(out, " call_tree_enter(&mut vi_s, \""); }
+        instrument_bytes(out, &s.path); out.push(':'); instrument_u64(out, line); out.push('('); instrument_bytes(out, name);
+        instrument_text(out, ")\"); ");
+    } $elif (s.tool == INSTRUMENT_LINES) {
+        instrument_text(out, " line_cost_enter(&mut vi_s, vi_id["); instrument_u64(out, index); instrument_text(out, "]); ");
+        instrument_text(&mut s.setup, "    line_cost_add_function(&mut vi_s, \""); instrument_bytes(&mut s.setup, name); instrument_text(&mut s.setup, "\", \"");
+        instrument_bytes(&mut s.setup, &s.path); instrument_text(&mut s.setup, "\", "); instrument_u64(&mut s.setup, line);
+        instrument_text(&mut s.setup, ", &vi_id["); instrument_u64(&mut s.setup, index); instrument_text(&mut s.setup, "]);\n");
+    } $elif (s.tool == INSTRUMENT_PDB || s.tool == INSTRUMENT_DAP) {
+        $if (s.tool == INSTRUMENT_PDB) {
+            instrument_text(&mut s.setup, "    debug_function(&mut vi_s, \""); instrument_bytes(&mut s.setup, name); instrument_text(&mut s.setup, "\", \"");
+            instrument_bytes(&mut s.setup, &s.path); instrument_text(&mut s.setup, "\", "); instrument_u64(&mut s.setup, line); instrument_text(&mut s.setup, ");\n");
+        }
+        $if (s.tool == INSTRUMENT_PDB) { instrument_text(out, " debug_enter(&mut vi_s, \""); } $else { instrument_text(out, " debug_adapter_enter(&mut vi_s, \""); }
+        instrument_bytes(out, name); instrument_text(out, "\", \""); instrument_bytes(out, &s.path); instrument_text(out, "\", "); instrument_u64(out, line); instrument_text(out, "); ");
+    } $elif (s.tool == INSTRUMENT_SNOOP) {
+        instrument_text(out, " line_trace_snoop_enter(&mut vi_s, \""); instrument_bytes(out, &s.path); instrument_text(out, "\", \""); instrument_bytes(out, name);
+        instrument_text(out, "\", "); instrument_u64(out, line); instrument_text(out, "); ");
+    }
+}
+
+# ---- statements
+# the body that opens at `open`: a line mark before every statement, and the variables it declares are in scope until it closes
+$fn:"instrument_block"(&mut InstrumentState s, &VfFmt f, uint64 open) -> void {
+    $var: uint64 close <- f.mate[open] as uint64;
+    $var: uint64 scope <- s.var_name.len() as uint64;
+    $var: uint64 i <- instrument_next(f, open);
+    $while (i < close) { i <- instrument_statement(s, f, i, close, true); }
+    $while (s.var_name.len() as uint64 > scope) { s.var_name.pop(); s.var_kind.pop(); }
+}
+# the first `{` at this level from i, or `limit`
+$fn:"instrument_brace"(&VfFmt f, uint64 i, uint64 limit) -> uint64 {
+    $while (i < limit) {
+        $if (instrument_opens(f, i, '{')) { $ret i; }
+        i <- instrument_skip(f, i);
+    }
+    $ret limit;
+}
+$fn:"instrument_statement"(&mut InstrumentState s, &VfFmt f, uint64 i, uint64 limit, bool marked) -> uint64 {
+    $var: uint64 b <- 0;
+    $var: uint64 j <- 0;
+    $if (marked) {
+        $var: $list[uint8] mark <- [];
+        instrument_line_mark(&*s, s.line[i], &mut mark);
+        instrument_edit(s, f.start[i] as uint64, 0, &mark);
+    }
+    $if (instrument_opens(f, i, '{')) { instrument_block(s, f, i); $ret instrument_skip(f, i); }
+    $if (instrument_is(f, i, "$if")) {
+        b <- instrument_brace(f, instrument_next(f, i), limit);
+        $if (b == limit) { $ret limit; }
+        instrument_block(s, f, b);
+        j <- instrument_skip(f, b);
+        $while (j < limit && (instrument_is(f, j, "$elif") || instrument_is(f, j, "$else"))) {
+            $var: uint64 after <- instrument_next(f, j);
+            $if (instrument_is(f, after, "$if")) { j <- after; }
+            b <- instrument_brace(f, instrument_next(f, j), limit);
+            $if (b == limit) { $ret limit; }
+            instrument_block(s, f, b);
+            j <- instrument_skip(f, b);
+        }
+        $ret j;
+    }
+    $if (instrument_is(f, i, "$while") || instrument_is(f, i, "$loop") || instrument_is(f, i, "$unsafe") || instrument_is(f, i, "$for")) {
+        b <- instrument_brace(f, instrument_next(f, i), limit);
+        $if (b == limit) { $ret limit; }
+        # the variable of a range loop is an integer
+        $var: uint64 scope <- s.var_name.len() as uint64;
+        $if (instrument_is(f, i, "$for")) {
+            $var: uint64 name <- instrument_next(f, i);
+            $if (instrument_opens(f, name, '(')) { name <- instrument_next(f, name); }
+            j <- name;
+            $while (j < b) { $if (instrument_is(f, j, "..") && f.kind[name] == VF_K_WORD) { $var: $list[uint8] t <- []; instrument_token(f, name, &mut t); s.var_name.push(t); s.var_kind.push(2); $break; } j <- instrument_next(f, j); }
+        }
+        instrument_block(s, f, b);
+        $while (s.var_name.len() as uint64 > scope) { s.var_name.pop(); s.var_kind.pop(); }
+        $ret instrument_skip(f, b);
+    }
+    $if (instrument_is(f, i, "$switch")) {
+        b <- instrument_brace(f, instrument_next(f, i), limit);
+        $if (b == limit) { $ret limit; }
+        $var: uint64 close <- f.mate[b] as uint64;
+        j <- instrument_next(f, b);
+        $while (j < close) {
+            $if (instrument_is(f, j, "$case") || instrument_is(f, j, "else") || instrument_is(f, j, "$default")) {
+                $while (j < close && !(f.kind[j] == VF_K_COLON)) { j <- instrument_skip(f, j); }
+                j <- instrument_next(f, j);
+            } $else { j <- instrument_statement(s, f, j, close, true); }
+        }
+        $ret instrument_skip(f, b);
+    }
+    # a simple statement ends at `;`; a construct with a body and no `;` ends at its brace
+    $var: bool keyword <- f.src[f.start[i] as uint64] == '$' && !instrument_is(f, i, "$var") && !instrument_is(f, i, "$ret") && !instrument_is(f, i, "$const");
+    j <- i;
+    $while (j < limit && f.kind[j] != VF_K_SEMI) {
+        $if (keyword && instrument_opens(f, j, '{')) { $ret instrument_skip(f, j); }
+        j <- instrument_skip(f, j);
+    }
+    $if (instrument_is(f, i, "$var")) {
+        # $var: T name ...;  or  $var: name: T ...;
+        $var: uint64 t <- instrument_next(f, i);
+        $if (t < limit && f.kind[t] == VF_K_COLON) { t <- instrument_next(f, t); }
+        $var: uint64 n <- instrument_next(f, t);
+        $var: uint64 kind <- instrument_type_kind(f, t);
+        $if (n < limit && f.kind[n] == VF_K_COLON) { kind <- instrument_type_kind(f, instrument_next(f, n)); n <- t; }
+        $if (kind != 0 && n < limit && f.kind[n] == VF_K_WORD) {
+            $var: uint64 after <- instrument_next(f, n);
+            $if (n == t || instrument_is(f, after, "<-") || (after < limit && f.kind[after] == VF_K_SEMI)) {
+                $var: $list[uint8] name <- []; instrument_token(f, n, &mut name); s.var_name.push(name); s.var_kind.push(kind);
+            }
+        }
+    }
+    $ret instrument_next(f, j);
+}
+# every `$ret` of the body reports the exit first; a value that needs a call is computed before it
+$fn:"instrument_returns"(&mut InstrumentState s, &VfFmt f, uint64 open, &$list[uint8] ret_type) -> void {
+    $var: uint64 close <- f.mate[open] as uint64;
+    $var: uint64 i <- instrument_next(f, open);
+    $while (i < close) {
+        $if (instrument_is(f, i, "$ret")) {
+            $var: uint64 e <- instrument_next(f, i);
+            $var: uint64 j <- e;
+            $var: bool calls <- false;
+            $while (j < close && f.kind[j] != VF_K_SEMI) {
+                $if (f.kind[j] == VF_K_OPEN) {
+                    $var: uint64 k <- j;
+                    $while (k <= f.mate[j] as uint64) { $if (instrument_opens(f, k, '(')) { calls <- true; } k += 1; }
+                }
+                j <- instrument_skip(f, j);
+            }
+            $var: bool value <- j != e;
+            $var: $list[uint8] head <- [];
+            $var: $list[uint8] tail <- [];
+            # the values of the variables are read inside these braces
+            $var: bool keep <- value && (calls || s.fn_kind >= 1 && s.fn_kind <= 3);
+            instrument_text(&mut head, "{ ");
+            $if (keep) {
+                instrument_text(&mut head, "$var: "); instrument_bytes(&mut head, ret_type); instrument_text(&mut head, " vi_r <- ");
+                instrument_edit(s, f.start[i] as uint64, f.stop[i] as uint64 - f.start[i] as uint64, &head);
+                instrument_text(&mut tail, " "); instrument_exit_mark(&*s, true, &mut tail); instrument_text(&mut tail, "$ret vi_r; }");
+                instrument_edit(s, f.stop[j] as uint64, 0, &tail);
+            } $else {
+                instrument_exit_mark(&*s, false, &mut head);
+                instrument_edit(s, f.start[i] as uint64, 0, &head);
+                instrument_text(&mut tail, " }");
+                instrument_edit(s, f.stop[j] as uint64, 0, &tail);
+            }
+            i <- j;
+        }
+        i <- instrument_next(f, i);
+    }
+}
+# the body of the function declared at token i (`$fn`), or 0 when it has none; main is renamed
+$fn:"instrument_function"(&mut InstrumentState s, &VfFmt f, uint64 i, uint64 index, &mut $list[uint8] main_params, &mut $list[uint8] main_args, &mut $list[uint8] main_ret, &bool found_main) -> uint64 {
+    $var: uint64 n <- f.kind.len() as uint64;
+    $var: uint64 j <- instrument_next(f, i);
+    $if (j >= n || f.kind[j] != VF_K_COLON) { $ret 0; }
+    j <- instrument_next(f, j);
+    $if (j >= n) { $ret 0; }
+    $var: $list[uint8] name <- [];
+    instrument_token(f, j, &mut name);
+    $if (f.kind[j] == VF_K_STR && name.len() >= 2) { $var: $list[uint8] inner <- instrument_copy(name[1:name.len() - 1]); name <- inner; }
+    $var: uint64 name_at <- j;
+    j <- instrument_next(f, j);
+    $while (j < n && !instrument_opens(f, j, '(') && f.kind[j] != VF_K_SEMI) { j <- instrument_skip(f, j); }
+    $if (!instrument_opens(f, j, '(')) { $ret 0; }
+    $var: uint64 params <- j;
+    j <- instrument_skip(f, j);
+    $var: uint64 arrow <- 0;
+    $while (j < n && !instrument_opens(f, j, '{') && f.kind[j] != VF_K_SEMI) {
+        $if (instrument_is(f, j, "->")) { arrow <- j; }
+        j <- instrument_skip(f, j);
+    }
+    $if (!instrument_opens(f, j, '{') || f.mate[j] <= 0) { $ret 0; }
+    $var: uint64 body <- j;
+    # the parameters: `name: T` or `T name`
+    $var: uint64 p <- instrument_next(f, params);
+    $var: uint64 end <- f.mate[params] as uint64;
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[uint64] kinds <- [];
+    $while (p < end) {
+        $var: uint64 first <- p;
+        $var: uint64 last <- p;
+        $var: uint64 colon <- 0;
+        $while (p < end && f.kind[p] != VF_K_COMMA) { $if (f.kind[p] == VF_K_COLON) { colon <- p; } last <- p; p <- instrument_skip(f, p); }
+        $var: uint64 at <- last;
+        $var: uint64 kind <- instrument_type_kind(f, first);
+        $if (colon != 0) { at <- first; kind <- instrument_type_kind(f, instrument_next(f, colon)); $if (instrument_next(f, instrument_next(f, colon)) != p) { kind <- 0; } }
+        $elif (instrument_next(f, first) != last) { kind <- 0; }
+        $var: $list[uint8] t <- [];
+        instrument_token(f, at, &mut t);
+        names.push(t); kinds.push(kind);
+        p <- instrument_next(f, p);
+    }
+    $var: $list[uint8] ret_type <- [];
+    s.fn_kind <- 0;
+    $if (arrow != 0) {
+        $var: uint64 a <- f.start[instrument_next(f, arrow)] as uint64;
+        $var: uint64 z <- f.start[body] as uint64;
+        $while (a < z) { ret_type.push(f.src[a]); a += 1; }
+        $while (ret_type.len() > 0 && (ret_type[ret_type.len() - 1] == 32 || ret_type[ret_type.len() - 1] == 10)) { ret_type.pop(); }
+        s.fn_kind <- instrument_type_kind(f, instrument_next(f, arrow));
+        $if (s.fn_kind == 0 || instrument_next(f, instrument_next(f, arrow)) != body) { s.fn_kind <- 5; }
+        $if (instrument_eq(ret_type[0:ret_type.len()], "void") || instrument_eq(ret_type[0:ret_type.len()], "()")) { s.fn_kind <- 0; }
+    }
+    $var: bool is_main <- instrument_eq(name[0:name.len()], "main");
+    $if (is_main) {
+        $var: $list[uint8] renamed <- [];
+        $if (f.kind[name_at] == VF_K_STR) { instrument_text(&mut renamed, "\"vi_user_main\""); } $else { instrument_text(&mut renamed, "vi_user_main"); }
+        instrument_edit(s, f.start[name_at] as uint64, f.stop[name_at] as uint64 - f.start[name_at] as uint64, &renamed);
+        $var: uint64 a <- f.stop[params] as uint64;
+        $while (a < f.start[end] as uint64) { main_params.push(f.src[a]); a += 1; }
+        $var: uint64 k <- 0;
+        $while (k < names.len() as uint64) { $if (k > 0) { instrument_text(main_args, ", "); } instrument_bytes(main_args, &names[k]); k += 1; }
+        $if (s.fn_kind != 0) { instrument_bytes(main_ret, &ret_type); }
+        *found_main <- true;
+    }
+    # enter mark, the parameters in scope, the statements, the returns and the end
+    $var: uint64 k <- 0;
+    $while (k < kinds.len() as uint64) { $if (kinds[k] != 0) { s.var_name.push(instrument_copy(names[k][0:names[k].len()])); s.var_kind.push(kinds[k]); } k += 1; }
+    $var: $list[uint8] enter <- [];
+    instrument_enter_mark(s, &name, s.line[i], index, &mut enter);
+    instrument_edit(s, f.stop[body] as uint64, 0, &enter);
+    instrument_block(s, f, body);
+    instrument_returns(s, f, body, &ret_type);
+    # the last statement of the body
+    $var: uint64 q <- instrument_next(f, body);
+    $var: bool ends_in_ret <- false;
+    $var: uint64 close <- f.mate[body] as uint64;
+    $while (q < close) {
+        ends_in_ret <- instrument_is(f, q, "$ret");
+        $if (ends_in_ret) { $while (q < close && f.kind[q] != VF_K_SEMI) { q <- instrument_skip(f, q); } }
+        q <- instrument_skip(f, q);
+    }
+    $if (s.fn_kind == 0 && !ends_in_ret) {
+        $var: $list[uint8] leave <- [];
+        instrument_exit_mark(&*s, false, &mut leave);
+        instrument_edit(s, f.start[close] as uint64, 0, &leave);
+    }
+    $while (s.var_name.len() > 0) { s.var_name.pop(); s.var_kind.pop(); }
+    $ret body;
+}
+
+# ---- the whole program
+$fn:"instrument_import"(&mut $list[uint8] out, &[uint8] vlib, str tail) -> void {
+    $var: uint64 i <- 0;
+    instrument_text(out, "$import: ");
+    $while (i < vlib.len()) { out.push(vlib[i]); i += 1; }
+    instrument_text(out, tail);
+    instrument_text(out, "\n");
+}
+$fn:"instrument_header"(uint64 tool, &[uint8] vlib, &mut $list[uint8] out) -> void {
+    $if (tool <= INSTRUMENT_RESOURCE) { instrument_import(out, vlib, "/stdlib/devtools/profiler/vpi;"); }
+    $else { instrument_import(out, vlib, "/stdlib/devtools/debugger/vpi;"); }
+    instrument_import(out, vlib, "/../../tools/tool_support/host_io::*;");
+    $if (tool == INSTRUMENT_CALLS) { instrument_text(out, "$var: CallStats vi_s;\n"); }
+    $elif (tool == INSTRUMENT_TREE) { instrument_text(out, "$var: CallTree vi_s;\n"); }
+    $elif (tool == INSTRUMENT_LINES) { instrument_text(out, "$var: LineProfile vi_s;\n$var: Arr[uint64:512] vi_id;\n"); }
+    $elif (tool == INSTRUMENT_MEMORY) { instrument_text(out, "$var: MemoryLineProfile vi_s;\n"); }
+    $elif (tool == INSTRUMENT_RESOURCE) { instrument_text(out, "$var: LineResource vi_s;\n"); }
+    $elif (tool == INSTRUMENT_PDB) { instrument_text(out, "$var: DebugSession vi_s;\n$fn: vi_step(line: uint64) -> void { $if (step_debug_line(&mut vi_s, line) == 1) { debug_flush(&mut vi_s); $sys_call(231, 0); } }\n"); }
+    $elif (tool == INSTRUMENT_SNOOP) { instrument_text(out, "$var: LineTrace vi_s;\n"); }
+    $else { instrument_text(out, "$var: DebugAdapter vi_s;\n"); }
+    $if (tool >= INSTRUMENT_PDB) {
+        instrument_text(out, "$fn: vi_digits(v: uint64, out: &mut $list[uint8]) -> void { $if (v >= 10) { vi_digits(v // 10, out); } out.push('0' + (v % 10) as uint8); }\n");
+        instrument_text(out, "$fn: vi_utext(v: uint64) -> $list[uint8] { $var: $list[uint8] o <- []; vi_digits(v, &mut o); $ret o; }\n");
+        instrument_text(out, "$fn: vi_itext(v: int64) -> $list[uint8] { $var: $list[uint8] o <- []; $if (v < 0) { o.push('-'); vi_digits((0 -% (v as uint64)), &mut o); } $else { vi_digits(v as uint64, &mut o); } $ret o; }\n");
+        instrument_text(out, "$fn: vi_btext(v: bool) -> $list[uint8] { $if (v) { $ret h_bytes(\"true\"); } $ret h_bytes(\"false\"); }\n");
+        $var: str set <- "debug_var(&mut vi_s, name, ";
+        $if (tool == INSTRUMENT_SNOOP) { set <- "line_trace_var(&mut vi_s, name, "; }
+        $elif (tool == INSTRUMENT_DAP) { set <- "debug_adapter_var(&mut vi_s, name, "; }
+        instrument_text(out, "$fn: vi_u(name: str, v: uint64) -> void { $var: $list[uint8] t <- vi_utext(v); "); instrument_text(out, set); instrument_text(out, "t[0:t.len()]); }\n");
+        instrument_text(out, "$fn: vi_i(name: str, v: int64) -> void { $var: $list[uint8] t <- vi_itext(v); "); instrument_text(out, set); instrument_text(out, "t[0:t.len()]); }\n");
+        instrument_text(out, "$fn: vi_b(name: str, v: bool) -> void { $var: $list[uint8] t <- vi_btext(v); "); instrument_text(out, set); instrument_text(out, "t[0:t.len()]); }\n");
+        instrument_text(out, "$fn: vi_t(name: str, v: str) -> void { "); instrument_text(out, set); instrument_text(out, "v); }\n");
+    }
+}
+$fn:"instrument_footer"(&InstrumentState s, &$list[uint8] params, &$list[uint8] args, &$list[uint8] ret_type, &$list[uint8] report, &mut $list[uint8] out) -> void {
+    $var: uint64 tool <- s.tool;
+    instrument_text(out, "\n$fn: main("); instrument_bytes(out, params); instrument_text(out, ")");
+    $if (ret_type.len() > 0) { instrument_text(out, " -> "); instrument_bytes(out, ret_type); }
+    instrument_text(out, " {\n");
+    instrument_bytes(out, &s.setup);
+    $if (tool == INSTRUMENT_CALLS) { instrument_text(out, "    call_count_enable(&mut vi_s);\n"); }
+    $elif (tool == INSTRUMENT_TREE) { instrument_text(out, "    call_tree_start(&mut vi_s);\n"); }
+    $elif (tool == INSTRUMENT_LINES) { instrument_text(out, "    line_cost_enable(&mut vi_s);\n"); }
+    $elif (tool == INSTRUMENT_RESOURCE) { instrument_text(out, "    line_resource_start(&mut vi_s);\n"); }
+    $elif (tool == INSTRUMENT_PDB) { instrument_text(out, "    debug_open(&mut vi_s);\n    step_debug_set_trace(&mut vi_s);\n"); }
+    $elif (tool == INSTRUMENT_SNOOP) { instrument_text(out, "    line_trace_snoop(&mut vi_s, \""); instrument_bytes(out, report); instrument_text(out, "\", 64);\n"); }
+    $elif (tool == INSTRUMENT_DAP) {
+        instrument_text(out, "    $if (debug_adapter_listen(&mut vi_s, \"127.0.0.1:0\") != 0) { $sys_call(231, 111); }\n");
+        instrument_text(out, "    $var: $list[uint8] vi_p <- vi_utext(vi_s.port);\n");
+        $if (report.len() > 0) { instrument_text(out, "    h_write_atomic(\""); instrument_bytes(out, report); instrument_text(out, "\", &vi_p, 420);\n"); }
+        instrument_text(out, "    $var: $list[uint8] vi_m <- h_bytes(\"debug adapter listening on 127.0.0.1:\");\n    h_write_fd(2, vi_m.data, vi_m.len());\n    h_write_fd(2, vi_p.data, vi_p.len());\n");
+        instrument_text(out, "    $if (debug_adapter_wait_for_client(&mut vi_s, 120000) != 0) { $sys_call(231, 111); }\n");
+    }
+    $if (ret_type.len() > 0) { instrument_text(out, "    $var: "); instrument_bytes(out, ret_type); instrument_text(out, " vi_rc <- "); } $else { instrument_text(out, "    "); }
+    instrument_text(out, "vi_user_main("); instrument_bytes(out, args); instrument_text(out, ");\n");
+    $if (tool == INSTRUMENT_PDB) { instrument_text(out, "    debug_flush(&mut vi_s);\n"); }
+    $elif (tool == INSTRUMENT_SNOOP) { instrument_text(out, "    line_trace_flush(&mut vi_s);\n"); }
+    $elif (tool == INSTRUMENT_DAP) { instrument_text(out, "    debug_adapter_close(&mut vi_s);\n"); }
+    $else {
+        instrument_text(out, "    $var: $list[uint8] vi_o <- [];\n");
+        $if (tool == INSTRUMENT_CALLS) { instrument_text(out, "    call_count_print_stats(&vi_s, CALL_COUNT_SORT_CUMULATIVE, &mut vi_o);\n"); }
+        $elif (tool == INSTRUMENT_TREE) {
+            instrument_text(out, "    call_tree_stop(&mut vi_s);\n");
+            $if (instrument_ends(report, ".html")) { instrument_text(out, "    call_tree_output_html(&vi_s, 0, &mut vi_o);\n"); }
+            $elif (instrument_ends(report, ".json")) { instrument_text(out, "    call_tree_output_viewer_json(&vi_s, &mut vi_o);\n"); }
+            $else { instrument_text(out, "    call_tree_output_text(&vi_s, 0, &mut vi_o);\n"); }
+        }
+        $elif (tool == INSTRUMENT_LINES) { instrument_text(out, "    line_cost_print_stats(&vi_s, &mut vi_o);\n"); }
+        $elif (tool == INSTRUMENT_MEMORY) { instrument_text(out, "    memory_line_finish(&mut vi_s);\n    memory_line_show_results(&vi_s, \""); instrument_bytes(out, &s.path); instrument_text(out, "\", &mut vi_o);\n"); }
+        $else {
+            instrument_text(out, "    line_resource_stop(&mut vi_s);\n");
+            $var: str render <- "line_resource_render_text";
+            $if (instrument_ends(report, ".html")) { render <- "line_resource_render_html"; }
+            $elif (instrument_ends(report, ".json")) { render <- "line_resource_render_json"; }
+            instrument_text(out, "    "); instrument_text(out, render); instrument_text(out, "(&vi_s, \""); instrument_bytes(out, &s.path); instrument_text(out, "\", &mut vi_o);\n");
+        }
+        # a .stats (calls) or .lprof (lines) report is the file the library loads again, not the printed table
+        $if (tool == INSTRUMENT_CALLS && instrument_ends(report, ".stats")) { instrument_text(out, "    call_count_dump_stats(&vi_s, \""); instrument_bytes(out, report); instrument_text(out, "\");\n"); }
+        $elif (tool == INSTRUMENT_LINES && instrument_ends(report, ".lprof")) { instrument_text(out, "    line_cost_dump_stats(&vi_s, \""); instrument_bytes(out, report); instrument_text(out, "\");\n"); }
+        $elif (report.len() > 0) { instrument_text(out, "    h_write_atomic(\""); instrument_bytes(out, report); instrument_text(out, "\", &vi_o, 420);\n"); }
+        $else { instrument_text(out, "    h_write_fd(2, vi_o.data, vi_o.len());\n"); }
+    }
+    $if (ret_type.len() > 0) { instrument_text(out, "    $ret vi_rc;\n"); }
+    instrument_text(out, "}\n");
+}
+# `path` is the name the reports and the debugger use to read the source; vlib the folder of this library; report a file or empty
+$fn:"instrument_source"(&$list[uint8] source, uint64 tool, &[uint8] vlib, &[uint8] path, &[uint8] report, &mut $list[uint8] out) -> int64 {
+    $var: InstrumentState s;
+    $var: VfFmt f <- vf_new(instrument_copy(source[0:source.len()]), 0);
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 line <- 1;
+    $var: uint64 index <- 0;
+    $var: uint64 header <- 0;
+    $var: bool main <- false;
+    $var: $list[uint8] params <- [];
+    $var: $list[uint8] args <- [];
+    $var: $list[uint8] ret_type <- [];
+    $var: $list[uint8] rep <- [];
+    $if (tool < INSTRUMENT_CALLS || tool > INSTRUMENT_DAP) { $ret ERR_INSTRUMENT_BAD_TOOL; }
+    s.tool <- tool;
+    instrument_escape(&mut s.path, path);
+    instrument_escape(&mut rep, report);
+    $if (!vf_scan(&mut f)) { $ret ERR_INSTRUMENT_PARSE; }
+    $if (!vf_match_pairs(&mut f)) { $ret ERR_INSTRUMENT_PARSE; }
+    $while (i < f.kind.len() as uint64) {
+        $while (at < f.start[i] as uint64) { $if (f.src[at] == 10) { line += 1; } at += 1; }
+        s.line.push(line);
+        i += 1;
+    }
+    # the imports go after the `$lang` statement
+    $if (instrument_is(&f, 0, "$lang")) {
+        i <- 0;
+        $while (i < f.kind.len() as uint64 && f.kind[i] != VF_K_SEMI) { i += 1; }
+        $if (i < f.kind.len() as uint64) { header <- f.stop[i] as uint64; }
+    }
+    i <- 0;
+    $while (i < f.kind.len() as uint64) {
+        $if (instrument_is(&f, i, "$fn") && !(i > 0 && (instrument_is(&f, i - 1, "$const") || instrument_is(&f, i - 1, "$extern")))) {
+            $if (index >= INSTRUMENT_MAX_FUNCTIONS) { $ret ERR_INSTRUMENT_TOO_MANY; }
+            $var: uint64 body <- instrument_function(&mut s, &f, i, index, &mut params, &mut args, &mut ret_type, &main);
+            $if (body != 0) { index += 1; i <- f.mate[body] as uint64; }
+        }
+        i += 1;
+    }
+    $if (!main) { $ret ERR_INSTRUMENT_NO_MAIN; }
+    # the edits in the order of their places; equal places keep the order they were made in
+    $var: $list[uint64] order <- [];
+    i <- 0;
+    $while (i < s.edits.at.len() as uint64) { order.push(i); i += 1; }
+    instrument_sort(&mut order, &s.edits.at);
+    at <- 0;
+    $while (at < header) { out.push(f.src[at]); at += 1; }
+    out.push(10);
+    instrument_header(tool, vlib, out);
+    i <- 0;
+    $while (i < order.len() as uint64) {
+        $var: uint64 e <- order[i];
+        $while (at < s.edits.at[e]) { out.push(f.src[at]); at += 1; }
+        instrument_bytes(out, &s.edits.text[e]);
+        at <- at + s.edits.drop[e];
+        i += 1;
+    }
+    $while (at < f.src.len() as uint64) { out.push(f.src[at]); at += 1; }
+    instrument_footer(&s, &params, &args, &ret_type, &rep, out);
+    $ret 0;
+}
