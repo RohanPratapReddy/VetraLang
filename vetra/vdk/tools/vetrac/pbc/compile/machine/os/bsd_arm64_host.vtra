@@ -2,7 +2,7 @@
 # The host operations (shared/container/vir.vtra) on FreeBSD, NetBSD and OpenBSD on ARM64. WRITTEN, NEVER RUN ON ANY OF THEM (no runner of these systems exists in CI): the
 # calls and the values are those of the x86-64 versions (freebsd_host, netbsd_host, openbsd_host), which CI runs, and only the way into the kernel (bsd_arm64) differs.
 # Here: thread id, yield, wait, wake, thread end, the names of a thread, the affinity of a thread, the cpus of the process, and the start of a thread on FreeBSD (thr_new) and OpenBSD
-# (__tfork). Not here: the start of a thread on NetBSD, and the signal operations; those are refused by name (a warning at build time and a trap at run time).
+# (__tfork). The signal operations and the start of a thread on NetBSD follow the layouts of that system from memory of its sources (the context offsets and the register that holds the saved context in a handler return path are the least certain).
 
 # a system call of the target by its own number: the number for FreeBSD, NetBSD and OpenBSD, then the error check
 $fn: ba_sys(ptr cx, int64 fb, int64 nb, int64 ob) -> void {
@@ -34,8 +34,55 @@ $fn: ba_cpu_count_mask(ptr cx, ptr args) -> void {
     ai(cx, 0xF9000002);
     a_const(cx, 0, 8);
 }
+# the signal operations: the number is the Linux one, turned into the system's own by the table of bsd_signals; the record is the one of "sigaction": FreeBSD takes the handler,
+# the flags and a 16 byte mask, OpenBSD the handler, a 4 byte mask and the flags, NetBSD the handler, a 16 byte mask and the flags, with a return path of the program's own
+$fn: ba_signal(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == HOST_SIGNAL_NUMBER) { mac_a_signal(cx, r, imm); $ret; }
+    a_ld(cx, 0, rd(args, 0));
+    $var: int64 none <- bsd_a_to_host(cx);
+    ai(cx, 0xD100C3FF);
+    $if (imm == HOST_SIGNAL_SET) {
+        a_ld(cx, 9, rd(args, 8));
+        ai(cx, 0xF90003E9); ai(cx, 0xF90007FF); ai(cx, 0xF9000BFF); ai(cx, 0xF9000FFF);
+        ai(cx, 0x5280004A);
+        $if (target_fbsd(cx)) { ai(cx, 0xB9000BEA); }
+        $if (target_obsd(cx)) { ai(cx, 0xB9000FEA); }
+        $if (target_nbsd(cx)) { ai(cx, 0xB9001BEA); }
+        ai(cx, 0x910003E1); a_const(cx, 2, 0);
+    } $else {
+        ai(cx, 0xF90003FF); ai(cx, 0xF90007FF);
+        a_const(cx, 1, 0); ai(cx, 0x910003E2);
+    }
+    $if (target_nbsd(cx)) {
+        # the return path of a handler: the kernel keeps the saved context in x19; it goes to setcontext, and the process ends if that returns
+        $var: int64 over <- a_fwd(cx, 0x14000000);
+        $var: int64 tramp <- x_pos(cx);
+        ai(cx, 0xAA1303E0);
+        ab_trap(cx, 308);
+        a_const(cx, 0, 0 - 1);
+        ab_trap(cx, 1);
+        a_here(cx, over);
+        $var: int64 off <- tramp - x_pos(cx);
+        ai(cx, 0x10000003 | ((off & 3) <&s 29) | (((off >&s 2) & 0x7FFFF) <&s 5));
+        a_const(cx, 4, 2);
+        ab_trap(cx, 340); ab_check(cx);
+    } $else $if (target_fbsd(cx)) { ab_trap(cx, 416); ab_check(cx); } $else { ab_trap(cx, 46); ab_check(cx); }
+    $if (imm == HOST_SIGNAL_GET) {
+        $var: int64 failed <- a_fwd(cx, 0xB5000000);
+        ai(cx, 0xF94003E9); a_ld(cx, 10, rd(args, 8)); ai(cx, 0xF9000149);
+        a_here(cx, failed);
+    }
+    ai(cx, 0x9100C3FF);
+    $var: int64 done <- a_fwd(cx, 0x14000000);
+    a_here(cx, none);
+    a_const(cx, 0, 0 - 22);
+    a_here(cx, done);
+    a_st(cx, rd(r, 16)); $ret;
+}
 $fn: bsd_a_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == HOST_SIGNAL_SET || imm == HOST_SIGNAL_GET || imm == HOST_SIGNAL_NUMBER) { ba_signal(cx, r, imm); $ret; }
     $if (imm == HOST_THREAD_ID) { ab_call(cx, 186, rd(r, 48)); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_YIELD) { ab_call(cx, 24, rd(r, 48)); a_st(cx, rd(r, 16)); $ret; }
     $if (imm == HOST_THREAD_EXIT) { a_const(cx, 0, 0); ba_sys(cx, 431, 310, 302); a_st(cx, rd(r, 16)); $ret; }
@@ -149,6 +196,45 @@ $fn: bsd_a_host(ptr cx, ptr r, int64 imm) -> void {
         ab_trap(cx, 455); ab_check(cx);
         ai(cx, 0x9101C3FF);
         # the answer is 1: the thread may have ended and cleared its id word already, so the word is not read
+        $var: int64 failed <- a_fwd(cx, 0xB5000000);
+        a_const(cx, 0, 1);
+        a_here(cx, failed);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_START && target_nbsd(cx)) {
+        # _lwp_create from a context that getcontext filled in and that gets the start routine (pc), a stack (sp) and the record of the entry (x0)
+        a_b(cx, 0);
+        $var: int64 over <- x_pos(cx) - 4;
+        $var: int64 stub <- x_pos(cx);
+        ai(cx, 0xF9400009);
+        ai(cx, 0xF9400801);
+        ai(cx, 0xF9400400);
+        ai(cx, 0xD10043FF); ai(cx, 0xF90003E1);
+        ai(cx, 0xD63F0120);
+        ai(cx, 0xF94003E1); ai(cx, 0x910043FF);
+        ai(cx, 0xF900003F);
+        ai(cx, 0xAA0103E0);
+        a_const(cx, 1, 1); a_const(cx, 2, 0x7FFFFFFF); a_const(cx, 3, 0); a_const(cx, 4, 0); a_const(cx, 5, 0);
+        ab_trap(cx, 166);
+        ab_trap(cx, 310);
+        ai(cx, 0xD4200000);
+        a_here(cx, over);
+        ai(cx, 0xD11003FF);
+        ai(cx, 0x910003E0);
+        ab_trap(cx, 307); ab_check(cx);
+        a_ld(cx, 1, rd(args, 16)); ai(cx, 0xD1008021);
+        a_ld(cx, 0, rd(args, 0)); ai(cx, 0xF9000020);
+        a_ld(cx, 0, rd(args, 8)); ai(cx, 0xF9000420);
+        a_ld(cx, 0, rd(args, 24)); ai(cx, 0xF9000820);
+        ai(cx, 0x528000A9); ai(cx, 0xB90003E9);
+        ai(cx, 0xF90023E1);
+        ai(cx, 0xF9009FE1);
+        $var: int64 off <- stub - x_pos(cx);
+        ai(cx, 0x10000009 | ((off & 3) <&s 29) | (((off >&s 2) & 0x7FFFF) <&s 5));
+        ai(cx, 0xF900A3E9);
+        ai(cx, 0x910003E0); a_const(cx, 1, 0x40); a_ld(cx, 2, rd(args, 24));
+        ab_trap(cx, 309); ab_check(cx);
+        ai(cx, 0x911003FF);
         $var: int64 failed <- a_fwd(cx, 0xB5000000);
         a_const(cx, 0, 1);
         a_here(cx, failed);
