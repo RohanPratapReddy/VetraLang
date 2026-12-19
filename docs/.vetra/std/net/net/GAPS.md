@@ -5,13 +5,14 @@ Rigorous tests still to write: IPv4 and IPv6 parse corpora (Python `ipaddress` a
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 2.1 IP addressing | subset | parse, RFC 5952 format, classification, CIDR network, contains, overlaps, netmask, socket addresses; no `hosts`, `subnets`, `supernet` iterators (see net_automation ipnet); mapped addresses print in hex form |
-| 2.2 TCP, 2.3 UDP, 2.4 Unix sockets | subset | `loopback`: in-memory hub, byte pipes, async client and server, handler trait, `NetResult[T]`; socket listen, bind, shutdown, close, resolve for literals are real state logic; open, connect, accept, send, recv, TLS wrap, interface listing are real over the OS; QUIC is not built |
+| 2.2 TCP, 2.3 UDP, 2.4 Unix sockets | subset | `loopback`: in-memory hub, byte pipes, async client and server, handler trait, `NetResult[T]`; socket listen, bind, shutdown, close, resolve for literals are real state logic; open, connect, accept, send, recv, TLS wrap, interface listing are real over the OS; QUIC is in `http_client/quic.vtra` (client only) |
 | RTT timer | done | `net_rtt_*` float64 RFC 6298 |
 | 2.5 DNS | subset | name rules, wire encode and decode with compression, query builder, response header and record walker, A and AAAA rdata, reverse names, type table; no resolver, no cache, no DNSSEC |
 | 2.6 interfaces and routes | blocked | stub |
 | 2.7 constants | subset | families and socket kinds; option and message flag constants are not defined |
 | 2B TLS, 2C to 2E socket, Twisted, Scapy | blocked | `net_tls_wrap` stub only |
-| 3 DPDK and AF_XDP, 4 QUIC, 5 netpoller | blocked | `net_quic_connect` answers the platform error (QUIC transport, loss recovery and its TLS hook are not built; the TLS engine has no quic_tls_step); DPDK and AF_XDP need privileged devices; no netpoller |
+| 3 DPDK and AF_XDP, 5 netpoller | blocked | DPDK and AF_XDP need privileged devices; no netpoller |
+| 4 QUIC | subset | `quic.vtra`: version 1 client with Retry, loss recovery, NewReno, both flow control levels, key update; not built: server, 0-RTT, resumption, migration, path MTU probing, ECN |
 | 8.1 error taxonomy | subset | NetError band complete; QuicError and DpdkError bands not defined |
 
 | constant tables (socket_constants:socket) | vars | built | data tables added by the constants pass |
@@ -35,8 +36,8 @@ Rigorous tests still to write: RFC 3986 section 5.4 full vector table plus the a
 | 7.6 caching | subset | Cache-Control parse, current age, freshness lifetime; no store, no Vary, no revalidation |
 | 7.7 authentication | subset | Basic; Digest, Bearer flows and NTLM blocked (MD5 not imported here) |
 | 7.8 compression, charset, multipart, URLs | subset | URL parts, `hc_param_get` for charset and boundary; compression and multipart blocked; percent coding is `$sc::encoding` |
-| 7.9 HTTP/2 | subset | `h2.vtra` (protocol engine) and `h2_session.vtra`: ALPN h2 and h2c prior knowledge, direct or through a proxy, many streams at once, both flow control windows, CONTINUATION, trailers, GOAWAY and RST_STREAM with `h2_retryable`, abuse limits; not built: automatic reissue (retry, HTTP_1_1_REQUIRED), connection coalescing and 421, priority, streaming bodies, the reset rate is capped per connection rather than per second |
-| 7.10 HTTP/3, 7.11 Happy Eyeballs | blocked | not built: HTTP/3 needs QUIC; `hc_h3_open` does not exist |
+| 7.9 HTTP/2 | subset | `h2.vtra` (protocol engine), `h2_session.vtra` and `client.vtra`: ALPN h2 with HTTP/1.1 fallback and h2c, direct or through a proxy, many streams, flow control, streaming bodies both ways, RFC 9218 priorities, automatic reissue (REFUSED_STREAM, GOAWAY, HTTP_1_1_REQUIRED, 421, 429 and 502 to 504), connection reuse across host names; the reset rate is capped per connection rather than per second |
+| 7.10 HTTP/3, 7.11 Happy Eyeballs | subset | `h3.vtra` over `quic.vtra`, with QPACK without a dynamic table; Happy Eyeballs for TCP in `socket/core.vtra` with the resolver of `resolver.vtra`; see the limits below |
 | 7.12 WebSocket | subset | accept key, frame write and read with masking (`client`) |
 | 8 pool | done | `client`: four slot pool, async fetch future; fingerprint machine blocked |
 | 10 error taxonomy | done | all 30 codes and names |
@@ -90,11 +91,11 @@ Built: version exchange, algorithm lists, curve25519-sha256 key exchange with th
 
 Not built: interactive shells and pseudo terminals (so no prompt driven Netmiko sessions: `na_run_command` still strips the prompt of the mock device), SFTP, port forwarding, agent forwarding, keyboard interactive authentication, RSA and ECDSA keys, certificates, chacha20-poly1305 and the GCM ciphers, curve448, ecdh-nistp, diffie-hellman groups, sha1 macs, compression, re-keying during a session (a server that asks for it is not answered), known_hosts file parsing, encrypted or OpenSSH-format private key files (the Ed25519 key is passed as its 32 byte seed), IPv6 and host names (the socket layer takes dotted IPv4 or `localhost`), keep-alives. A packet's AES key schedule is recomputed for every packet (slow for bulk data: 300 KB took well under a second here, not tuned).
 
-## HTTP/2 and proxies (tests `tests/vdk/vlib_run/http_h2_proxy_test.vtra` with `data/http_h2_proxy_check.py`, and `http_h2_engine_test.vtra`)
+## HTTP/2, HTTP/3 and proxies
 
-Checked against node's HTTP/1.1, HTTP/2, CONNECT and forward servers and SOCKS servers in the test (59 cases), and against hostile and damaged server bytes. Limits:
+Tests in `tests/vdk/vlib_run`: `http_h2_proxy_test.vtra` with `data/http_h2_proxy_check.py` (node's HTTP/1.1, HTTP/2 and CONNECT servers, forward and SOCKS proxies, 87 cases), `http_h2_engine_test.vtra` (hostile and damaged bytes, priorities, flow control), `net_resolver_test.vtra` with `data/net_resolver_check.py` (12 cases), and `http_h3_test.vtra` with `data/http_h3_check.py` (OpenSSL's QUIC server, directly, with Retry and through a relay that loses, duplicates and reorders datagrams, 28 cases). Limits:
 
-- Receiving over AES-GCM is about 170 KB/s (the AES S-box is computed bit by bit in `crypto/primitives`); ChaCha20-Poly1305 is many times faster, but the server picks the suite.
-- One TLS connection is driven at a time (one more for TLS inside an HTTPS proxy).
-- The compiler does not free lists held by a struct that is returned or is an element of a list; each request and response leaves some tens of KB behind until the process ends.
-- Host names resolve as for direct connections: addresses, `localhost` and `/etc/hosts` only.
+- One TCP TLS connection is driven at a time (one more for TLS inside an HTTPS proxy), and one QUIC connection.
+- HTTP/3 is used through `hc_h3_fetch` and the other `hc_h3_*` functions; `HcClient` does not switch to it from `Alt-Svc`, and it does not go through proxies. It has no priorities, and Happy Eyeballs does not apply to it (addresses are tried one after another).
+- AES-GCM in vlib is constant-time software: about 2 MB/s receiving. ChaCha20-Poly1305 is faster, but the server picks the suite.
+- The compiler does not free lists held by a struct that is returned or is an element of a list. These libraries release theirs explicitly; a caller must call `hc_reply_release`, `hc_client_close` and `hc_h3_close`.

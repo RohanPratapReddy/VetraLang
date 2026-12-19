@@ -2,7 +2,7 @@ $lang: 6;
 # transport.vtra : connections, TLS, exchange, pool and WebSocket upgrade of the HTTP client over real sockets (doc sections 2.4, 3, 7.12, 8).
 #   $struct:HcSession { sock secure open family port host }      one connection to an origin (TCP, with TLS when secure); the TLS state of the current connection is kept in a module slot, so one secure connection is driven at a time
 #   hc_connect(&[uint8] url, bool block_private, &HcSession s, &[uint8] anchors, int64 timeout_ms) -> int64
-#         http, https, ws, wss URLs; ERR_HTTP_INVALID_URL, ERR_HTTP_SSRF_BLOCKED (block_private: a literal private address, or a host name that resolves to one), ERR_HTTP_DNS_FAILED (no resolver: literals, localhost and /etc/hosts only),
+#         http, https, ws, wss URLs; ERR_HTTP_INVALID_URL, ERR_HTTP_SSRF_BLOCKED (block_private: a literal private address, or a host name that resolves to one), ERR_HTTP_DNS_FAILED (literals, localhost, /etc/hosts, then DNS),
 #         ERR_HTTP_CONNECT_TIMEOUT or the ERR_NET_ status of the socket; for https the TLS handshake runs against `anchors` (concatenated DER) and the host name, failures of the certificate are ERR_HTTP_TLS_VERIFY
 #   hc_tls_handshake(&HcSession s, &[uint8] server_name, &[uint8] anchors, int64 timeout_ms) -> int64     TLS over an open session (also used by hc_connect)
 #   hc_send(&HcSession s, uint64 method, &[uint8] request, &[uint8] out, &uint64 len, int64 timeout_ms) -> int64
@@ -14,7 +14,7 @@ $lang: 6;
 #   hc_websocket_upgrade(&HcSession s, &[uint8] url, int64 timeout_ms) -> int64, hc_websocket_upgrade_with_key(&HcSession s, &[uint8] url, &[uint8] key, int64 timeout_ms) -> int64   RFC 6455 section 4.1 client handshake
 #   Proxies are in proxy.vtra, HTTP/2 in h2.vtra and h2_session.vtra. A session through an HTTPS proxy to a secure origin runs a second TLS connection inside
 #   the first (one such nested session at a time).
-#   Not built: HTTP/3 (hc_h3_open): see docs/.vetra/std/net/net/GAPS.md.
+#   The client over all of these (retries, connection reuse) is client.vtra; HTTP/3 is h3.vtra over quic.vtra.
 $import: ../../../crypto/secure_transport/session;
 $import: ../../../crypto/secure_transport/certificate;
 $import: ../../../crypto/primitives;
