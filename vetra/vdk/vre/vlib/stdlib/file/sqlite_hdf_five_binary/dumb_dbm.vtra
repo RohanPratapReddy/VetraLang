@@ -1,0 +1,202 @@
+$lang: 6;
+# dumb_dbm.vtra : the key value store of Python's dbm.dumb, as an in memory model that reads and writes the same files.
+#   <path>.dir  one line per key: repr of the key as a Latin-1 string, ", ", then "(position, size)" of its value in the data file
+#   <path>.dat  the values; each new value starts on a 512 byte boundary; a value that fits in the blocks of the old one is overwritten in place
+#   <path>.bak  the previous index (written by the file layer in shelve.vtra)
+# Keys and values are bytes. Deleting a key drops its index line and leaves the bytes in the data file, as dbm.dumb does.
+$import: ./errors;
+
+$struct: DumbDbm { $list[$list[uint8]] keys; $list[uint64] pos; $list[uint64] size; $list[uint8] dat; }
+
+$fn: dumb_new() -> DumbDbm { $ret DumbDbm { keys: [], pos: [], size: [], dat: [] }; }
+$fn: dumb_len(db: &DumbDbm) -> uint64 { $ret db.keys.len(); }
+$fn: _dd_eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the index of a key, or -1
+$fn: dumb_find(db: &DumbDbm, key: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < db.keys.len()) { $if (_dd_eq(&db.keys[i], key)) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: dumb_get(db: &DumbDbm, key: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: int64 at <- dumb_find(db, key);
+    $if (at < 0) { $ret false; }
+    $var: uint64 a <- at as uint64;
+    $var: uint64 p <- db.pos[a];
+    $var: uint64 n <- db.size[a];
+    $if (p > db.dat.len() || n > db.dat.len() - p) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(db.dat[p + i]); i <- i + 1; }
+    $ret true;
+}
+$fn: _dd_blocks(n: uint64) -> uint64 { $ret (n + 511) // 512; }
+$fn: dumb_put(db: &mut DumbDbm, key: &$list[uint8], val: &$list[uint8]) -> int64 {
+    $if (key.len() > 65535 || val.len() > 1073741824 || db.dat.len() > 4294967296) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $var: int64 at <- dumb_find(db, key);
+    $var: uint64 p <- 0;
+    $var: bool inplace <- false;
+    $if (at >= 0 && _dd_blocks(val.len()) <= _dd_blocks(db.size[at as uint64])) { inplace <- true; p <- db.pos[at as uint64]; }
+    $if (!inplace) {
+        $while ((db.dat.len() & 511) != 0) { db.dat.push(0); }
+        p <- db.dat.len();
+    }
+    $var: uint64 i <- 0;
+    $while (i < val.len()) {
+        $if (p + i < db.dat.len()) { db.dat[p + i] <- val[i]; } $else { db.dat.push(val[i]); }
+        i <- i + 1;
+    }
+    $if (at >= 0) { db.pos[at as uint64] <- p; db.size[at as uint64] <- val.len(); $ret 0; }
+    db.keys.push(key);
+    db.pos.push(p);
+    db.size.push(val.len());
+    $ret 0;
+}
+$fn: dumb_delete(db: &mut DumbDbm, key: &$list[uint8]) -> bool {
+    $var: int64 at <- dumb_find(db, key);
+    $if (at < 0) { $ret false; }
+    $var: DumbDbm n <- dumb_new();
+    n.dat <- db.dat;
+    $var: uint64 i <- 0;
+    $while (i < db.keys.len()) {
+        $if (i != (at as uint64)) { n.keys.push(db.keys[i]); n.pos.push(db.pos[i]); n.size.push(db.size[i]); }
+        i <- i + 1;
+    }
+    *db <- n;
+    $ret true;
+}
+
+# ---------------------------------------------------------------- the index file
+$fn: _dd_hex(c: uint64) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $if (c >= 97 && c <= 102) { $ret c - 87; }
+    $if (c >= 65 && c <= 70) { $ret c - 55; }
+    $ret 16;
+}
+$fn: _dd_digits(d: &$list[uint8], at: &mut uint64, v: &mut uint64) -> bool {
+    $var: uint64 s <- *at;
+    *v <- 0;
+    $while (*at < d.len() && d[*at] >= 48 && d[*at] <= 57) {
+        $if (*v > 1844674407370955160) { $ret false; }
+        *v <- *v * 10 + ((d[*at] - 48) as uint64);
+        *at <- *at + 1;
+    }
+    $ret *at > s;
+}
+$fn: _dd_skip(d: &$list[uint8], at: &mut uint64) -> void {
+    $while (*at < d.len() && (d[*at] == 32 || d[*at] == 9)) { *at <- *at + 1; }
+}
+# parses the index text into db (replacing the keys); 0 or ERR_BIN_DBM_CORRUPT
+$fn: dumb_parse_dir(dir: &$list[uint8], db: &mut DumbDbm) -> int64 {
+    db.keys <- []; db.pos <- []; db.size <- [];
+    $var: uint64 p <- 0;
+    $while (p < dir.len()) {
+        $if (dir[p] == 10 || dir[p] == 13 || dir[p] == 32) { p <- p + 1; $continue; }
+        $var: uint8 q <- dir[p];
+        $if (q != 39 && q != 34) { $ret ERR_BIN_DBM_CORRUPT; }
+        p <- p + 1;
+        $var: $list[uint8] key <- [];
+        $var: bool closed <- false;
+        $while (p < dir.len() && !closed) {
+            $var: uint8 c <- dir[p];
+            $if (c == q) { closed <- true; p <- p + 1; }
+            $elif (c == 92) {
+                $if (p + 1 >= dir.len()) { $ret ERR_BIN_DBM_CORRUPT; }
+                $var: uint8 e <- dir[p + 1];
+                p <- p + 2;
+                $if (e == 92 || e == 39 || e == 34) { key.push(e); }
+                $elif (e == 110) { key.push(10); }
+                $elif (e == 114) { key.push(13); }
+                $elif (e == 116) { key.push(9); }
+                $elif (e == 120) {
+                    $if (p + 2 > dir.len()) { $ret ERR_BIN_DBM_CORRUPT; }
+                    $var: uint64 h1 <- _dd_hex(dir[p] as uint64);
+                    $var: uint64 h2 <- _dd_hex(dir[p + 1] as uint64);
+                    $if (h1 > 15 || h2 > 15) { $ret ERR_BIN_DBM_CORRUPT; }
+                    key.push((h1 * 16 + h2) as uint8);
+                    p <- p + 2;
+                } $else { $ret ERR_BIN_DBM_CORRUPT; }
+            }
+            $elif (c == 10) { $ret ERR_BIN_DBM_CORRUPT; }
+            $else { key.push(c); p <- p + 1; }
+        }
+        $if (!closed) { $ret ERR_BIN_DBM_CORRUPT; }
+        _dd_skip(dir, &mut p);
+        $if (p >= dir.len() || dir[p] != 44) { $ret ERR_BIN_DBM_CORRUPT; }
+        p <- p + 1;
+        _dd_skip(dir, &mut p);
+        $if (p >= dir.len() || dir[p] != 40) { $ret ERR_BIN_DBM_CORRUPT; }
+        p <- p + 1;
+        $var: uint64 pos <- 0;
+        $var: uint64 size <- 0;
+        _dd_skip(dir, &mut p);
+        $if (!_dd_digits(dir, &mut p, &mut pos)) { $ret ERR_BIN_DBM_CORRUPT; }
+        _dd_skip(dir, &mut p);
+        $if (p >= dir.len() || dir[p] != 44) { $ret ERR_BIN_DBM_CORRUPT; }
+        p <- p + 1;
+        _dd_skip(dir, &mut p);
+        $if (!_dd_digits(dir, &mut p, &mut size)) { $ret ERR_BIN_DBM_CORRUPT; }
+        _dd_skip(dir, &mut p);
+        $if (p >= dir.len() || dir[p] != 41) { $ret ERR_BIN_DBM_CORRUPT; }
+        p <- p + 1;
+        $if (dumb_find(db, &key) >= 0) { $ret ERR_BIN_DBM_CORRUPT; }
+        $if (db.keys.len() > 4000000) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+        db.keys.push(key);
+        db.pos.push(pos);
+        db.size.push(size);
+    }
+    $ret 0;
+}
+$fn: _dd_put_hex(o: &mut $list[uint8], c: uint64) -> void {
+    $var: $list[uint8] dg <- ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'];
+    o.push(92); o.push(120); o.push(dg[c >&s 4]); o.push(dg[c & 15]);
+}
+# repr() of the Latin-1 string of the key, as Python prints it
+$fn: _dd_repr(o: &mut $list[uint8], key: &$list[uint8]) -> void {
+    $var: bool has_s <- false;
+    $var: bool has_d <- false;
+    $var: uint64 i <- 0;
+    $while (i < key.len()) { $if (key[i] == 39) { has_s <- true; } $if (key[i] == 34) { has_d <- true; } i <- i + 1; }
+    $var: uint8 q <- 39;
+    $if (has_s && !has_d) { q <- 34; }
+    o.push(q);
+    i <- 0;
+    $while (i < key.len()) {
+        $var: uint64 c <- key[i] as uint64;
+        $if (c == q as uint64 || c == 92) { o.push(92); o.push(c as uint8); }
+        $elif (c == 10) { o.push(92); o.push(110); }
+        $elif (c == 13) { o.push(92); o.push(114); }
+        $elif (c == 9) { o.push(92); o.push(116); }
+        $elif (c < 32 || c == 127 || (c >= 128 && c <= 160) || c == 173) { _dd_put_hex(o, c); }
+        $else { o.push(c as uint8); }
+        i <- i + 1;
+    }
+    o.push(q);
+}
+$fn: _dd_put_num(o: &mut $list[uint8], n: uint64) -> void {
+    $var: $list[uint8] dg <- [];
+    $var: uint64 v <- n;
+    $if (v == 0) { dg.push(48); }
+    $while (v > 0) { dg.push((48 + v % 10) as uint8); v <- v // 10; }
+    $var: uint64 i <- dg.len();
+    $while (i > 0) { i <- i - 1; o.push(dg[i]); }
+}
+# the index text for db
+$fn: dumb_dir(db: &DumbDbm) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < db.keys.len()) {
+        _dd_repr(&mut o, &db.keys[i]);
+        o.push(44); o.push(32); o.push(40);
+        _dd_put_num(&mut o, db.pos[i]);
+        o.push(44); o.push(32);
+        _dd_put_num(&mut o, db.size[i]);
+        o.push(41); o.push(10);
+        i <- i + 1;
+    }
+    $ret o;
+}
+$export: $all;

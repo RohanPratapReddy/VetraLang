@@ -1,0 +1,276 @@
+$lang: 6;
+# model.vtra : the in memory HDF5 file: groups and datasets addressed by path, plus conversion of dataset elements to and from float64.
+#   bf_hdf5_new               an empty file (a root group)
+#   bf_hdf5_group_create      mkdir -p: creates the group and the missing groups on the way (an existing group is fine)
+#   bf_hdf5_dataset_write     creates or replaces a dataset (and the groups on the way) from raw element bytes
+#   bf_hdf5_dataset_read      copies a dataset out
+#   bf_hdf5_kind, bf_hdf5_list   what lives at a path, and the names of the members of a group
+#   bf_hdf5_values_f64, bf_hdf5_pack_f64   dataset elements as float64 values, and back
+# Paths are "/" separated, a leading "/" is optional, empty components and "." are ignored, ".." is refused.
+$import: ../errors;
+$import: ./common;
+$import: ../../../cache/stores/pickle;
+
+$fn: bf_hdf5_new() -> H5File {
+    $var: H5File f <- H5File { items: [] };
+    f.items.push(H5Item { kind: 0, parent: 0, name: [], dclass: 0, esize: 0, big: false, dims: [], data: [], pos: 0, dpos: 0, hsize: 0 });
+    $ret f;
+}
+# the components of a path; ok is false for a ".." component, a name that is too long, or more than 256 components
+$fn: _h5_parts(path: str, ok: &mut bool) -> $list[$list[uint8]] {
+    $var: $list[$list[uint8]] out <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    *ok <- true;
+    $while (i <= path.len) {
+        $if (i == path.len || path[i] == '/') {
+            $if (cur.len() == 1 && cur[0] == '.') { cur <- []; }
+            $if (cur.len() == 2 && cur[0] == '.' && cur[1] == '.') { *ok <- false; }
+            $if (cur.len() > 65535) { *ok <- false; }
+            $if (cur.len() > 0) { out.push(cur); cur <- []; }
+        } $else { cur.push(path[i]); }
+        i <- i + 1;
+    }
+    $if (out.len() > 256) { *ok <- false; }
+    $ret out;
+}
+# the index of the member called name in group parent, or -1
+$fn: _h5_member(f: &H5File, parent: uint64, name: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 1;
+    $while (i < f.items.len()) {
+        $if (f.items[i].parent == parent && _h5_eq(&f.items[i].name, name)) { $ret i as int64; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: _h5_new_item(f: &mut H5File, kind: uint64, parent: uint64, name: &$list[uint8]) -> uint64 {
+    f.items.push(H5Item { kind: kind, parent: parent, name: [], dclass: 0, esize: 0, big: false, dims: [], data: [], pos: 0, dpos: 0, hsize: 0 });
+    $var: uint64 at <- f.items.len() - 1;
+    $var: uint64 i <- 0;
+    $while (i < name.len()) { f.items[at].name.push(name[i]); i <- i + 1; }
+    $ret at;
+}
+# walks parts[0 .. n), creating the groups that are missing; the index of the last group, or a negative error
+$fn: _h5_walk(f: &mut H5File, parts: &$list[$list[uint8]], n: uint64) -> int64 {
+    $var: uint64 cur <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: int64 m <- _h5_member(f, cur, &parts[i]);
+        $if (m < 0) { cur <- _h5_new_item(f, 0, cur, &parts[i]); }
+        $elif (f.items[m as uint64].kind != 0) { $ret 0 - ERR_BIN_HDF5_GROUP_NOT_FOUND; }
+        $else { cur <- m as uint64; }
+        i <- i + 1;
+    }
+    $ret cur as int64;
+}
+$fn: bf_hdf5_group_create(f: &mut H5File, path: str) -> int64 {
+    $var: bool ok <- true;
+    $var: $list[$list[uint8]] parts <- _h5_parts(path, &mut ok);
+    $if (!ok) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $var: int64 r <- _h5_walk(f, &parts, parts.len());
+    $if (r < 0) { $ret 0 - r; }
+    $ret 0;
+}
+$fn: _h5_class_ok(dclass: uint64, esize: uint64) -> bool {
+    $if (esize == 0 || esize > 65535) { $ret false; }
+    $if (dclass == 0 || dclass == 1) { $ret esize == 1 || esize == 2 || esize == 4 || esize == 8; }
+    $if (dclass == 2) { $ret esize == 2 || esize == 4 || esize == 8; }
+    $ret dclass == 3 || dclass == 4;
+}
+# creates or replaces the dataset at path; the raw bytes are dims[0] * dims[1] * ... elements of esize bytes (no dimensions: one element, a scalar)
+$fn: bf_hdf5_dataset_write(f: &mut H5File, path: str, dclass: uint64, esize: uint64, big: bool, dims: &$list[uint64], data: &$list[uint8]) -> int64 {
+    $var: bool ok <- true;
+    $var: $list[$list[uint8]] parts <- _h5_parts(path, &mut ok);
+    $if (!ok || parts.len() == 0 || dims.len() > 32) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $if (!_h5_class_ok(dclass, esize)) { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+    $var: uint64 n <- 1;
+    $var: uint64 i <- 0;
+    $while (i < dims.len()) {
+        $if (dims[i] != 0 && n > 4294967296 // dims[i]) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+        n <- n * dims[i];
+        i <- i + 1;
+    }
+    $if (n * esize != data.len()) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $var: int64 g <- _h5_walk(f, &parts, parts.len() - 1);
+    $if (g < 0) { $ret 0 - g; }
+    $var: int64 m <- _h5_member(f, g as uint64, &parts[parts.len() - 1]);
+    $var: uint64 at <- 0;
+    $if (m < 0) { at <- _h5_new_item(f, 1, g as uint64, &parts[parts.len() - 1]); }
+    $elif (f.items[m as uint64].kind != 1) { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+    $else { at <- m as uint64; }
+    f.items[at].dclass <- dclass;
+    f.items[at].esize <- esize;
+    f.items[at].big <- big;
+    f.items[at].dims <- [];
+    f.items[at].data <- [];
+    i <- 0;
+    $while (i < dims.len()) { f.items[at].dims.push(dims[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < data.len()) { f.items[at].data.push(data[i]); i <- i + 1; }
+    $ret 0;
+}
+# the item at path, or a negative error
+$fn: _h5_lookup(f: &H5File, path: str) -> int64 {
+    $var: bool ok <- true;
+    $var: $list[$list[uint8]] parts <- _h5_parts(path, &mut ok);
+    $if (!ok) { $ret 0 - ERR_BIN_HDF5_CORRUPT; }
+    $var: uint64 cur <- 0;
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (f.items[cur].kind != 0) { $ret 0 - ERR_BIN_HDF5_GROUP_NOT_FOUND; }
+        $var: int64 m <- _h5_member(f, cur, &parts[i]);
+        $if (m < 0) { $ret 0 - ERR_BIN_HDF5_GROUP_NOT_FOUND; }
+        cur <- m as uint64;
+        i <- i + 1;
+    }
+    $ret cur as int64;
+}
+$fn: bf_hdf5_dataset_read(f: &H5File, path: str, out: &mut H5Dataset) -> int64 {
+    $var: int64 at <- _h5_lookup(f, path);
+    $if (at < 0) { $ret 0 - at; }
+    $if (f.items[at as uint64].kind != 1) { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+    out.dclass <- f.items[at as uint64].dclass;
+    out.esize <- f.items[at as uint64].esize;
+    out.big <- f.items[at as uint64].big;
+    out.dims <- [];
+    out.data <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.items[at as uint64].dims.len()) { out.dims.push(f.items[at as uint64].dims[i]); i <- i + 1; }
+    i <- 0;
+    $while (i < f.items[at as uint64].data.len()) { out.data.push(f.items[at as uint64].data[i]); i <- i + 1; }
+    $ret 0;
+}
+# 0 for a group, 1 for a dataset, or a negative error
+$fn: bf_hdf5_kind(f: &H5File, path: str) -> int64 {
+    $var: int64 at <- _h5_lookup(f, path);
+    $if (at < 0) { $ret at; }
+    $ret f.items[at as uint64].kind as int64;
+}
+# the names of the members of the group at path, in the order they were created; 0 or an error
+$fn: bf_hdf5_list(f: &H5File, path: str, names: &mut $list[$list[uint8]]) -> int64 {
+    $var: int64 at <- _h5_lookup(f, path);
+    $if (at < 0) { $ret 0 - at; }
+    $if (f.items[at as uint64].kind != 0) { $ret ERR_BIN_HDF5_GROUP_NOT_FOUND; }
+    $var: uint64 i <- 1;
+    $while (i < f.items.len()) {
+        $if (f.items[i].parent == (at as uint64)) { names.push(f.items[i].name); }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- elements as float64
+$fn: _h5_elem(d: &$list[uint8], at: uint64, n: uint64, big: bool) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (big) { v <- (v <&s 8) | (d[at + i] as uint64); } $else { v <- v | ((d[at + i] as uint64) <&s (8 * i)); }
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: _h5_f_from(bits: uint64, ebits: uint64, mbits: uint64, bias: int64) -> float64 {
+    $var: uint64 mant <- bits & ((1 <&s mbits) - 1);
+    $var: uint64 ex <- (bits >&s mbits) & ((1 <&s ebits) - 1);
+    $var: bool neg <- ((bits >&s (mbits + ebits)) & 1) == 1;
+    $var: float64 v <- 0.0;
+    $var: uint64 emax <- (1 <&s ebits) - 1;
+    $if (ex == emax) {
+        $if (mant == 0) { v <- pk_pow2(1000) * pk_pow2(1000); } $else { v <- (pk_pow2(1000) * pk_pow2(1000)) - (pk_pow2(1000) * pk_pow2(1000)); }
+    } $elif (ex == 0) {
+        v <- (mant as float64) * pk_pow2(1 - bias - (mbits as int64));
+    } $else {
+        v <- (((1 <&s mbits) | mant) as float64) * pk_pow2((ex as int64) - bias - (mbits as int64));
+    }
+    $if (neg) { $ret 0.0 - v; }
+    $ret v;
+}
+# every element of a numeric dataset as float64 (unsigned and signed integers, 16, 32 and 64 bit floats); empty for other classes
+$fn: bf_hdf5_values_f64(ds: &H5Dataset) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (ds.esize == 0 || ds.data.len() % ds.esize != 0) { $ret out; }
+    $var: uint64 n <- ds.data.len() // ds.esize;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 raw <- 0;
+        $if (ds.esize <= 8) { raw <- _h5_elem(&ds.data, i * ds.esize, ds.esize, ds.big); }
+        $if (ds.dclass == 0) { out.push(raw as float64); }
+        $elif (ds.dclass == 1) {
+            $var: uint64 sign <- 1 <&s (8 * ds.esize - 1);
+            $if ((raw & sign) != 0 && ds.esize < 8) { out.push(0.0 - (((sign <&s 1) - raw) as float64)); }
+            $elif ((raw & sign) != 0) { out.push(0.0 - (((18446744073709551615 - raw) + 1) as float64)); }
+            $else { out.push(raw as float64); }
+        }
+        $elif (ds.dclass == 2 && ds.esize == 8) { out.push(pk_bits_f64(raw)); }
+        $elif (ds.dclass == 2 && ds.esize == 4) { out.push(_h5_f_from(raw, 8, 23, 127)); }
+        $elif (ds.dclass == 2 && ds.esize == 2) { out.push(_h5_f_from(raw, 5, 10, 15)); }
+        $else { $ret []; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: _h5_bits32(x: float64) -> uint64 {
+    # the nearest binary32 pattern of x, rounding to even; overflow gives infinity, tiny values give 0 or a subnormal
+    $var: uint64 b <- pk_f64_bits(x);
+    $var: uint64 sign <- (b >&s 63) <&s 31;
+    $var: uint64 ex <- (b >&s 52) & 2047;
+    $var: uint64 mant <- b & 4503599627370495;
+    $if (ex == 2047) {
+        $if (mant == 0) { $ret sign | 2139095040; }
+        $ret sign | 2143289344;
+    }
+    $if (ex == 0) { $ret sign; }
+    $var: int64 e <- (ex as int64) - 1023;
+    $if (e > 127) { $ret sign | 2139095040; }
+    $var: uint64 full <- 4503599627370496 | mant;            # 53 significant bits
+    $var: uint64 shift <- 29;                                 # a normal binary32 keeps 24 of them
+    $if (e < 0 - 126) {
+        shift <- 29 + ((0 - 126 - e) as uint64);
+        $if (shift > 54) { $ret sign; }
+    }
+    $var: uint64 q <- full >&s shift;
+    $var: uint64 rem <- full & ((1 <&s shift) - 1);
+    $var: uint64 half <- 1 <&s (shift - 1);
+    $if (rem > half || (rem == half && (q & 1) == 1)) { q <- q + 1; }
+    $if (e < 0 - 126) { $ret sign | q; }                      # subnormal; a carry into bit 23 makes the smallest normal, which is the right pattern
+    # q has 24 bits, or 25 after a carry
+    $var: uint64 be <- (e + 127) as uint64;
+    $if (q >= 16777216 * 2) { q <- q >&s 1; be <- be + 1; }
+    $if (be >= 255) { $ret sign | 2139095040; }
+    $ret sign | (be <&s 23) | (q & 8388607);
+}
+# float64 values as raw elements: classes 2 (esize 4 or 8), 0 and 1 (esize 1, 2, 4, 8; values are rounded toward zero and must fit)
+# the result is empty when a value does not fit or the class is not supported
+$fn: bf_hdf5_pack_f64(dclass: uint64, esize: uint64, big: bool, vals: &$list[float64]) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < vals.len()) {
+        $var: uint64 raw <- 0;
+        $var: float64 x <- vals[i];
+        $if (dclass == 2 && esize == 8) { raw <- pk_f64_bits(x); }
+        $elif (dclass == 2 && esize == 4) { raw <- _h5_bits32(x); }
+        $elif (dclass == 0 && esize <= 8) {
+            $if (!(x >= 0.0) || x >= 18446744073709551616.0) { $ret []; }
+            raw <- x as uint64;
+            $if (esize < 8 && raw >= (1 <&s (8 * esize))) { $ret []; }
+        }
+        $elif (dclass == 1 && esize <= 8) {
+            $if (!(x == x) || x >= 9223372036854775808.0 || x < 0.0 - 9223372036854775808.0) { $ret []; }
+            $var: int64 iv <- x as int64;
+            $if (esize < 8) {
+                $var: int64 lim <- (1 <&s (8 * esize - 1)) as int64;
+                $if (iv >= lim || iv < 0 - lim) { $ret []; }
+                $if (iv < 0) { raw <- ((1 <&s (8 * esize)) as int64 + iv) as uint64; } $else { raw <- iv as uint64; }
+            } $else { raw <- iv as uint64; }
+        }
+        $else { $ret []; }
+        $var: uint64 k <- 0;
+        $while (k < esize) {
+            $if (big) { out.push(((raw >&s (8 * (esize - 1 - k))) & 255) as uint8); } $else { out.push(((raw >&s (8 * k)) & 255) as uint8); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$export: $all;

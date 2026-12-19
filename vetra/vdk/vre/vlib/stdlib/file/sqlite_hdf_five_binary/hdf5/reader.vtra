@@ -1,0 +1,560 @@
+$lang: 6;
+# reader.vtra : reads an HDF5 file into an H5File (groups and datasets with their raw bytes).
+#   superblock versions 0, 1, 2 and 3 (a user block before the signature is found at 512, 1024, 2048, ...), 2 to 8 byte offsets and lengths
+#   object headers version 1 and 2 with their continuation blocks, version 2 checksums are verified
+#   groups: old style (symbol table message: version 1 B-tree, symbol table nodes, local heap) and new style with compact links (link messages)
+#   datasets: dataspace versions 1 and 2, datatypes of class fixed point, floating point, string (anything else as raw bytes), layout version 3
+#   (compact, contiguous, chunked through the version 1 B-tree) and version 4 (compact, contiguous, chunked with a single chunk or implicit index),
+#   filter pipelines of deflate, shuffle and fletcher32 (the checksum is skipped, not verified)
+# Not read, and answered with ERR_BIN_HDF5_FEATURE_UNSUPPORTED: groups in dense storage (fractal heap), chunk indexes of type fixed array, extensible array and
+# version 2 B-tree, data layout versions 1 and 2, the virtual layout, other filters (szip, nbit, scale offset and the third party ones), shared messages.
+# Not interpreted: attributes, soft links, external links, fill values, committed datatypes, object references.
+$import: ../errors;
+$import: ./common;
+$import: ../../../../_base/encoding/compression/flate/zlib_gzip;
+
+$struct: H5Msg { uint64 mtype; uint64 flags; uint64 at; uint64 size; }
+$struct: H5Chunk { $list[uint64] off; uint64 size; uint64 mask; uint64 addr; }
+
+# ---------------------------------------------------------------- object headers
+# adds the messages of the block d[start .. end) to out; continuation messages are added to blocks as (start, end) pairs
+$fn: _h5_block(d: &$list[uint8], c: &mut H5Ctx, v2: bool, hflags: uint64, start: uint64, end: uint64, out: &mut $list[H5Msg], blocks: &mut $list[uint64]) -> void {
+    $var: uint64 p <- start;
+    $var: uint64 hdr <- 8;
+    $if (v2) { hdr <- 4; $if ((hflags & 4) != 0) { hdr <- 6; } }
+    $while (p + hdr <= end && !c.bad) {
+        $var: uint64 mtype <- 0;
+        $var: uint64 size <- 0;
+        $var: uint64 fl <- 0;
+        $if (v2) {
+            mtype <- _h5_u(d, c, p, 1); size <- _h5_u(d, c, p + 1, 2); fl <- _h5_u(d, c, p + 3, 1);
+        } $else {
+            mtype <- _h5_u(d, c, p, 2); size <- _h5_u(d, c, p + 2, 2); fl <- _h5_u(d, c, p + 4, 1);
+        }
+        $if (size > end - p - hdr) { c.bad <- true; $ret; }
+        $if (mtype == 16) {
+            $if (size < c.so + c.sl) { c.bad <- true; $ret; }
+            blocks.push(c.base + _h5_u(d, c, p + hdr, c.so));
+            blocks.push(_h5_u(d, c, p + hdr + c.so, c.sl));
+        } $elif (mtype != 0) {
+            $if (out.len() > 4096) { c.bad <- true; $ret; }
+            out.push(H5Msg { mtype: mtype, flags: fl, at: p + hdr, size: size });
+        }
+        p <- p + hdr + size;
+    }
+}
+# all messages of the object header at the absolute position at
+$fn: _h5_header(d: &$list[uint8], c: &mut H5Ctx, at: uint64) -> $list[H5Msg] {
+    $var: $list[H5Msg] out <- [];
+    $var: $list[uint64] blocks <- [];
+    $var: bool v2 <- _h5_tag(d, at, "OHDR");
+    $var: uint64 hflags <- 0;
+    $if (v2) {
+        $if (_h5_u(d, c, at + 4, 1) != 2) { c.bad <- true; $ret out; }
+        hflags <- _h5_u(d, c, at + 5, 1);
+        $var: uint64 p <- at + 6;
+        $if ((hflags & 32) != 0) { p <- p + 16; }
+        $if ((hflags & 16) != 0) { p <- p + 4; }
+        $var: uint64 csz <- _h5_u(d, c, p, 1 <&s (hflags & 3));
+        p <- p + (1 <&s (hflags & 3));
+        $if (c.bad || csz > d.len() || p + csz + 4 > d.len()) { c.bad <- true; $ret out; }
+        $if (h5_lookup3(d, at, p + csz - at, 0) != _h5_u(d, c, p + csz, 4)) { c.bad <- true; $ret out; }
+        _h5_block(d, c, true, hflags, p, p + csz, &mut out, &mut blocks);
+    } $else {
+        $if (_h5_u(d, c, at, 1) != 1) { c.bad <- true; $ret out; }
+        $var: uint64 hs <- _h5_u(d, c, at + 8, 4);
+        $if (c.bad || hs > d.len() || at + 16 + hs > d.len()) { c.bad <- true; $ret out; }
+        _h5_block(d, c, false, 0, at + 16, at + 16 + hs, &mut out, &mut blocks);
+    }
+    $var: uint64 k <- 0;
+    $while (k < blocks.len() && !c.bad) {
+        $var: uint64 bs <- blocks[k];
+        $var: uint64 bl <- blocks[k + 1];
+        k <- k + 2;
+        $if (k > 128 || bl > d.len() || bs > d.len() - bl) { c.bad <- true; $ret out; }
+        $if (v2) {
+            $if (bl < 8 || !_h5_tag(d, bs, "OCHK")) { c.bad <- true; $ret out; }
+            $if (h5_lookup3(d, bs, bl - 4, 0) != _h5_u(d, c, bs + bl - 4, 4)) { c.bad <- true; $ret out; }
+            _h5_block(d, c, true, hflags, bs + 4, bs + bl - 4, &mut out, &mut blocks);
+        } $else {
+            _h5_block(d, c, false, 0, bs, bs + bl, &mut out, &mut blocks);
+        }
+    }
+    $ret out;
+}
+$fn: _h5_find_msg(m: &$list[H5Msg], t: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < m.len()) { $if (m[i].mtype == t) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+
+# ---------------------------------------------------------------- groups
+# a null terminated name at heap data position
+$fn: _h5_cstr(d: &$list[uint8], c: &mut H5Ctx, at: uint64, limit: uint64) -> $list[uint8] {
+    $var: $list[uint8] s <- [];
+    $var: uint64 p <- at;
+    $while (p < limit && p < d.len() && d[p] != 0) { s.push(d[p]); p <- p + 1; }
+    $if (p >= limit || p >= d.len()) { c.bad <- true; }
+    $ret s;
+}
+# the entries of a version 1 B-tree of a group: names and object header addresses (file relative)
+$fn: _h5_group_tree(d: &$list[uint8], c: &mut H5Ctx, node: uint64, hdata: uint64, hsize: uint64, names: &mut $list[$list[uint8]], addrs: &mut $list[uint64]) -> void {
+    $if (c.bad) { $ret; }
+    c.depth <- c.depth + 1;
+    c.nodes <- c.nodes + 1;
+    $if (c.depth > 64 || c.nodes > 1000000) { c.bad <- true; c.depth <- c.depth - 1; $ret; }
+    $var: uint64 at <- c.base + node;
+    $if (!_h5_tag(d, at, "TREE") || _h5_u(d, c, at + 4, 1) != 0) { c.bad <- true; c.depth <- c.depth - 1; $ret; }
+    $var: uint64 level <- _h5_u(d, c, at + 5, 1);
+    $var: uint64 n <- _h5_u(d, c, at + 6, 2);
+    $var: uint64 p <- at + 8 + 2 * c.so;
+    $var: uint64 i <- 0;
+    $while (i < n && !c.bad) {
+        # key i, then child i
+        $var: uint64 child <- _h5_u(d, c, p + c.sl, c.so);
+        $if (level > 0) { _h5_group_tree(d, c, child, hdata, hsize, names, addrs); }
+        $else {
+            $var: uint64 sn <- c.base + child;
+            $if (!_h5_tag(d, sn, "SNOD")) { c.bad <- true; }
+            $else {
+                $var: uint64 ns <- _h5_u(d, c, sn + 6, 2);
+                $var: uint64 e <- 0;
+                $var: uint64 es <- 2 * c.so + 24;
+                $while (e < ns && !c.bad) {
+                    $var: uint64 ep <- sn + 8 + e * es;
+                    $var: uint64 noff <- _h5_u(d, c, ep, c.so);
+                    $var: uint64 oh <- _h5_u(d, c, ep + c.so, c.so);
+                    $if (noff >= hsize) { c.bad <- true; }
+                    $else {
+                        names.push(_h5_cstr(d, c, hdata + noff, hdata + hsize));
+                        addrs.push(oh);
+                    }
+                    e <- e + 1;
+                }
+            }
+        }
+        p <- p + c.sl + c.so;
+        i <- i + 1;
+    }
+    c.depth <- c.depth - 1;
+}
+# the members of the group whose object header messages are m: 0, or an error; dense groups are not supported
+$fn: _h5_members(d: &$list[uint8], c: &mut H5Ctx, m: &$list[H5Msg], names: &mut $list[$list[uint8]], addrs: &mut $list[uint64]) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < m.len()) {
+        $if (m[i].mtype == 17) {
+            $var: uint64 bt <- _h5_u(d, c, m[i].at, c.so);
+            $var: uint64 hp <- c.base + _h5_u(d, c, m[i].at + c.so, c.so);
+            $if (c.bad || !_h5_tag(d, hp, "HEAP")) { $ret ERR_BIN_HDF5_CORRUPT; }
+            $var: uint64 hsize <- _h5_u(d, c, hp + 8, c.sl);
+            $var: uint64 hdata <- c.base + _h5_u(d, c, hp + 8 + 2 * c.sl, c.so);
+            $if (c.bad || hsize > d.len() || hdata > d.len() - hsize) { $ret ERR_BIN_HDF5_CORRUPT; }
+            $if (bt != _h5_ones(c.so)) { _h5_group_tree(d, c, bt, hdata, hsize, names, addrs); }
+            $if (c.bad) { $ret ERR_BIN_HDF5_CORRUPT; }
+        } $elif (m[i].mtype == 2) {
+            $var: uint64 fl <- _h5_u(d, c, m[i].at + 1, 1);
+            $var: uint64 q <- m[i].at + 2;
+            $if ((fl & 1) != 0) { q <- q + 8; }
+            $if (_h5_u(d, c, q, c.so) != _h5_ones(c.so)) { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+        } $elif (m[i].mtype == 6) {
+            $var: uint64 p <- m[i].at;
+            $var: uint64 lf <- _h5_u(d, c, p + 1, 1);
+            $var: uint64 ltype <- 0;
+            p <- p + 2;
+            $if ((lf & 8) != 0) { ltype <- _h5_u(d, c, p, 1); p <- p + 1; }
+            $if ((lf & 4) != 0) { p <- p + 8; }
+            $if ((lf & 16) != 0) { p <- p + 1; }
+            $var: uint64 nl <- _h5_u(d, c, p, 1 <&s (lf & 3));
+            p <- p + (1 <&s (lf & 3));
+            $if (c.bad || nl > d.len() || p > d.len() - nl) { $ret ERR_BIN_HDF5_CORRUPT; }
+            $if (ltype == 0) {
+                $var: $list[uint8] nm <- [];
+                $var: uint64 k <- 0;
+                $while (k < nl) { nm.push(d[p + k]); k <- k + 1; }
+                names.push(nm);
+                addrs.push(_h5_u(d, c, p + nl, c.so));
+            }
+        }
+        $if (c.bad) { $ret ERR_BIN_HDF5_CORRUPT; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- datasets
+$fn: _h5_unshuffle(src: &$list[uint8], es: uint64) -> $list[uint8] {
+    $var: $list[uint8] o <- [];
+    $var: uint64 n <- src.len();
+    $if (es <= 1 || n < es) { $ret src; }
+    $var: uint64 ne <- n // es;
+    $var: uint64 e <- 0;
+    $while (e < ne) {
+        $var: uint64 b <- 0;
+        $while (b < es) { o.push(src[b * ne + e]); b <- b + 1; }
+        e <- e + 1;
+    }
+    $var: uint64 t <- ne * es;
+    $while (t < n) { o.push(src[t]); t <- t + 1; }
+    $ret o;
+}
+# the filters of a pipeline message as (id, client data 0) pairs; false when the message is damaged
+$fn: _h5_pipeline(d: &$list[uint8], c: &mut H5Ctx, at: uint64, filters: &mut $list[uint64]) -> void {
+    $var: uint64 ver <- _h5_u(d, c, at, 1);
+    $var: uint64 nf <- _h5_u(d, c, at + 1, 1);
+    $var: uint64 p <- at + 2;
+    $if (ver == 1) { p <- at + 8; } $elif (ver != 2) { c.bad <- true; $ret; }
+    $var: uint64 i <- 0;
+    $while (i < nf && !c.bad) {
+        $var: uint64 id <- _h5_u(d, c, p, 2);
+        p <- p + 2;
+        $var: uint64 nl <- 0;
+        $if (ver == 1 || id >= 256) { nl <- _h5_u(d, c, p, 2); p <- p + 2; }
+        p <- p + 2;                                       # flags
+        $var: uint64 ncd <- _h5_u(d, c, p, 2);
+        p <- p + 2;
+        $if (nl != 0) { p <- p + ((nl + 7) & 18446744073709551608); $if (ver == 2) { p <- p - ((nl + 7) & 18446744073709551608) + nl; } }
+        $var: uint64 cd0 <- 0;
+        $if (ncd > 0) { cd0 <- _h5_u(d, c, p, 4); }
+        p <- p + 4 * ncd;
+        $if (ver == 1 && (ncd & 1) == 1) { p <- p + 4; }
+        filters.push(id);
+        filters.push(cd0);
+        i <- i + 1;
+    }
+}
+# one chunk through the filter pipeline, undone in reverse order; ok is false on a failure
+$fn: _h5_defilter(d: &$list[uint8], c: &mut H5Ctx, addr: uint64, size: uint64, mask: uint64, filters: &$list[uint64], want: uint64, es: uint64, ok: &mut bool) -> $list[uint8] {
+    $var: $list[uint8] cur <- [];
+    $if (addr > d.len() || size > d.len() - addr) { *ok <- false; $ret cur; }
+    $var: uint64 i <- 0;
+    $while (i < size) { cur.push(d[addr + i]); i <- i + 1; }
+    $var: uint64 nf <- filters.len() // 2;
+    $var: uint64 k <- nf;
+    $while (k > 0) {
+        k <- k - 1;
+        $if (((mask >&s k) & 1) == 0) {
+            $var: uint64 id <- filters[2 * k];
+            $if (id == 1) {
+                $var: $list[uint8] dst <- [];
+                $var: uint64 z <- 0;
+                $while (z < want) { dst.push(0); z <- z + 1; }
+                $var: uint64 ie <- 0;
+                $var: uint64 on <- 0;
+                $var: $list[uint8] nodict <- [];
+                $var: int64 rc <- compress_zlib_decompress(cur[0:cur.len()], dst[0:want], nodict[0:0], want, &mut ie, &mut on);
+                $if (rc != 0 || on != want) { *ok <- false; $ret cur; }
+                cur <- dst;
+            } $elif (id == 2) {
+                $var: uint64 s <- filters[2 * k + 1];
+                $if (s == 0) { s <- es; }
+                cur <- _h5_unshuffle(&cur, s);
+            } $elif (id == 3) {
+                $if (cur.len() < 4) { *ok <- false; $ret cur; }
+                $var: $list[uint8] t <- [];
+                $var: uint64 q <- 0;
+                $while (q + 4 < cur.len()) { t.push(cur[q]); q <- q + 1; }
+                cur <- t;
+            } $else { *ok <- false; $ret cur; }
+        }
+    }
+    $ret cur;
+}
+# copies a chunk (chunk dimensions cd, offset off in elements) into the dataset buffer out (dimensions dims)
+$fn: _h5_place(out: &mut $list[uint8], dims: &$list[uint64], cd: &$list[uint64], off: &$list[uint64], chunk: &$list[uint8], es: uint64) -> void {
+    $var: uint64 r <- dims.len();
+    $if (r == 0) { $ret; }
+    $var: uint64 rows <- 1;
+    $var: uint64 i <- 0;
+    $while (i + 1 < r) { rows <- rows * cd[i]; i <- i + 1; }
+    $var: uint64 inner <- cd[r - 1];
+    $if (off[r - 1] >= dims[r - 1]) { $ret; }
+    $var: uint64 cnt <- inner;
+    $if (off[r - 1] + cnt > dims[r - 1]) { cnt <- dims[r - 1] - off[r - 1]; }
+    $var: uint64 row <- 0;
+    $while (row < rows) {
+        $var: uint64 rem <- row;
+        $var: uint64 dst <- 0;
+        $var: bool inside <- true;
+        $var: uint64 k <- r - 1;
+        $var: uint64 stride <- 1;
+        # dimension r-1 contributes off[r-1] * 1; walk the others from the fastest
+        dst <- off[r - 1];
+        $while (k > 0) {
+            k <- k - 1;
+            stride <- stride * dims[k + 1];
+            $var: uint64 ix <- rem % cd[k];
+            rem <- rem // cd[k];
+            $if (off[k] + ix >= dims[k]) { inside <- false; }
+            $else { dst <- dst + (off[k] + ix) * stride; }
+        }
+        $if (inside) {
+            $var: uint64 sp <- row * inner * es;
+            $var: uint64 dp <- dst * es;
+            $var: uint64 nb <- cnt * es;
+            $if (sp + nb <= chunk.len() && dp + nb <= out.len()) {
+                $var: uint64 b <- 0;
+                $while (b < nb) { out[dp + b] <- chunk[sp + b]; b <- b + 1; }
+            }
+        }
+        row <- row + 1;
+    }
+}
+# the chunks of a version 1 chunk B-tree; rank is the dataset rank, keys hold rank + 1 offsets
+$fn: _h5_chunk_tree(d: &$list[uint8], c: &mut H5Ctx, node: uint64, rank: uint64, chunks: &mut $list[H5Chunk]) -> void {
+    $if (c.bad) { $ret; }
+    c.depth <- c.depth + 1;
+    c.nodes <- c.nodes + 1;
+    $if (c.depth > 64 || c.nodes > 1000000) { c.bad <- true; c.depth <- c.depth - 1; $ret; }
+    $var: uint64 at <- c.base + node;
+    $if (!_h5_tag(d, at, "TREE") || _h5_u(d, c, at + 4, 1) != 1) { c.bad <- true; c.depth <- c.depth - 1; $ret; }
+    $var: uint64 level <- _h5_u(d, c, at + 5, 1);
+    $var: uint64 n <- _h5_u(d, c, at + 6, 2);
+    $var: uint64 ks <- 8 + 8 * (rank + 1);
+    $var: uint64 p <- at + 8 + 2 * c.so;
+    $var: uint64 i <- 0;
+    $while (i < n && !c.bad) {
+        $var: uint64 child <- _h5_u(d, c, p + ks, c.so);
+        $if (level > 0) { _h5_chunk_tree(d, c, child, rank, chunks); }
+        $else {
+            $var: H5Chunk ch <- H5Chunk { off: [], size: _h5_u(d, c, p, 4), mask: _h5_u(d, c, p + 4, 4), addr: c.base + child };
+            $var: uint64 j <- 0;
+            $while (j < rank) { ch.off.push(_h5_u(d, c, p + 8 + 8 * j, 8)); j <- j + 1; }
+            $if (chunks.len() > 4000000) { c.bad <- true; } $else { chunks.push(ch); }
+        }
+        p <- p + ks + c.so;
+        i <- i + 1;
+    }
+    c.depth <- c.depth - 1;
+}
+$fn: _h5_prod(v: &$list[uint64], ok: &mut bool) -> uint64 {
+    $var: uint64 n <- 1;
+    $var: uint64 i <- 0;
+    $while (i < v.len()) {
+        $if (v[i] != 0 && n > 4294967296 // v[i]) { *ok <- false; $ret 0; }
+        n <- n * v[i];
+        i <- i + 1;
+    }
+    $ret n;
+}
+# fills item.* from the messages of a dataset object header: 0 or an error
+$fn: _h5_dataset(d: &$list[uint8], c: &mut H5Ctx, m: &$list[H5Msg], it: &mut H5Item) -> int64 {
+    $var: int64 ms <- _h5_find_msg(m, 1);
+    $var: int64 mt <- _h5_find_msg(m, 3);
+    $var: int64 ml <- _h5_find_msg(m, 8);
+    $if (ms < 0 || mt < 0 || ml < 0) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $if (((m[ms as uint64].flags | m[mt as uint64].flags | m[ml as uint64].flags) & 2) != 0) { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+    # dataspace
+    $var: uint64 sp <- m[ms as uint64].at;
+    $var: uint64 sver <- _h5_u(d, c, sp, 1);
+    $var: uint64 rank <- _h5_u(d, c, sp + 1, 1);
+    $var: uint64 p <- sp + 4;
+    $var: bool null_space <- false;
+    $if (sver == 1) { p <- sp + 8; } $elif (sver == 2) { $if (_h5_u(d, c, sp + 3, 1) == 2) { null_space <- true; } } $else { $ret ERR_BIN_HDF5_CORRUPT; }
+    $if (c.bad || rank > 32) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $var: uint64 i <- 0;
+    $while (i < rank) { it.dims.push(_h5_u(d, c, p + i * c.sl, c.sl)); i <- i + 1; }
+    $if (null_space) { it.dims <- [0]; }
+    # datatype
+    $var: uint64 tp <- m[mt as uint64].at;
+    $var: uint64 cls <- _h5_u(d, c, tp, 1) & 15;
+    $var: uint64 bf <- _h5_u(d, c, tp + 1, 1);
+    it.esize <- _h5_u(d, c, tp + 4, 4);
+    it.big <- false;
+    $if (cls == 0) { it.dclass <- 0; $if ((bf & 8) != 0) { it.dclass <- 1; } it.big <- (bf & 1) != 0; }
+    $elif (cls == 1) { it.dclass <- 2; it.big <- (bf & 1) != 0; }
+    $elif (cls == 3) { it.dclass <- 3; }
+    $else { it.dclass <- 4; }
+    $if (c.bad || it.esize == 0 || it.esize > 4294967295) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $var: bool ok <- true;
+    $var: uint64 total <- _h5_prod(&it.dims, &mut ok);
+    $if (!ok || total > 4294967296 // it.esize) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $var: uint64 nbytes <- total * it.esize;
+    # layout
+    $var: uint64 lp <- m[ml as uint64].at;
+    $var: uint64 lver <- _h5_u(d, c, lp, 1);
+    $var: uint64 lcls <- _h5_u(d, c, lp + 1, 1);
+    $if (c.bad || (lver != 3 && lver != 4)) { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+    $var: uint64 z <- 0;
+    $while (z < nbytes) { it.data.push(0); z <- z + 1; }
+    $if (lcls == 0) {
+        $var: uint64 csz <- _h5_u(d, c, lp + 2, 2);
+        $if (c.bad || csz > d.len() || lp + 4 > d.len() - csz) { $ret ERR_BIN_HDF5_CORRUPT; }
+        $var: uint64 q <- 0;
+        $while (q < csz && q < nbytes) { it.data[q] <- d[lp + 4 + q]; q <- q + 1; }
+        $ret 0;
+    }
+    $if (lcls == 1) {
+        $var: uint64 addr <- _h5_u(d, c, lp + 2, c.so);
+        $var: uint64 sz <- _h5_u(d, c, lp + 2 + c.so, c.sl);
+        $if (c.bad) { $ret ERR_BIN_HDF5_CORRUPT; }
+        $if (addr == _h5_ones(c.so)) { $ret 0; }          # never written: the elements read as zero
+        $var: uint64 a <- c.base + addr;
+        $if (sz < nbytes || a > d.len() || nbytes > d.len() - a) { $ret ERR_BIN_HDF5_CORRUPT; }
+        $var: uint64 q2 <- 0;
+        $while (q2 < nbytes) { it.data[q2] <- d[a + q2]; q2 <- q2 + 1; }
+        $ret 0;
+    }
+    $if (lcls != 2) { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+    # chunked
+    $var: $list[uint64] cd <- [];
+    $var: uint64 caddr <- 0;
+    $var: uint64 index <- 0;                              # 0 version 1 B-tree, 1 single chunk, 2 implicit
+    $var: bool single_filtered <- false;
+    $var: uint64 single_size <- 0;
+    $var: uint64 single_mask <- 0;
+    $if (lver == 3) {
+        $var: uint64 dim <- _h5_u(d, c, lp + 2, 1);
+        $if (c.bad || dim != rank + 1) { $ret ERR_BIN_HDF5_CORRUPT; }
+        caddr <- _h5_u(d, c, lp + 3, c.so);
+        $var: uint64 j <- 0;
+        $while (j < rank) { cd.push(_h5_u(d, c, lp + 3 + c.so + 4 * j, 4)); j <- j + 1; }
+    } $else {
+        $var: uint64 lfl <- _h5_u(d, c, lp + 2, 1);
+        $var: uint64 dim4 <- _h5_u(d, c, lp + 3, 1);
+        $var: uint64 enc <- _h5_u(d, c, lp + 4, 1);
+        $if (c.bad || dim4 != rank + 1 || enc == 0 || enc > 8) { $ret ERR_BIN_HDF5_CORRUPT; }
+        $var: uint64 j2 <- 0;
+        $while (j2 < rank) { cd.push(_h5_u(d, c, lp + 5 + enc * j2, enc)); j2 <- j2 + 1; }
+        $var: uint64 ip <- lp + 5 + enc * dim4;
+        $var: uint64 itype <- _h5_u(d, c, ip, 1);
+        ip <- ip + 1;
+        $if (itype == 1) {
+            index <- 1;
+            $if ((lfl & 2) != 0) { single_filtered <- true; single_size <- _h5_u(d, c, ip, c.sl); single_mask <- _h5_u(d, c, ip + c.sl, 4); ip <- ip + c.sl + 4; }
+        } $elif (itype == 2) { index <- 2; }
+        $else { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+        caddr <- _h5_u(d, c, ip, c.so);
+    }
+    $if (c.bad) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $var: uint64 cn <- 1;
+    $var: uint64 q3 <- 0;
+    $while (q3 < cd.len()) { $if (cd[q3] == 0 || cn > 4294967296 // cd[q3]) { $ret ERR_BIN_HDF5_CORRUPT; } cn <- cn * cd[q3]; q3 <- q3 + 1; }
+    $var: uint64 cbytes <- cn * it.esize;
+    $if (cbytes > 4294967296) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $if (caddr == _h5_ones(c.so) || rank == 0) { $ret 0; }
+    $var: $list[uint64] filters <- [];
+    $var: int64 mf <- _h5_find_msg(m, 11);
+    $if (mf >= 0) { _h5_pipeline(d, c, m[mf as uint64].at, &mut filters); $if (c.bad) { $ret ERR_BIN_HDF5_CORRUPT; } }
+    $var: $list[H5Chunk] chunks <- [];
+    $if (index == 0) {
+        _h5_chunk_tree(d, c, caddr, rank, &mut chunks);
+        $if (c.bad) { $ret ERR_BIN_HDF5_CORRUPT; }
+    } $elif (index == 1) {
+        $var: H5Chunk one <- H5Chunk { off: [], size: cbytes, mask: 0, addr: c.base + caddr };
+        $if (single_filtered) { one.size <- single_size; one.mask <- single_mask; }
+        $var: uint64 j3 <- 0;
+        $while (j3 < rank) { one.off.push(0); j3 <- j3 + 1; }
+        chunks.push(one);
+    } $else {
+        # implicit index: the chunks lie one after the other in row major order of the chunk grid
+        $var: $list[uint64] grid <- [];
+        $var: uint64 gi <- 0;
+        $var: uint64 gn <- 1;
+        $while (gi < rank) { $var: uint64 g <- (it.dims[gi] + cd[gi] - 1) // cd[gi]; grid.push(g); $if (g != 0 && gn > 4000000 // g) { $ret ERR_BIN_BOUNDS_EXCEEDED; } gn <- gn * g; gi <- gi + 1; }
+        $var: uint64 ci <- 0;
+        $while (ci < gn) {
+            $var: H5Chunk im <- H5Chunk { off: [], size: cbytes, mask: 0, addr: c.base + caddr + ci * cbytes };
+            $var: uint64 rem <- ci;
+            $var: uint64 kk <- rank;
+            $var: $list[uint64] rev <- [];
+            $while (kk > 0) { kk <- kk - 1; rev.push((rem % grid[kk]) * cd[kk]); rem <- rem // grid[kk]; }
+            $var: uint64 kr <- rank;
+            $while (kr > 0) { kr <- kr - 1; im.off.push(rev[kr]); }
+            chunks.push(im);
+            ci <- ci + 1;
+        }
+    }
+    $var: uint64 ch <- 0;
+    $while (ch < chunks.len()) {
+        $var: bool fok <- true;
+        $var: $list[uint8] raw <- _h5_defilter(d, c, chunks[ch].addr, chunks[ch].size, chunks[ch].mask, &filters, cbytes, it.esize, &mut fok);
+        $if (!fok) { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+        _h5_place(&mut it.data, &it.dims, &cd, &chunks[ch].off, &raw, it.esize);
+        ch <- ch + 1;
+    }
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- the tree
+# loads the object at file relative address addr as a member of parent; stack lists the object header addresses on the way down (a cycle ends the walk)
+$fn: _h5_load(d: &$list[uint8], c: &mut H5Ctx, f: &mut H5File, addr: uint64, parent: uint64, name: &$list[uint8], stack: &mut $list[uint64]) -> int64 {
+    $if (stack.len() > 64) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $var: uint64 k <- 0;
+    $while (k < stack.len()) { $if (stack[k] == addr) { $ret 0; } k <- k + 1; }
+    $if (f.items.len() > 1000000) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $var: $list[H5Msg] m <- _h5_header(d, c, c.base + addr);
+    $if (c.bad) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $var: bool is_ds <- _h5_find_msg(&m, 8) >= 0 && _h5_find_msg(&m, 3) >= 0 && _h5_find_msg(&m, 1) >= 0;
+    $var: bool is_grp <- _h5_find_msg(&m, 17) >= 0 || _h5_find_msg(&m, 2) >= 0 || _h5_find_msg(&m, 6) >= 0;
+    $if (is_ds) {
+        f.items.push(H5Item { kind: 1, parent: parent, name: [], dclass: 0, esize: 0, big: false, dims: [], data: [], pos: 0, dpos: 0, hsize: 0 });
+        $var: uint64 at <- f.items.len() - 1;
+        $var: uint64 q <- 0;
+        $while (q < name.len()) { f.items[at].name.push(name[q]); q <- q + 1; }
+        $var: int64 rc <- _h5_dataset(d, c, &m, &mut f.items[at]);
+        $if (rc != 0) { $ret rc; }
+        $ret 0;
+    }
+    $if (!is_grp) { $ret 0; }                            # a committed datatype or an object this reader does not know: skipped
+    $var: uint64 gi <- 0;
+    $if (parent == 0 && name.len() == 0) { gi <- 0; }
+    $else {
+        f.items.push(H5Item { kind: 0, parent: parent, name: [], dclass: 0, esize: 0, big: false, dims: [], data: [], pos: 0, dpos: 0, hsize: 0 });
+        gi <- f.items.len() - 1;
+        $var: uint64 q2 <- 0;
+        $while (q2 < name.len()) { f.items[gi].name.push(name[q2]); q2 <- q2 + 1; }
+    }
+    $var: $list[$list[uint8]] names <- [];
+    $var: $list[uint64] addrs <- [];
+    $var: int64 mr <- _h5_members(d, c, &m, &mut names, &mut addrs);
+    $if (mr != 0) { $ret mr; }
+    stack.push(addr);
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: int64 lr <- _h5_load(d, c, f, addrs[i], gi, &names[i], stack);
+        $if (lr != 0) { $ret lr; }
+        i <- i + 1;
+    }
+    stack.pop();
+    $ret 0;
+}
+# parses an HDF5 file image into f (which is replaced); 0 or an error
+$fn: bf_hdf5_parse(d: &$list[uint8], f: &mut H5File) -> int64 {
+    $var: H5Ctx c <- _h5_ctx();
+    $var: uint64 sb <- 0;
+    $var: bool found <- false;
+    $while (sb + 8 <= d.len() && !found) {
+        $if (d[sb] == 137 && d[sb + 1] == 72 && d[sb + 2] == 68 && d[sb + 3] == 70 && d[sb + 4] == 13 && d[sb + 5] == 10 && d[sb + 6] == 26 && d[sb + 7] == 10) { found <- true; }
+        $else { $if (sb == 0) { sb <- 512; } $else { sb <- sb * 2; } }
+    }
+    $if (!found) { $ret ERR_BIN_HDF5_CORRUPT; }
+    $var: uint64 ver <- _h5_u(d, &mut c, sb + 8, 1);
+    $var: uint64 root <- 0;
+    $if (ver == 0 || ver == 1) {
+        c.so <- _h5_u(d, &mut c, sb + 13, 1);
+        c.sl <- _h5_u(d, &mut c, sb + 14, 1);
+        $if (c.bad || c.so < 2 || c.so > 8 || c.sl < 2 || c.sl > 8) { $ret ERR_BIN_HDF5_CORRUPT; }
+        $var: uint64 p <- sb + 24;
+        $if (ver == 1) { p <- p + 4; }
+        c.base <- sb + _h5_u(d, &mut c, p, c.so);
+        # free space address, end of file address, driver block address, then the root symbol table entry: name offset, object header address
+        root <- _h5_u(d, &mut c, p + 4 * c.so + c.so, c.so);
+    } $elif (ver == 2 || ver == 3) {
+        c.so <- _h5_u(d, &mut c, sb + 9, 1);
+        c.sl <- _h5_u(d, &mut c, sb + 10, 1);
+        $if (c.bad || c.so < 2 || c.so > 8 || c.sl < 2 || c.sl > 8) { $ret ERR_BIN_HDF5_CORRUPT; }
+        $if (sb + 16 + 4 * c.so > d.len()) { $ret ERR_BIN_HDF5_CORRUPT; }
+        $if (h5_lookup3(d, sb, 12 + 4 * c.so, 0) != _h5_u(d, &mut c, sb + 12 + 4 * c.so, 4)) { $ret ERR_BIN_HDF5_CORRUPT; }
+        c.base <- sb + _h5_u(d, &mut c, sb + 12, c.so);
+        root <- _h5_u(d, &mut c, sb + 12 + 3 * c.so, c.so);
+    } $else { $ret ERR_BIN_HDF5_FEATURE_UNSUPPORTED; }
+    $if (c.bad) { $ret ERR_BIN_HDF5_CORRUPT; }
+    f.items <- [];
+    f.items.push(H5Item { kind: 0, parent: 0, name: [], dclass: 0, esize: 0, big: false, dims: [], data: [], pos: 0, dpos: 0, hsize: 0 });
+    $var: $list[uint64] stack <- [];
+    $var: $list[uint8] noname <- [];
+    $var: int64 rc <- _h5_load(d, &mut c, f, root, 0, &noname, &mut stack);
+    $if (rc != 0) { $ret rc; }
+    $ret 0;
+}
+$export: $all;

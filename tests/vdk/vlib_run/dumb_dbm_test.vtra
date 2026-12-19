@@ -1,0 +1,111 @@
+$lang: 6;
+# dumb_dbm_test.vtra : the dbm.dumb store (index text in the form Python writes, 512 byte aligned values, in place overwrite), the shelf files and bf_gds_load.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sqlite_hdf_five_binary/dumb_dbm;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sqlite_hdf_five_binary/shelve;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sqlite_hdf_five_binary/errors;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: lit(s: str) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i <- i + 1; } $ret o; }
+$fn: same(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: main() -> int32 {
+    # the index text of Python: 'key', (pos, size) per line, a key with a quote uses double quotes, control bytes are \x escapes
+    $var: DumbDbm db <- dumb_new();
+    $var: $list[uint8] k1 <- lit("alpha");
+    $var: $list[uint8] v1 <- lit("first value");
+    check(dumb_put(&mut db, &k1, &v1) == 0, "put 1");
+    $var: $list[uint8] k2 <- lit("it's");
+    $var: $list[uint8] v2 <- lit("second");
+    check(dumb_put(&mut db, &k2, &v2) == 0, "put 2");
+    $var: $list[uint8] k3 <- [97, 10, 92, 200, 1];
+    $var: $list[uint8] big <- [];
+    $var: uint64 i <- 0;
+    $while (i < 600) { big.push((i % 251) as uint8); i <- i + 1; }
+    check(dumb_put(&mut db, &k3, &big) == 0, "put 3");
+    $var: $list[uint8] dir <- dumb_dir(&db);
+    $var: $list[uint8] want <- lit("'alpha', (0, 11)\n\"it's\", (512, 6)\n'a\\n\\\\");
+    want.push(200);                                     # printable in Latin-1, so written as itself
+    $var: $list[uint8] tail <- lit("\\x01', (1024, 600)\n");
+    i <- 0;
+    $while (i < tail.len()) { want.push(tail[i]); i <- i + 1; }
+    check(same(&dir, &want), "index text");
+    check(db.dat.len() == 1624, "data size");
+    # overwrite that fits the old blocks stays in place; a larger one moves to the end
+    $var: $list[uint8] v1b <- lit("1st");
+    check(dumb_put(&mut db, &k1, &v1b) == 0, "overwrite");
+    check(db.pos[0] == 0 && db.size[0] == 3, "in place");
+    $var: $list[uint8] grow <- [];
+    i <- 0;
+    $while (i < 700) { grow.push(7); i <- i + 1; }
+    check(dumb_put(&mut db, &k1, &grow) == 0 && db.pos[0] == 2048 && db.size[0] == 700, "moved");
+    # parse what was written
+    $var: DumbDbm back <- dumb_new();
+    $var: $list[uint8] dir2 <- dumb_dir(&db);
+    check(dumb_parse_dir(&dir2, &mut back) == 0 && back.keys.len() == 3, "parse");
+    back.dat <- db.dat.clone();
+    $var: $list[uint8] got <- [];
+    check(dumb_get(&back, &k3, &mut got) && same(&got, &big), "get after parse");
+    got <- [];
+    check(dumb_get(&back, &k2, &mut got) && same(&got, &v2), "get 2");
+    check(dumb_delete(&mut back, &k2) && dumb_len(&back) == 2 && !dumb_delete(&mut back, &k2), "delete");
+    # the form of an older writer (no space after the comma, a tuple without space) and damaged text
+    $var: DumbDbm t <- dumb_new();
+    $var: $list[uint8] odd <- lit("'x',(0,1)\n'y' , ( 512 , 2 )\n");
+    check(dumb_parse_dir(&odd, &mut t) == 0 && t.keys.len() == 2 && t.pos[1] == 512 && t.size[1] == 2, "tolerant parse");
+    $var: $list[uint8] junk1 <- lit("'x', (0, 1");
+    $var: $list[uint8] junk2 <- lit("x, (0, 1)\n");
+    $var: $list[uint8] junk3 <- lit("'x', (0, 1)\n'x', (1, 1)\n");
+    $var: $list[uint8] junk4 <- lit("'a\\q', (0, 1)\n");
+    check(dumb_parse_dir(&junk1, &mut t) == ERR_BIN_DBM_CORRUPT, "open tuple");
+    check(dumb_parse_dir(&junk2, &mut t) == ERR_BIN_DBM_CORRUPT, "no quote");
+    check(dumb_parse_dir(&junk3, &mut t) == ERR_BIN_DBM_CORRUPT, "duplicate key");
+    check(dumb_parse_dir(&junk4, &mut t) == ERR_BIN_DBM_CORRUPT, "bad escape");
+
+    # the shelf on files
+    $var: str base <- "/root/.tmp/claude-0/s/883839396321/scratchpad/shelf_test_db";
+    h_unlink(base + ".dir"); h_unlink(base + ".dat"); h_unlink(base + ".bak");
+    $var: Shelf s <- Shelf { db: dumb_new(), path: "", dirty: false };
+    check(bf_shelve_open(&mut s, base, false) == ERR_BIN_IO_FAILED, "missing without create");
+    check(bf_shelve_open(&mut s, base, true) == 0, "create");
+    check(shelf_put(&mut s, &k1, &v1) == 0 && shelf_put(&mut s, &k3, &big) == 0, "shelf put");
+    check(shelf_sync(&mut s) == 0, "sync");
+    $var: Shelf s2 <- Shelf { db: dumb_new(), path: "", dirty: false };
+    check(bf_shelve_open(&mut s2, base, false) == 0, "reopen");
+    got <- [];
+    check(shelf_get(&s2, &k1, &mut got) && same(&got, &v1) && shelf_has(&s2, &k3), "reopened values");
+    check(shelf_delete(&mut s2, &k1) && shelf_sync(&mut s2) == 0, "delete and sync");
+    $var: HostStat st <- h_stat(base + ".bak");
+    check(st.kind == H_FILE, "bak written");
+    $var: Shelf s3 <- Shelf { db: dumb_new(), path: "", dirty: false };
+    check(bf_shelve_open(&mut s3, base, false) == 0 && !shelf_has(&s3, &k1) && shelf_has(&s3, &k3), "after delete");
+    # an index that points outside the data file
+    $var: $list[uint8] badidx <- lit("'zz', (0, 99999)\n");
+    check(h_write_atomic(base + ".dir", &badidx, 420), "write bad index");
+    check(bf_shelve_open(&mut s3, base, false) == ERR_BIN_DBM_CORRUPT, "entry beyond data");
+    h_unlink(base + ".dir"); h_unlink(base + ".dat"); h_unlink(base + ".bak");
+
+    # GDS
+    $var: str gf <- "/root/.tmp/claude-0/s/883839396321/scratchpad/gds_test.bin";
+    $var: $list[uint8] blob <- [];
+    i <- 0;
+    $while (i < 1000) { blob.push((i * 7 % 256) as uint8); i <- i + 1; }
+    check(h_write_atomic(gf, &blob, 420), "write blob");
+    $var: $list[uint8] part <- [];
+    check(bf_gds_load(1, gf, 10, 20, &mut part) == ERR_BIN_GDS_UNAVAILABLE, "required");
+    check(bf_gds_load(0, gf, 10, 20, &mut part) == 0 && part.len() == 20 && part[0] == 70 && part[19] == (29 * 7 % 256) as uint8, "auto");
+    part <- [];
+    check(bf_gds_load(2, gf, 990, 10, &mut part) == 0 && part.len() == 10, "disabled at the end");
+    check(bf_gds_load(0, gf, 990, 11, &mut part) == ERR_BIN_BOUNDS_EXCEEDED, "range beyond the file");
+    check(bf_gds_load(0, gf + ".nope", 0, 1, &mut part) == ERR_BIN_IO_FAILED, "missing file");
+    h_unlink(gf);
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

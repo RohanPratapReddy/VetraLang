@@ -1,0 +1,88 @@
+$lang: 6;
+# shelve.vtra : bf_shelve_open and the file layer of the dumb dbm store, plus bf_gds_load.
+#   Shelf       a DumbDbm that remembers its path; the files are <path>.dir, <path>.dat and <path>.bak, the layout dbm.dumb uses
+#   bf_shelve_open(s, path, create)   reads the files (create: a store that does not exist yet starts empty); 0 or an error
+#   shelf_put, shelf_get, shelf_delete, shelf_has, shelf_keys   bytes in, bytes out; the values of a shelve of Python are pickles, which are read here only
+#       through the restricted loader of the cache module (pickle_loads) and never executed
+#   shelf_sync(s)   writes the data file, moves the old index to <path>.bak and writes the new index; every file is written through a temporary name
+#   bf_gds_load(mode, path, offset, length, out)   GPUDirect Storage: there is no cuFile here, so mode Required answers ERR_BIN_GDS_UNAVAILABLE and
+#       Auto and Disabled read the range with ordinary file reads into host memory (the bounce buffer path of the document)
+$import: ./errors;
+$import: ./dumb_dbm;
+$import: ../../../../../tools/tool_support/host_io::*;
+
+$struct: Shelf { DumbDbm db; str path; bool dirty; }
+
+$fn: _sh_read(path: str, limit: uint64, out: &mut $list[uint8]) -> int64 {
+    $var: HostStat st <- h_stat(path);
+    $if (st.kind == H_MISSING) { $ret 1; }
+    $var: int64 rc <- h_read_file(path, limit, out);
+    $if (rc != H_READ_OK) { $ret 2; }
+    $ret 0;
+}
+$fn: bf_shelve_open(s: &mut Shelf, path: str, create: bool) -> int64 {
+    s.path <- path;
+    s.db <- dumb_new();
+    s.dirty <- false;
+    $var: $list[uint8] dir <- [];
+    $var: int64 r1 <- _sh_read(path + ".dir", 268435456, &mut dir);
+    $if (r1 == 1) {
+        $if (!create) { $ret ERR_BIN_IO_FAILED; }
+        s.dirty <- true;
+        $ret 0;
+    }
+    $if (r1 != 0) { $ret ERR_BIN_IO_FAILED; }
+    $var: int64 pr <- dumb_parse_dir(&dir, &mut s.db);
+    $if (pr != 0) { $ret pr; }
+    $var: int64 r2 <- _sh_read(path + ".dat", 4294967296, &mut s.db.dat);
+    $if (r2 == 2) { $ret ERR_BIN_IO_FAILED; }
+    # every entry must lie inside the data file
+    $var: uint64 i <- 0;
+    $while (i < s.db.keys.len()) {
+        $if (s.db.pos[i] > s.db.dat.len() || s.db.size[i] > s.db.dat.len() - s.db.pos[i]) { $ret ERR_BIN_DBM_CORRUPT; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: shelf_put(s: &mut Shelf, key: &$list[uint8], val: &$list[uint8]) -> int64 {
+    $var: int64 r <- dumb_put(&mut s.db, key, val);
+    $if (r == 0) { s.dirty <- true; }
+    $ret r;
+}
+$fn: shelf_get(s: &Shelf, key: &$list[uint8], out: &mut $list[uint8]) -> bool { $ret dumb_get(&s.db, key, out); }
+$fn: shelf_has(s: &Shelf, key: &$list[uint8]) -> bool { $ret dumb_find(&s.db, key) >= 0; }
+$fn: shelf_delete(s: &mut Shelf, key: &$list[uint8]) -> bool {
+    $if (!dumb_delete(&mut s.db, key)) { $ret false; }
+    s.dirty <- true;
+    $ret true;
+}
+$fn: shelf_keys(s: &Shelf) -> $list[$list[uint8]] { $ret s.db.keys; }
+$fn: shelf_sync(s: &mut Shelf) -> int64 {
+    $if (!s.dirty) { $ret 0; }
+    $if (!h_write_atomic(s.path + ".dat", &s.db.dat, 420)) { $ret ERR_BIN_IO_FAILED; }
+    $var: $list[uint8] old <- [];
+    $if (_sh_read(s.path + ".dir", 268435456, &mut old) == 0) {
+        $if (!h_write_atomic(s.path + ".bak", &old, 420)) { $ret ERR_BIN_IO_FAILED; }
+    }
+    $var: $list[uint8] dir <- dumb_dir(&s.db);
+    $if (!h_write_atomic(s.path + ".dir", &dir, 420)) { $ret ERR_BIN_IO_FAILED; }
+    s.dirty <- false;
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- GPUDirect Storage
+# mode: 0 Auto, 1 Required, 2 Disabled (the GdsMode of the document)
+$fn: bf_gds_load(mode: uint64, path: str, offset: uint64, length: uint64, out: &mut $list[uint8]) -> int64 {
+    $if (mode == 1) { $ret ERR_BIN_GDS_UNAVAILABLE; }
+    $if (mode > 2) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $if (length > 4294967296) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $var: HostStat st <- h_stat(path);
+    $if (st.kind != H_FILE) { $ret ERR_BIN_IO_FAILED; }
+    $if (offset > st.size || length > st.size - offset) { $ret ERR_BIN_BOUNDS_EXCEEDED; }
+    $var: $list[uint8] all <- [];
+    $if (h_read_file(path, st.size, &mut all) != H_READ_OK) { $ret ERR_BIN_IO_FAILED; }
+    $var: uint64 i <- 0;
+    $while (i < length) { out.push(all[offset + i]); i <- i + 1; }
+    $ret 0;
+}
+$export: $all;

@@ -1,0 +1,114 @@
+$lang: 6;
+# common.vtra : shared pieces of the HDF5 reader and writer (docs/std/file/std-file-sqlite-hdf5-binary-library.md, section 3).
+#   Jenkins lookup3 (hashlittle), the checksum of the superblock version 2 and 3 and of version 2 object headers
+#   H5Item, H5File    the in memory model: a tree of groups and datasets (item 0 is the root group)
+#   H5Dataset         what bf_hdf5_dataset_read hands back: element class, element size, byte order, dimensions and the raw bytes
+#   H5Ctx             the reader state: a bad flag that every read sets when it would leave the buffer, the sizes of offsets and lengths, and the base address
+# Element classes: 0 unsigned integer, 1 signed integer, 2 IEEE floating point, 3 fixed length string, 4 anything else (kept as raw bytes of the element size).
+$import: ../errors;
+
+$struct: H5Item {
+    uint64 kind;            # 0 group, 1 dataset
+    uint64 parent;
+    $list[uint8] name;
+    uint64 dclass;
+    uint64 esize;
+    bool big;               # the elements are stored big endian
+    $list[uint64] dims;
+    $list[uint8] data;
+    uint64 pos;             # writer: address of the object header
+    uint64 dpos;            # writer: address of the raw data
+    uint64 hsize;           # writer: size of the object header
+}
+$struct: H5File { $list[H5Item] items; }
+$struct: H5Dataset { uint64 dclass; uint64 esize; bool big; $list[uint64] dims; $list[uint8] data; }
+$struct: H5Ctx { bool bad; uint64 base; uint64 so; uint64 sl; uint64 nodes; uint64 depth; }
+
+# ---------------------------------------------------------------- Jenkins lookup3, the checksum of the HDF5 metadata
+$fn: _h5_rot(x: uint64, k: uint64) -> uint64 { $ret ((x <&s k) | (x >&s (32 - k))) & 4294967295; }
+$fn: _h5_word(d: &$list[uint8], at: uint64, n: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- v | ((d[at + i] as uint64) <&s (8 * i)); i <- i + 1; }
+    $ret v;
+}
+# hashlittle(d[start .. start + len), initval); the metadata checksums of HDF5 use initval 0
+$fn: h5_lookup3(d: &$list[uint8], start: uint64, len: uint64, initval: uint64) -> uint64 {
+    $var: uint64 a <- (3735928559 + len + initval) & 4294967295;
+    $var: uint64 b <- a;
+    $var: uint64 c <- a;
+    $var: uint64 p <- start;
+    $var: uint64 left <- len;
+    $while (left > 12) {
+        a <- (a + _h5_word(d, p, 4)) & 4294967295;
+        b <- (b + _h5_word(d, p + 4, 4)) & 4294967295;
+        c <- (c + _h5_word(d, p + 8, 4)) & 4294967295;
+        a <- ((a + 4294967296) - c) & 4294967295; a <- a ^ _h5_rot(c, 4); c <- (c + b) & 4294967295;
+        b <- ((b + 4294967296) - a) & 4294967295; b <- b ^ _h5_rot(a, 6); a <- (a + c) & 4294967295;
+        c <- ((c + 4294967296) - b) & 4294967295; c <- c ^ _h5_rot(b, 8); b <- (b + a) & 4294967295;
+        a <- ((a + 4294967296) - c) & 4294967295; a <- a ^ _h5_rot(c, 16); c <- (c + b) & 4294967295;
+        b <- ((b + 4294967296) - a) & 4294967295; b <- b ^ _h5_rot(a, 19); a <- (a + c) & 4294967295;
+        c <- ((c + 4294967296) - b) & 4294967295; c <- c ^ _h5_rot(b, 4); b <- (b + a) & 4294967295;
+        left <- left - 12;
+        p <- p + 12;
+    }
+    $if (left == 0) { $ret c; }
+    # the last 1 to 12 bytes: bytes 0..3 go to a, 4..7 to b, 8..11 to c
+    $var: uint64 i <- 0;
+    $while (i < left) {
+        $var: uint64 v <- (d[p + i] as uint64) <&s (8 * (i & 3));
+        $if (i < 4) { a <- (a + v) & 4294967295; } $elif (i < 8) { b <- (b + v) & 4294967295; } $else { c <- (c + v) & 4294967295; }
+        i <- i + 1;
+    }
+    c <- c ^ b; c <- ((c + 4294967296) - _h5_rot(b, 14)) & 4294967295;
+    a <- a ^ c; a <- ((a + 4294967296) - _h5_rot(c, 11)) & 4294967295;
+    b <- b ^ a; b <- ((b + 4294967296) - _h5_rot(a, 25)) & 4294967295;
+    c <- c ^ b; c <- ((c + 4294967296) - _h5_rot(b, 16)) & 4294967295;
+    a <- a ^ c; a <- ((a + 4294967296) - _h5_rot(c, 4)) & 4294967295;
+    b <- b ^ a; b <- ((b + 4294967296) - _h5_rot(a, 14)) & 4294967295;
+    c <- c ^ b; c <- ((c + 4294967296) - _h5_rot(b, 24)) & 4294967295;
+    $ret c;
+}
+
+# ---------------------------------------------------------------- reading
+$fn: _h5_ctx() -> H5Ctx { $ret H5Ctx { bad: false, base: 0, so: 8, sl: 8, nodes: 0, depth: 0 }; }
+# n little endian bytes at at; a read that leaves the buffer sets bad and gives 0
+$fn: _h5_u(d: &$list[uint8], c: &mut H5Ctx, at: uint64, n: uint64) -> uint64 {
+    $if (n > 8 || at > d.len() || n > d.len() - at) { c.bad <- true; $ret 0; }
+    $ret _h5_word(d, at, n);
+}
+# the all ones value of n bytes, which HDF5 uses for "no address"
+$fn: _h5_ones(n: uint64) -> uint64 {
+    $if (n >= 8) { $ret 18446744073709551615; }
+    $ret (1 <&s (8 * n)) - 1;
+}
+$fn: _h5_eq(a: &$list[uint8], b: &$list[uint8]) -> bool {
+    $if (a.len() != b.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _h5_tag(d: &$list[uint8], at: uint64, s: str) -> bool {
+    $if (at > d.len() || s.len > d.len() - at) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.len) { $if (d[at + i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- writing
+$fn: _h5_put(o: &mut $list[uint8], v: uint64, n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { o.push(((v >&s (8 * i)) & 255) as uint8); i <- i + 1; }
+}
+$fn: _h5_put_str(o: &mut $list[uint8], s: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { o.push(s[i]); i <- i + 1; }
+}
+$fn: _h5_put_bytes(o: &mut $list[uint8], b: &$list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { o.push(b[i]); i <- i + 1; }
+}
+$fn: _h5_pad8(o: &mut $list[uint8]) -> void {
+    $while ((o.len() & 7) != 0) { o.push(0); }
+}
+$export: $all;

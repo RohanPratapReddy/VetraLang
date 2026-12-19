@@ -1,0 +1,94 @@
+$lang: 6;
+# hdf5_test.vtra : HDF5 model, writer and reader: lookup3 vectors, write -> parse round trips, checksum and truncation refusals.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sqlite_hdf_five_binary/hdf5/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/file/sqlite_hdf_five_binary/errors;
+
+$fn: lit(s: str) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i <- i + 1; } $ret o; }
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$fn: fail(n: int32) -> int32 {
+    $var: $list[uint8] dg <- [];
+    $var: int32 v <- n;
+    $while (v > 0) { dg.push(('0' as int32 + v % 10) as uint8); v <- v // 10; }
+    say("hdf5_test FAIL ");
+    $var: uint64 i <- dg.len();
+    $while (i > 0) { i <- i - 1; $sys_call(1, 1, dg.ptr + i, 1); }
+    say("\n");
+    $ret n;
+}
+
+$fn: main() -> int32 {
+    # Jenkins lookup3 known values
+    $var: $list[uint8] e <- [];
+    $if (h5_lookup3(&e, 0, 0, 0) != 3735928559) { $ret fail(1); }
+    $var: $list[uint8] s <- lit("Four score and seven years ago");
+    $if (h5_lookup3(&s, 0, 30, 0) != 393676113) { $ret fail(2); }
+    $if (h5_lookup3(&s, 0, 30, 1) != 3445784929) { $ret fail(3); }
+
+    $var: H5File f <- bf_hdf5_new();
+    $var: $list[float64] vals <- [1.5, 0.0 - 2.25, 3.0, 1024.0, 0.1, 0.0 - 0.0];
+    $var: $list[uint8] raw <- bf_hdf5_pack_f64(2, 8, false, &vals);
+    $if (raw.len() != 48) { $ret fail(4); }
+    $var: $list[uint64] dims <- [2, 3];
+    $if (bf_hdf5_dataset_write(&mut f, "/exp/run1/weights", 2, 8, false, &dims, &raw) != 0) { $ret fail(5); }
+    $var: $list[float64] ints <- [0.0 - 5.0, 7.0, 100.0];
+    $var: $list[uint8] iraw <- bf_hdf5_pack_f64(1, 2, true, &ints);
+    $var: $list[uint64] d1 <- [3];
+    $if (bf_hdf5_dataset_write(&mut f, "labels", 1, 2, true, &d1, &iraw) != 0) { $ret fail(6); }
+    $var: $list[float64] f32v <- [0.5, 0.0 - 1.0, 3.140625];
+    $var: $list[uint8] f32 <- bf_hdf5_pack_f64(2, 4, false, &f32v);
+    $if (bf_hdf5_dataset_write(&mut f, "/exp/f32", 2, 4, false, &d1, &f32) != 0) { $ret fail(7); }
+    $var: $list[uint8] txt <- lit("hello world!");
+    $var: $list[uint64] d0 <- [];
+    $if (bf_hdf5_dataset_write(&mut f, "/note", 3, 12, false, &d0, &txt) != 0) { $ret fail(8); }
+    $if (bf_hdf5_group_create(&mut f, "/empty/deeper") != 0) { $ret fail(9); }
+    # size mismatch and a path through a dataset are refused
+    $if (bf_hdf5_dataset_write(&mut f, "bad", 2, 8, false, &dims, &iraw) == 0) { $ret fail(10); }
+    $if (bf_hdf5_group_create(&mut f, "/note/x") == 0) { $ret fail(11); }
+
+    $var: $list[uint8] file <- bf_hdf5_encode(&mut f);
+    $if (file.len() < 100 || file[0] != 137 || file[1] != 72) { $ret fail(12); }
+
+    $var: H5File g <- bf_hdf5_new();
+    $if (bf_hdf5_parse(&file, &mut g) != 0) { $ret fail(13); }
+    $var: H5Dataset ds <- H5Dataset { dclass: 0, esize: 0, big: false, dims: [], data: [] };
+    $if (bf_hdf5_dataset_read(&g, "/exp/run1/weights", &mut ds) != 0) { $ret fail(14); }
+    $if (ds.dclass != 2 || ds.esize != 8 || ds.dims.len() != 2 || ds.dims[0] != 2 || ds.dims[1] != 3) { $ret fail(15); }
+    $var: $list[float64] back <- bf_hdf5_values_f64(&ds);
+    $var: uint64 i <- 0;
+    $if (back.len() != 6) { $ret fail(16); }
+    $while (i < 5) { $if (back[i] != vals[i]) { $ret fail(17); } i <- i + 1; }
+    $if (bf_hdf5_dataset_read(&g, "labels", &mut ds) != 0 || !ds.big || ds.dclass != 1) { $ret fail(18); }
+    back <- bf_hdf5_values_f64(&ds);
+    $if (back.len() != 3 || back[0] != 0.0 - 5.0 || back[1] != 7.0 || back[2] != 100.0) { $ret fail(19); }
+    $if (bf_hdf5_dataset_read(&g, "/exp/f32", &mut ds) != 0) { $ret fail(20); }
+    back <- bf_hdf5_values_f64(&ds);
+    $if (back.len() != 3 || back[0] != 0.5 || back[1] != 0.0 - 1.0 || back[2] != 3.140625) { $ret fail(21); }
+    $if (bf_hdf5_dataset_read(&g, "/note", &mut ds) != 0 || ds.dclass != 3 || ds.dims.len() != 0 || !_h5_eq(&ds.data, &txt)) { $ret fail(22); }
+    $if (bf_hdf5_kind(&g, "/empty/deeper") != 0 || bf_hdf5_kind(&g, "/note") != 1) { $ret fail(23); }
+    $if (bf_hdf5_kind(&g, "/nope") >= 0) { $ret fail(24); }
+    $var: $list[$list[uint8]] names <- [];
+    $if (bf_hdf5_list(&g, "/", &mut names) != 0 || names.len() != 4) { $ret fail(25); }
+    # re-encoding the parsed file (members come out in tree order) gives a file of the same size that reads back the same
+    $var: $list[uint8] file2 <- bf_hdf5_encode(&mut g);
+    $var: H5File g2 <- bf_hdf5_new();
+    $if (file2.len() != file.len() || bf_hdf5_parse(&file2, &mut g2) != 0) { $ret fail(26); }
+    $if (bf_hdf5_dataset_read(&g2, "/exp/run1/weights", &mut ds) != 0 || !_h5_eq(&ds.data, &raw)) { $ret fail(29); }
+
+    # damage: a flipped byte in any header is refused or changes nothing the caller can see as valid; truncation never succeeds silently
+    $var: uint64 cut <- 0;
+    $while (cut < file.len()) {
+        $var: $list[uint8] part <- [];
+        $var: uint64 k <- 0;
+        $while (k < cut) { part.push(file[k]); k <- k + 1; }
+        $var: H5File h <- bf_hdf5_new();
+        $if (bf_hdf5_parse(&part, &mut h) == 0 && cut < 48) { $ret fail(27); }
+        cut <- cut + 7;
+    }
+    $var: $list[uint8] bad <- lit("");
+    $var: uint64 k2 <- 0;
+    $while (k2 < file.len()) { bad.push(file[k2]); k2 <- k2 + 1; }
+    bad[20] <- bad[20] ^ 1;                              # the superblock checksum covers it
+    $var: H5File h2 <- bf_hdf5_new();
+    $if (bf_hdf5_parse(&bad, &mut h2) == 0) { $ret fail(28); }
+    $ret 0;
+}

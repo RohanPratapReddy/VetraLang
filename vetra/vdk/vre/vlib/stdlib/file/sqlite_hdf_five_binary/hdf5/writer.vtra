@@ -1,0 +1,175 @@
+$lang: 6;
+# writer.vtra : writes an H5File as an HDF5 file the way libhdf5 writes with its newest file format (what h5py calls libver="latest"):
+#   superblock version 2 (8 byte offsets and lengths), version 2 object headers with Jenkins checksums, groups that hold their links as link
+#   messages in the object header (a link info message says there is no dense storage), datasets with a dataspace version 2, a datatype version 1
+#   or 3 message and a version 3 data layout, contiguous. Datasets without data have no storage (the undefined address).
+# Everything is laid out in one pass: headers and raw data in item order, each on an 8 byte boundary.
+# Not written: chunking and filters (every dataset is contiguous), attributes, maximum dimensions, soft and external links, fill values, shared messages.
+$import: ../errors;
+$import: ./common;
+
+# ---------------------------------------------------------------- messages
+$fn: _h5_msg(o: &mut $list[uint8], mtype: uint64, body: &$list[uint8]) -> void {
+    o.push(mtype as uint8);
+    _h5_put(o, body.len(), 2);
+    o.push(0);
+    _h5_put_bytes(o, body);
+}
+$fn: _h5_dataspace(dims: &$list[uint64]) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    b.push(2);
+    b.push(dims.len() as uint8);
+    b.push(0);
+    $if (dims.len() == 0) { b.push(0); } $else { b.push(1); }
+    $var: uint64 i <- 0;
+    $while (i < dims.len()) { _h5_put(&mut b, dims[i], 8); i <- i + 1; }
+    $ret b;
+}
+# the datatype message for a dataset
+$fn: _h5_datatype(it: &H5Item) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    $var: uint64 cls <- it.dclass;
+    $var: uint64 be <- 0;
+    $if (it.big) { be <- 1; }
+    $if (cls == 0 || cls == 1) {
+        b.push(16);                                     # version 1, class 0
+        $var: uint64 bf <- be;
+        $if (cls == 1) { bf <- bf | 8; }
+        b.push(bf as uint8); b.push(0); b.push(0);
+        _h5_put(&mut b, it.esize, 4);
+        _h5_put(&mut b, 0, 2);                          # bit offset
+        _h5_put(&mut b, it.esize * 8, 2);               # bit precision
+    } $elif (cls == 2) {
+        b.push(17);                                     # version 1, class 1
+        $var: uint64 prec <- it.esize * 8;
+        $var: uint64 eloc <- 23; $var: uint64 esz <- 8; $var: uint64 msz <- 23; $var: uint64 bias <- 127;
+        $if (it.esize == 8) { eloc <- 52; esz <- 11; msz <- 52; bias <- 1023; }
+        $if (it.esize == 2) { eloc <- 10; esz <- 5; msz <- 10; bias <- 15; }
+        b.push((be | 32) as uint8);                     # mantissa normalization: the leading one is implied
+        b.push((prec - 1) as uint8);                    # sign location
+        b.push(0);
+        _h5_put(&mut b, it.esize, 4);
+        _h5_put(&mut b, 0, 2);
+        _h5_put(&mut b, prec, 2);
+        b.push(eloc as uint8); b.push(esz as uint8); b.push(0); b.push(msz as uint8);
+        _h5_put(&mut b, bias, 4);
+    } $elif (cls == 3) {
+        b.push(19);                                     # version 1, class 3: string, null padded, ASCII
+        b.push(1); b.push(0); b.push(0);
+        _h5_put(&mut b, it.esize, 4);
+    } $else {
+        b.push(21);                                     # version 1, class 5: opaque with an empty tag
+        b.push(0); b.push(0); b.push(0);
+        _h5_put(&mut b, it.esize, 4);
+    }
+    $ret b;
+}
+$fn: _h5_link(name: &$list[uint8], addr: uint64) -> $list[uint8] {
+    $var: $list[uint8] b <- [];
+    $var: bool utf <- false;
+    $var: uint64 i <- 0;
+    $while (i < name.len()) { $if (name[i] >= 128) { utf <- true; } i <- i + 1; }
+    $var: uint64 fl <- 0;
+    $if (name.len() > 255) { fl <- 1; }
+    $if (name.len() > 65535) { fl <- 2; }
+    $if (utf) { fl <- fl | 16; }
+    b.push(1);
+    b.push(fl as uint8);
+    $if (utf) { b.push(1); }
+    $var: uint64 lenbytes <- 1 <&s (fl & 3);
+    _h5_put(&mut b, name.len(), lenbytes);
+    _h5_put_bytes(&mut b, name);
+    _h5_put(&mut b, addr, 8);
+    $ret b;
+}
+# the messages of an item, as one block of (type, size, flags, data)
+$fn: _h5_messages(f: &H5File, idx: uint64) -> $list[uint8] {
+    $var: $list[uint8] m <- [];
+    $if (f.items[idx].kind == 0) {
+        $var: $list[uint8] li <- [];
+        li.push(0); li.push(0);
+        _h5_put(&mut li, 18446744073709551615, 8);
+        _h5_put(&mut li, 18446744073709551615, 8);
+        _h5_msg(&mut m, 2, &li);
+        $var: uint64 i <- 1;
+        $while (i < f.items.len()) {
+            $if (f.items[i].parent == idx) { $var: $list[uint8] lk <- _h5_link(&f.items[i].name, f.items[i].pos); _h5_msg(&mut m, 6, &lk); }
+            i <- i + 1;
+        }
+    } $else {
+        $var: $list[uint8] ds <- _h5_dataspace(&f.items[idx].dims);
+        _h5_msg(&mut m, 1, &ds);
+        $var: $list[uint8] dt <- _h5_datatype(&f.items[idx]);
+        _h5_msg(&mut m, 3, &dt);
+        $var: $list[uint8] ly <- [];
+        ly.push(3); ly.push(1);
+        $if (f.items[idx].data.len() == 0) { _h5_put(&mut ly, 18446744073709551615, 8); } $else { _h5_put(&mut ly, f.items[idx].dpos, 8); }
+        _h5_put(&mut ly, f.items[idx].data.len(), 8);
+        _h5_msg(&mut m, 8, &ly);
+    }
+    $ret m;
+}
+# the object header of an item (OHDR, flags for the width of the size field, the messages, the checksum)
+$fn: _h5_header(f: &H5File, idx: uint64) -> $list[uint8] {
+    $var: $list[uint8] m <- _h5_messages(f, idx);
+    $var: $list[uint8] o <- [];
+    _h5_put_str(&mut o, "OHDR");
+    o.push(2);
+    $var: uint64 fl <- 0;
+    $if (m.len() > 255) { fl <- 1; }
+    $if (m.len() > 65535) { fl <- 2; }
+    o.push(fl as uint8);
+    _h5_put(&mut o, m.len(), 1 <&s fl);
+    _h5_put_bytes(&mut o, &m);
+    _h5_put(&mut o, h5_lookup3(&o, 0, o.len(), 0), 4);
+    $ret o;
+}
+
+# the file: addresses are assigned first (every header size is known from its content), then everything is written
+# returns the bytes, or an empty list when the model is inconsistent
+$fn: bf_hdf5_encode(f: &mut H5File) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $if (f.items.len() == 0 || f.items[0].kind != 0) { $ret out; }
+    $var: uint64 at <- 48;
+    $var: uint64 i <- 0;
+    # the header size does not depend on the addresses inside it, so a first pass with zero addresses gives the sizes
+    $while (i < f.items.len()) {
+        f.items[i].pos <- 0;
+        f.items[i].dpos <- 0;
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < f.items.len()) {
+        $var: $list[uint8] h <- _h5_header(f, i);
+        f.items[i].hsize <- h.len();
+        f.items[i].pos <- at;
+        at <- (at + h.len() + 7) & 18446744073709551608;
+        $if (f.items[i].kind == 1 && f.items[i].data.len() > 0) {
+            f.items[i].dpos <- at;
+            at <- (at + f.items[i].data.len() + 7) & 18446744073709551608;
+        }
+        i <- i + 1;
+    }
+    # superblock version 2
+    _h5_put(&mut out, 727905341903489161, 8);          # the signature 89 48 44 46 0d 0a 1a 0a
+    out.push(2); out.push(8); out.push(8); out.push(0);
+    _h5_put(&mut out, 0, 8);                            # base address
+    _h5_put(&mut out, 18446744073709551615, 8);         # no superblock extension
+    _h5_put(&mut out, at, 8);                           # end of file
+    _h5_put(&mut out, f.items[0].pos, 8);               # the root group
+    _h5_put(&mut out, h5_lookup3(&out, 0, 44, 0), 4);
+    i <- 0;
+    $while (i < f.items.len()) {
+        $var: $list[uint8] h2 <- _h5_header(f, i);
+        $if (h2.len() != f.items[i].hsize) { $ret []; }
+        _h5_put_bytes(&mut out, &h2);
+        _h5_pad8(&mut out);
+        $if (f.items[i].kind == 1 && f.items[i].data.len() > 0) {
+            _h5_put_bytes(&mut out, &f.items[i].data);
+            _h5_pad8(&mut out);
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+$export: $all;
