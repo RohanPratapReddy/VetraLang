@@ -1,0 +1,178 @@
+# [$sync]: [$all]
+# The host operations (shared/container/vir.vtra) on FreeBSD, NetBSD and OpenBSD on ARM64. WRITTEN, NEVER RUN ON ANY OF THEM (no runner of these systems exists in CI): the
+# calls and the values are those of the x86-64 versions (freebsd_host, netbsd_host, openbsd_host), which CI runs, and only the way into the kernel (bsd_arm64) differs.
+# Here: thread id, yield, wait, wake, thread end, the names of a thread, the affinity of a thread, the cpus of the process, and the start of a thread on FreeBSD (thr_new) and OpenBSD
+# (__tfork). Not here: the start of a thread on NetBSD, and the signal operations; those are refused by name (a warning at build time and a trap at run time).
+
+# a system call of the target by its own number: the number for FreeBSD, NetBSD and OpenBSD, then the error check
+$fn: ba_sys(ptr cx, int64 fb, int64 nb, int64 ob) -> void {
+    $var: int64 n <- fb;
+    $if (target_nbsd(cx)) { n <- nb; }
+    $if (target_obsd(cx)) { n <- ob; }
+    ab_trap(cx, n);
+    ab_check(cx);
+}
+# str xzr, [sp, #off]
+$fn: ba_zero_slot(ptr cx, int64 off) -> void { ai(cx, 0xF90003FF | ((off / 8) <&s 10)); }
+# the cpus of this process as a mask of the first n bits (n from sysctl hw.ncpu), in one word; the answer is 8 (bytes)
+$fn: ba_cpu_count_mask(ptr cx, ptr args) -> void {
+    ai(cx, 0xD10083FF);
+    a_const(cx, 9, 6); ai(cx, 0xB90003E9);
+    a_const(cx, 9, 3); ai(cx, 0xB90007E9);
+    a_const(cx, 9, 4); ai(cx, 0xF9000BE9);
+    ai(cx, 0x910003E0); a_const(cx, 1, 2); ai(cx, 0x910023E2); ai(cx, 0x910043E3); a_const(cx, 4, 0); a_const(cx, 5, 0);
+    ab_trap(cx, 202); ab_check(cx);
+    ai(cx, 0xB9400BE1);
+    ai(cx, 0x910083FF);
+    a_const(cx, 2, 1);
+    ai(cx, 0x9AC12042);
+    ai(cx, 0xD1000442);
+    ai(cx, 0x7100FC3F);
+    a_bcond(cx, 9, 2);
+    a_const(cx, 2, 0 - 1);
+    a_ld(cx, 0, rd(args, 0));
+    ai(cx, 0xF9000002);
+    a_const(cx, 0, 8);
+}
+$fn: bsd_a_host(ptr cx, ptr r, int64 imm) -> void {
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == HOST_THREAD_ID) { ab_call(cx, 186, rd(r, 48)); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_YIELD) { ab_call(cx, 24, rd(r, 48)); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_EXIT) { a_const(cx, 0, 0); ba_sys(cx, 431, 310, 302); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_WAKE) {
+        a_ld(cx, 0, rd(args, 0)); a_ld(cx, 2, rd(args, 8));
+        a_const(cx, 3, 0); a_const(cx, 4, 0); a_const(cx, 5, 0);
+        $if (target_fbsd(cx)) { a_const(cx, 1, 3); }
+        $if (target_nbsd(cx)) { a_const(cx, 1, 1); }
+        $if (target_obsd(cx)) { a_const(cx, 1, 2); }
+        ba_sys(cx, 454, 166, 83); a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_WAIT) {
+        $if (target_obsd(cx)) {
+            # a thread that ends has its id word cleared by the system without a wake, so a wait with no limit is a series of waits of a millisecond with a look at the word between them
+            a_ld(cx, 3, rd(args, 16));
+            $var: int64 direct <- a_fwd(cx, 0xB5000003);
+            ai(cx, 0xD10043FF);
+            ai(cx, 0xF90003FF);
+            a_const(cx, 9, 1000000); ai(cx, 0xF90007E9);
+            $var: int64 again <- x_pos(cx);
+            a_ld(cx, 0, rd(args, 0)); a_ld(cx, 2, rd(args, 8));
+            a_const(cx, 1, 1); ai(cx, 0x910003E3); a_const(cx, 4, 0);
+            ab_trap(cx, 83); ab_check(cx);
+            ai(cx, 0xB101B81F);
+            $var: int64 out <- a_fwd(cx, 0x54000001);
+            a_ld(cx, 9, rd(args, 0)); a_ld(cx, 10, rd(args, 8));
+            ai(cx, 0xB9400129);
+            ai(cx, 0x6B0A013F);
+            $var: int64 woke <- a_fwd(cx, 0x54000001);
+            a_b(cx, (again - x_pos(cx)) / 4);
+            a_here(cx, woke);
+            a_const(cx, 0, 0);
+            a_here(cx, out);
+            ai(cx, 0x910043FF);
+            $var: int64 end <- a_fwd(cx, 0x14000000);
+            a_here(cx, direct);
+            a_ld(cx, 0, rd(args, 0)); a_ld(cx, 2, rd(args, 8)); a_ld(cx, 3, rd(args, 16));
+            a_const(cx, 1, 1); a_const(cx, 4, 0);
+            ab_trap(cx, 83); ab_check(cx);
+            a_here(cx, end);
+            a_st(cx, rd(r, 16)); $ret;
+        }
+        a_ld(cx, 0, rd(args, 0)); a_ld(cx, 2, rd(args, 8));
+        a_const(cx, 5, 0);
+        $if (target_fbsd(cx)) { a_const(cx, 1, 11); a_const(cx, 3, 0); a_ld(cx, 4, rd(args, 16)); }
+        $if (target_nbsd(cx)) { a_const(cx, 1, 0); a_ld(cx, 3, rd(args, 16)); a_const(cx, 4, 0); }
+        ba_sys(cx, 454, 166, 83); a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_CPU_MASK) { ba_cpu_count_mask(cx, args); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_SET_NAME || imm == HOST_THREAD_GET_NAME) {
+        $if (target_fbsd(cx)) {
+            $if (imm == HOST_THREAD_GET_NAME) { a_const(cx, 0, 0 - 38); a_st(cx, rd(r, 16)); $ret; }
+            ai(cx, 0xD10043FF); ai(cx, 0x910003E0);
+            ab_trap(cx, 432); ab_check(cx);
+            ai(cx, 0xF94003E0); ai(cx, 0x910043FF);
+            a_ld(cx, 1, rd(args, 0));
+            ab_trap(cx, 464); ab_check(cx);
+            a_st(cx, rd(r, 16)); $ret;
+        }
+        # _lwp_self or getthrid, then the call that sets or reads the name of that thread
+        ba_sys(cx, 432, 311, 299);
+        a_ld(cx, 1, rd(args, 0));
+        $if (imm == HOST_THREAD_GET_NAME) { a_const(cx, 2, 16); ba_sys(cx, 0, 324, 142); } $else { ba_sys(cx, 0, 323, 143); }
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_AFFINITY) {
+        $if (target_fbsd(cx)) {
+            a_const(cx, 0, 3); a_const(cx, 1, 1);
+            a_ld(cx, 2, rd(args, 0)); a_ld(cx, 3, rd(args, 8)); a_ld(cx, 4, rd(args, 16));
+            ab_trap(cx, 488); ab_check(cx);
+            a_st(cx, rd(r, 16)); $ret;
+        }
+    }
+    $if (imm == HOST_THREAD_AFFINITY || imm == HOST_THREAD_PRIORITY) { a_const(cx, 0, 0 - 38); a_st(cx, rd(r, 16)); $ret; }
+    $if (imm == HOST_THREAD_START && target_fbsd(cx)) {
+        # the start routine, in the child: x0 is the record (entry, argument, id word); the id word is cleared and its waiters woken when the entry returns
+        a_b(cx, 0);
+        $var: int64 over <- x_pos(cx) - 4;
+        $var: int64 stub <- x_pos(cx);
+        ai(cx, 0xF9400009);
+        ai(cx, 0xF9400801);
+        ai(cx, 0xF9400400);
+        ai(cx, 0xD10043FF); ai(cx, 0xF90003E1);
+        ai(cx, 0xD63F0120);
+        ai(cx, 0xF94003E1); ai(cx, 0x910043FF);
+        ai(cx, 0xF900003F);
+        ai(cx, 0xAA0103E0);
+        a_const(cx, 1, 3); a_const(cx, 2, 0x7FFFFFFF); a_const(cx, 3, 0); a_const(cx, 4, 0);
+        ab_trap(cx, 454);
+        a_const(cx, 0, 0);
+        ab_trap(cx, 431);
+        ai(cx, 0xD4200000);
+        a_here(cx, over);
+        # the record at the top of the new stack, then the parameters of thr_new below the stack pointer
+        ai(cx, 0xD101C3FF);
+        a_ld(cx, 1, rd(args, 16)); ai(cx, 0xD1008021);
+        a_ld(cx, 0, rd(args, 0)); ai(cx, 0xF9000020);
+        a_ld(cx, 0, rd(args, 8)); ai(cx, 0xF9000420);
+        a_ld(cx, 0, rd(args, 24)); ai(cx, 0xF9000820);
+        $var: int64 here <- x_pos(cx);
+        $var: int64 off <- stub - here;
+        ai(cx, 0x10000000 | ((off <&s 29) & 0x60000000) | (((off >&s 2) & 0x7FFFF) <&s 5));
+        ai(cx, 0xF90003E0);
+        ai(cx, 0xF90007E1);
+        ai(cx, 0xD1400820); ai(cx, 0xF9000BE0);
+        a_const(cx, 0, 8192); ai(cx, 0xF9000FE0);
+        ba_zero_slot(cx, 32); ba_zero_slot(cx, 40); ba_zero_slot(cx, 64); ba_zero_slot(cx, 72);
+        ba_zero_slot(cx, 80); ba_zero_slot(cx, 88); ba_zero_slot(cx, 96);
+        a_ld(cx, 0, rd(args, 24)); ai(cx, 0xF9001BE0); ai(cx, 0xF9001FE0);
+        ai(cx, 0x910003E0); a_const(cx, 1, 104);
+        ab_trap(cx, 455); ab_check(cx);
+        ai(cx, 0x9101C3FF);
+        # the answer is 1: the thread may have ended and cleared its id word already, so the word is not read
+        $var: int64 failed <- a_fwd(cx, 0xB5000000);
+        a_const(cx, 0, 1);
+        a_here(cx, failed);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == HOST_THREAD_START && target_obsd(cx)) {
+        # __tfork: the child has the registers of the caller (the entry in x9, its argument in x10, the id word in x11) on the stack the caller names, and x0 is 0 in it
+        ai(cx, 0xD10083FF);
+        a_ld(cx, 9, rd(args, 0)); a_ld(cx, 10, rd(args, 8)); a_ld(cx, 11, rd(args, 24));
+        ai(cx, 0xF90003FF);
+        ai(cx, 0xF90007EB);
+        a_ld(cx, 0, rd(args, 16)); ai(cx, 0xF9000BE0);
+        ai(cx, 0x910003E0); a_const(cx, 1, 24);
+        ab_trap(cx, 8); ab_check(cx);
+        $var: int64 parent <- a_fwd(cx, 0xB5000000);
+        ai(cx, 0xF81F0FEB);
+        ai(cx, 0xAA0A03E0);
+        ai(cx, 0xD63F0120);
+        ai(cx, 0xF84107E0);
+        ab_trap(cx, 302);
+        ai(cx, 0xD4200000);
+        a_here(cx, parent);
+        ai(cx, 0x910083FF);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    host_trap(cx, imm, rd(r, 48));
+}

@@ -243,6 +243,8 @@ $fn: bsd_a_dirent_shift5(ptr cx, bool u16_namlen) -> void {
 
 # the call with the x86-64 Linux number nr, its arguments in x0 to x5; the result is left in x0
 $fn: ab_call(ptr cx, int64 nr, int64 pos) -> void {
+    # the event queues and the select of other systems: no such call (their records are not converted here), so a library falls back to poll
+    $if (nr == 502 || nr == 503 || nr == 23 || nr == 232 || nr == 233 || nr == 281 || nr == 291) { ai(cx, 0x928004A0); $ret; }
     # FreeBSD's thread identifier is stored through a pointer
     $if (nr == 186 && target_fbsd(cx)) {
         ai(cx, 0xD10043FF); ai(cx, 0x910003E0);

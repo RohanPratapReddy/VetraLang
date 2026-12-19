@@ -667,6 +667,7 @@ $fn: a_host_call(ptr cx, int64 nr) -> void { a_const(cx, 8, nr); ai(cx, 0xD40000
 $fn: a_host(ptr cx, ptr r, int64 imm) -> void {
     $var: ptr args <- rd(cx, X_ARGS) as ptr;
     $if (target_mac(cx)) { mac_a_host(cx, r, imm); $ret; }
+    $if (target_fbsd(cx) || (target_nbsd(cx) || target_obsd(cx))) { bsd_a_host(cx, r, imm); $ret; }
     $if (!target_host_linux(cx)) { host_trap(cx, imm, rd(r, 48)); $ret; }
     $if (imm == HOST_THREAD_START) {
         a_ld(cx, 9, rd(args, 0)); a_ld(cx, 10, rd(args, 8)); a_ld(cx, 1, rd(args, 16)); a_ld(cx, 2, rd(args, 24)); a_ld(cx, 4, rd(args, 24));
