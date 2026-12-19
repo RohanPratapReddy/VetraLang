@@ -1,0 +1,271 @@
+$lang: 6;
+# pipeline.vtra : the .sscl multi stage pipeline compiler and executor of sim_pipeline (docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md, section 5).
+# The document names the sections and nothing else, so the syntax is fixed here. A file has sections in square brackets, one entry per line, # starts a comment:
+#   [ PIPELINE ]        name: release-train
+#   [ STAGES ]          stage NAME [needs A,B] [timeout SECONDS] [run /absolute/program arg arg]
+#   [ ARTIFACT_FLOW ]   FROM -> TO : ARTIFACT          (TO must depend, directly or not, on FROM)
+#   [ GATES ]           NAME approval WHO              (the stage waits for that approval)       NAME require OTHER   (OTHER must have passed, even when not in needs)
+#   [ ROLLBACK ]        NAME -> run /absolute/program arg arg      (undo step of a stage; runs in reverse order after a failure)
+# Compiling checks: a name, at least one stage, one rollback entry (the document's rule), unique stage names, every needs, flow, gate and rollback entry names a stage,
+# no dependency cycle, every artifact consumer depends on its producer. The plan lists the stages in an order that respects dependencies (ties by declaration order)
+# and a level per stage (0: no dependency; stages of one level could run together).
+# Executing runs the commands of the stages in plan order with h_run (a program path, no shell, an empty environment), a stage without a command takes its outcome from the
+# outcomes list (1 pass, 0 fail) so that a plan can also be dry run. A failed stage makes everything that needs it (or requires it) skipped, then the rollback commands of the
+# stages that had passed run in reverse order. Status: 0 all passed, 1 a stage failed (rolled back), 2 stopped at an approval gate that was not given.
+#   sd_pipeline_compile(text, plan, err) -> int64      sd_pipeline_execute(plan, outcomes, approvals, report) -> int64
+$import: ./errors;
+$import: ./template;
+$import: ../../../../tools/tool_support/host_io::*;
+
+$struct: SdPipeline {
+    str name;
+    $list[str] stages; $list[str] runs; $list[int64] timeouts;
+    $list[uint64] need_from; $list[uint64] need_to;           # edge: stage need_to needs stage need_from
+    $list[uint64] order; $list[uint64] level;
+    $list[uint64] flow_from; $list[uint64] flow_to; $list[str] flow_artifact;
+    $list[uint64] gate_stage; $list[uint64] gate_kind; $list[str] gate_arg;   # kind 0 approval, 1 require (arg unused: gate_other holds the stage)
+    $list[uint64] gate_other;
+    $list[uint64] rb_stage; $list[str] rb_run;
+}
+$fn: sd_pipeline_new() -> SdPipeline {
+    $ret SdPipeline { name: "", stages: [], runs: [], timeouts: [], need_from: [], need_to: [], order: [], level: [], flow_from: [], flow_to: [], flow_artifact: [],
+        gate_stage: [], gate_kind: [], gate_arg: [], gate_other: [], rb_stage: [], rb_run: [] };
+}
+$fn: _pl_find(p: &SdPipeline, name: str) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < p.stages.len()) { $if (_tp_eq(p.stages[i], name)) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: _pl_words(s: str) -> $list[str] {
+    $var: $list[str] out <- [];
+    $var: $list[uint8] d <- h_bytes(s);
+    $var: uint64 i <- 0;
+    $while (i < d.len()) {
+        $while (i < d.len() && _tp_space(d[i])) { i <- i + 1; }
+        $var: uint64 a <- i;
+        $while (i < d.len() && !_tp_space(d[i])) { i <- i + 1; }
+        $if (i > a) { out.push(h_str_range(&d, a, i)); }
+    }
+    $ret out;
+}
+$fn: _pl_after(words: &$list[str], from: uint64) -> str {
+    $var: str r <- "";
+    $var: uint64 i <- from;
+    $while (i < words.len()) { $if (i > from) { r <- r + " "; } r <- r + words[i]; i <- i + 1; }
+    $ret r;
+}
+$fn: _pl_fail(err: &mut str, line: uint64, msg: str) -> int64 {
+    *err <- "line " + _tp_int_str(line as int64) + ": " + msg;
+    $ret ERR_SD_BAD_ARGUMENT;
+}
+$fn: sd_pipeline_compile(text: str, plan: &mut SdPipeline, err: &mut str) -> int64 {
+    *plan <- sd_pipeline_new();
+    $var: $list[str] lines <- h_split(text, 10);
+    $var: uint64 section <- 0;
+    # first pass: stages, so that other sections may name them in any order
+    $var: uint64 ln <- 0;
+    $var: $list[str] needs_text <- [];
+    $var: uint64 pass <- 0;
+    $while (pass < 2) {
+        section <- 0;
+        ln <- 0;
+        $while (ln < lines.len()) {
+            $var: str line <- _tp_trim(lines[ln]);
+            ln <- ln + 1;
+            $if (line.length == 0 || line.byte_at(0) == 35) { $continue; }
+            $if (line.byte_at(0) == 91) {
+                $var: $list[str] nw <- _pl_words(_tp_replace(_tp_replace(line, "[", " "), "]", " "));
+                $var: str nm <- _tp_map(_pl_after(&nw, 0), 0);
+                $if (_tp_eq(nm, "PIPELINE")) { section <- 1; } $elif (_tp_eq(nm, "STAGES")) { section <- 2; } $elif (_tp_eq(nm, "ARTIFACT_FLOW")) { section <- 3; }
+                $elif (_tp_eq(nm, "GATES")) { section <- 4; } $elif (_tp_eq(nm, "ROLLBACK")) { section <- 5; }
+                $else { $ret _pl_fail(err, ln as uint64, "unknown section " + nm); }
+                $continue;
+            }
+            $var: $list[str] w <- _pl_words(line);
+            $if (section == 0) { $ret _pl_fail(err, ln as uint64, "entry outside a section"); }
+            $if (section == 1 && pass == 0) {
+                $if (w.len() < 2 || !_tp_eq(w[0], "name:")) { $ret _pl_fail(err, ln as uint64, "expected name: NAME"); }
+                plan.name <- w[1];
+            } $elif (section == 2 && pass == 0) {
+                $if (w.len() < 2 || !_tp_eq(w[0], "stage")) { $ret _pl_fail(err, ln as uint64, "expected stage NAME ..."); }
+                $if (_pl_find(plan, w[1]) >= 0) { $ret _pl_fail(err, ln as uint64, "stage defined twice: " + w[1]); }
+                plan.stages.push(w[1]);
+                $var: str run <- "";
+                $var: int64 to <- 0;
+                $var: str nd <- "";
+                $var: uint64 k <- 2;
+                $while (k < w.len()) {
+                    $if (_tp_eq(w[k], "needs") && k + 1 < w.len()) { nd <- w[k + 1]; k <- k + 2; }
+                    $elif (_tp_eq(w[k], "timeout") && k + 1 < w.len() && _tp_is_int(w[k + 1])) { to <- _tp_to_int(w[k + 1]); k <- k + 2; }
+                    $elif (_tp_eq(w[k], "run")) { run <- _pl_after(&w, k + 1); k <- w.len(); }
+                    $else { $ret _pl_fail(err, ln as uint64, "unexpected " + w[k]); }
+                }
+                plan.runs.push(run); plan.timeouts.push(to); needs_text.push(nd);
+            } $elif (pass == 1) {
+                $if (section == 3) {
+                    $if (w.len() < 5 || !_tp_eq(w[1], "->") || !_tp_eq(w[3], ":")) { $ret _pl_fail(err, ln as uint64, "expected FROM -> TO : ARTIFACT"); }
+                    $var: int64 a <- _pl_find(plan, w[0]); $var: int64 b <- _pl_find(plan, w[2]);
+                    $if (a < 0 || b < 0) { $ret _pl_fail(err, ln as uint64, "unknown stage in artifact flow"); }
+                    plan.flow_from.push(a as uint64); plan.flow_to.push(b as uint64); plan.flow_artifact.push(w[4]);
+                } $elif (section == 4) {
+                    $if (w.len() < 3) { $ret _pl_fail(err, ln as uint64, "expected NAME approval WHO or NAME require OTHER"); }
+                    $var: int64 s <- _pl_find(plan, w[0]);
+                    $if (s < 0) { $ret _pl_fail(err, ln as uint64, "unknown stage in gate: " + w[0]); }
+                    plan.gate_stage.push(s as uint64);
+                    $if (_tp_eq(w[1], "approval")) { plan.gate_kind.push(0); plan.gate_arg.push(w[2]); plan.gate_other.push(0); }
+                    $elif (_tp_eq(w[1], "require")) {
+                        $var: int64 o <- _pl_find(plan, w[2]);
+                        $if (o < 0 || o == s) { $ret _pl_fail(err, ln as uint64, "bad stage in require gate"); }
+                        plan.gate_kind.push(1); plan.gate_arg.push(w[2]); plan.gate_other.push(o as uint64);
+                    } $else { $ret _pl_fail(err, ln as uint64, "unknown gate kind " + w[1]); }
+                } $elif (section == 5) {
+                    $if (w.len() < 4 || !_tp_eq(w[1], "->") || !_tp_eq(w[2], "run")) { $ret _pl_fail(err, ln as uint64, "expected NAME -> run PROGRAM ARGS"); }
+                    $var: int64 r <- _pl_find(plan, w[0]);
+                    $if (r < 0) { $ret _pl_fail(err, ln as uint64, "unknown stage in rollback: " + w[0]); }
+                    plan.rb_stage.push(r as uint64); plan.rb_run.push(_pl_after(&w, 3));
+                }
+            }
+        }
+        $if (pass == 0) {
+            # the needs of every stage
+            $var: uint64 s2 <- 0;
+            $while (s2 < plan.stages.len()) {
+                $if (needs_text[s2].length > 0) {
+                    $var: $list[str] ns <- h_split(needs_text[s2], 44);
+                    $var: uint64 q <- 0;
+                    $while (q < ns.len()) {
+                        $var: int64 f <- _pl_find(plan, ns[q]);
+                        $if (f < 0) { *err <- "stage " + plan.stages[s2] + " needs unknown stage " + ns[q]; $ret ERR_SD_BAD_ARGUMENT; }
+                        $if (f as uint64 == s2) { *err <- "stage " + plan.stages[s2] + " needs itself"; $ret ERR_SD_BAD_ARGUMENT; }
+                        plan.need_from.push(f as uint64); plan.need_to.push(s2);
+                        q <- q + 1;
+                    }
+                }
+                s2 <- s2 + 1;
+            }
+        }
+        pass <- pass + 1;
+    }
+    $if (plan.name.length == 0) { *err <- "no pipeline name"; $ret ERR_SD_BAD_ARGUMENT; }
+    $if (plan.stages.len() == 0) { *err <- "no stages"; $ret ERR_SD_BAD_ARGUMENT; }
+    $if (plan.rb_stage.len() == 0) { *err <- "no rollback plan"; $ret ERR_SD_BAD_ARGUMENT; }
+    # order and levels (Kahn, picking the lowest declaration index among ready stages)
+    $var: uint64 n <- plan.stages.len();
+    $var: $list[uint64] done <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { done.push(0); plan.level.push(0); i <- i + 1; }
+    $var: uint64 placed <- 0;
+    $while (placed < n) {
+        $var: bool found <- false;
+        i <- 0;
+        $while (i < n && !found) {
+            $if (done[i] == 0) {
+                $var: bool ready <- true;
+                $var: uint64 lv <- 0;
+                $var: uint64 e <- 0;
+                $while (e < plan.need_to.len()) {
+                    $if (plan.need_to[e] == i) { $if (done[plan.need_from[e]] == 0) { ready <- false; } $elif (plan.level[plan.need_from[e]] + 1 > lv) { lv <- plan.level[plan.need_from[e]] + 1; } }
+                    e <- e + 1;
+                }
+                $if (ready) { done[i] <- 1; plan.level[i] <- lv; plan.order.push(i); placed <- placed + 1; found <- true; }
+            }
+            i <- i + 1;
+        }
+        $if (!found) { *err <- "dependency cycle among the stages"; $ret ERR_SD_BAD_ARGUMENT; }
+    }
+    # artifact consumers must depend on their producers
+    $var: uint64 f2 <- 0;
+    $while (f2 < plan.flow_from.len()) {
+        $if (!_pl_reaches(plan, plan.flow_from[f2], plan.flow_to[f2])) { *err <- "artifact " + plan.flow_artifact[f2] + ": " + plan.stages[plan.flow_to[f2]] + " does not depend on " + plan.stages[plan.flow_from[f2]]; $ret ERR_SD_BAD_ARGUMENT; }
+        f2 <- f2 + 1;
+    }
+    $ret 0;
+}
+# does stage to depend on stage from (directly or through others)
+$fn: _pl_reaches(p: &SdPipeline, from: uint64, to: uint64) -> bool {
+    $var: $list[uint64] stack <- [to];
+    $var: $list[uint64] seen <- [];
+    $while (stack.len() > 0) {
+        $var: uint64 cur <- stack[stack.len() - 1];
+        stack.pop();
+        $var: uint64 e <- 0;
+        $while (e < p.need_to.len()) {
+            $if (p.need_to[e] == cur) {
+                $if (p.need_from[e] == from) { $ret true; }
+                $var: bool dup <- false;
+                $var: uint64 k <- 0;
+                $while (k < seen.len()) { $if (seen[k] == p.need_from[e]) { dup <- true; } k <- k + 1; }
+                $if (!dup) { seen.push(p.need_from[e]); stack.push(p.need_from[e]); }
+            }
+            e <- e + 1;
+        }
+    }
+    $ret false;
+}
+$fn: _pl_run(cmd: str, seconds: int64) -> int64 {
+    $var: $list[str] args <- _pl_words(cmd);
+    $if (args.len() == 0) { $ret 0 - 1; }
+    $ret h_run(&args, "", seconds);
+}
+# stage states: 0 pending, 1 passed, 2 failed, 3 skipped, 4 waiting for approval
+$fn: sd_pipeline_execute(p: &SdPipeline, outcomes: &$list[uint64], approvals: &$list[str], report: &mut $list[str]) -> int64 {
+    *report <- [];
+    $var: uint64 n <- p.stages.len();
+    $var: $list[uint64] state <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { state.push(0); i <- i + 1; }
+    $var: $list[uint64] passed_order <- [];
+    $var: bool failed <- false;
+    $var: bool blocked <- false;
+    $var: uint64 oi <- 0;
+    $while (oi < p.order.len()) {
+        $var: uint64 s <- p.order[oi];
+        oi <- oi + 1;
+        # dependencies and require gates
+        $var: bool deps_ok <- true;
+        $var: uint64 e <- 0;
+        $while (e < p.need_to.len()) { $if (p.need_to[e] == s && state[p.need_from[e]] != 1) { deps_ok <- false; } e <- e + 1; }
+        e <- 0;
+        $while (e < p.gate_stage.len()) { $if (p.gate_stage[e] == s && p.gate_kind[e] == 1 && state[p.gate_other[e]] != 1) { deps_ok <- false; } e <- e + 1; }
+        $if (!deps_ok) { state[s] <- 3; report.push("skip " + p.stages[s]); $continue; }
+        # approval gates
+        $var: bool approved <- true;
+        e <- 0;
+        $while (e < p.gate_stage.len()) {
+            $if (p.gate_stage[e] == s && p.gate_kind[e] == 0) {
+                $var: bool got <- false;
+                $var: uint64 a <- 0;
+                $while (a < approvals.len()) { $if (_tp_eq(approvals[a], p.gate_arg[e])) { got <- true; } a <- a + 1; }
+                $if (!got) { approved <- false; }
+            }
+            e <- e + 1;
+        }
+        $if (!approved) { state[s] <- 4; blocked <- true; report.push("wait " + p.stages[s]); $continue; }
+        $var: bool ok <- false;
+        $if (p.runs[s].length > 0) { ok <- _pl_run(p.runs[s], p.timeouts[s]) == 0; }
+        $else { ok <- s < outcomes.len() && outcomes[s] == 1; }
+        $if (ok) { state[s] <- 1; passed_order.push(s); report.push("pass " + p.stages[s]); }
+        $else { state[s] <- 2; failed <- true; report.push("fail " + p.stages[s]); }
+        $if (failed) {
+            # everything after a failure that depends on it is skipped by the checks above; independent stages still run
+        }
+    }
+    $if (failed) {
+        $var: uint64 k <- passed_order.len();
+        $while (k > 0) {
+            k <- k - 1;
+            $var: uint64 r <- 0;
+            $while (r < p.rb_stage.len()) {
+                $if (p.rb_stage[r] == passed_order[k]) {
+                    $var: int64 st <- _pl_run(p.rb_run[r], 0);
+                    $if (st == 0) { report.push("rollback " + p.stages[passed_order[k]]); } $else { report.push("rollback failed " + p.stages[passed_order[k]]); }
+                }
+                r <- r + 1;
+            }
+        }
+        $ret 1;
+    }
+    $if (blocked) { $ret 2; }
+    $ret 0;
+}
+$export: $all;

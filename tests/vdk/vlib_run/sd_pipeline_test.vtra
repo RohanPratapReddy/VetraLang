@@ -1,0 +1,42 @@
+$lang: 6;
+# sd_pipeline_test.vtra : the .sscl compiler (order, levels, validation errors) and executor (real commands, dry run outcomes, gates, rollback).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/pipeline;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/template;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: line_of(r: &$list[str], i: uint64, s: str) -> bool { $ret i < r.len() && _tp_eq(r[i], s); }
+$fn: main() -> int32 {
+    $var: str good <- "# release\n[ PIPELINE ]\nname: release\n[ STAGES ]\nstage build run /bin/true\nstage test needs build run /bin/true\nstage scan needs build\nstage deploy needs test,scan timeout 30 run /bin/true\n[ ARTIFACT_FLOW ]\nbuild -> test : image\ntest -> deploy : report\n[ GATES ]\ndeploy approval ops\ndeploy require scan\n[ ROLLBACK ]\ndeploy -> run /bin/true\nbuild -> run /bin/true\n";
+    $var: SdPipeline p <- sd_pipeline_new();
+    $var: str err <- "";
+    check(sd_pipeline_compile(good, &mut p, &mut err) == 0, "compile");
+    check(p.stages.len() == 4 && _tp_eq(p.name, "release"), "stages and name");
+    check(p.order.len() == 4 && p.order[0] == 0 && p.order[1] == 1 && p.order[2] == 2 && p.order[3] == 3, "plan order");
+    check(p.level[0] == 0 && p.level[1] == 1 && p.level[2] == 1 && p.level[3] == 2, "levels: test and scan could run together");
+    check(p.flow_from.len() == 2 && p.gate_stage.len() == 2 && p.rb_stage.len() == 2, "flows, gates, rollbacks");
+    # approvals: without the approval the pipeline stops at the gate; scan has no command so it takes its outcome
+    $var: $list[str] rep <- [];
+    $var: $list[uint64] out <- [0, 0, 1, 0];
+    check(sd_pipeline_execute(&p, &out, &[], &mut rep) == 2 && line_of(&rep, 3, "wait deploy"), "waits for approval");
+    check(sd_pipeline_execute(&p, &out, &["ops"], &mut rep) == 0 && line_of(&rep, 3, "pass deploy") && rep.len() == 4, "approved run passes");
+    out <- [0, 0, 0, 0];
+    check(sd_pipeline_execute(&p, &out, &["ops"], &mut rep) == 1, "scan failed");
+    check(line_of(&rep, 2, "fail scan") && line_of(&rep, 3, "skip deploy") && line_of(&rep, 4, "rollback test") == false && line_of(&rep, 4, "rollback build"), "failure skips deploy, rolls back build");
+    # a failing command fails its stage
+    $var: str badrun <- "[PIPELINE]\nname: x\n[STAGES]\nstage a run /bin/true\nstage b needs a run /bin/false\nstage c needs b run /bin/true\n[ROLLBACK]\na -> run /bin/true\n";
+    check(sd_pipeline_compile(badrun, &mut p, &mut err) == 0, "compile 2");
+    check(sd_pipeline_execute(&p, &[], &[], &mut rep) == 1 && line_of(&rep, 1, "fail b") && line_of(&rep, 2, "skip c") && line_of(&rep, 3, "rollback a"), "command exit status decides");
+    # errors
+    check(sd_pipeline_compile("[PIPELINE]\nname: x\n[STAGES]\nstage a needs b\nstage b needs a\n[ROLLBACK]\na -> run /bin/true\n", &mut p, &mut err) == ERR_SD_BAD_ARGUMENT && _tp_eq(err, "dependency cycle among the stages"), "cycle");
+    check(sd_pipeline_compile("[PIPELINE]\nname: x\n[STAGES]\nstage a needs zz\n[ROLLBACK]\na -> run /bin/true\n", &mut p, &mut err) != 0, "unknown need");
+    check(sd_pipeline_compile("[PIPELINE]\nname: x\n[STAGES]\nstage a\nstage a\n[ROLLBACK]\na -> run /bin/true\n", &mut p, &mut err) != 0, "duplicate stage");
+    check(sd_pipeline_compile("[PIPELINE]\nname: x\n[STAGES]\nstage a\n", &mut p, &mut err) != 0 && _tp_eq(err, "no rollback plan"), "rollback plan required");
+    check(sd_pipeline_compile("[PIPELINE]\n[STAGES]\nstage a\n[ROLLBACK]\na -> run /bin/true\n", &mut p, &mut err) != 0, "name required");
+    check(sd_pipeline_compile("[PIPELINE]\nname: x\n[STAGES]\nstage a\nstage b\n[ARTIFACT_FLOW]\na -> b : img\n[ROLLBACK]\na -> run /bin/true\n", &mut p, &mut err) != 0, "consumer must depend on producer");
+    check(sd_pipeline_compile("[PIPELINE]\nname: x\n[STAGES]\nstage a\n[BOGUS]\n", &mut p, &mut err) != 0, "unknown section");
+    check(sd_pipeline_compile("name: x\n", &mut p, &mut err) != 0, "entry outside a section");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

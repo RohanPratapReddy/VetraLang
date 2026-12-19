@@ -1,0 +1,73 @@
+$lang: 6;
+# sd_template_test.vtra : the template engine of sysdgn (variables, filters, if/elif/else, for with loop variables, comments, white space control, errors).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/template;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$var: SdCtx cx;
+$fn: same(a: &$list[uint8], s: str) -> bool {
+    $if (a.len() != s.len) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.len()) { $if (a[i] != s[i]) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: expect(t: str, want: str) -> void {
+    $var: $list[uint8] out <- [];
+    $var: int64 rc <- sd_template_render(t, &cx, &mut out);
+    $if (rc != 0 || !same(&out, want)) { bad <- bad + 1; say("FAIL: "); say(t); say("\n  got: "); $sys_call(1, 1, out.ptr, out.len()); say("\n"); }
+}
+$fn: fails(t: str) -> void {
+    $var: $list[uint8] out <- [];
+    $if (sd_template_render(t, &cx, &mut out) != ERR_SD_BAD_ARGUMENT || out.len() == 0) { bad <- bad + 1; say("FAIL (should be an error): "); say(t); say("\n"); }
+}
+$fn: main() -> int32 {
+    cx <- sd_ctx_new();
+    sd_ctx_set(&mut cx, "name", "swarm node");
+    sd_ctx_set(&mut cx, "port", "7443");
+    sd_ctx_set(&mut cx, "cfg.mode", "prod");
+    sd_ctx_set(&mut cx, "html", "<a href=\"x\">&</a>");
+    sd_ctx_set(&mut cx, "hosts.0", "a.internal");
+    sd_ctx_set(&mut cx, "hosts.1", "b.internal");
+    sd_ctx_set(&mut cx, "hosts.2", "c.internal");
+    sd_ctx_set(&mut cx, "svc.0.name", "mesh");
+    sd_ctx_set(&mut cx, "svc.0.port", "9000");
+    sd_ctx_set(&mut cx, "svc.1.name", "fabric");
+    sd_ctx_set(&mut cx, "svc.1.port", "9001");
+    sd_ctx_set(&mut cx, "off", "false");
+    sd_ctx_set(&mut cx, "empty", "");
+    expect("plain text", "plain text");
+    expect("name={{ name }};port={{port}}", "name=swarm node;port=7443");
+    expect("{{ cfg.mode }}", "prod");
+    expect("{{ name | upper }} {{ name | capitalize }} {{ name | title }} {{ name | length }}", "SWARM NODE Swarm node Swarm Node 10");
+    expect("{{ missing | default(value=\"none here\") }}|{{ empty | default(value=\"fill\") }}|{{ name | default(value=\"x\") }}", "none here|fill|swarm node");
+    expect("{{ html | escape }}", "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;");
+    expect("{{ name | replace(from=\"node\", to=\"mesh\") }}", "swarm mesh");
+    expect("{{ hosts | join(sep=\", \") }} {{ hosts.length }}", "a.internal, b.internal, c.internal 3");
+    expect("{{ \"abcdefgh\" | truncate(length=3) }}", "abc…");
+    expect("{{ \"  padded \" | trim }}|{{ 42 }}|{{ 'single' }}", "padded|42|single");
+    expect("{% if port == 7443 %}yes{% else %}no{% endif %}", "yes");
+    expect("{% if port > 8000 %}big{% elif port > 7000 %}mid{% else %}small{% endif %}", "mid");
+    expect("{% if port < 7000 %}A{% elif port < 7100 %}B{% else %}C{% endif %}", "C");
+    expect("{% if off %}on{% else %}off{% endif %} {% if empty %}t{% else %}f{% endif %} {% if missing_var_guard or name %}n{% endif %}", "off f n");
+    expect("{% if name == \"swarm node\" and cfg.mode != \"dev\" %}ok{% endif %}", "ok");
+    expect("{% if not off %}notoff{% endif %}", "notoff");
+    expect("{% if cfg.mode == \"x\" %}x{% endif %}after", "after");
+    expect("{% for h in hosts %}{{ h }}{% if not loop.last %},{% endif %}{% endfor %}", "a.internal,b.internal,c.internal");
+    expect("{% for h in hosts %}{{ loop.index }}:{{ h }} {% endfor %}", "1:a.internal 2:b.internal 3:c.internal ");
+    expect("{% for s in svc %}{{ s.name }}={{ s.port }};{% endfor %}", "mesh=9000;fabric=9001;");
+    expect("{% for x in nothing %}never{% else %}empty list{% endfor %}", "empty list");
+    expect("{% for s in svc %}{% for h in hosts %}{{ s.name }}-{{ h }} {% endfor %}{% endfor %}", "mesh-a.internal mesh-b.internal mesh-c.internal fabric-a.internal fabric-b.internal fabric-c.internal ");
+    expect("{% for s in svc %}{% if s.port == 9001 %}[{{ s.name }}]{% endif %}{% endfor %}", "[fabric]");
+    expect("a{# a comment #}b", "ab");
+    expect("x  {%- if name %}  y  {%- endif %}  z", "x  y  z");
+    expect("{{- name -}}   !", "swarm node!");
+    expect("listen {{ port }}\n{% for h in hosts %}server {{ h }};\n{% endfor %}", "listen 7443\nserver a.internal;\nserver b.internal;\nserver c.internal;\n");
+    fails("{{ nothing_here }}");
+    fails("{% if name %}no end");
+    fails("{{ name");
+    fails("{{ name | nofilter }}");
+    fails("{% for h in hosts %}x");
+    fails("{% endif %}");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

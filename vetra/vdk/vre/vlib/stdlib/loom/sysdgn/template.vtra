@@ -1,0 +1,562 @@
+$lang: 6;
+# template.vtra : the configuration template engine of swarm-templates (docs/std/loom/std-loom-sysdgn-nodes-daemons-and-dcompute-library.md, section 5), a Tera style
+# language that is evaluated at run time:
+#   {{ expr }}                         output, HTML escaping is applied only with the escape filter
+#   {% if c %} .. {% elif c %} .. {% else %} .. {% endif %}
+#   {% for x in list %} .. {% else %} .. {% endfor %}      (the else part runs for an empty list); loop.index, loop.index0, loop.first, loop.last
+#   {# comment #}      {%- and -%} and {{- and -}} remove the white space on that side
+# Expressions: a dotted path (user.name, items.0), a "string" or 'string' literal, an integer, comparisons == != < > <= >=, and, or, not, parentheses are not
+# supported; filters after |: upper lower trim capitalize title length default(value="x") replace(from="a", to="b") join(sep=",") escape truncate(length=5)
+# A missing variable is an error unless the default filter follows it. Values are text: a list is a set of keys items.0, items.1 ... in the context.
+# The "hot path" of Askama (templates compiled with the program) has no equivalent in a language without macros of that kind: every template is rendered here.
+#   sd_ctx_new() -> SdCtx    sd_ctx_set(ctx, key, value)    sd_template_render(template, ctx, out) -> int64    (0 or ERR_SD_BAD_ARGUMENT, with out holding the reason)
+$import: ./errors;
+$import: ../../../../tools/tool_support/host_io::*;
+
+$struct: SdCtx { $list[str] keys; $list[str] vals; }
+$fn: sd_ctx_new() -> SdCtx { $ret SdCtx { keys: [], vals: [] }; }
+$fn: _tp_eq(a: str, b: str) -> bool {
+    $if (a.length != b.length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.length) { $if (a.byte_at(i) != b.byte_at(i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: sd_ctx_set(c: &mut SdCtx, key: str, value: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.keys.len()) { $if (_tp_eq(c.keys[i], key)) { c.vals[i] <- value; $ret; } i <- i + 1; }
+    c.keys.push(key);
+    c.vals.push(value);
+}
+$fn: _tp_get(c: &SdCtx, key: str, out: &mut str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < c.keys.len()) { $if (_tp_eq(c.keys[i], key)) { *out <- c.vals[i]; $ret true; } i <- i + 1; }
+    $ret false;
+}
+$fn: _tp_has_prefix(c: &SdCtx, prefix: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < c.keys.len()) {
+        $var: str k <- c.keys[i];
+        $if (k.length > prefix.length) {
+            $var: bool same <- true;
+            $var: uint64 j <- 0;
+            $while (j < prefix.length) { $if (k.byte_at(j) != prefix.byte_at(j)) { same <- false; } j <- j + 1; }
+            $if (same) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# ---------------------------------------------------------------- small text helpers on byte lists
+$fn: _tp_sub(d: &$list[uint8], from: uint64, to: uint64) -> str { $ret h_str_range(d, from, to); }
+$fn: _tp_space(b: uint8) -> bool { $ret b == 32 || b == 9 || b == 10 || b == 13; }
+$fn: _tp_trim(s: str) -> str {
+    $var: uint64 a <- 0; $var: uint64 b <- s.length;
+    $while (a < b && _tp_space(s.byte_at(a))) { a <- a + 1; }
+    $while (b > a && _tp_space(s.byte_at(b - 1))) { b <- b - 1; }
+    $var: $list[uint8] d <- h_bytes(s);
+    $ret h_str_range(&d, a, b);
+}
+$fn: _tp_is_int(s: str) -> bool {
+    $if (s.length == 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $if (s.byte_at(0) == 45) { i <- 1; $if (s.length == 1) { $ret false; } }
+    $while (i < s.length) { $var: uint8 c <- s.byte_at(i); $if (c < 48 || c > 57) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: _tp_to_int(s: str) -> int64 {
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $var: bool neg <- false;
+    $if (s.length > 0 && s.byte_at(0) == 45) { neg <- true; i <- 1; }
+    $while (i < s.length && i < 18) { v <- v * 10 + ((s.byte_at(i) - 48) as int64); i <- i + 1; }
+    $if (neg) { $ret 0 - v; }
+    $ret v;
+}
+$fn: _tp_int_str(v: int64) -> str {
+    $if (v == 0) { $ret "0"; }
+    $var: $list[uint8] d <- [];
+    $var: uint64 n <- 0;
+    $var: bool neg <- v < 0;
+    $var: uint64 u <- 0;
+    $if (neg) { u <- (0 - v) as uint64; } $else { u <- v as uint64; }
+    $while (u > 0) { d.push((48 + u % 10) as uint8); u <- u // 10; }
+    $if (neg) { d.push(45); }
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- d.len();
+    $while (i > 0) { i <- i - 1; r.push(d[i]); }
+    $ret h_str_range(&r, 0, r.len());
+}
+$fn: _tp_cmp(a: str, b: str) -> int64 {
+    $if (_tp_is_int(a) && _tp_is_int(b)) {
+        $var: int64 x <- _tp_to_int(a); $var: int64 y <- _tp_to_int(b);
+        $if (x < y) { $ret 0 - 1; } $if (x > y) { $ret 1; } $ret 0;
+    }
+    $var: uint64 i <- 0;
+    $while (i < a.length && i < b.length) {
+        $if (a.byte_at(i) < b.byte_at(i)) { $ret 0 - 1; }
+        $if (a.byte_at(i) > b.byte_at(i)) { $ret 1; }
+        i <- i + 1;
+    }
+    $if (a.length < b.length) { $ret 0 - 1; } $if (a.length > b.length) { $ret 1; }
+    $ret 0;
+}
+$fn: _tp_truthy(s: str) -> bool {
+    $if (s.length == 0) { $ret false; }
+    $if (_tp_eq(s, "false") || _tp_eq(s, "0") || _tp_eq(s, "none")) { $ret false; }
+    $ret true;
+}
+$fn: _tp_map(s: str, mode: uint64) -> str {
+    $var: $list[uint8] d <- h_bytes(s);
+    $var: uint64 i <- 0;
+    $var: bool start <- true;
+    $while (i < d.len()) {
+        $var: uint8 c <- d[i];
+        $if (mode == 0 && c >= 97 && c <= 122) { d[i] <- c - 32; }
+        $if (mode == 1 && c >= 65 && c <= 90) { d[i] <- c + 32; }
+        $if (mode == 2 && i == 0 && c >= 97 && c <= 122) { d[i] <- c - 32; }
+        $if (mode == 2 && i > 0 && c >= 65 && c <= 90) { d[i] <- c + 32; }
+        $if (mode == 3) {
+            $if (start && c >= 97 && c <= 122) { d[i] <- c - 32; }
+            $if (!start && c >= 65 && c <= 90) { d[i] <- c + 32; }
+            start <- c == 32 || c == 9 || c == 10;
+        }
+        i <- i + 1;
+    }
+    $ret h_str_range(&d, 0, d.len());
+}
+$fn: _tp_escape(s: str) -> str {
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $var: str r <- "";
+        $if (c == 38) { r <- "&amp;"; } $elif (c == 60) { r <- "&lt;"; } $elif (c == 62) { r <- "&gt;"; } $elif (c == 34) { r <- "&quot;"; } $elif (c == 39) { r <- "&#x27;"; }
+        $if (r.length > 0) { $var: uint64 k <- 0; $while (k < r.length) { o.push(r.byte_at(k)); k <- k + 1; } } $else { o.push(c); }
+        i <- i + 1;
+    }
+    $ret h_str_range(&o, 0, o.len());
+}
+$fn: _tp_replace(s: str, from: str, to: str) -> str {
+    $if (from.length == 0) { $ret s; }
+    $var: $list[uint8] o <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: bool hit <- i + from.length <= s.length;
+        $var: uint64 k <- 0;
+        $while (hit && k < from.length) { $if (s.byte_at(i + k) != from.byte_at(k)) { hit <- false; } k <- k + 1; }
+        $if (hit) { k <- 0; $while (k < to.length) { o.push(to.byte_at(k)); k <- k + 1; } i <- i + from.length; }
+        $else { o.push(s.byte_at(i)); i <- i + 1; }
+    }
+    $ret h_str_range(&o, 0, o.len());
+}
+
+# ---------------------------------------------------------------- tokens
+# kinds: 0 text, 1 output, 2 tag; texts are byte ranges of the template
+$struct: _TpTok { $list[uint8] kind; $list[uint64] from; $list[uint64] to; }
+$fn: _tp_starts(d: &$list[uint8], at: uint64, a: uint8, b: uint8) -> bool { $ret at + 1 < d.len() && d[at] == a && d[at + 1] == b; }
+$fn: _tp_tokens(d: &$list[uint8], t: &mut _TpTok, err: &mut str) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 text_from <- 0;
+    $var: bool lstrip_next <- false;
+    $while (i < d.len()) {
+        $var: uint8 close <- 0;
+        $var: uint8 kind <- 0;
+        $if (_tp_starts(d, i, 123, 123)) { kind <- 1; close <- 125; }
+        $elif (_tp_starts(d, i, 123, 37)) { kind <- 2; close <- 37; }
+        $elif (_tp_starts(d, i, 123, 35)) { kind <- 3; close <- 35; }
+        $if (kind == 0) { i <- i + 1; $continue; }
+        # the text before the opener
+        $var: uint64 tend <- i;
+        $var: bool rstrip <- i + 2 < d.len() && d[i + 2] == 45 && kind != 3;
+        $var: uint64 tfrom <- text_from;
+        $if (lstrip_next) { $while (tfrom < tend && _tp_space(d[tfrom])) { tfrom <- tfrom + 1; } }
+        $if (rstrip) { $while (tend > tfrom && _tp_space(d[tend - 1])) { tend <- tend - 1; } }
+        $if (tend > tfrom) { t.kind.push(0); t.from.push(tfrom); t.to.push(tend); }
+        # the closer
+        $var: uint64 j <- i + 2;
+        $while (j + 1 < d.len() && !(d[j] == close && d[j + 1] == 125) && !(d[j] == 45 && d[j + 1] == close && j + 2 < d.len() && d[j + 2] == 125)) { j <- j + 1; }
+        $if (j + 1 >= d.len()) { *err <- "unterminated tag"; $ret false; }
+        $var: bool lstrip <- d[j] == 45;
+        $var: uint64 from <- i + 2;
+        $if (rstrip) { from <- from + 1; }
+        $if (kind != 3) { t.kind.push(kind); t.from.push(from); t.to.push(j); }
+        i <- j + 2;
+        $if (lstrip) { i <- i + 1; }
+        lstrip_next <- lstrip;
+        text_from <- i;
+    }
+    $var: uint64 tf <- text_from;
+    $if (lstrip_next) { $while (tf < d.len() && _tp_space(d[tf])) { tf <- tf + 1; } }
+    $if (tf < d.len()) { t.kind.push(0); t.from.push(tf); t.to.push(d.len()); }
+    $ret true;
+}
+
+# ---------------------------------------------------------------- expressions
+$struct: _TpEnv { $list[str] alias_name; $list[str] alias_path; $list[str] loop_vals; $list[str] loop_keys; }
+$fn: _tp_resolve(c: &SdCtx, e: &_TpEnv, path: str, out: &mut str) -> bool {
+    # loop variables
+    $var: uint64 i <- e.loop_keys.len();
+    $while (i > 0) { i <- i - 1; $if (_tp_eq(e.loop_keys[i], path)) { *out <- e.loop_vals[i]; $ret true; } }
+    # the first segment may be an alias of a loop item
+    $var: uint64 dot <- 0;
+    $while (dot < path.length && path.byte_at(dot) != 46) { dot <- dot + 1; }
+    $var: $list[uint8] pb <- h_bytes(path);
+    $var: str head <- h_str_range(&pb, 0, dot);
+    $var: str real <- path;
+    $var: uint64 k <- e.alias_name.len();
+    $while (k > 0) {
+        k <- k - 1;
+        $if (_tp_eq(e.alias_name[k], head)) {
+            $var: str tail <- h_str_range(&pb, dot, path.length);
+            real <- e.alias_path[k] + tail;
+            $break;
+        }
+    }
+    $if (_tp_get(c, real, out)) { $ret true; }
+    # items.length of a list
+    $if (real.length > 7) {
+        $var: $list[uint8] rb <- h_bytes(real);
+        $var: str last <- h_str_range(&rb, real.length - 7, real.length);
+        $if (_tp_eq(last, ".length")) {
+            $var: str lp <- h_str_range(&rb, 0, real.length - 7);
+            $var: int64 n <- 0;
+            $while (_tp_has_prefix(c, lp + "." + _tp_int_str(n) + ".") || _tp_get(c, lp + "." + _tp_int_str(n), out)) { n <- n + 1; }
+            *out <- _tp_int_str(n);
+            $ret true;
+        }
+    }
+    # the path of a list stands for its item count
+    $if (_tp_has_prefix(c, real + ".")) {
+        $var: int64 cnt <- 0;
+        $var: str probe2 <- "";
+        $while (_tp_has_prefix(c, real + "." + _tp_int_str(cnt) + ".") || _tp_get(c, real + "." + _tp_int_str(cnt), &mut probe2)) { cnt <- cnt + 1; }
+        $if (cnt > 0) { *out <- _tp_int_str(cnt); $ret true; }
+    }
+    $ret false;
+}
+# one operand with its filters, e.g.  name | upper | default(value="x")
+$fn: _tp_split_top(s: str, sep: uint8) -> $list[str] {
+    $var: $list[str] parts <- [];
+    $var: $list[uint8] d <- h_bytes(s);
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $var: uint8 quote <- 0;
+    $var: uint64 depth <- 0;
+    $while (i < d.len()) {
+        $var: uint8 c <- d[i];
+        $if (quote != 0) { $if (c == quote) { quote <- 0; } }
+        $elif (c == 34 || c == 39) { quote <- c; }
+        $elif (c == 40) { depth <- depth + 1; }
+        $elif (c == 41 && depth > 0) { depth <- depth - 1; }
+        $elif (c == sep && depth == 0) { parts.push(h_str_range(&d, start, i)); start <- i + 1; }
+        i <- i + 1;
+    }
+    parts.push(h_str_range(&d, start, d.len()));
+    $ret parts;
+}
+$fn: _tp_unquote(s0: str, out: &mut str) -> bool {
+    $var: str s <- _tp_trim(s0);
+    $if (s.length >= 2 && (s.byte_at(0) == 34 || s.byte_at(0) == 39) && s.byte_at(s.length - 1) == s.byte_at(0)) {
+        $var: $list[uint8] d <- h_bytes(s);
+        *out <- h_str_range(&d, 1, s.length - 1);
+        $ret true;
+    }
+    $ret false;
+}
+# the value of an argument  name="text"  in the argument text of a filter
+$fn: _tp_arg(args: str, name: str, out: &mut str) -> bool {
+    $var: $list[str] parts <- _tp_split_top(args, 44);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: $list[str] kv <- _tp_split_top(parts[i], 61);
+        $if (kv.len() == 2 && _tp_eq(_tp_trim(kv[0]), name)) {
+            $var: str v <- _tp_trim(kv[1]);
+            $if (_tp_unquote(v, out)) { $ret true; }
+            *out <- v;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: _tp_operand(c: &SdCtx, e: &_TpEnv, text: str, out: &mut str, err: &mut str) -> bool {
+    $var: $list[str] pipe <- _tp_split_top(text, 124);
+    $var: str base <- _tp_trim(pipe[0]);
+    $var: str val <- "";
+    $var: bool have <- true;
+    $if (_tp_unquote(base, &mut val)) { }
+    $elif (_tp_is_int(base)) { val <- base; }
+    $elif (_tp_eq(base, "true") || _tp_eq(base, "false")) { val <- base; }
+    $else { have <- _tp_resolve(c, e, base, &mut val); }
+    $var: uint64 i <- 1;
+    $while (i < pipe.len()) {
+        $var: str f <- _tp_trim(pipe[i]);
+        $var: $list[uint8] fb <- h_bytes(f);
+        $var: uint64 p <- 0;
+        $while (p < f.length && f.byte_at(p) != 40) { p <- p + 1; }
+        $var: str name <- _tp_trim(h_str_range(&fb, 0, p));
+        $var: str args <- "";
+        $if (p < f.length && f.byte_at(f.length - 1) == 41) { args <- h_str_range(&fb, p + 1, f.length - 1); }
+        $if (_tp_eq(name, "default")) {
+            $if (!have || val.length == 0) { $var: str dv <- ""; _tp_arg(args, "value", &mut dv); val <- dv; have <- true; }
+        } $elif (!have) { *err <- "variable not found: " + base; $ret false; }
+        $elif (_tp_eq(name, "upper")) { val <- _tp_map(val, 0); }
+        $elif (_tp_eq(name, "lower")) { val <- _tp_map(val, 1); }
+        $elif (_tp_eq(name, "capitalize")) { val <- _tp_map(val, 2); }
+        $elif (_tp_eq(name, "title")) { val <- _tp_map(val, 3); }
+        $elif (_tp_eq(name, "trim")) { val <- _tp_trim(val); }
+        $elif (_tp_eq(name, "escape")) { val <- _tp_escape(val); }
+        $elif (_tp_eq(name, "length")) { val <- _tp_int_str(val.length as int64); }
+        $elif (_tp_eq(name, "replace")) { $var: str fr <- ""; $var: str to <- ""; _tp_arg(args, "from", &mut fr); _tp_arg(args, "to", &mut to); val <- _tp_replace(val, fr, to); }
+        $elif (_tp_eq(name, "truncate")) {
+            $var: str ln <- "255"; _tp_arg(args, "length", &mut ln);
+            $var: uint64 n <- _tp_to_int(ln) as uint64;
+            $if (val.length > n) { $var: $list[uint8] vb <- h_bytes(val); val <- h_str_range(&vb, 0, n) + "…"; }
+        }
+        $elif (_tp_eq(name, "join")) {
+            # val is the path of a list: join its items
+            $var: str sep <- ""; _tp_arg(args, "sep", &mut sep);
+            $var: str acc <- "";
+            $var: int64 n <- 0;
+            $var: str item <- "";
+            $while (_tp_resolve(c, e, base + "." + _tp_int_str(n), &mut item)) { $if (n > 0) { acc <- acc + sep; } acc <- acc + item; n <- n + 1; }
+            val <- acc;
+        }
+        $else { *err <- "unknown filter: " + name; $ret false; }
+        i <- i + 1;
+    }
+    $if (!have) { *err <- "variable not found: " + base; $ret false; }
+    *out <- val;
+    $ret true;
+}
+# a condition: not X, A op B, A and B, A or B (or is lowest, then and)
+$fn: _tp_find_word(s: str, w: str) -> int64 {
+    $var: $list[uint8] d <- h_bytes(s);
+    $var: uint64 i <- 0;
+    $var: uint8 quote <- 0;
+    $while (i + w.length <= d.len()) {
+        $var: uint8 ch <- d[i];
+        $if (quote != 0) { $if (ch == quote) { quote <- 0; } }
+        $elif (ch == 34 || ch == 39) { quote <- ch; }
+        $else {
+            $var: bool hit <- true;
+            $var: uint64 k <- 0;
+            $while (k < w.length) { $if (d[i + k] != w.byte_at(k)) { hit <- false; } k <- k + 1; }
+            $if (hit && (i == 0 || _tp_space(d[i - 1])) && (i + w.length == d.len() || _tp_space(d[i + w.length]))) { $ret i as int64; }
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: _tp_cond(c: &SdCtx, e: &_TpEnv, text0: str, out: &mut bool, err: &mut str) -> bool {
+    $var: str text <- _tp_trim(text0);
+    $var: $list[uint8] d <- h_bytes(text);
+    $var: int64 p <- _tp_find_word(text, "or");
+    $if (p >= 0) {
+        $var: bool l <- false; $var: bool r <- false;
+        $if (!_tp_cond(c, e, h_str_range(&d, 0, p as uint64), &mut l, err)) { $ret false; }
+        $if (!_tp_cond(c, e, h_str_range(&d, (p as uint64) + 2, d.len()), &mut r, err)) { $ret false; }
+        *out <- l || r; $ret true;
+    }
+    p <- _tp_find_word(text, "and");
+    $if (p >= 0) {
+        $var: bool l2 <- false; $var: bool r2 <- false;
+        $if (!_tp_cond(c, e, h_str_range(&d, 0, p as uint64), &mut l2, err)) { $ret false; }
+        $if (!_tp_cond(c, e, h_str_range(&d, (p as uint64) + 3, d.len()), &mut r2, err)) { $ret false; }
+        *out <- l2 && r2; $ret true;
+    }
+    $if (text.length > 4 && text.byte_at(0) == 110 && text.byte_at(1) == 111 && text.byte_at(2) == 116 && _tp_space(text.byte_at(3))) {
+        $var: bool inner <- false;
+        $if (!_tp_cond(c, e, h_str_range(&d, 4, d.len()), &mut inner, err)) { $ret false; }
+        *out <- !inner; $ret true;
+    }
+    # a comparison operator outside quotes
+    $var: $list[str] ops <- ["==", "!=", "<=", ">=", "<", ">"];
+    $var: uint64 oi <- 0;
+    $while (oi < ops.len()) {
+        $var: str op <- ops[oi];
+        $var: uint64 i <- 0;
+        $var: uint8 quote <- 0;
+        $while (i + op.length <= d.len()) {
+            $var: uint8 ch <- d[i];
+            $if (quote != 0) { $if (ch == quote) { quote <- 0; } }
+            $elif (ch == 34 || ch == 39) { quote <- ch; }
+            $else {
+                $var: bool hit <- true;
+                $var: uint64 k <- 0;
+                $while (k < op.length) { $if (d[i + k] != op.byte_at(k)) { hit <- false; } k <- k + 1; }
+                $if (hit) {
+                    $var: str a <- ""; $var: str b <- "";
+                    $if (!_tp_operand(c, e, h_str_range(&d, 0, i), &mut a, err)) { $ret false; }
+                    $if (!_tp_operand(c, e, h_str_range(&d, i + op.length, d.len()), &mut b, err)) { $ret false; }
+                    $var: int64 cm <- _tp_cmp(a, b);
+                    $if (oi == 0) { *out <- cm == 0; } $elif (oi == 1) { *out <- cm != 0; } $elif (oi == 2) { *out <- cm <= 0; }
+                    $elif (oi == 3) { *out <- cm >= 0; } $elif (oi == 4) { *out <- cm < 0; } $else { *out <- cm > 0; }
+                    $ret true;
+                }
+            }
+            i <- i + 1;
+        }
+        oi <- oi + 1;
+    }
+    $var: str v <- "";
+    $if (!_tp_operand(c, e, text, &mut v, err)) {
+        # an undefined name is false in a plain condition (a comparison on it is an error)
+        $if (err.length > 19 && err.byte_at(0) == 118 && err.byte_at(9) == 110) { *err <- ""; *out <- false; $ret true; }
+        $ret false;
+    }
+    *out <- _tp_truthy(v);
+    $ret true;
+}
+
+# ---------------------------------------------------------------- execution
+$fn: _tp_tag_word(d: &$list[uint8], t: &_TpTok, i: uint64) -> str {
+    $var: uint64 a <- t.from[i]; $var: uint64 b <- t.to[i];
+    $while (a < b && _tp_space(d[a])) { a <- a + 1; }
+    $var: uint64 e <- a;
+    $while (e < b && !_tp_space(d[e])) { e <- e + 1; }
+    $ret h_str_range(d, a, e);
+}
+$fn: _tp_tag_rest(d: &$list[uint8], t: &_TpTok, i: uint64) -> str {
+    $var: uint64 a <- t.from[i]; $var: uint64 b <- t.to[i];
+    $while (a < b && _tp_space(d[a])) { a <- a + 1; }
+    $while (a < b && !_tp_space(d[a])) { a <- a + 1; }
+    $ret h_str_range(d, a, b);
+}
+# the index of the tag that closes or continues the block started at i (depth aware); words: the names that stop the scan at depth 0
+$fn: _tp_find_end(d: &$list[uint8], t: &_TpTok, i: uint64, hi: uint64, open1: str, end1: str, w1: str, w2: str) -> int64 {
+    $var: uint64 depth <- 0;
+    $var: uint64 k <- i;
+    $while (k < hi) {
+        $if (t.kind[k] == 2) {
+            $var: str w <- _tp_tag_word(d, t, k);
+            $if (_tp_eq(w, "if") || _tp_eq(w, "for")) { depth <- depth + 1; }
+            $elif (_tp_eq(w, "endif") || _tp_eq(w, "endfor")) {
+                $if (depth == 0) { $ret k as int64; }
+                depth <- depth - 1;
+            }
+            $elif (depth == 0 && (_tp_eq(w, w1) || _tp_eq(w, w2))) { $ret k as int64; }
+        }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: _tp_exec(d: &$list[uint8], t: &_TpTok, lo: uint64, hi: uint64, c: &SdCtx, e: &mut _TpEnv, out: &mut $list[uint8], err: &mut str, budget: &mut uint64) -> bool {
+    $var: uint64 i <- lo;
+    $while (i < hi) {
+        $if (*budget == 0) { *err <- "template too large or loop too long"; $ret false; }
+        *budget <- *budget - 1;
+        $var: uint8 k <- t.kind[i];
+        $if (k == 0) {
+            $var: uint64 q <- t.from[i];
+            $while (q < t.to[i]) { out.push(d[q]); q <- q + 1; }
+            i <- i + 1;
+        } $elif (k == 1) {
+            $var: str v <- "";
+            $if (!_tp_operand(c, e, h_str_range(d, t.from[i], t.to[i]), &mut v, err)) { $ret false; }
+            $var: uint64 q2 <- 0;
+            $while (q2 < v.length) { out.push(v.byte_at(q2)); q2 <- q2 + 1; }
+            i <- i + 1;
+        } $else {
+            $var: str w <- _tp_tag_word(d, t, i);
+            $if (_tp_eq(w, "if")) {
+                # branches: if, elif*, else?, endif
+                $var: uint64 cur <- i;
+                $var: bool done <- false;
+                $var: int64 stop <- 0;
+                $while (!done) {
+                    $var: str cw <- _tp_tag_word(d, t, cur);
+                    $var: int64 nx <- _tp_find_end(d, t, cur + 1, hi, "if", "endif", "elif", "else");
+                    $if (nx < 0) { *err <- "if without endif"; $ret false; }
+                    $var: bool take <- false;
+                    $if (_tp_eq(cw, "else")) { take <- true; }
+                    $else { $if (!_tp_cond(c, e, _tp_tag_rest(d, t, cur), &mut take, err)) { $ret false; } }
+                    $if (take) {
+                        $if (!_tp_exec(d, t, cur + 1, nx as uint64, c, e, out, err, budget)) { $ret false; }
+                        # skip to the endif
+                        $var: uint64 s2 <- nx as uint64;
+                        $while (!_tp_eq(_tp_tag_word(d, t, s2), "endif") || t.kind[s2] != 2) {
+                            $var: int64 n2 <- _tp_find_end(d, t, s2 + 1, hi, "if", "endif", "elif", "else");
+                            $if (n2 < 0) { *err <- "if without endif"; $ret false; }
+                            s2 <- n2 as uint64;
+                        }
+                        stop <- s2 as int64;
+                        done <- true;
+                    } $elif (_tp_eq(_tp_tag_word(d, t, nx as uint64), "endif")) { stop <- nx; done <- true; }
+                    $else { cur <- nx as uint64; }
+                }
+                i <- (stop as uint64) + 1;
+            } $elif (_tp_eq(w, "for")) {
+                $var: str rest <- _tp_trim(_tp_tag_rest(d, t, i));
+                $var: $list[str] parts <- _tp_split_top(rest, 32);
+                $if (parts.len() < 3 || !_tp_eq(parts[1], "in")) { *err <- "bad for tag"; $ret false; }
+                $var: str var <- parts[0];
+                $var: str path <- parts[2];
+                $var: int64 end <- _tp_find_end(d, t, i + 1, hi, "for", "endfor", "else", "else");
+                $if (end < 0) { *err <- "for without endfor"; $ret false; }
+                $var: uint64 body_end <- end as uint64;
+                $var: int64 else_at <- 0 - 1;
+                $var: uint64 stop2 <- end as uint64;
+                $if (_tp_eq(_tp_tag_word(d, t, end as uint64), "else")) {
+                    else_at <- end;
+                    $var: int64 e2 <- _tp_find_end(d, t, (end as uint64) + 1, hi, "for", "endfor", "zz", "zz");
+                    $if (e2 < 0) { *err <- "for without endfor"; $ret false; }
+                    stop2 <- e2 as uint64;
+                }
+                # the items: path.0, path.1 ...
+                $var: str base <- path;
+                $var: $list[str] aliased <- [];
+                $var: str real <- path;
+                $var: str unused <- "";
+                $var: uint64 n <- 0;
+                # resolve the list's own path through aliases of an enclosing loop
+                $var: uint64 dot <- 0;
+                $while (dot < path.length && path.byte_at(dot) != 46) { dot <- dot + 1; }
+                $var: $list[uint8] pb <- h_bytes(path);
+                $var: str head <- h_str_range(&pb, 0, dot);
+                $var: uint64 ai <- e.alias_name.len();
+                $while (ai > 0) { ai <- ai - 1; $if (_tp_eq(e.alias_name[ai], head)) { real <- e.alias_path[ai] + h_str_range(&pb, dot, path.length); $break; } }
+                $var: str probe <- "";
+                $while (_tp_has_prefix(c, real + "." + _tp_int_str(n as int64) + ".") || _tp_get(c, real + "." + _tp_int_str(n as int64), &mut probe)) { n <- n + 1; }
+                $if (n == 0) {
+                    $if (else_at >= 0) { $if (!_tp_exec(d, t, (else_at as uint64) + 1, stop2, c, e, out, err, budget)) { $ret false; } }
+                } $else {
+                    $var: uint64 idx <- 0;
+                    $while (idx < n) {
+                        e.alias_name.push(var);
+                        e.alias_path.push(real + "." + _tp_int_str(idx as int64));
+                        $var: uint64 mark <- e.loop_keys.len();
+                        e.loop_keys.push("loop.index"); e.loop_vals.push(_tp_int_str((idx + 1) as int64));
+                        e.loop_keys.push("loop.index0"); e.loop_vals.push(_tp_int_str(idx as int64));
+                        e.loop_keys.push("loop.first"); $if (idx == 0) { e.loop_vals.push("true"); } $else { e.loop_vals.push("false"); }
+                        e.loop_keys.push("loop.last"); $if (idx + 1 == n) { e.loop_vals.push("true"); } $else { e.loop_vals.push("false"); }
+                        $var: bool ok <- _tp_exec(d, t, i + 1, body_end, c, e, out, err, budget);
+                        e.alias_name.pop(); e.alias_path.pop();
+                        $var: uint64 pops <- 4;
+                        $while (pops > 0) { e.loop_keys.pop(); e.loop_vals.pop(); pops <- pops - 1; }
+                        $if (!ok) { $ret false; }
+                        idx <- idx + 1;
+                    }
+                }
+                i <- stop2 + 1;
+            } $else { *err <- "unexpected tag: " + w; $ret false; }
+        }
+    }
+    $ret true;
+}
+# renders the template; on a failure out holds the reason as text and the result is ERR_SD_BAD_ARGUMENT
+$fn: sd_template_render(template: str, ctx: &SdCtx, out: &mut $list[uint8]) -> int64 {
+    $var: $list[uint8] d <- h_bytes(template);
+    $var: _TpTok t <- _TpTok { kind: [], from: [], to: [] };
+    $var: str err <- "";
+    *out <- [];
+    $if (!_tp_tokens(&d, &mut t, &mut err)) { *out <- h_bytes(err); $ret ERR_SD_BAD_ARGUMENT; }
+    $var: _TpEnv env <- _TpEnv { alias_name: [], alias_path: [], loop_vals: [], loop_keys: [] };
+    $var: uint64 budget <- 1000000;
+    $var: $list[uint8] res <- [];
+    $if (!_tp_exec(&d, &t, 0, t.kind.len() as uint64, ctx, &mut env, &mut res, &mut err, &mut budget)) { *out <- h_bytes(err); $ret ERR_SD_BAD_ARGUMENT; }
+    *out <- res;
+    $ret 0;
+}
+$export: $all;

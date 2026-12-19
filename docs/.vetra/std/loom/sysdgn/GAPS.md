@@ -11,7 +11,9 @@
 | components | subset | bucket, three layer limiter, p2c, WRR, queue, shard, backoff, autoscale target; no broker, cache cluster, scheduler, CDN, DNS, database, object store, observability, search, logging, proxy bodies |
 | nodes | subset | 40 role numbers, domain, default port; no daemon registry strings |
 | dcompute and fabric | subset | 14 message codes, L3 frame, fence, hop, replay, lease lifecycle; no codec, signing, transport |
-| process, sim_pipeline, templates, hub-ipc | blocked | stubs answering ERR_SD_NOT_IMPLEMENTED |
+| templates | done | `template.vtra`: Tera style engine (variables, filters, if/elif/else, for with loop variables, comments, white space control); no macros, includes, inheritance or Askama compile time path |
+| .sscl pipelines | done | `pipeline.vtra`: syntax fixed by the module (the document names only the sections); compile with validation, order and levels, execute with real commands, approval and require gates, rollback |
+| process control, hub-ipc, .shs simulation, mesh, fabric and dcompute engines, etcd lease, broker, CDN fetch, split DNS | blocked | still `stubs.vtra` answering ERR_SD_NOT_IMPLEMENTED |
 
 ## Container adapters (part `container`)
 
