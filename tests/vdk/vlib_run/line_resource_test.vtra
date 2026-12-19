@@ -1,0 +1,46 @@
+$lang: 6;
+# line_resource_test.vtra : per line attribution with given clocks, real marks, a sampled python3 child, and the renderers (writes out.json and out.html for data/line_resource_check.py). Exit 0 on success.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: has(a: &$list[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i + b.len <= a.len() as uint64) {
+        k <- 0;
+        $while (k < b.len && a[i + k] == b[k]) { k += 1; }
+        $if (k == b.len) { $ret true; }
+        i += 1;
+    }
+    h_out_bytes(a);
+    $ret false;
+}
+$fn: main() -> int32 {
+    $var: LineResource s;
+    $var: LineResource r;
+    $var: LineResource live;
+    $var: $list[uint8] text <- [];
+    $var: $list[uint8] html <- [];
+    $var: $list[uint8] json <- [];
+    $var: $list[uint8] src <- h_bytes("first <line>\nsecond\n");
+    $var: uint64 ms <- 1000000;
+    h_write_atomic("s.src", &src, 420);
+    $if (line_resource_start_at(&mut s, 0, 0, 1000) != 0) { $ret 1; }
+    line_resource_mark_at(&mut s, 2, 0, 0, 1000);
+    line_resource_mark_at(&mut s, 1, 10 * ms, 8 * ms, 3048);
+    line_resource_mark_at(&mut s, 2, 40 * ms, 9 * ms, 2024);
+    line_resource_stop_at(&mut s, 50 * ms, 19 * ms, 2024);
+    $if (line_resource_render_text(&s, "s.src", &mut text) != 0) { $ret 2; }
+    $if (!has(&text, "elapsed 50.0 ms, peak memory 3.0 MiB\n")) { $ret 3; }
+    $if (!has(&text, "     1       1      30.0    60.0       1.0       0.0       1.0  first <line>\n     2       2      20.0    40.0      18.0       2.0       0.0  second\n")) { $ret 4; }
+    $if (line_resource_start(&mut live) != 0 || line_resource_mark(&mut live, 1) != 0 || line_resource_stop(&mut live) != 0) { $ret 5; }
+    $var: $list[str] args <- ["python3", "-I", "-c", "import time\nx = bytearray(40 * 1024 * 1024)\nt = time.process_time()\nwhile time.process_time() - t < 0.4: pass\ntime.sleep(0.1)"];
+    $if (line_resource_run_script(&args, 20, &mut r) != 0 || r.status != 0 || r.at_ms.len() < 5) { $ret 6; }
+    $if (r.peak_kib < 40000 || r.user_ms[r.user_ms.len() - 1] + r.system_ms[r.system_ms.len() - 1] < 250) { $ret 7; }
+    $if (line_resource_render_html(&r, "", &mut html) != 0 || !has(&html, "<polyline")) { $ret 8; }
+    $if (line_resource_render_json(&r, &mut json) != 0) { $ret 9; }
+    $if (!h_write_atomic("out.json", &json, 420) || !h_write_atomic("out.html", &html, 420)) { $ret 10; }
+    $var: uint64 gpu <- 0;
+    $var: int64 st <- line_resource_gpu_sample(&gpu);
+    $if (st != 0 && st != ERR_LINE_RESOURCE_BAD_SAMPLE) { $ret 11; }
+    $ret 0;
+}

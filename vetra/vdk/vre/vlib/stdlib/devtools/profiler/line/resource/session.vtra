@@ -1,0 +1,263 @@
+$lang: 6;
+# line_resource_session.vtra : scalene's CPU, memory and GPU view: per line of a program that marks its lines, and over time for a program that is run.
+#   line_resource_start(&mut s) / line_resource_mark(&mut s, line) / line_resource_stop(&mut s)
+#       the time, CPU time and resident memory between one mark and the next belong to the first line (the language has no trace hook or signal sampler)
+#   line_resource_run_script(args, interval_ms, &mut s)   runs a program (args[0] searched on PATH) and samples its user and system CPU time and memory
+#   line_resource_sample_cpu(pid, &user_ms, &system_ms)   CPU time of a process from /proc/PID/stat (ticks of 10 ms)
+#   line_resource_gpu_sample(&util_permille)              mean utilisation of the NVIDIA GPUs, through nvidia-smi
+#   line_resource_render_text / _html / _json(&s, source path, &mut out)
+$import: ./errors;
+$import: ./core;
+$import: ../../probe;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_proc::*;
+
+$struct:LineResource {
+    $list[uint64] line;
+    $list[uint64] hits;
+    $list[uint64] wall_ns;
+    $list[uint64] cpu_ns;
+    $list[uint64] grown_kib;
+    $list[uint64] shrunk_kib;
+    $list[uint64] at_ms;        # timeline of a run program
+    $list[uint64] user_ms;
+    $list[uint64] system_ms;
+    $list[uint64] rss_kib;
+    uint64 peak_kib;
+    uint64 wall_total_ns;
+    uint64 current;             # row of the last mark plus 1
+    uint64 last_wall;
+    uint64 last_cpu;
+    uint64 last_kib;
+    uint64 began;
+    int64 status;               # exit status of a run program
+    bool running;
+}
+
+$fn:"line_resource_start_at"(&mut LineResource s, uint64 wall, uint64 cpu, uint64 kib) -> int64 {
+    $var: LineResource empty;
+    $if (s.running) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    *s <- empty;
+    s.running <- true; s.began <- wall; s.last_wall <- wall; s.last_cpu <- cpu; s.last_kib <- kib; s.peak_kib <- kib;
+    $ret 0;
+}
+$fn:"line_resource_charge"(&mut LineResource s, uint64 wall, uint64 cpu, uint64 kib) -> void {
+    $var: uint64 row <- 0;
+    $if (s.current > 0) {
+        row <- s.current - 1;
+        $if (wall > s.last_wall) { s.wall_ns[row] <- s.wall_ns[row] + (wall - s.last_wall); }
+        $if (cpu > s.last_cpu) { s.cpu_ns[row] <- s.cpu_ns[row] + (cpu - s.last_cpu); }
+        $if (kib > s.last_kib) { s.grown_kib[row] <- s.grown_kib[row] + (kib - s.last_kib); }
+        $if (kib < s.last_kib) { s.shrunk_kib[row] <- s.shrunk_kib[row] + (s.last_kib - kib); }
+    }
+    $if (kib > s.peak_kib) { s.peak_kib <- kib; }
+    s.last_wall <- wall; s.last_cpu <- cpu; s.last_kib <- kib;
+}
+$fn:"line_resource_mark_at"(&mut LineResource s, uint64 line, uint64 wall, uint64 cpu, uint64 kib) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 row <- 0;
+    $if (!s.running || line == 0) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    line_resource_charge(s, wall, cpu, kib);
+    row <- s.line.len() as uint64;
+    $while (i < s.line.len()) { $if (s.line[i] == line) { row <- i; } i += 1; }
+    $if (row == s.line.len() as uint64) { s.line.push(line); s.hits.push(0); s.wall_ns.push(0); s.cpu_ns.push(0); s.grown_kib.push(0); s.shrunk_kib.push(0); }
+    s.hits[row] <- s.hits[row] + 1;
+    s.current <- row + 1;
+    $ret 0;
+}
+$fn:"line_resource_stop_at"(&mut LineResource s, uint64 wall, uint64 cpu, uint64 kib) -> int64 {
+    $if (!s.running) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    line_resource_charge(s, wall, cpu, kib);
+    s.running <- false; s.current <- 0; s.wall_total_ns <- wall - s.began;
+    $ret 0;
+}
+$fn:"line_resource_start"(&mut LineResource s) -> int64 {
+    $ret line_resource_start_at(s, probe_now_ns(), probe_cpu_ns(), probe_status_kib(h_pid() as uint64, "VmRSS"));
+}
+$fn:"line_resource_mark"(&mut LineResource s, uint64 line) -> int64 {
+    $ret line_resource_mark_at(s, line, probe_now_ns(), probe_cpu_ns(), probe_status_kib(h_pid() as uint64, "VmRSS"));
+}
+$fn:"line_resource_stop"(&mut LineResource s) -> int64 {
+    $ret line_resource_stop_at(s, probe_now_ns(), probe_cpu_ns(), probe_status_kib(h_pid() as uint64, "VmRSS"));
+}
+# user and system CPU time of a process in milliseconds
+$fn:"line_resource_sample_cpu"(uint64 pid, &uint64 user_ms, &uint64 system_ms) -> int64 {
+    $var: $list[uint8] path <- [];
+    $var: $list[uint8] d <- [];
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 field <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 k <- 0;
+    probe_text(&mut path, "/proc/"); probe_u64(&mut path, pid); probe_text(&mut path, "/stat");
+    $if (h_read_file_follow(h_str_range(&path, 0, path.len() as uint64), 65536, &mut d) < 0) { $ret ERR_LINE_RESOURCE_PARSE_FAILED; }
+    # the fields are counted from the last ')', as the program name may hold spaces
+    $while (i < d.len() as uint64) { $if (d[i] == ')') { at <- i + 1; } i += 1; }
+    $if (at == 0) { $ret ERR_LINE_RESOURCE_PARSE_FAILED; }
+    # field 3 (state) follows; 14 is utime and 15 stime
+    field <- 2; i <- at;
+    $while (i < d.len() as uint64 && field < 14) { $if (d[i] == 32) { field += 1; } i += 1; }
+    $if (!probe_parse_u64(&d, &i, &u) || !probe_parse_u64(&d, &i, &k)) { $ret ERR_LINE_RESOURCE_PARSE_FAILED; }
+    *user_ms <- u * 10; *system_ms <- k * 10;
+    $ret 0;
+}
+$fn:"line_resource_run_script"(&$list[str] args, uint64 interval_ms, &mut LineResource s) -> int64 {
+    $var: $list[str] env <- probe_environment();
+    $var: $list[str] argv <- [];
+    $var: LineResource empty;
+    $var: uint64 i <- 1;
+    $var: uint64 start <- 0;
+    $var: uint64 u <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 kib <- 0;
+    $var: int64 pid <- 0;
+    $var: int64 ended <- 0;
+    $var: int64 status <- 0;
+    $if (args.len() == 0 || interval_ms == 0 || s.running) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    $var: str program <- probe_find_program(args[0], &env);
+    $if (program.len == 0) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    argv.push(program);
+    $while (i < args.len() as uint64) { argv.push(args[i]); i += 1; }
+    *s <- empty;
+    pid <- hp_spawn(&argv, &env);
+    $if (pid < 0) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    start <- probe_now_ns();
+    $while (ended == 0) {
+        # read before reaping: the stat file of an ended child stays until it is waited for
+        kib <- probe_status_kib(pid as uint64, "VmRSS");
+        $if (line_resource_sample_cpu(pid as uint64, &u, &k) == 0 && kib > 0) {
+            s.at_ms.push((probe_now_ns() - start) // 1000000); s.user_ms.push(u); s.system_ms.push(k); s.rss_kib.push(kib);
+            $if (kib > s.peak_kib) { s.peak_kib <- kib; }
+        }
+        ended <- hp_poll(pid, &mut status);
+        $if (ended == 0) { probe_sleep_ns(interval_ms * 1000000); }
+    }
+    s.wall_total_ns <- probe_now_ns() - start;
+    s.status <- status;
+    $ret 0;
+}
+$fn:"line_resource_gpu_sample"(&uint64 util_permille) -> int64 {
+    $var: $list[str] env <- probe_environment();
+    $var: $list[str] argv <- [];
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 sum <- 0;
+    $var: uint64 n <- 0;
+    $var: str program <- probe_find_program("nvidia-smi", &env);
+    $if (program.len == 0) { $ret ERR_LINE_RESOURCE_BAD_SAMPLE; }
+    argv.push(program); argv.push("--query-gpu=utilization.gpu"); argv.push("--format=csv,noheader,nounits");
+    $var: $list[uint8] name <- [];
+    probe_text(&mut name, "line_resource_gpu."); probe_u64(&mut name, h_pid() as uint64); probe_text(&mut name, ".tmp");
+    $var: str capture <- h_str_range(&name, 0, name.len() as uint64);
+    $var: int64 status <- h_run_env(&argv, &env, capture, 10);
+    $var: bool read <- probe_read_file(capture, &mut out);
+    h_unlink(capture);
+    $if (status != 0 || !read) { $ret ERR_LINE_RESOURCE_BAD_SAMPLE; }
+    $while (i < out.len() as uint64) {
+        $if (probe_parse_u64(&out, &i, &v)) { $if (v <= 100) { sum += v; n += 1; } }
+        $while (i < out.len() as uint64 && out[i] != 10) { i += 1; }
+        i += 1;
+    }
+    $if (n == 0) { $ret ERR_LINE_RESOURCE_PARSE_FAILED; }
+    *util_permille <- sum * 10 // n;
+    $ret 0;
+}
+$fn:"line_resource_ms"(&mut $list[uint8] out, uint64 ns, uint64 width) -> void { probe_fixed(out, (ns + 50000) // 100000, 1, width); }
+$fn:"line_resource_mib"(&mut $list[uint8] out, uint64 kib, uint64 width) -> void { probe_fixed(out, (kib * 10 + 512) // 1024, 1, width); }
+$fn:"line_resource_source"(&$list[uint8] data, uint64 n, &mut $list[uint8] out) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 1;
+    $while (i < data.len() as uint64 && line < n) { $if (data[i] == 10) { line += 1; } i += 1; }
+    $while (i < data.len() as uint64 && data[i] != 10) { out.push(data[i]); i += 1; }
+}
+# rows in line order
+$fn:"line_resource_order"(&LineResource s) -> $list[uint64] {
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 x <- 0;
+    $while (i < s.line.len()) {
+        order.push(i); j <- i;
+        $while (j > 0 && s.line[order[j]] < s.line[order[j - 1]]) { x <- order[j]; order[j] <- order[j - 1]; order[j - 1] <- x; j -= 1; }
+        i += 1;
+    }
+    $ret order;
+}
+$fn:"line_resource_render_text"(&LineResource s, &[uint8] source_path, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] src <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 total <- 0;
+    $var: uint64 pm <- 0;
+    $if (s.running || (s.line.len() == 0 && s.at_ms.len() == 0)) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    probe_text(out, "elapsed "); line_resource_ms(out, s.wall_total_ns, 0); probe_text(out, " ms, peak memory "); line_resource_mib(out, s.peak_kib, 0); probe_text(out, " MiB\n");
+    $if (s.line.len() == 0) {
+        probe_text(out, "  time ms   user ms  system ms  memory MiB\n");
+        $while (i < s.at_ms.len()) {
+            probe_fixed(out, s.at_ms[i], 0, 9); probe_fixed(out, s.user_ms[i], 0, 10); probe_fixed(out, s.system_ms[i], 0, 11); line_resource_mib(out, s.rss_kib[i], 12); out.push(10);
+            i += 1;
+        }
+        $ret 0;
+    }
+    $var: bool have <- probe_read_file(source_path, &mut src);
+    $var: $list[uint64] order <- line_resource_order(s);
+    $while (i < s.line.len()) { total += s.wall_ns[i]; i += 1; }
+    probe_text(out, "  line    hits   time ms   %time    cpu ms  +mem MiB  -mem MiB  source\n");
+    i <- 0;
+    $while (i < order.len()) {
+        r <- order[i];
+        pm <- 0; $if (total > 0) { pm <- s.wall_ns[r] * 1000 // total; }
+        probe_fixed(out, s.line[r], 0, 6); probe_fixed(out, s.hits[r], 0, 8); line_resource_ms(out, s.wall_ns[r], 10); probe_fixed(out, pm, 1, 8);
+        line_resource_ms(out, s.cpu_ns[r], 10); line_resource_mib(out, s.grown_kib[r], 10); line_resource_mib(out, s.shrunk_kib[r], 10); probe_text(out, "  ");
+        $if (have) { line_resource_source(&src, s.line[r], out); }
+        out.push(10);
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"line_resource_render_html"(&LineResource s, &[uint8] source_path, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] text <- [];
+    $var: int64 st <- line_resource_render_text(s, source_path, &mut text);
+    $var: uint64 i <- 0;
+    $if (st != 0) { $ret st; }
+    probe_text(out, "<!DOCTYPE html>\n<meta charset=\"utf-8\"><title>line resources</title>\n<body>\n<pre>\n");
+    $while (i < text.len()) {
+        $if (text[i] == '&') { probe_text(out, "&amp;"); }
+        $elif (text[i] == '<') { probe_text(out, "&lt;"); }
+        $elif (text[i] == '>') { probe_text(out, "&gt;"); }
+        $else { out.push(text[i]); }
+        i += 1;
+    }
+    probe_text(out, "</pre>\n");
+    # memory over time as a polyline
+    $if (s.at_ms.len() > 1 && s.peak_kib > 0 && s.at_ms[s.at_ms.len() - 1] > 0) {
+        probe_text(out, "<svg width=\"600\" height=\"100\" viewBox=\"0 0 600 100\"><polyline fill=\"none\" stroke=\"black\" points=\"");
+        i <- 0;
+        $while (i < s.at_ms.len()) {
+            probe_u64(out, s.at_ms[i] * 600 // s.at_ms[s.at_ms.len() - 1]); out.push(','); probe_u64(out, 100 - s.rss_kib[i] * 100 // s.peak_kib); out.push(32);
+            i += 1;
+        }
+        probe_text(out, "\"/></svg>\n");
+    }
+    probe_text(out, "</body>\n");
+    $ret 0;
+}
+$fn:"line_resource_json_list"(&mut $list[uint8] out, str key, &$list[uint64] v) -> void {
+    $var: uint64 i <- 0;
+    out.push('"'); probe_text(out, key); probe_text(out, "\":[");
+    $while (i < v.len()) { $if (i > 0) { out.push(','); } probe_u64(out, v[i]); i += 1; }
+    out.push(']');
+}
+# {"elapsed_ns", "peak_kib", "lines": parallel lists, "samples": parallel lists}
+$fn:"line_resource_render_json"(&LineResource s, &mut $list[uint8] out) -> int64 {
+    $if (s.running || (s.line.len() == 0 && s.at_ms.len() == 0)) { $ret ERR_LINE_RESOURCE_INVALID_ARGUMENT; }
+    probe_text(out, "{\"elapsed_ns\":"); probe_u64(out, s.wall_total_ns); probe_text(out, ",\"peak_kib\":"); probe_u64(out, s.peak_kib);
+    probe_text(out, ",\"lines\":{"); line_resource_json_list(out, "line", &s.line); out.push(','); line_resource_json_list(out, "hits", &s.hits); out.push(',');
+    line_resource_json_list(out, "wall_ns", &s.wall_ns); out.push(','); line_resource_json_list(out, "cpu_ns", &s.cpu_ns); out.push(',');
+    line_resource_json_list(out, "grown_kib", &s.grown_kib); out.push(','); line_resource_json_list(out, "shrunk_kib", &s.shrunk_kib);
+    probe_text(out, "},\"samples\":{"); line_resource_json_list(out, "at_ms", &s.at_ms); out.push(','); line_resource_json_list(out, "user_ms", &s.user_ms); out.push(',');
+    line_resource_json_list(out, "system_ms", &s.system_ms); out.push(','); line_resource_json_list(out, "rss_kib", &s.rss_kib);
+    probe_text(out, "}}\n");
+    $ret 0;
+}

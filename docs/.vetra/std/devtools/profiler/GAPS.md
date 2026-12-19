@@ -73,27 +73,16 @@ The language has no trace hook, so lines are marked explicitly (`line_cost_line`
 
 ## Part `line_resource` (converted from scalene)
 
-Statuses: `built` (real logic, tested), `subset` (real logic for part of the behaviour), `stub` (registered not-implemented status), `out-of-scope` (no Vetra equivalent wanted). Small gate: `tests/stdlib/line_resource_profiler`.
+Per line figures need explicit marks; a run program is sampled over time from `/proc`. Checked by `tests/vdk/vlib_run/line_resource_test.vtra`.
 
 | Name | Status | Reason |
 | :--- | :--- | :--- |
-| CPU split python / native / system | built | `line_resource_time_split`, permille |
-| memory sampling threshold (malloc window) | built | `line_resource_growth_trigger` |
-| python fraction of allocations | built | `line_resource_interpreter_fraction` |
-| leak probability and threshold | subset | `line_resource_leak_probability`, `line_resource_is_leak`; no per-line velocity |
-| copy volume rate | built | `line_resource_copy_rate` |
-| `scalene_profiler.start` / `stop` | stub | signals, interposed allocator |
-| `scalene_profiler.enable_profiling` | stub | context manager, needs start/stop |
-| `Scalene.main`, `scalene` command | stub | script runner |
-| `--cpu` `--cpu-only` `--gpu` `--memory` `--stacks` | stub | collection switches of the runtime |
-| `--profile-all` `--profile-only` `--profile-exclude` `--profile-system-libraries` `--reduced-profile` | stub | file filters need strings as values |
-| `--html` `--json` `--cli` `--web` `--viewer` `--no-browser` `--outfile` `--column-width` | stub | renderers need strings and files |
-| `--cpu-percent-threshold` `--cpu-sampling-rate` `--malloc-threshold` | subset | threshold values feed the built functions; parsing is a stub |
-| `--use-virtual-time` `--pid` `--ipython` `--memory-leak-detector` `--off` `--on` | stub | runtime switches |
-| `--version` `--help` | out-of-scope | handled by the CLI library |
-| GPU utilisation counters (NVIDIA, Apple) | stub | `line_resource_gpu_sample`, vendor libraries |
-| LLM optimisation suggestions (`--allow-llm`) | out-of-scope | network service, not a profiler function |
-| IPython magics `%scrun`, `%%scalene` | out-of-scope | notebook front end |
+| per line time, CPU time, memory growth and shrink | subset | explicit marks (`line_resource_mark`) |
+| running a script under the profiler | subset | any program; user and system time and memory over time, no lines |
+| GPU utilisation | subset | mean utilisation from `nvidia-smi`; not tested here (no GPU) |
+| text, HTML, JSON reports | subset | own layout |
+| time split, growth trigger, leak score, copy rate arithmetic | built | `core.vtra` |
+| signal-based CPU sampling, Python/native split per line, copy volume collection, allocator interposition, LLM optimisation proposals | out-of-scope | need interpreter and allocator hooks or a model service |
 
 ## Part `memory_line` (converted from memory_profiler)
 
