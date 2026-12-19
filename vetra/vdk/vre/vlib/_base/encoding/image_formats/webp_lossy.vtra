@@ -1,0 +1,902 @@
+$lang: 6;
+# webp_lossy.vtra : lossy WebP images (the VP8 key frame format of RFC 6386), the ALPH alpha chunk, and one entry point for every still WebP.
+#   frame      the 3 byte frame tag, the key frame header (start code, 14 bit sizes), segmentation, loop filter parameters, the token partitions,
+#              quantizer indices and deltas, coefficient probability updates and the skip probability
+#   modes      per macroblock segment id, skip flag, 16x16 luma mode, the sixteen 4x4 sub-block modes with their above/left contexts, chroma mode
+#   residual   the token tree with all six extra bit categories, the three contexts, DC/AC dequantization and the Y2 (Walsh-Hadamard) block
+#   recon      all intra predictors (DC, V, H, TM for 16x16 and 8x8; the ten 4x4 modes with the above-right rule), the inverse DCT, edge values 127/129
+#   filter     the normal loop filter (macroblock and sub-block edges, high edge variance, interior and edge limits, sharpness, segment and mode deltas)
+#              and the simple loop filter
+#   output     BT.601 YUV to RGB with the 9-3-3-1 chroma upsampling of libwebp, and ARGB pixels in the WebpImage layout of webp_lossless
+#   alpha      ALPH chunks: raw or VP8L compressed, with the horizontal, vertical and gradient unfiltering
+#   webp_decode_any   simple lossy, simple lossless and extended files (VP8X with ALPH + VP8, or VP8L)
+# Not covered: inter frames (a WebP still image only contains key frames), animation, the alpha level quantization pre-processing hint (it needs no decoder
+# work), scaling bits of the frame header (ignored, like libwebp does) and the color space and clamping bits (the output is always clamped).
+$import: ./webp_lossless;
+$import: ./vp8_tables;
+
+$struct: Vp8Frame { bool ok; uint64 width; uint64 height; uint64 mbw; uint64 mbh; $list[uint8] y; $list[uint8] u; $list[uint8] v; }
+
+# ---------------------------------------------------------------- the boolean entropy decoder
+# one decoder is five consecutive values of a list: position, end, value, range, shifted bit count
+$fn: _v8_init(d: &$list[uint8], b: &mut $list[int64], k: uint64, start: uint64, sz: uint64) -> void {
+    $if (sz >= 2) {
+        b[k] <- (start + 2) as int64;
+        b[k + 1] <- (start + sz) as int64;
+        b[k + 2] <- (((d[start] as int64) <&s 8) | (d[start + 1] as int64));
+    } $else {
+        b[k] <- 0; b[k + 1] <- 0; b[k + 2] <- 0;
+    }
+    b[k + 3] <- 255;
+    b[k + 4] <- 0;
+}
+$fn: _v8_get(d: &$list[uint8], b: &mut $list[int64], k: uint64, prob: int64) -> int64 {
+    $var: int64 range <- b[k + 3];
+    $var: int64 value <- b[k + 2];
+    $var: int64 split <- 1 + (((range - 1) * prob) >&s 8);
+    $var: int64 sp <- split <&s 8;
+    $var: int64 r <- 0;
+    $if (value >= sp) { r <- 1; range <- range - split; value <- value - sp; } $else { range <- split; }
+    $while (range < 128) {
+        value <- value <&s 1;
+        range <- range <&s 1;
+        $var: int64 bc <- b[k + 4] + 1;
+        $if (bc == 8) {
+            bc <- 0;
+            $if (b[k] < b[k + 1]) { value <- value | (d[b[k] as uint64] as int64); b[k] <- b[k] + 1; }
+        }
+        b[k + 4] <- bc;
+    }
+    b[k + 3] <- range;
+    b[k + 2] <- value;
+    $ret r;
+}
+$fn: _v8_uint(d: &$list[uint8], b: &mut $list[int64], k: uint64, bits: int64) -> int64 {
+    $var: int64 z <- 0;
+    $var: int64 bit <- bits - 1;
+    $while (bit >= 0) { z <- z | (_v8_get(d, b, k, 128) <&s bit); bit <- bit - 1; }
+    $ret z;
+}
+# magnitude, then the sign bit
+$fn: _v8_sint(d: &$list[uint8], b: &mut $list[int64], k: uint64, bits: int64) -> int64 {
+    $var: int64 z <- _v8_uint(d, b, k, bits);
+    $if (_v8_get(d, b, k, 128) == 1) { $ret 0 - z; }
+    $ret z;
+}
+# a flag, then the signed value when the flag is set
+$fn: _v8_msint(d: &$list[uint8], b: &mut $list[int64], k: uint64, bits: int64) -> int64 {
+    $if (_v8_get(d, b, k, 128) == 1) { $ret _v8_sint(d, b, k, bits); }
+    $ret 0;
+}
+$fn: _v8_tree(d: &$list[uint8], b: &mut $list[int64], k: uint64, tree: &$list[int64], probs: &$list[int64], po: uint64) -> int64 {
+    $var: int64 i <- 0;
+    $while (true) {
+        i <- tree[(i + _v8_get(d, b, k, probs[po + ((i >&s 1) as uint64)])) as uint64];
+        $if (i <= 0) { $break; }
+    }
+    $ret 0 - i;
+}
+
+$fn: _v8_qc(q: int64) -> uint64 {
+    $if (q < 0) { $ret 0; }
+    $if (q > 127) { $ret 127; }
+    $ret q as uint64;
+}
+
+# ---------------------------------------------------------------- pixels
+$fn: _v8_c(v: int64) -> int64 {
+    $if (v < 0) { $ret 0; }
+    $if (v > 255) { $ret 255; }
+    $ret v;
+}
+$fn: _v8_px(p: &$list[uint8], i: uint64) -> int64 { $ret p[i] as int64; }
+$fn: _v8_set(p: &mut $list[uint8], i: uint64, v: int64) -> void { p[i] <- _v8_c(v) as uint8; }
+
+# 16x16 luma and 8x8 chroma prediction; org is the index of the top left pixel, the row above and the column to the left are in the buffer
+$fn: _v8_pred_block(p: &mut $list[uint8], st: uint64, org: uint64, n: uint64, mode: int64, have_above: bool, have_left: bool) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $if (mode == 0) {
+        $var: int64 sum <- 0;
+        $var: int64 cnt <- 0;
+        $if (have_above) { j <- 0; $while (j < n) { sum <- sum + _v8_px(p, org - st + j); j <- j + 1; } cnt <- cnt + 1; }
+        $if (have_left) { i <- 0; $while (i < n) { sum <- sum + _v8_px(p, org + i * st - 1); i <- i + 1; } cnt <- cnt + 1; }
+        $var: int64 dc <- 128;
+        $var: int64 sh <- 4;
+        $if (n == 16) { sh <- 5; }
+        $if (cnt == 2) { dc <- (sum + (1 <&s (sh - 1))) >&s sh; }
+        $if (cnt == 1) { dc <- (sum + (1 <&s (sh - 2))) >&s (sh - 1); }
+        i <- 0;
+        $while (i < n) { j <- 0; $while (j < n) { p[org + i * st + j] <- dc as uint8; j <- j + 1; } i <- i + 1; }
+    } $elif (mode == 1) {
+        i <- 0;
+        $while (i < n) { j <- 0; $while (j < n) { p[org + i * st + j] <- p[org - st + j]; j <- j + 1; } i <- i + 1; }
+    } $elif (mode == 2) {
+        i <- 0;
+        $while (i < n) { j <- 0; $while (j < n) { p[org + i * st + j] <- p[org + i * st - 1]; j <- j + 1; } i <- i + 1; }
+    } $else {
+        $var: int64 corner <- _v8_px(p, org - st - 1);
+        i <- 0;
+        $while (i < n) {
+            $var: int64 lf <- _v8_px(p, org + i * st - 1);
+            j <- 0;
+            $while (j < n) { _v8_set(p, org + i * st + j, lf + _v8_px(p, org - st + j) - corner); j <- j + 1; }
+            i <- i + 1;
+        }
+    }
+}
+
+# the ten 4x4 sub-block predictors; ar is the index of the four above-right pixels
+$fn: _v8_pred_sub(p: &mut $list[uint8], sc: &mut $list[int64], st: uint64, pos: uint64, ar: uint64, mode: int64) -> void {
+    $var: int64 pc <- _v8_px(p, pos - st - 1);
+    # scratch layout: above row and above-right 0..7, left column 8..11, prediction 12..27, edge 28..36
+    $var: uint64 i <- 0;
+    $while (i < 4) { sc[i] <- _v8_px(p, pos - st + i); sc[8 + i] <- _v8_px(p, pos + i * st - 1); i <- i + 1; }
+    i <- 0;
+    $while (i < 4) { sc[4 + i] <- _v8_px(p, ar + i); i <- i + 1; }
+    $if (mode == 0) {
+        $var: int64 s <- 4;
+        i <- 0;
+        $while (i < 4) { s <- s + sc[i] + sc[8 + (i)]; i <- i + 1; }
+        s <- s >&s 3;
+        i <- 0;
+        $while (i < 16) { sc[12 + (i)] <- s; i <- i + 1; }
+    } $elif (mode == 1) {
+        i <- 0;
+        $while (i < 16) { sc[12 + (i)] <- _v8_c(sc[8 + (i >&s 2)] + sc[i & 3] - pc); i <- i + 1; }
+    } $elif (mode == 2) {
+        i <- 0;
+        $while (i < 4) {
+            $var: int64 left <- pc;
+            $if (i > 0) { left <- sc[i - 1]; }
+            $var: int64 v <- (left + 2 * sc[i] + sc[i + 1] + 2) >&s 2;
+            sc[12 + (i)] <- v; sc[12 + (4 + i)] <- v; sc[12 + (8 + i)] <- v; sc[12 + (12 + i)] <- v;
+            i <- i + 1;
+        }
+    } $elif (mode == 3) {
+        $var: int64 h0 <- (pc + 2 * sc[8 + (0)] + sc[8 + (1)] + 2) >&s 2;
+        $var: int64 h1 <- (sc[8 + (0)] + 2 * sc[8 + (1)] + sc[8 + (2)] + 2) >&s 2;
+        $var: int64 h2 <- (sc[8 + (1)] + 2 * sc[8 + (2)] + sc[8 + (3)] + 2) >&s 2;
+        $var: int64 h3 <- (sc[8 + (2)] + 2 * sc[8 + (3)] + sc[8 + (3)] + 2) >&s 2;
+        i <- 0;
+        $while (i < 4) { sc[12 + (i)] <- h0; sc[12 + (4 + i)] <- h1; sc[12 + (8 + i)] <- h2; sc[12 + (12 + i)] <- h3; i <- i + 1; }
+    } $elif (mode == 4) {
+        $var: uint64 y <- 0;
+        $while (y < 4) {
+            $var: uint64 x <- 0;
+            $while (x < 4) {
+                $var: uint64 k <- x + y;
+                $var: int64 v <- 0;
+                $if (k < 6) { v <- (sc[k] + 2 * sc[k + 1] + sc[k + 2] + 2) >&s 2; } $else { v <- (sc[6] + 2 * sc[7] + sc[7] + 2) >&s 2; }
+                sc[12 + (y * 4 + x)] <- v;
+                x <- x + 1;
+            }
+            y <- y + 1;
+        }
+    } $elif (mode == 5) {
+        # edge: L3 L2 L1 L0 P A0 A1 A2 A3, each output on a diagonal is the 1 2 1 filter centered at 4 + (x - y)
+        sc[28] <- sc[8 + (3)]; sc[29] <- sc[8 + (2)]; sc[30] <- sc[8 + (1)]; sc[31] <- sc[8 + (0)]; sc[32] <- pc; sc[33] <- sc[0]; sc[34] <- sc[1]; sc[35] <- sc[2]; sc[36] <- sc[3];
+        $var: uint64 y <- 0;
+        $while (y < 4) {
+            $var: uint64 x <- 0;
+            $while (x < 4) {
+                $var: uint64 c <- 4 + x - y;
+                sc[12 + (y * 4 + x)] <- (sc[28 + (c - 1)] + 2 * sc[28 + (c)] + sc[28 + (c + 1)] + 2) >&s 2;
+                x <- x + 1;
+            }
+            y <- y + 1;
+        }
+    } $elif (mode == 6) {
+        sc[12 + (0)] <- (pc + sc[0] + 1) >&s 1; sc[12 + (1)] <- (sc[0] + sc[1] + 1) >&s 1; sc[12 + (2)] <- (sc[1] + sc[2] + 1) >&s 1; sc[12 + (3)] <- (sc[2] + sc[3] + 1) >&s 1;
+        sc[12 + (4)] <- (sc[8 + (0)] + 2 * pc + sc[0] + 2) >&s 2; sc[12 + (5)] <- (pc + 2 * sc[0] + sc[1] + 2) >&s 2;
+        sc[12 + (6)] <- (sc[0] + 2 * sc[1] + sc[2] + 2) >&s 2; sc[12 + (7)] <- (sc[1] + 2 * sc[2] + sc[3] + 2) >&s 2;
+        sc[12 + (8)] <- (sc[8 + (1)] + 2 * sc[8 + (0)] + pc + 2) >&s 2; sc[12 + (9)] <- sc[12 + (0)]; sc[12 + (10)] <- sc[12 + (1)]; sc[12 + (11)] <- sc[12 + (2)];
+        sc[12 + (12)] <- (sc[8 + (2)] + 2 * sc[8 + (1)] + sc[8 + (0)] + 2) >&s 2; sc[12 + (13)] <- sc[12 + (4)]; sc[12 + (14)] <- sc[12 + (5)]; sc[12 + (15)] <- sc[12 + (6)];
+    } $elif (mode == 7) {
+        sc[12 + (0)] <- (sc[0] + sc[1] + 1) >&s 1; sc[12 + (1)] <- (sc[1] + sc[2] + 1) >&s 1; sc[12 + (2)] <- (sc[2] + sc[3] + 1) >&s 1; sc[12 + (3)] <- (sc[3] + sc[4] + 1) >&s 1;
+        sc[12 + (4)] <- (sc[0] + 2 * sc[1] + sc[2] + 2) >&s 2; sc[12 + (5)] <- (sc[1] + 2 * sc[2] + sc[3] + 2) >&s 2;
+        sc[12 + (6)] <- (sc[2] + 2 * sc[3] + sc[4] + 2) >&s 2; sc[12 + (7)] <- (sc[3] + 2 * sc[4] + sc[5] + 2) >&s 2;
+        sc[12 + (8)] <- sc[12 + (1)]; sc[12 + (9)] <- sc[12 + (2)]; sc[12 + (10)] <- sc[12 + (3)]; sc[12 + (11)] <- (sc[4] + 2 * sc[5] + sc[6] + 2) >&s 2;
+        sc[12 + (12)] <- sc[12 + (5)]; sc[12 + (13)] <- sc[12 + (6)]; sc[12 + (14)] <- sc[12 + (7)]; sc[12 + (15)] <- (sc[5] + 2 * sc[6] + sc[7] + 2) >&s 2;
+    } $elif (mode == 8) {
+        sc[12 + (0)] <- (sc[8 + (0)] + pc + 1) >&s 1; sc[12 + (1)] <- (sc[8 + (0)] + 2 * pc + sc[0] + 2) >&s 2;
+        sc[12 + (2)] <- (pc + 2 * sc[0] + sc[1] + 2) >&s 2; sc[12 + (3)] <- (sc[0] + 2 * sc[1] + sc[2] + 2) >&s 2;
+        sc[12 + (4)] <- (sc[8 + (1)] + sc[8 + (0)] + 1) >&s 1; sc[12 + (5)] <- (sc[8 + (1)] + 2 * sc[8 + (0)] + pc + 2) >&s 2; sc[12 + (6)] <- sc[12 + (0)]; sc[12 + (7)] <- sc[12 + (1)];
+        sc[12 + (8)] <- (sc[8 + (2)] + sc[8 + (1)] + 1) >&s 1; sc[12 + (9)] <- (sc[8 + (2)] + 2 * sc[8 + (1)] + sc[8 + (0)] + 2) >&s 2; sc[12 + (10)] <- sc[12 + (4)]; sc[12 + (11)] <- sc[12 + (5)];
+        sc[12 + (12)] <- (sc[8 + (3)] + sc[8 + (2)] + 1) >&s 1; sc[12 + (13)] <- (sc[8 + (3)] + 2 * sc[8 + (2)] + sc[8 + (1)] + 2) >&s 2; sc[12 + (14)] <- sc[12 + (8)]; sc[12 + (15)] <- sc[12 + (9)];
+    } $else {
+        sc[12 + (0)] <- (sc[8 + (0)] + sc[8 + (1)] + 1) >&s 1; sc[12 + (1)] <- (sc[8 + (0)] + 2 * sc[8 + (1)] + sc[8 + (2)] + 2) >&s 2;
+        sc[12 + (2)] <- (sc[8 + (1)] + sc[8 + (2)] + 1) >&s 1; sc[12 + (3)] <- (sc[8 + (1)] + 2 * sc[8 + (2)] + sc[8 + (3)] + 2) >&s 2;
+        sc[12 + (4)] <- sc[12 + (2)]; sc[12 + (5)] <- sc[12 + (3)]; sc[12 + (6)] <- (sc[8 + (2)] + sc[8 + (3)] + 1) >&s 1; sc[12 + (7)] <- (sc[8 + (2)] + 2 * sc[8 + (3)] + sc[8 + (3)] + 2) >&s 2;
+        sc[12 + (8)] <- sc[12 + (6)]; sc[12 + (9)] <- sc[12 + (7)]; sc[12 + (10)] <- sc[8 + (3)]; sc[12 + (11)] <- sc[8 + (3)];
+        sc[12 + (12)] <- sc[8 + (3)]; sc[12 + (13)] <- sc[8 + (3)]; sc[12 + (14)] <- sc[8 + (3)]; sc[12 + (15)] <- sc[8 + (3)];
+    }
+    i <- 0;
+    $while (i < 16) { p[pos + (i >&s 2) * st + (i & 3)] <- sc[12 + (i)] as uint8; i <- i + 1; }
+}
+
+# ---------------------------------------------------------------- transforms
+# inverse Walsh-Hadamard transform of the Y2 block at co[at]; the 16 results become the DC values of the 16 luma blocks
+$fn: _v8_walsh(co: &mut $list[int64], t: &mut $list[int64], at: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $var: int64 a1 <- co[at + i] + co[at + 12 + i];
+        $var: int64 b1 <- co[at + 4 + i] + co[at + 8 + i];
+        $var: int64 c1 <- co[at + 4 + i] - co[at + 8 + i];
+        $var: int64 d1 <- co[at + i] - co[at + 12 + i];
+        t[i] <- a1 + b1; t[4 + i] <- c1 + d1; t[8 + i] <- a1 - b1; t[12 + i] <- d1 - c1;
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 4) {
+        $var: int64 a1 <- t[i * 4] + t[i * 4 + 3];
+        $var: int64 b1 <- t[i * 4 + 1] + t[i * 4 + 2];
+        $var: int64 c1 <- t[i * 4 + 1] - t[i * 4 + 2];
+        $var: int64 d1 <- t[i * 4] - t[i * 4 + 3];
+        co[(i * 4) * 16] <- (a1 + b1 + 3) >&s 3;
+        co[(i * 4 + 1) * 16] <- (c1 + d1 + 3) >&s 3;
+        co[(i * 4 + 2) * 16] <- (a1 - b1 + 3) >&s 3;
+        co[(i * 4 + 3) * 16] <- (d1 - c1 + 3) >&s 3;
+        i <- i + 1;
+    }
+}
+# inverse DCT of the 16 coefficients at co[at], added to the 4x4 pixels at pos
+$fn: _v8_idct(p: &mut $list[uint8], t: &mut $list[int64], pos: uint64, st: uint64, co: &$list[int64], at: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $var: int64 i0 <- co[at + i];
+        $var: int64 i4 <- co[at + 4 + i];
+        $var: int64 i8 <- co[at + 8 + i];
+        $var: int64 i12 <- co[at + 12 + i];
+        $var: int64 a1 <- i0 + i8;
+        $var: int64 b1 <- i0 - i8;
+        $var: int64 c1 <- ((i4 * 35468) >&s 16) - (i12 + ((i12 * 20091) >&s 16));
+        $var: int64 d1 <- (i4 + ((i4 * 20091) >&s 16)) + ((i12 * 35468) >&s 16);
+        t[i] <- a1 + d1; t[12 + i] <- a1 - d1; t[4 + i] <- b1 + c1; t[8 + i] <- b1 - c1;
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 4) {
+        $var: int64 c0 <- t[i * 4];
+        $var: int64 c1v <- t[i * 4 + 1];
+        $var: int64 c2 <- t[i * 4 + 2];
+        $var: int64 c3 <- t[i * 4 + 3];
+        $var: int64 a1 <- c0 + c2;
+        $var: int64 b1 <- c0 - c2;
+        $var: int64 cc <- ((c1v * 35468) >&s 16) - (c3 + ((c3 * 20091) >&s 16));
+        $var: int64 dd <- (c1v + ((c1v * 20091) >&s 16)) + ((c3 * 35468) >&s 16);
+        $var: uint64 q <- pos + i * st;
+        _v8_set(p, q, _v8_px(p, q) + ((a1 + dd + 4) >&s 3));
+        _v8_set(p, q + 3, _v8_px(p, q + 3) + ((a1 - dd + 4) >&s 3));
+        _v8_set(p, q + 1, _v8_px(p, q + 1) + ((b1 + cc + 4) >&s 3));
+        _v8_set(p, q + 2, _v8_px(p, q + 2) + ((b1 - cc + 4) >&s 3));
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- tokens
+$fn: _v8_bands() -> $list[int64] { $ret [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7]; }
+$fn: _v8_zigzag() -> $list[uint64] { $ret [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]; }
+# the value categories: for category c (1 to 6) the 13 values from (c - 1) * 13 hold the number of extra bits, the smallest value and the probabilities from the most significant bit down
+$fn: _v8_cats() -> $list[int64] {
+    $ret [1, 5, 159, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          2, 7, 165, 145, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+          3, 11, 173, 148, 140, 0, 0, 0, 0, 0, 0, 0, 0,
+          4, 19, 176, 155, 140, 135, 0, 0, 0, 0, 0, 0, 0,
+          5, 35, 180, 157, 141, 134, 130, 0, 0, 0, 0, 0, 0,
+          11, 67, 254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129];
+}
+$fn: _v8_extra(d: &$list[uint8], b: &mut $list[int64], k: uint64, cp: &$list[int64], cat: uint64) -> int64 {
+    $var: uint64 o <- (cat - 1) * 13;
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < (cp[o] as uint64)) { v <- (v <&s 1) | _v8_get(d, b, k, cp[o + 2 + i]); i <- i + 1; }
+    $ret cp[o + 1] + v;
+}
+# one block of tokens; returns the position after the last decoded token. The coefficients are dequantized into co[cb ..] in raster order.
+$fn: _v8_block(d: &$list[uint8], b: &mut $list[int64], k: uint64, probs: &$list[int64], cp: &$list[int64], bands: &$list[int64], zz: &$list[uint64], btype: int64, ctx: int64, dcq: int64, acq: int64, co: &mut $list[int64], cb: uint64) -> int64 {
+    $var: int64 first <- 0;
+    $if (btype == 0) { first <- 1; }
+    $var: int64 c <- first;
+    $var: int64 cx <- ctx;
+    $var: bool no_eob <- false;
+    $while (true) {
+        $var: uint64 p <- ((((btype * 8) + bands[c as uint64]) * 3 + cx) * 11) as uint64;
+        $if (!no_eob) { $if (_v8_get(d, b, k, probs[p]) == 0) { $break; } }
+        $if (_v8_get(d, b, k, probs[p + 1]) == 0) {
+            $if (c < 15) { c <- c + 1; cx <- 0; no_eob <- true; $continue; }
+            $break;
+        }
+        no_eob <- false;
+        $var: int64 v <- 1;
+        $if (_v8_get(d, b, k, probs[p + 2]) == 0) { v <- 1; }
+        $elif (_v8_get(d, b, k, probs[p + 3]) == 0) {
+            $if (_v8_get(d, b, k, probs[p + 4]) == 0) { v <- 2; }
+            $elif (_v8_get(d, b, k, probs[p + 5]) == 0) { v <- 3; }
+            $else { v <- 4; }
+        }
+        $elif (_v8_get(d, b, k, probs[p + 6]) == 0) {
+            $if (_v8_get(d, b, k, probs[p + 7]) == 0) { v <- _v8_extra(d, b, k, cp, 1); } $else { v <- _v8_extra(d, b, k, cp, 2); }
+        }
+        $elif (_v8_get(d, b, k, probs[p + 8]) == 0) {
+            $if (_v8_get(d, b, k, probs[p + 9]) == 0) { v <- _v8_extra(d, b, k, cp, 3); } $else { v <- _v8_extra(d, b, k, cp, 4); }
+        }
+        $elif (_v8_get(d, b, k, probs[p + 10]) == 0) { v <- _v8_extra(d, b, k, cp, 5); }
+        $else { v <- _v8_extra(d, b, k, cp, 6); }
+        $var: int64 nxt <- 2;
+        $if (v == 1) { nxt <- 1; }
+        $if (_v8_get(d, b, k, 128) == 1) { v <- 0 - v; }
+        $var: int64 q <- acq;
+        $if (c == 0) { q <- dcq; }
+        co[cb + zz[c as uint64]] <- v * q;
+        $if (c < 15) { c <- c + 1; cx <- nxt; } $else { $break; }
+    }
+    $ret c;
+}
+
+# ---------------------------------------------------------------- the loop filter
+$fn: _v8_s8(x: int64) -> int64 {
+    $if (x < 0 - 128) { $ret 0 - 128; }
+    $if (x > 127) { $ret 127; }
+    $ret x;
+}
+$fn: _v8_abs(x: int64) -> int64 {
+    $if (x < 0) { $ret 0 - x; }
+    $ret x;
+}
+# one run of pixels across an edge: kind 0 macroblock edge, 1 sub-block edge, 2 simple filter; ac is the step across the edge, al the step along it
+$fn: _v8_edge(p: &mut $list[uint8], pos: uint64, ac: uint64, al: uint64, n: uint64, e: int64, ilim: int64, hev: int64, kind: int64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 q <- pos + i * al;
+        $var: int64 p3 <- _v8_px(p, q - 4 * ac);
+        $var: int64 p2 <- _v8_px(p, q - 3 * ac);
+        $var: int64 p1 <- _v8_px(p, q - 2 * ac);
+        $var: int64 p0 <- _v8_px(p, q - ac);
+        $var: int64 q0 <- _v8_px(p, q);
+        $var: int64 q1 <- _v8_px(p, q + ac);
+        $var: int64 q2 <- _v8_px(p, q + 2 * ac);
+        $var: int64 q3 <- _v8_px(p, q + 3 * ac);
+        $var: bool on <- false;
+        $if (kind == 2) {
+            on <- (_v8_abs(p0 - q0) * 2 + (_v8_abs(p1 - q1) >&s 1)) <= e;
+        } $else {
+            on <- (_v8_abs(p0 - q0) * 2 + (_v8_abs(p1 - q1) >&s 1)) <= (2 * e + ilim)
+                && _v8_abs(p3 - p2) <= ilim && _v8_abs(p2 - p1) <= ilim && _v8_abs(p1 - p0) <= ilim
+                && _v8_abs(q3 - q2) <= ilim && _v8_abs(q2 - q1) <= ilim && _v8_abs(q1 - q0) <= ilim;
+        }
+        $if (on) {
+            $var: bool hv <- _v8_abs(p1 - p0) > hev || _v8_abs(q1 - q0) > hev;
+            $if (kind == 2 || hv || kind == 1) {
+                $var: bool outer <- kind == 2 || hv;
+                $var: int64 a <- 3 * (q0 - p0);
+                $if (outer) { a <- a + _v8_s8(p1 - q1); }
+                a <- _v8_s8(a);
+                $var: int64 f1 <- a + 4;
+                $if (f1 > 127) { f1 <- 127; }
+                f1 <- f1 >&s 3;
+                $var: int64 f2 <- a + 3;
+                $if (f2 > 127) { f2 <- 127; }
+                f2 <- f2 >&s 3;
+                _v8_set(p, q - ac, p0 + f2);
+                _v8_set(p, q, q0 - f1);
+                $if (!outer) {
+                    $var: int64 a2 <- (f1 + 1) >&s 1;
+                    _v8_set(p, q - 2 * ac, p1 + a2);
+                    _v8_set(p, q + ac, q1 - a2);
+                }
+            } $else {
+                $var: int64 w <- _v8_s8(_v8_s8(p1 - q1) + 3 * (q0 - p0));
+                $var: int64 a27 <- (27 * w + 63) >&s 7;
+                $var: int64 a18 <- (18 * w + 63) >&s 7;
+                $var: int64 a9 <- (9 * w + 63) >&s 7;
+                _v8_set(p, q - ac, p0 + a27); _v8_set(p, q, q0 - a27);
+                _v8_set(p, q - 2 * ac, p1 + a18); _v8_set(p, q + ac, q1 - a18);
+                _v8_set(p, q - 3 * ac, p2 + a9); _v8_set(p, q + 2 * ac, q2 - a9);
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+# ---------------------------------------------------------------- the frame
+$fn: _v8_bad() -> Vp8Frame { $ret Vp8Frame { ok: false, width: 0, height: 0, mbw: 0, mbh: 0, y: [], u: [], v: [] }; }
+
+# decodes the VP8 key frame at d[at .. at + len); the planes are mbw * 16 by mbh * 16 (luma) and mbw * 8 by mbh * 8 (chroma), without borders
+$fn: vp8_decode(d: &$list[uint8], at: uint64, len: uint64) -> Vp8Frame {
+    $if (at + len > d.len() || len < 10) { $ret _v8_bad(); }
+    $var: uint64 raw <- (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16);
+    $if ((raw & 1) != 0) { $ret _v8_bad(); }                # an inter frame: a still image has none
+    $if (((raw >&s 3) & 1) != 0) { $ret _v8_bad(); }        # experimental bitstream
+    $var: uint64 part0 <- raw >&s 5;
+    $if (d[at + 3] != 157 || d[at + 4] != 1 || d[at + 5] != 42) { $ret _v8_bad(); }
+    $var: uint64 w <- ((d[at + 6] as uint64) | ((d[at + 7] as uint64) <&s 8)) & 16383;
+    $var: uint64 h <- ((d[at + 8] as uint64) | ((d[at + 9] as uint64) <&s 8)) & 16383;
+    $if (w == 0 || h == 0 || part0 + 10 >= len) { $ret _v8_bad(); }
+    $var: uint64 mbw <- (w + 15) >&s 4;
+    $var: uint64 mbh <- (h + 15) >&s 4;
+    $var: $list[int64] b <- [];
+    $var: uint64 z <- 0;
+    $while (z < 45) { b.push(0); z <- z + 1; }
+    _v8_init(d, &mut b, 0, at + 10, part0);
+    _v8_uint(d, &mut b, 0, 2);                               # color space and clamping type
+    # segmentation
+    $var: bool seg_on <- _v8_get(d, &mut b, 0, 128) == 1;
+    $var: bool seg_map <- false;
+    $var: bool seg_abs <- false;
+    $var: $list[int64] seg_q <- [0, 0, 0, 0];
+    $var: $list[int64] seg_lf <- [0, 0, 0, 0];
+    $var: $list[int64] seg_p <- [255, 255, 255];
+    $if (seg_on) {
+        seg_map <- _v8_get(d, &mut b, 0, 128) == 1;
+        $var: bool upd <- _v8_get(d, &mut b, 0, 128) == 1;
+        $if (upd) {
+            seg_abs <- _v8_get(d, &mut b, 0, 128) == 1;
+            $var: uint64 i <- 0;
+            $while (i < 4) { seg_q[i] <- _v8_msint(d, &mut b, 0, 7); i <- i + 1; }
+            i <- 0;
+            $while (i < 4) { seg_lf[i] <- _v8_msint(d, &mut b, 0, 6); i <- i + 1; }
+        }
+        $if (seg_map) {
+            $var: uint64 i2 <- 0;
+            $while (i2 < 3) {
+                $if (_v8_get(d, &mut b, 0, 128) == 1) { seg_p[i2] <- _v8_uint(d, &mut b, 0, 8); } $else { seg_p[i2] <- 255; }
+                i2 <- i2 + 1;
+            }
+        }
+    }
+    # loop filter
+    $var: bool simple <- _v8_get(d, &mut b, 0, 128) == 1;
+    $var: int64 lf_level <- _v8_uint(d, &mut b, 0, 6);
+    $var: int64 sharp <- _v8_uint(d, &mut b, 0, 3);
+    $var: bool lf_delta <- _v8_get(d, &mut b, 0, 128) == 1;
+    $var: $list[int64] ref_delta <- [0, 0, 0, 0];
+    $var: $list[int64] mode_delta <- [0, 0, 0, 0];
+    $if (lf_delta) {
+        $if (_v8_get(d, &mut b, 0, 128) == 1) {
+            $var: uint64 i3 <- 0;
+            $while (i3 < 4) { ref_delta[i3] <- _v8_msint(d, &mut b, 0, 6); i3 <- i3 + 1; }
+            i3 <- 0;
+            $while (i3 < 4) { mode_delta[i3] <- _v8_msint(d, &mut b, 0, 6); i3 <- i3 + 1; }
+        }
+    }
+    # token partitions
+    $var: uint64 nparts <- (1 <&s _v8_uint(d, &mut b, 0, 2)) as uint64;
+    $var: uint64 pstart <- at + 10 + part0;
+    $var: uint64 pend <- at + len;
+    $if (pend < pstart + 3 * (nparts - 1)) { $ret _v8_bad(); }
+    $var: uint64 dstart <- pstart + 3 * (nparts - 1);
+    $var: uint64 remain <- pend - dstart;
+    $var: uint64 pidx <- 0;
+    $var: uint64 cur <- dstart;
+    $while (pidx < nparts) {
+        $var: uint64 psz <- remain;
+        $if (pidx + 1 < nparts) {
+            $var: uint64 q <- pstart + 3 * pidx;
+            psz <- (d[q] as uint64) | ((d[q + 1] as uint64) <&s 8) | ((d[q + 2] as uint64) <&s 16);
+            $if (psz > remain) { psz <- remain; }       # a truncated partition is read as far as it goes, like libwebp does
+        }
+        _v8_init(d, &mut b, 5 + pidx * 5, cur, psz);
+        cur <- cur + psz;
+        remain <- remain - psz;
+        pidx <- pidx + 1;
+    }
+    # quantizers
+    $var: int64 qi <- _v8_uint(d, &mut b, 0, 7);
+    $var: int64 y1dc <- _v8_msint(d, &mut b, 0, 4);
+    $var: int64 y2dc <- _v8_msint(d, &mut b, 0, 4);
+    $var: int64 y2ac <- _v8_msint(d, &mut b, 0, 4);
+    $var: int64 uvdc <- _v8_msint(d, &mut b, 0, 4);
+    $var: int64 uvac <- _v8_msint(d, &mut b, 0, 4);
+    _v8_get(d, &mut b, 0, 128);                              # refresh_entropy_probs: nothing follows a single frame
+    # coefficient probabilities
+    $var: $list[int64] probs <- vp8_default_coeff_probs();
+    $var: $list[int64] uprob <- vp8_coeff_update_probs();
+    $var: uint64 u <- 0;
+    $while (u < 1056) {
+        $if (_v8_get(d, &mut b, 0, uprob[u]) == 1) { probs[u] <- _v8_uint(d, &mut b, 0, 8); }
+        u <- u + 1;
+    }
+    $var: bool skip_on <- _v8_get(d, &mut b, 0, 128) == 1;
+    $var: int64 skip_p <- 0;
+    $if (skip_on) { skip_p <- _v8_uint(d, &mut b, 0, 8); }
+    # dequantization factors per segment: y1 dc, y1 ac, uv dc, uv ac, y2 dc, y2 ac
+    $var: $list[int64] dcq <- vp8_dc_q();
+    $var: $list[int64] acq <- vp8_ac_q();
+    $var: $list[int64] dq <- [];
+    $var: uint64 sg <- 0;
+    $while (sg < 4) {
+        $var: int64 q <- qi;
+        $if (seg_on) { $if (seg_abs) { q <- seg_q[sg]; } $else { q <- qi + seg_q[sg]; } }
+        $var: int64 y1d <- dcq[_v8_qc(q + y1dc)];
+        $var: int64 y1a <- acq[_v8_qc(q)];
+        $var: int64 uvd <- dcq[_v8_qc(q + uvdc)];
+        $var: int64 uva <- acq[_v8_qc(q + uvac)];
+        $var: int64 y2d <- dcq[_v8_qc(q + y2dc)] * 2;
+        $var: int64 y2a <- (acq[_v8_qc(q + y2ac)] * 155) // 100;
+        $if (y2a < 8) { y2a <- 8; }
+        $if (uvd > 132) { uvd <- 132; }
+        dq.push(y1d); dq.push(y1a); dq.push(uvd); dq.push(uva); dq.push(y2d); dq.push(y2a);
+        sg <- sg + 1;
+    }
+    # buffers with a one pixel border on the left and above (127 above, 129 left) and room for the four above-right pixels
+    $var: uint64 sy <- mbw * 16 + 8;
+    $var: uint64 sc <- mbw * 8 + 8;
+    $var: $list[uint8] py <- [];
+    $var: $list[uint8] pu <- [];
+    $var: $list[uint8] pv <- [];
+    $var: uint64 n <- (mbh * 16 + 1) * sy;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (i < sy) { py.push(127); } $elif (i % sy == 0) { py.push(129); } $else { py.push(0); }
+        i <- i + 1;
+    }
+    n <- (mbh * 8 + 1) * sc;
+    i <- 0;
+    $while (i < n) {
+        $if (i < sc) { pu.push(127); pv.push(127); } $elif (i % sc == 0) { pu.push(129); pv.push(129); } $else { pu.push(0); pv.push(0); }
+        i <- i + 1;
+    }
+    $var: $list[int64] kfy <- [0 - 4, 2, 4, 6, 0, 0 - 1, 0 - 2, 0 - 3];
+    $var: $list[int64] kfyp <- [145, 156, 163, 128];
+    $var: $list[int64] uvt <- [0, 2, 0 - 1, 4, 0 - 2, 0 - 3];
+    $var: $list[int64] uvp <- [142, 114, 183];
+    $var: $list[int64] bt <- [0, 2, 0 - 1, 4, 0 - 2, 6, 8, 12, 0 - 3, 10, 0 - 5, 0 - 6, 0 - 4, 14, 0 - 7, 16, 0 - 8, 0 - 9];
+    $var: $list[int64] kfb <- vp8_kf_bmode_probs();
+    $var: $list[int64] bands <- _v8_bands();
+    $var: $list[int64] cpr <- _v8_cats();
+    $var: $list[int64] scr <- [];
+    $var: uint64 sci <- 0;
+    $while (sci < 40) { scr.push(0); sci <- sci + 1; }
+    $var: $list[uint64] zz <- _v8_zigzag();
+    $var: $list[int64] bm <- [];
+    $var: $list[int64] ymode <- [];
+    $var: $list[int64] segid <- [];
+    $var: $list[int64] hascoef <- [];
+    i <- 0;
+    $while (i < mbw * mbh * 16) { bm.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < mbw * mbh) { ymode.push(0); segid.push(0); hascoef.push(0); i <- i + 1; }
+    $var: $list[int64] above <- [];
+    i <- 0;
+    $while (i < mbw * 9) { above.push(0); i <- i + 1; }
+    $var: $list[int64] left <- [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    $var: $list[int64] co <- [];
+    i <- 0;
+    $while (i < 400) { co.push(0); i <- i + 1; }
+    $var: uint64 row <- 0;
+    $while (row < mbh) {
+        i <- 0;
+        $while (i < 9) { left[i] <- 0; i <- i + 1; }
+        $var: uint64 tk <- 5 + (row & (nparts - 1)) * 5;
+        $var: uint64 col <- 0;
+        $while (col < mbw) {
+            $var: uint64 mb <- row * mbw + col;
+            # ---- modes
+            $var: int64 sid <- 0;
+            $if (seg_map) {
+                $if (_v8_get(d, &mut b, 0, seg_p[0]) == 1) { sid <- 2 + _v8_get(d, &mut b, 0, seg_p[2]); } $else { sid <- _v8_get(d, &mut b, 0, seg_p[1]); }
+            }
+            segid[mb] <- sid;
+            $var: int64 skp <- 0;
+            $if (skip_on) { skp <- _v8_get(d, &mut b, 0, skip_p); }
+            $var: int64 ym <- _v8_tree(d, &mut b, 0, &kfy, &kfyp, 0);
+            ymode[mb] <- ym;
+            $var: uint64 bb <- mb * 16;
+            $if (ym == 4) {
+                $var: uint64 s <- 0;
+                $while (s < 16) {
+                    $var: int64 am <- 0;
+                    $if (s < 4) { $if (row > 0) { am <- bm[bb - mbw * 16 + 12 + s]; } } $else { am <- bm[bb + s - 4]; }
+                    $var: int64 lm <- 0;
+                    $if ((s & 3) == 0) { $if (col > 0) { lm <- bm[bb - 16 + s + 3]; } } $else { lm <- bm[bb + s - 1]; }
+                    bm[bb + s] <- _v8_tree(d, &mut b, 0, &bt, &kfb, ((am * 10 + lm) * 9) as uint64);
+                    s <- s + 1;
+                }
+            } $else {
+                $var: int64 imp <- 0;
+                $if (ym == 1) { imp <- 2; } $elif (ym == 2) { imp <- 3; } $elif (ym == 3) { imp <- 1; }
+                $var: uint64 s2 <- 0;
+                $while (s2 < 16) { bm[bb + s2] <- imp; s2 <- s2 + 1; }
+            }
+            $var: int64 uvm <- _v8_tree(d, &mut b, 0, &uvt, &uvp, 0);
+            # ---- tokens
+            i <- 0;
+            $while (i < 400) { co[i] <- 0; i <- i + 1; }
+            $var: int64 any <- 0;
+            $var: uint64 ab <- col * 9;
+            $var: uint64 dqb <- (sid as uint64) * 6;
+            $var: bool y2 <- ym != 4;
+            $if (skp == 1) {
+                i <- 0;
+                $while (i < 8) { left[i] <- 0; above[ab + i] <- 0; i <- i + 1; }
+                $if (y2) { left[8] <- 0; above[ab + 8] <- 0; }
+            } $else {
+                $var: int64 ytype <- 3;
+                $if (y2) {
+                    $var: int64 cx2 <- left[8] + above[ab + 8];
+                    $var: int64 e2 <- _v8_block(d, &mut b, tk, &probs, &cpr, &bands, &zz, 1, cx2, dq[dqb + 4], dq[dqb + 5], &mut co, 384);
+                    $var: int64 t2 <- 0;
+                    $if (e2 != 0) { t2 <- 1; }
+                    left[8] <- t2; above[ab + 8] <- t2; any <- any | t2;
+                    ytype <- 0;
+                }
+                $var: uint64 bi <- 0;
+                $while (bi < 16) {
+                    $var: int64 cxy <- left[bi >&s 2] + above[ab + (bi & 3)];
+                    $var: int64 ey <- _v8_block(d, &mut b, tk, &probs, &cpr, &bands, &zz, ytype, cxy, dq[dqb], dq[dqb + 1], &mut co, bi * 16);
+                    $var: int64 firsty <- 0;
+                    $if (ytype == 0) { firsty <- 1; }
+                    $var: int64 ty <- 0;
+                    $if (ey != firsty) { ty <- 1; }
+                    left[bi >&s 2] <- ty; above[ab + (bi & 3)] <- ty; any <- any | ty;
+                    bi <- bi + 1;
+                }
+                bi <- 16;
+                $while (bi < 24) {
+                    $var: uint64 pl <- (bi - 16) >&s 2;            # 0 for U, 1 for V
+                    $var: uint64 j <- (bi - 16) & 3;
+                    $var: uint64 li <- 4 + pl * 2 + (j >&s 1);
+                    $var: uint64 ai <- 4 + pl * 2 + (j & 1);
+                    $var: int64 cxc <- left[li] + above[ab + ai];
+                    $var: int64 ec <- _v8_block(d, &mut b, tk, &probs, &cpr, &bands, &zz, 2, cxc, dq[dqb + 2], dq[dqb + 3], &mut co, bi * 16);
+                    $var: int64 tc <- 0;
+                    $if (ec != 0) { tc <- 1; }
+                    left[li] <- tc; above[ab + ai] <- tc; any <- any | tc;
+                    bi <- bi + 1;
+                }
+            }
+            hascoef[mb] <- any;
+            # ---- reconstruction
+            $var: uint64 org <- (row * 16 + 1) * sy + col * 16 + 1;
+            $if (ym == 4) {
+                $var: uint64 s3 <- 0;
+                $while (s3 < 16) {
+                    $var: uint64 bx <- s3 & 3;
+                    $var: uint64 by <- s3 >&s 2;
+                    $var: uint64 pos <- org + by * 4 * sy + bx * 4;
+                    $var: uint64 ar <- pos - sy + 4;
+                    $if (bx == 3 && by > 0) { ar <- org - sy + 16; }
+                    _v8_pred_sub(&mut py, &mut scr, sy, pos, ar, bm[bb + s3]);
+                    _v8_idct(&mut py, &mut scr, pos, sy, &co, s3 * 16);
+                    s3 <- s3 + 1;
+                }
+            } $else {
+                _v8_pred_block(&mut py, sy, org, 16, ym, row > 0, col > 0);
+                _v8_walsh(&mut co, &mut scr, 384);
+                $var: uint64 s4 <- 0;
+                $while (s4 < 16) {
+                    _v8_idct(&mut py, &mut scr, org + (s4 >&s 2) * 4 * sy + (s4 & 3) * 4, sy, &co, s4 * 16);
+                    s4 <- s4 + 1;
+                }
+            }
+            $var: uint64 corg <- (row * 8 + 1) * sc + col * 8 + 1;
+            _v8_pred_block(&mut pu, sc, corg, 8, uvm, row > 0, col > 0);
+            _v8_pred_block(&mut pv, sc, corg, 8, uvm, row > 0, col > 0);
+            $var: uint64 s5 <- 0;
+            $while (s5 < 4) {
+                $var: uint64 cp <- corg + (s5 >&s 1) * 4 * sc + (s5 & 1) * 4;
+                _v8_idct(&mut pu, &mut scr, cp, sc, &co, (16 + s5) * 16);
+                _v8_idct(&mut pv, &mut scr, cp, sc, &co, (20 + s5) * 16);
+                s5 <- s5 + 1;
+            }
+            col <- col + 1;
+        }
+        # the four pixels right of the last macroblock, taken from its bottom row, serve the above-right of the next row
+        $var: uint64 rb <- (row * 16 + 16) * sy + mbw * 16;
+        $var: int64 lastpx <- _v8_px(&py, rb);
+        $var: uint64 e4 <- 0;
+        $while (e4 < 4) { py[rb + 1 + e4] <- lastpx as uint8; e4 <- e4 + 1; }
+        row <- row + 1;
+    }
+    # ---- loop filter over the finished frame, macroblock by macroblock in raster order
+    $if (lf_level != 0) {
+        $var: uint64 fr <- 0;
+        $while (fr < mbh) {
+            $var: uint64 fc <- 0;
+            $while (fc < mbw) {
+                $var: uint64 m <- fr * mbw + fc;
+                $var: int64 lv <- lf_level;
+                $if (seg_on) { $if (seg_abs) { lv <- seg_lf[segid[m] as uint64]; } $else { lv <- lv + seg_lf[segid[m] as uint64]; } }
+                $if (lv > 63) { lv <- 63; }
+                $if (lv < 0) { lv <- 0; }
+                $if (lf_delta) {
+                    lv <- lv + ref_delta[0];
+                    $if (ymode[m] == 4) { lv <- lv + mode_delta[0]; }
+                    $if (lv > 63) { lv <- 63; }
+                    $if (lv < 0) { lv <- 0; }
+                }
+                $var: int64 il <- lv;
+                $if (sharp != 0) {
+                    $if (sharp > 4) { il <- il >&s 2; } $else { il <- il >&s 1; }
+                    $if (il > 9 - sharp) { il <- 9 - sharp; }
+                }
+                $if (il < 1) { il <- 1; }
+                $var: int64 hev <- 0;
+                $if (lv >= 15) { hev <- 1; }
+                $if (lv >= 40) { hev <- 2; }
+                $if (lv != 0) {
+                    $var: bool inner <- hascoef[m] != 0 || ymode[m] == 4;
+                    $var: uint64 yo <- (fr * 16 + 1) * sy + fc * 16 + 1;
+                    $var: uint64 co2 <- (fr * 8 + 1) * sc + fc * 8 + 1;
+                    $if (simple) {
+                        $var: int64 mbl <- (lv + 2) * 2 + il;
+                        $var: int64 bl <- lv * 2 + il;
+                        $if (fc > 0) { _v8_edge(&mut py, yo, 1, sy, 16, mbl, il, hev, 2); }
+                        $if (inner) {
+                            _v8_edge(&mut py, yo + 4, 1, sy, 16, bl, il, hev, 2);
+                            _v8_edge(&mut py, yo + 8, 1, sy, 16, bl, il, hev, 2);
+                            _v8_edge(&mut py, yo + 12, 1, sy, 16, bl, il, hev, 2);
+                        }
+                        $if (fr > 0) { _v8_edge(&mut py, yo, sy, 1, 16, mbl, il, hev, 2); }
+                        $if (inner) {
+                            _v8_edge(&mut py, yo + 4 * sy, sy, 1, 16, bl, il, hev, 2);
+                            _v8_edge(&mut py, yo + 8 * sy, sy, 1, 16, bl, il, hev, 2);
+                            _v8_edge(&mut py, yo + 12 * sy, sy, 1, 16, bl, il, hev, 2);
+                        }
+                    } $else {
+                        $if (fc > 0) {
+                            _v8_edge(&mut py, yo, 1, sy, 16, lv + 2, il, hev, 0);
+                            _v8_edge(&mut pu, co2, 1, sc, 8, lv + 2, il, hev, 0);
+                            _v8_edge(&mut pv, co2, 1, sc, 8, lv + 2, il, hev, 0);
+                        }
+                        $if (inner) {
+                            _v8_edge(&mut py, yo + 4, 1, sy, 16, lv, il, hev, 1);
+                            _v8_edge(&mut py, yo + 8, 1, sy, 16, lv, il, hev, 1);
+                            _v8_edge(&mut py, yo + 12, 1, sy, 16, lv, il, hev, 1);
+                            _v8_edge(&mut pu, co2 + 4, 1, sc, 8, lv, il, hev, 1);
+                            _v8_edge(&mut pv, co2 + 4, 1, sc, 8, lv, il, hev, 1);
+                        }
+                        $if (fr > 0) {
+                            _v8_edge(&mut py, yo, sy, 1, 16, lv + 2, il, hev, 0);
+                            _v8_edge(&mut pu, co2, sc, 1, 8, lv + 2, il, hev, 0);
+                            _v8_edge(&mut pv, co2, sc, 1, 8, lv + 2, il, hev, 0);
+                        }
+                        $if (inner) {
+                            _v8_edge(&mut py, yo + 4 * sy, sy, 1, 16, lv, il, hev, 1);
+                            _v8_edge(&mut py, yo + 8 * sy, sy, 1, 16, lv, il, hev, 1);
+                            _v8_edge(&mut py, yo + 12 * sy, sy, 1, 16, lv, il, hev, 1);
+                            _v8_edge(&mut pu, co2 + 4 * sc, sc, 1, 8, lv, il, hev, 1);
+                            _v8_edge(&mut pv, co2 + 4 * sc, sc, 1, 8, lv, il, hev, 1);
+                        }
+                    }
+                }
+                fc <- fc + 1;
+            }
+            fr <- fr + 1;
+        }
+    }
+    # ---- the planes without their borders
+    $var: $list[uint8] oy <- [];
+    $var: $list[uint8] ou <- [];
+    $var: $list[uint8] ov <- [];
+    $var: uint64 yy <- 0;
+    $while (yy < mbh * 16) {
+        $var: uint64 xx <- 0;
+        $while (xx < mbw * 16) { oy.push(py[(yy + 1) * sy + xx + 1]); xx <- xx + 1; }
+        yy <- yy + 1;
+    }
+    yy <- 0;
+    $while (yy < mbh * 8) {
+        $var: uint64 xx2 <- 0;
+        $while (xx2 < mbw * 8) { ou.push(pu[(yy + 1) * sc + xx2 + 1]); ov.push(pv[(yy + 1) * sc + xx2 + 1]); xx2 <- xx2 + 1; }
+        yy <- yy + 1;
+    }
+    $ret Vp8Frame { ok: true, width: w, height: h, mbw: mbw, mbh: mbh, y: oy, u: ou, v: ov };
+}
+
+# ---------------------------------------------------------------- color conversion
+$fn: _v8_mh(a: int64, c: int64) -> int64 { $ret (a * c) >&s 8; }
+$fn: _v8_clip14(v: int64) -> int64 {
+    $if ((v & (0 - 16384)) == 0) { $ret v >&s 6; }
+    $if (v < 0) { $ret 0; }
+    $ret 255;
+}
+# chroma sample of a pixel: its nearest sample weighs 9, the two next ones 3 and the diagonal one 1 (what libwebp calls fancy upsampling)
+$fn: _v8_up(pl: &$list[uint8], st: uint64, cw: uint64, ch: uint64, x: uint64, y: uint64) -> int64 {
+    $var: uint64 cx <- x >&s 1;
+    $var: uint64 cy <- y >&s 1;
+    $var: uint64 ox <- cx;
+    $var: uint64 oy <- cy;
+    $if ((x & 1) == 0) { $if (cx > 0) { ox <- cx - 1; } } $else { $if (cx + 1 < cw) { ox <- cx + 1; } }
+    $if ((y & 1) == 0) { $if (cy > 0) { oy <- cy - 1; } } $else { $if (cy + 1 < ch) { oy <- cy + 1; } }
+    $var: int64 a <- _v8_px(pl, cy * st + cx);
+    $var: int64 b <- _v8_px(pl, cy * st + ox);
+    $var: int64 c <- _v8_px(pl, oy * st + cx);
+    $var: int64 e <- _v8_px(pl, oy * st + ox);
+    $ret (9 * a + 3 * b + 3 * c + e + 8) >&s 4;
+}
+# the ARGB pixels of a decoded frame; alpha is the plane of an ALPH chunk (width * height bytes) or empty for an opaque image
+$fn: vp8_argb(f: &Vp8Frame, alpha: &$list[uint8]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $if (!f.ok) { $ret out; }
+    $var: uint64 ys <- f.mbw * 16;
+    $var: uint64 cs <- f.mbw * 8;
+    $var: uint64 cw <- (f.width + 1) >&s 1;
+    $var: uint64 ch <- (f.height + 1) >&s 1;
+    $var: bool has_a <- alpha.len() == f.width * f.height;
+    $var: uint64 y <- 0;
+    $while (y < f.height) {
+        $var: uint64 x <- 0;
+        $while (x < f.width) {
+            $var: int64 yy <- _v8_mh(_v8_px(&f.y, y * ys + x), 19077);
+            $var: int64 uu <- _v8_up(&f.u, cs, cw, ch, x, y);
+            $var: int64 vv <- _v8_up(&f.v, cs, cw, ch, x, y);
+            $var: int64 r <- _v8_clip14(yy + _v8_mh(vv, 26149) - 14234);
+            $var: int64 g <- _v8_clip14(yy - _v8_mh(uu, 6419) - _v8_mh(vv, 13320) + 8708);
+            $var: int64 bl <- _v8_clip14(yy + _v8_mh(uu, 33050) - 17685);
+            $var: int64 a <- 255;
+            $if (has_a) { a <- alpha[y * f.width + x] as int64; }
+            out.push(((a as uint64) <&s 24) | ((r as uint64) <&s 16) | ((g as uint64) <&s 8) | (bl as uint64));
+            x <- x + 1;
+        }
+        y <- y + 1;
+    }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- alpha
+# the alpha plane of an ALPH chunk at d[at .. at + len): width * height bytes, or an empty list when the chunk cannot be read
+$fn: webp_alpha_plane(d: &$list[uint8], at: uint64, len: uint64, w: uint64, h: uint64) -> $list[uint8] {
+    $var: $list[uint8] none <- [];
+    $if (len < 1 || at + len > d.len() || w == 0 || h == 0) { $ret none; }
+    $var: uint64 hd <- d[at] as uint64;
+    $var: uint64 comp <- hd & 3;
+    $var: uint64 filt <- (hd >&s 2) & 3;
+    $var: $list[uint8] px <- [];
+    $if (comp == 0) {
+        $if (len - 1 < w * h) { $ret none; }
+        $var: uint64 i <- 0;
+        $while (i < w * h) { px.push(d[at + 1 + i]); i <- i + 1; }
+    } $elif (comp == 1) {
+        px <- webp_alpha_lossless(d, at + 1, len - 1, w, h);
+        $if (px.len() != w * h) { $ret none; }
+    } $else { $ret none; }
+    $if (filt != 0) {
+        $var: uint64 y <- 0;
+        $while (y < h) {
+            $var: uint64 x <- 0;
+            $while (x < w) {
+                $var: uint64 k <- y * w + x;
+                $var: int64 pred <- 0;
+                $if (x == 0 && y == 0) { pred <- 0; }
+                $elif (filt == 1) { $if (x == 0) { pred <- px[k - w] as int64; } $else { pred <- px[k - 1] as int64; } }
+                $elif (filt == 2) { $if (y == 0) { pred <- px[k - 1] as int64; } $else { pred <- px[k - w] as int64; } }
+                $else {
+                    $if (y == 0) { pred <- px[k - 1] as int64; }
+                    $elif (x == 0) { pred <- px[k - w] as int64; }
+                    $else { pred <- _v8_c((px[k - 1] as int64) + (px[k - w] as int64) - (px[k - w - 1] as int64)); }
+                }
+                px[k] <- (((px[k] as int64) + pred) & 255) as uint8;
+                x <- x + 1;
+            }
+            y <- y + 1;
+        }
+    }
+    $ret px;
+}
+
+# ---------------------------------------------------------------- the whole file
+# a still WebP of any kind: VP8 (with an ALPH chunk in the extended layout) or VP8L
+$fn: webp_decode_any(d: &$list[uint8]) -> WebpImage {
+    $var: WebpImage bad <- WebpImage { ok: false, width: 0, height: 0, alpha_used: false, argb: [] };
+    $var: WebpInfo inf <- webp_info(d);
+    $if (!inf.ok || inf.has_animation) { $ret bad; }
+    $if (inf.lossless_image) { $ret webp_decode_vp8l(d, inf.image_offset, inf.image_size); }
+    $var: $list[WebpChunk] cs <- webp_chunks(d);
+    $var: uint64 vp8 <- cs.len();
+    $var: uint64 alph <- cs.len();
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $if (cs[i].tag == _wp_tag("VP8 ") && vp8 == cs.len()) { vp8 <- i; }
+        $if (cs[i].tag == _wp_tag("ALPH") && alph == cs.len()) { alph <- i; }
+        i <- i + 1;
+    }
+    $if (vp8 == cs.len()) { $ret bad; }
+    $var: Vp8Frame f <- vp8_decode(d, cs[vp8].offset, cs[vp8].size);
+    $if (!f.ok) { $ret bad; }
+    $var: $list[uint8] al <- [];
+    $if (alph != cs.len()) { al <- webp_alpha_plane(d, cs[alph].offset, cs[alph].size, f.width, f.height); }
+    $ret WebpImage { ok: true, width: f.width, height: f.height, alpha_used: al.len() != 0, argb: vp8_argb(&f, &al) };
+}
+$export: $all;

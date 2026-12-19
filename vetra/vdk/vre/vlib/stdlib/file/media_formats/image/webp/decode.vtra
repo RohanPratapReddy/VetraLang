@@ -1,0 +1,38 @@
+$lang: 6;
+# decode.vtra : WebP into RGBA (eight bits per channel): lossy (VP8 key frames, with an ALPH alpha chunk), lossless (VP8L), simple and extended files.
+# The codecs are in _base/encoding/image_formats (webp_lossy, webp_lossless); this entry checks the size against the caller's limits and copies the pixels.
+#   mf_webp_decode(&[uint8] src, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64
+#     ERR_MEDIA_INVALID_MAGIC (not a WebP file), ERR_MEDIA_DECODE_BOMB_BLOCKED (w*h*4 over max_bytes or dst), ERR_MEDIA_UNSUPPORTED_CODEC (animated files),
+#     ERR_MEDIA_CORRUPT_STREAM (the image data does not decode)
+$import: ../../errors;
+$import: ../../core;
+$import: ../common;
+$import: ../../../../../_base/encoding/image_formats/webp_lossy;
+
+$fn:"mf_webp_decode"(&[uint8] src, &[uint8] dst, uint64 max_bytes, &uint64 w, &uint64 h) -> int64 {
+    $if (src.len() < 12) { $ret ERR_MEDIA_TRUNCATED; }
+    $if (!mf_starts(src, 0, "RIFF") || !mf_starts(src, 8, "WEBP")) { $ret ERR_MEDIA_INVALID_MAGIC; }
+    $var: $list[uint8] data <- [];
+    $var: uint64 i <- 0;
+    $while (i < src.len()) { data.push(src[i]); i += 1; }
+    $var: WebpInfo inf <- webp_info(&data);
+    $if (!inf.ok) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (inf.has_animation) { $ret ERR_MEDIA_UNSUPPORTED_CODEC; }
+    $if (inf.width == 0 || inf.height == 0) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (inf.width > 16383 || inf.height > 16383 || inf.width * inf.height > max_bytes // 4 || inf.width * inf.height * 4 > dst.len()) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    $var: WebpImage img <- webp_decode_any(&data);
+    $if (!img.ok || img.argb.len() != img.width * img.height) { $ret ERR_MEDIA_CORRUPT_STREAM; }
+    $if (img.width * img.height * 4 > dst.len()) { $ret ERR_MEDIA_DECODE_BOMB_BLOCKED; }
+    $var: uint64 k <- 0;
+    $while (k < img.argb.len()) {
+        $var: uint64 p <- img.argb[k];
+        dst[k * 4] <- ((p >&s 16) & 255) as uint8;
+        dst[k * 4 + 1] <- ((p >&s 8) & 255) as uint8;
+        dst[k * 4 + 2] <- (p & 255) as uint8;
+        dst[k * 4 + 3] <- ((p >&s 24) & 255) as uint8;
+        k += 1;
+    }
+    *w <- img.width;
+    *h <- img.height;
+    $ret 0;
+}

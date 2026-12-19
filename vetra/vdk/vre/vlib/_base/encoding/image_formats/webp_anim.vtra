@@ -1,0 +1,131 @@
+$lang: 6;
+# webp_anim.vtra : animated WebP files (the ANIM and ANMF chunks of the extended layout).
+#   webp_anim_parse     the canvas size, background color and loop count of the ANIM chunk, and every ANMF frame: its offset on the canvas, size, duration,
+#                       disposal and blending flags, and its decoded pixels (a frame is lossy with an optional ALPH chunk, or lossless)
+#   webp_anim_canvas    the canvas as it stands after a given frame is shown: earlier frames drawn in order, each frame disposed to transparent when its flag
+#                       says so, and pixels blended with the non-premultiplied "over" rule of libwebp (the integer form of it) or overwritten
+# The background color of the ANIM chunk is a hint a player may ignore; the canvas starts and is cleared to transparent black, like libwebp's animation decoder does.
+$import: ./webp_lossless;
+$import: ./webp_lossy;
+
+$struct: WebpFrame { uint64 x; uint64 y; uint64 w; uint64 h; uint64 duration_ms; bool dispose_bg; bool blend; bool ok; WebpImage img; }
+$struct: WebpAnim { bool ok; uint64 width; uint64 height; uint64 background; uint64 loops; $list[WebpFrame] frames; }
+
+$fn: _wa_u24(d: &$list[uint8], at: uint64) -> uint64 {
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8) | ((d[at + 2] as uint64) <&s 16);
+}
+$fn: _wa_noimg() -> WebpImage { $ret WebpImage { ok: false, width: 0, height: 0, alpha_used: false, argb: [] }; }
+# the image inside an ANMF payload at d[at .. at + len), whose chunks are ALPH + VP8 or VP8L
+$fn: _wa_image(d: &$list[uint8], at: uint64, len: uint64) -> WebpImage {
+    $var: uint64 p <- at;
+    $var: uint64 end <- at + len;
+    $var: uint64 alph_at <- 0;
+    $var: uint64 alph_len <- 0;
+    $while (p + 8 <= end) {
+        $var: uint64 sz <- _wp_u32(d, p + 4);
+        $if (p + 8 + sz > end) { $ret _wa_noimg(); }
+        $var: uint64 tag <- _wp_u32(d, p);
+        $if (tag == _wp_tag("ALPH")) { alph_at <- p + 8; alph_len <- sz; }
+        $if (tag == _wp_tag("VP8L")) { $ret webp_decode_vp8l(d, p + 8, sz); }
+        $if (tag == _wp_tag("VP8 ")) {
+            $var: Vp8Frame f <- vp8_decode(d, p + 8, sz);
+            $if (!f.ok) { $ret _wa_noimg(); }
+            $var: $list[uint8] al <- [];
+            $if (alph_len != 0) { al <- webp_alpha_plane(d, alph_at, alph_len, f.width, f.height); }
+            $ret WebpImage { ok: true, width: f.width, height: f.height, alpha_used: al.len() != 0, argb: vp8_argb(&f, &al) };
+        }
+        p <- p + 8 + sz + (sz & 1);
+    }
+    $ret _wa_noimg();
+}
+$fn: webp_anim_parse(d: &$list[uint8]) -> WebpAnim {
+    $var: WebpAnim a <- WebpAnim { ok: false, width: 0, height: 0, background: 0, loops: 0, frames: [] };
+    $var: WebpInfo inf <- webp_info(d);
+    $if (!inf.ok || !inf.has_animation) { $ret a; }
+    $var: $list[WebpChunk] cs <- webp_chunks(d);
+    a.width <- inf.width;
+    a.height <- inf.height;
+    $var: bool seen_anim <- false;
+    $var: uint64 i <- 0;
+    $while (i < cs.len()) {
+        $var: WebpChunk c <- cs[i];
+        $if (c.tag == _wp_tag("ANIM") && c.size >= 6) {
+            a.background <- _wp_u32(d, c.offset);
+            a.loops <- (d[c.offset + 4] as uint64) | ((d[c.offset + 5] as uint64) <&s 8);
+            seen_anim <- true;
+        }
+        $if (c.tag == _wp_tag("ANMF") && c.size > 16) {
+            $var: uint64 fl <- d[c.offset + 15] as uint64;
+            $var: WebpFrame fr <- WebpFrame {
+                x: 2 * _wa_u24(d, c.offset), y: 2 * _wa_u24(d, c.offset + 3),
+                w: _wa_u24(d, c.offset + 6) + 1, h: _wa_u24(d, c.offset + 9) + 1,
+                duration_ms: _wa_u24(d, c.offset + 12), dispose_bg: (fl & 1) != 0, blend: (fl & 2) == 0,
+                ok: false, img: _wa_noimg() };
+            fr.img <- _wa_image(d, c.offset + 16, c.size - 16);
+            fr.ok <- fr.img.ok && fr.img.width == fr.w && fr.img.height == fr.h && fr.x + fr.w <= a.width && fr.y + fr.h <= a.height;
+            a.frames.push(fr);
+        }
+        i <- i + 1;
+    }
+    a.ok <- seen_anim && a.frames.len() > 0;
+    $ret a;
+}
+# the non-premultiplied "over" blend of libwebp, in its integer form
+$fn: _wa_blend(src: uint64, dst: uint64) -> uint64 {
+    $var: uint64 sa <- (src >&s 24) & 255;
+    $if (sa == 255) { $ret src; }
+    $if (sa == 0) { $ret dst; }
+    $var: uint64 da <- (dst >&s 24) & 255;
+    $var: uint64 df <- (da * (256 - sa)) >&s 8;
+    $var: uint64 ba <- sa + df;
+    $var: uint64 scale <- 16777216 // ba;
+    $var: uint64 out <- ba <&s 24;
+    $var: uint64 sh <- 0;
+    $while (sh < 24) {
+        $var: uint64 sc <- (src >&s sh) & 255;
+        $var: uint64 dc <- (dst >&s sh) & 255;
+        out <- out | ((((sc * sa + dc * df) * scale) >&s 24) <&s sh);
+        sh <- sh + 8;
+    }
+    $ret out;
+}
+# the canvas (width * height ARGB pixels) after frame number `upto` (counting from 0) has been shown
+$fn: webp_anim_canvas(a: &WebpAnim, upto: uint64) -> $list[uint64] {
+    $var: $list[uint64] cv <- [];
+    $if (!a.ok || upto >= a.frames.len()) { $ret cv; }
+    $var: uint64 n <- a.width * a.height;
+    $var: uint64 i <- 0;
+    $while (i < n) { cv.push(0); i <- i + 1; }
+    $var: uint64 k <- 0;
+    $while (k <= upto) {
+        $if (k > 0 && a.frames[k - 1].dispose_bg) {
+            $var: uint64 pw <- a.frames[k - 1].w;
+            $var: uint64 ph <- a.frames[k - 1].h;
+            $var: uint64 pxo <- a.frames[k - 1].x;
+            $var: uint64 pyo <- a.frames[k - 1].y;
+            $var: uint64 py <- 0;
+            $while (py < ph) {
+                $var: uint64 px <- 0;
+                $while (px < pw) { cv[(pyo + py) * a.width + pxo + px] <- 0; px <- px + 1; }
+                py <- py + 1;
+            }
+        }
+        $var: WebpFrame fr <- a.frames[k];
+        $if (fr.ok) {
+            $var: uint64 fy <- 0;
+            $while (fy < fr.h) {
+                $var: uint64 fx <- 0;
+                $while (fx < fr.w) {
+                    $var: uint64 at <- (fr.y + fy) * a.width + fr.x + fx;
+                    $var: uint64 s <- fr.img.argb[fy * fr.w + fx];
+                    $if (fr.blend) { cv[at] <- _wa_blend(s, cv[at]); } $else { cv[at] <- s; }
+                    fx <- fx + 1;
+                }
+                fy <- fy + 1;
+            }
+        }
+        k <- k + 1;
+    }
+    $ret cv;
+}
+$export: $all;

@@ -5,7 +5,7 @@ $lang: 6;
 #   decoder     the whole VP8L bitstream: prefix codes (simple and normal), the meta prefix image, LZ77 backward references with the
 #               120 neighbourhood distance codes, the color cache, and the four transforms (predictor with all 14 modes, cross color,
 #               subtract green, color indexing with pixel bundling). Pixels come back as 32 bit ARGB values.
-# Not covered: lossy WebP (VP8 frames, with or without ALPH), animation (ANMF frames and their blending), and the encoder side.
+# Lossy images are in webp_lossy, animation in webp_anim; the lossy encoder is not covered.
 $import: ../codec/binary;
 
 $struct: WebpImage { bool ok; uint64 width; uint64 height; bool alpha_used; $list[uint64] argb; }
@@ -486,23 +486,28 @@ $fn: webp_decode_vp8l(d: &$list[uint8], at: uint64, len: uint64) -> WebpImage {
     $var: uint64 alpha <- _vp_read(d, &mut br, 1);
     $var: uint64 ver <- _vp_read(d, &mut br, 3);
     $if (ver != 0 || w * h > 67108864) { $ret bad; }
+    $ret _vp_stream(d, &mut br, w, h, alpha == 1);
+}
+# the transforms and the pixel data of a VP8L stream whose size is already known (the header is not part of an ALPH payload)
+$fn: _vp_stream(d: &$list[uint8], br: &mut _VpBr, w: uint64, h: uint64, alpha_used: bool) -> WebpImage {
+    $var: WebpImage bad <- WebpImage { ok: false, width: 0, height: 0, alpha_used: false, argb: [] };
     $var: $list[_VpTf] tfs <- [];
     $var: uint64 used <- 0;
     $var: uint64 xsize <- w;
-    $while (_vp_read(d, &mut br, 1) == 1) {
-        $var: uint64 kind <- _vp_read(d, &mut br, 2);
+    $while (_vp_read(d, br, 1) == 1) {
+        $var: uint64 kind <- _vp_read(d, br, 2);
         $if (br.bad || (used & (1 <&s kind)) != 0) { $ret bad; }
         used <- used | (1 <&s kind);
         $var: _VpTf t <- _VpTf { kind: kind, bits: 0, xsize: xsize, data: [] };
         $if (kind == 0 || kind == 1) {
-            t.bits <- _vp_read(d, &mut br, 3) + 2;
+            t.bits <- _vp_read(d, br, 3) + 2;
             $var: uint64 bw <- (xsize + (1 <&s t.bits) - 1) >&s t.bits;
             $var: uint64 bh <- (h + (1 <&s t.bits) - 1) >&s t.bits;
-            $if (!_vp_image(d, &mut br, bw, bh, false, &mut t.data)) { $ret bad; }
+            $if (!_vp_image(d, br, bw, bh, false, &mut t.data)) { $ret bad; }
         } $elif (kind == 3) {
-            $var: uint64 n <- _vp_read(d, &mut br, 8) + 1;
+            $var: uint64 n <- _vp_read(d, br, 8) + 1;
             $var: $list[uint64] pal <- [];
-            $if (!_vp_image(d, &mut br, n, 1, false, &mut pal)) { $ret bad; }
+            $if (!_vp_image(d, br, n, 1, false, &mut pal)) { $ret bad; }
             $var: uint64 q <- 1;
             $while (q < pal.len()) { pal[q] <- _vp_add(pal[q], pal[q - 1]); q <- q + 1; }
             t.data <- pal;
@@ -513,7 +518,7 @@ $fn: webp_decode_vp8l(d: &$list[uint8], at: uint64, len: uint64) -> WebpImage {
         $if (tfs.len() > 4) { $ret bad; }
     }
     $var: $list[uint64] px <- [];
-    $if (!_vp_image(d, &mut br, xsize, h, true, &mut px)) { $ret bad; }
+    $if (!_vp_image(d, br, xsize, h, true, &mut px)) { $ret bad; }
     $var: uint64 i <- tfs.len();
     $while (i > 0) {
         i <- i - 1;
@@ -541,7 +546,18 @@ $fn: webp_decode_vp8l(d: &$list[uint8], at: uint64, len: uint64) -> WebpImage {
             px <- out;
         }
     }
-    $ret WebpImage { ok: !br.bad, width: w, height: h, alpha_used: alpha == 1, argb: px };
+    $ret WebpImage { ok: !br.bad, width: w, height: h, alpha_used: alpha_used, argb: px };
+}
+# the alpha plane of an ALPH chunk compressed with VP8L: w * h bytes, taken from the green channel
+$fn: webp_alpha_lossless(d: &$list[uint8], at: uint64, len: uint64, w: uint64, h: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $if (at + len > d.len() || w == 0 || h == 0 || w * h > 67108864) { $ret out; }
+    $var: _VpBr br <- _VpBr { bit: at * 8, end_bit: (at + len) * 8, bad: false };
+    $var: WebpImage img <- _vp_stream(d, &mut br, w, h, true);
+    $if (!img.ok || img.argb.len() != w * h) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < img.argb.len()) { out.push(((img.argb[i] >&s 8) & 255) as uint8); i <- i + 1; }
+    $ret out;
 }
 # the image of a WebP file with a VP8L image chunk (simple or extended layout)
 $fn: webp_decode(d: &$list[uint8]) -> WebpImage {
