@@ -1,0 +1,37 @@
+$lang: 6;
+# demo.vtra : the demonstration of `python -m rich`: terminal_render_main(args) with "all" (the default), "colors", "markup", "json" or "panel"; any other word is ERR_TERMINAL_RENDER_BAD_STATE.
+$import: ./errors;
+$import: ./console;
+$import: ./data;
+$import: ../../../../_base/stdio/direct;
+
+$fn:"terminal_render_main"(&[uint8] args) -> int64 {
+    $var: bool all <- args.len() == 0 || terminal_render_same(args, "all");
+    $var: uint64 i <- 0;
+    $var: Arr[uint8:4096] buf;
+    $var: uint64 n <- 0;
+    $var: bool known <- all;
+    $if (terminal_render_same(args, "colors") || terminal_render_same(args, "markup") || terminal_render_same(args, "json") || terminal_render_same(args, "panel")) { known <- true; }
+    $if (!known) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+    $if (all || terminal_render_same(args, "markup")) {
+        terminal_render_print("[bold magenta]Rich-style output[/] from [underline]Vetra[/]: [green]green[/], [bold red on white]bold red on white[/], [#ff8800]#ff8800[/], [italic]italic[/]");
+    }
+    $if (all || terminal_render_same(args, "colors")) {
+        i <- 0;
+        $var: $list[uint8] line <- [];
+        $while (i < 16) {
+            terminal_render_put(&mut line, "[on color(");
+            terminal_render_put_number(&mut line, i);
+            terminal_render_put(&mut line, ")]  [/]");
+            i += 1;
+        }
+        terminal_render_print(line[0:line.len() as uint64]);
+    }
+    $if (all || terminal_render_same(args, "json")) { terminal_render_print_json("{\"name\": \"Vetra\", \"tags\": [\"fast\", \"typed\"], \"count\": 3, \"ok\": true, \"none\": null}"); }
+    $if (all || terminal_render_same(args, "panel")) {
+        terminal_render_panel_titled("Hello from the panel\n[bold]second line[/]", "demo", buf[0:4096], &n);
+        io_write_stream(1, buf[0:n]);
+        io_flush_stream(1);
+    }
+    $ret 0;
+}

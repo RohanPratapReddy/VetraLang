@@ -180,7 +180,35 @@ $fn:"terminal_render_nearest"(uint64 red, uint64 green, uint64 blue, uint64 lo, 
 
 # truecolor -> 256 palette index (ColorSystem.EIGHT_BIT downgrade), and -> 16 standard color index (ColorSystem.STANDARD)
 $fn:"terminal_render_rgb_to_256"(uint64 red, uint64 green, uint64 blue, &uint64 index) -> int64 { $ret terminal_render_nearest(red, green, blue, 0, 256, index); }
-$fn:"terminal_render_rgb_to_16"(uint64 red, uint64 green, uint64 blue, &uint64 index) -> int64 { $ret terminal_render_nearest(red, green, blue, 0, 16, index); }
+# the palette rich matches the 16 colour system against (STANDARD_PALETTE: the VGA values, not the xterm ones that the first 16 of the 256 palette hold)
+$fn:"terminal_render_standard_level"(uint64 i, uint64 comp) -> uint64 {
+    $var: uint64 bit <- 1;
+    $var: uint64 bright <- i // 8;
+    $var: uint64 b <- i % 8;
+    $if (comp == 1) { bit <- 2; }
+    $if (comp == 2) { bit <- 4; }
+    $if (i == 7) { $ret 170; }
+    $if (i == 8) { $ret 85; }
+    $if (i == 3 && comp == 1) { $ret 85; }
+    $if ((b & bit) != 0) {
+        $if (bright == 1) { $ret 255; }
+        $ret 170;
+    }
+    $if (bright == 1) { $ret 85; }
+    $ret 0;
+}
+$fn:"terminal_render_rgb_to_16"(uint64 red, uint64 green, uint64 blue, &uint64 index) -> int64 {
+    $var: uint64 i <- 0; $var: uint64 best <- 0; $var: uint64 bd <- 0; $var: uint64 d <- 0;
+    $if (red > 255 || green > 255 || blue > 255) { $ret ERR_TERMINAL_RENDER_BAD_COLOR; }
+    bd <- terminal_render_distance(red, green, blue, 0, 0, 0);
+    $while (i < 16) {
+        d <- terminal_render_distance(red, green, blue, terminal_render_standard_level(i, 0), terminal_render_standard_level(i, 1), terminal_render_standard_level(i, 2));
+        $if (d < bd) { bd <- d; best <- i; }
+        i += 1;
+    }
+    *index <- best;
+    $ret 0;
+}
 
 # color name -> index 0..15: black red green yellow blue magenta cyan white, optionally prefixed "bright_"; ERR_TERMINAL_RENDER_BAD_COLOR otherwise
 $fn:"terminal_render_color_index"(&[uint8] name, &uint64 index) -> int64 {

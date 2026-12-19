@@ -1,0 +1,618 @@
+$lang: 6;
+# console.vtra : the console of the terminal renderer (the part of rich that looks at the process and turns text with markup into output).
+#   terminal_render_console_size(&w, &h)               the terminal size, else COLUMNS and LINES, else rich's 80 by 25
+#   terminal_render_console_detect_color_system(&sys)  0 none, 1 standard (16), 2 eight bit (256), 3 truecolor, as rich decides: nothing when stdout is not a terminal (FORCE_COLOR=1 counts as one) or TERM is dumb or unknown; COLORTERM truecolor or 24bit gives 3; a TERM whose part after the last hyphen is 256color or kitty gives 2; else 1. NO_COLOR keeps attributes and drops colours
+#   terminal_render_markup_render(markup, out)         markup to escape sequences at full fidelity (truecolor), and terminal_render_markup_render_for(markup, system, out, &n) for a given colour system (0 drops the styling)
+#   terminal_render_print(text) / terminal_render_console_print(text)   markup rendered for the detected colour system, plus a newline, on stdout
+#   terminal_render_panel_render(text, out)            a rounded box as wide as the console around the lines of text; a title is given by terminal_render_panel_titled
+#   terminal_render_live_update(renderable) and terminal_render_live_stop()   a block redrawn in place on a terminal; without a terminal only the last version is written, by live_stop
+# Markup is rich's: [bold red on blue]text[/], [/bold], [#ff8800], [rgb(1,2,3)], [color(5)], [not bold], \[ for a literal bracket. A tag that does not close is closed at the end of the text; an unknown style word makes the tag a no-op, as in rich; [/x] without a matching open tag is
+# ERR_TERMINAL_RENDER_BAD_MARKUP. Styles are not carried across the lines of a panel (each line is rendered alone).
+$import: ./errors;
+$import: ./escape_sequences;
+$import: ../../../../_base/stdio/direct;
+
+$const: uint64 TR_NONE <- 0;
+$const: uint64 TR_INDEXED <- 1099511627776;
+$const: uint64 TR_RGB <- 2199023255552;
+$const: uint64 TR_DEFAULT <- 3298534883328;
+$fn:"terminal_render_put"(&mut $list[uint8] out, str s) -> void {
+    $var: uint64 i <- 0;
+    $while (i < s.len) { out.push(s[i]); i += 1; }
+}
+$fn:"terminal_render_put_number"(&mut $list[uint8] out, uint64 v) -> void {
+    $var: Arr[uint8:24] t;
+    $var: uint64 n <- 0;
+    $var: uint64 u <- v;
+    $if (u == 0) { out.push('0'); $ret; }
+    $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
+    $while (n > 0) { n -= 1; out.push(t[n]); }
+}
+$fn:"terminal_render_env_number"(str name) -> uint64 {
+    $var: Arr[uint8:16] v;
+    $var: uint64 n <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 0;
+    $if (!tty_env_value(name, v[0:16], &n) || n == 0 || n > 6) { $ret 0; }
+    $while (i < n) { $if (v[i] < '0' || v[i] > '9') { $ret 0; } r <- r * 10 + (v[i] - '0') as uint64; i += 1; }
+    $ret r;
+}
+$fn:"terminal_render_console_size"(&uint64 width, &uint64 height) -> int64 {
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    $if (io_terminal_size(&c, &r) != 0 || c == 0 || r == 0) {
+        c <- terminal_render_env_number("COLUMNS");
+        r <- terminal_render_env_number("LINES");
+    }
+    $if (c == 0) { c <- 80; }
+    $if (r == 0) { r <- 25; }
+    *width <- c; *height <- r;
+    $ret 0;
+}
+$fn:"terminal_render_env_is"(str name, str value) -> bool {
+    $var: Arr[uint8:64] v;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (!tty_env_value(name, v[0:64], &n) || n != value.len) { $ret false; }
+    $while (i < n) { $if (v[i] != value[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# does TERM end with word after its last hyphen (rich reads the part after the last '-', in lower case)
+$fn:"terminal_render_term_ends"(str word) -> bool {
+    $var: Arr[uint8:64] v;
+    $var: uint64 n <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $if (!tty_env_value("TERM", v[0:64], &n)) { $ret false; }
+    at <- n;
+    $while (at > 0 && v[at - 1] != '-') { at -= 1; }
+    $if (n - at != word.len) { $ret false; }
+    $while (i < word.len) { $var: uint8 c <- v[at + i]; $if (c >= 'A' && c <= 'Z') { c <- c + 32; } $if (c != word[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"terminal_render_console_detect_color_system"(&uint64 system) -> int64 {
+    $var: Arr[uint8:64] v;
+    $var: uint64 n <- 0;
+    *system <- 0;
+    $if (!io_is_tty(1) && !terminal_render_env_is("FORCE_COLOR", "1")) { $ret 0; }
+    $if (terminal_render_env_is("TERM", "dumb") || terminal_render_env_is("TERM", "unknown")) { $ret 0; }
+    $if (terminal_render_env_is("COLORTERM", "truecolor") || terminal_render_env_is("COLORTERM", "24bit")) { *system <- 3; $ret 0; }
+    $if (terminal_render_term_ends("256color") || terminal_render_term_ends("kitty")) { *system <- 2; $ret 0; }
+    *system <- 1;
+    $ret 0;
+}
+# ---- styles
+$fn:"terminal_render_attr_by_name"(str w) -> uint64 {
+    $if (terminal_render_same(w, "bold") || terminal_render_same(w, "b")) { $ret TERMINAL_RENDER_BOLD; }
+    $if (terminal_render_same(w, "dim") || terminal_render_same(w, "d")) { $ret TERMINAL_RENDER_DIM; }
+    $if (terminal_render_same(w, "italic") || terminal_render_same(w, "i")) { $ret TERMINAL_RENDER_ITALIC; }
+    $if (terminal_render_same(w, "underline") || terminal_render_same(w, "u")) { $ret TERMINAL_RENDER_UNDERLINE; }
+    $if (terminal_render_same(w, "blink")) { $ret TERMINAL_RENDER_BLINK; }
+    $if (terminal_render_same(w, "blink2")) { $ret TERMINAL_RENDER_BLINK2; }
+    $if (terminal_render_same(w, "reverse") || terminal_render_same(w, "r")) { $ret TERMINAL_RENDER_REVERSE; }
+    $if (terminal_render_same(w, "conceal") || terminal_render_same(w, "c")) { $ret TERMINAL_RENDER_CONCEAL; }
+    $if (terminal_render_same(w, "strike") || terminal_render_same(w, "s")) { $ret TERMINAL_RENDER_STRIKE; }
+    $if (terminal_render_same(w, "underline2") || terminal_render_same(w, "uu")) { $ret TERMINAL_RENDER_UNDERLINE2; }
+    $if (terminal_render_same(w, "frame")) { $ret TERMINAL_RENDER_FRAME; }
+    $if (terminal_render_same(w, "encircle")) { $ret TERMINAL_RENDER_ENCIRCLE; }
+    $if (terminal_render_same(w, "overline") || terminal_render_same(w, "o")) { $ret TERMINAL_RENDER_OVERLINE; }
+    $ret 0;
+}
+$fn:"terminal_render_same"(str a, str b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len != b.len) { $ret false; }
+    $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"terminal_render_hexval"(uint8 c) -> int64 {
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as int64; }
+    $if (c >= 'a' && c <= 'f') { $ret (c - 'a') as int64 + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret (c - 'A') as int64 + 10; }
+    $ret 0 - 1;
+}
+# a colour word: a name (red, bright_blue), #rrggbb, rgb(r,g,b), color(n), default
+$fn:"terminal_render_color_word"(str w, &uint64 c) -> bool {
+    $var: uint64 idx <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 part <- 0;
+    $var: uint64 rgb <- 0;
+    $var: uint64 digits <- 0;
+    $if (terminal_render_same(w, "default")) { *c <- TR_DEFAULT; $ret true; }
+    $if (w.len == 7 && w[0] == '#') {
+        i <- 1;
+        $while (i < 7) {
+            $if (terminal_render_hexval(w[i]) < 0) { $ret false; }
+            v <- v * 16 + terminal_render_hexval(w[i]) as uint64;
+            i += 1;
+        }
+        *c <- TR_RGB + v;
+        $ret true;
+    }
+    $if (w.len > 6 && w[0] == 'c' && w[1] == 'o' && w[2] == 'l' && w[3] == 'o' && w[4] == 'r' && w[5] == '(' && w[w.len - 1] == ')') {
+        i <- 6;
+        $while (i < w.len - 1) { $if (w[i] < '0' || w[i] > '9') { $ret false; } v <- v * 10 + (w[i] - '0') as uint64; i += 1; $if (v > 255) { $ret false; } }
+        $if (w.len == 7) { $ret false; }
+        *c <- TR_INDEXED + v;
+        $ret true;
+    }
+    $if (w.len > 5 && w[0] == 'r' && w[1] == 'g' && w[2] == 'b' && w[3] == '(' && w[w.len - 1] == ')') {
+        i <- 4;
+        $while (i < w.len) {
+            $if (w[i] == ',' || w[i] == ')') {
+                $if (digits == 0 || v > 255 || part > 2) { $ret false; }
+                rgb <- rgb * 256 + v; v <- 0; digits <- 0; part += 1;
+            } $else {
+                $if (w[i] < '0' || w[i] > '9') { $ret false; }
+                v <- v * 10 + (w[i] - '0') as uint64; digits += 1;
+            }
+            i += 1;
+        }
+        $if (part != 3) { $ret false; }
+        *c <- TR_RGB + rgb;
+        $ret true;
+    }
+    $if (terminal_render_color_index(w, &idx) == 0) { *c <- TR_INDEXED + idx; $ret true; }
+    $ret false;
+}
+# parses "bold red on blue" or "not italic"; false for a word that is none of these
+$fn:"terminal_render_style_parse"(str text, &uint64 add, &uint64 off, &uint64 fg, &uint64 bg, &mut $list[uint8] fgw, &mut $list[uint8] bgw) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 b <- 0;
+    $var: bool want_bg <- false;
+    $var: bool want_not <- false;
+    $var: uint64 start <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 at <- 0;
+    $while (i <= text.len) {
+        $if (i == text.len || text[i] == 32) {
+            $if (i > start) {
+                $var: str w <- text[start:i];
+                $if (terminal_render_same(w, "on")) { want_bg <- true; }
+                $elif (terminal_render_same(w, "not")) { want_not <- true; }
+                $elif (want_bg) { $if (!terminal_render_color_word(w, &c)) { $ret false; } b <- c; want_bg <- false; *bgw <- []; terminal_render_put(bgw, w); }
+                $elif (want_not) { at <- terminal_render_attr_by_name(w); $if (at == 0) { $ret false; } o <- o | at; a <- a & (16383 - at); want_not <- false; }
+                $else {
+                    at <- terminal_render_attr_by_name(w);
+                    $if (at != 0) { a <- a | at; o <- o & (16383 - at); }
+                    $elif (terminal_render_color_word(w, &c)) { f <- c; *fgw <- []; terminal_render_put(fgw, w); }
+                    $else { $ret false; }
+                }
+            }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $if (want_bg || want_not) { $ret false; }
+    *add <- a; *off <- o; *fg <- f; *bg <- b;
+    $ret true;
+}
+# the sequence of one colour for a colour system (1 16 colours, 2 256, 3 truecolor)
+$fn:"terminal_render_emit_color"(&mut $list[uint8] out, uint64 c, uint64 background, uint64 system) -> void {
+    $var: Arr[uint8:48] t;
+    $var: uint64 n <- 0;
+    $var: uint64 kind <- c // 1099511627776;
+    $var: uint64 v <- c % 1099511627776;
+    $var: uint64 idx <- 0;
+    $var: uint64 r <- 0;
+    $var: uint64 g <- 0;
+    $var: uint64 b <- 0;
+    $var: uint64 i <- 0;
+    $if (kind == 3) { terminal_render_put(out, "\x1b["); terminal_render_put_number(out, 39 + background * 10); out.push('m'); $ret; }
+    $if (kind == 1) {
+        idx <- v;
+        $if (system == 1 && idx > 15) {
+            terminal_render_rgb_to_16(terminal_render_palette(idx, 0), terminal_render_palette(idx, 1), terminal_render_palette(idx, 2), &idx);
+        }
+    } $else {
+        r <- v // 65536; g <- (v // 256) % 256; b <- v % 256;
+        $if (system == 3) {
+            $if (terminal_render_attribute_rgb(background, r, g, b, t[0:48], &n) == 0) { i <- 0; $while (i < n) { out.push(t[i]); i += 1; } }
+            $ret;
+        }
+        $if (system == 2) { terminal_render_rgb_to_256(r, g, b, &idx); } $else { terminal_render_rgb_to_16(r, g, b, &idx); }
+    }
+    $if (terminal_render_attribute_indexed(background, idx, t[0:48], &n) == 0) { i <- 0; $while (i < n) { out.push(t[i]); i += 1; } }
+}
+# NO_COLOR in the environment (present, even empty) drops colours and keeps attributes, as rich does
+$fn:"terminal_render_no_color"() -> bool {
+    $var: Arr[uint8:8] v;
+    $var: uint64 n <- 0;
+    $ret tty_env_value("NO_COLOR", v[0:8], &n);
+}
+$fn:"terminal_render_emit_style"(&mut $list[uint8] out, uint64 attrs, uint64 fg, uint64 bg, uint64 system) -> void {
+    $var: Arr[uint8:48] t;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $if (attrs != 0 && terminal_render_attribute_attrs(attrs, t[0:48], &n) == 0) { $while (i < n) { out.push(t[i]); i += 1; } }
+    $if (fg != 0 && !terminal_render_no_color()) { terminal_render_emit_color(out, fg, 0, system); }
+    $if (bg != 0 && !terminal_render_no_color()) { terminal_render_emit_color(out, bg, 1, system); }
+}
+# ---- markup
+# Rich's model: the markup becomes plain text plus spans (start, end, style); a span is recorded when its tag closes (tags still open at the end close in stack order); the spans are ordered
+# by start, and spans with the same start by the reverse of the order they closed in; the style of a character is the combination of the spans covering it in that order, later ones winning.
+$const: uint64 TR_ATTR_ALL <- 16383;
+$fn:"terminal_render_attr_name"(uint64 bit) -> str {
+    $switch (bit) {
+        $case 1: { $ret "bold"; }
+        $case 2: { $ret "dim"; }
+        $case 4: { $ret "italic"; }
+        $case 8: { $ret "underline"; }
+        $case 16: { $ret "blink"; }
+        $case 32: { $ret "blink2"; }
+        $case 64: { $ret "reverse"; }
+        $case 128: { $ret "conceal"; }
+        $case 256: { $ret "strike"; }
+        $case 512: { $ret "underline2"; }
+        $case 1024: { $ret "frame"; }
+        $case 2048: { $ret "encircle"; }
+        else: { $ret "overline"; }
+    }
+    $ret "";
+}
+# rich's Style.normalize: the text rich prints for the parsed style (attributes in order, then the colour and "on" background), so [/b] closes [bold]; a style that does not parse is kept stripped
+$fn:"terminal_render_canon"(str body, &mut $list[uint8] out) -> void {
+    $var: uint64 a <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 g <- 0;
+    $var: $list[uint8] fw <- [];
+    $var: $list[uint8] bw <- [];
+    $var: uint64 bit <- 1;
+    $var: uint64 i <- 0;
+    $if (!terminal_render_style_parse(body, &a, &o, &f, &g, &fw, &bw)) {
+        i <- 0;
+        $while (i < body.len) { $var: uint8 c <- body[i]; $if (c >= 'A' && c <= 'Z') { c <- c + 32; } out.push(c); i += 1; }
+        $ret;
+    }
+    $while (bit < 8192) {
+        $if ((a & bit) != 0 || (o & bit) != 0) {
+            $if (out.len() > 0) { out.push(32); }
+            $if ((a & bit) == 0) { terminal_render_put(out, "not "); }
+            terminal_render_put(out, terminal_render_attr_name(bit));
+        }
+        bit *= 2;
+    }
+    $if (f != 0) { $if (out.len() > 0) { out.push(32); } i <- 0; $while (i < fw.len()) { out.push(fw[i]); i += 1; } }
+    $if (g != 0) { $if (out.len() > 0) { out.push(32); } terminal_render_put(out, "on "); i <- 0; $while (i < bw.len()) { out.push(bw[i]); i += 1; } }
+    $if (out.len() == 0) { terminal_render_put(out, "none"); }
+}
+$fn:"terminal_render_bytes_same"(&$list[uint8] a, &$list[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len()) { $ret false; }
+    $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+# is src[at..] the start of a tag: '[' then a lower case letter, '#', '/' or '@', closed by ']' before any other '['; the offset of ']' or 0
+$fn:"terminal_render_tag_end"(&[uint8] src, uint64 at) -> uint64 {
+    $var: uint64 i <- at + 1;
+    $if (i >= src.len()) { $ret 0; }
+    $if (!((src[i] >= 'a' && src[i] <= 'z') || src[i] == '#' || src[i] == '/' || src[i] == '@')) { $ret 0; }
+    $while (i < src.len()) {
+        $if (src[i] == ']') { $ret i; }
+        $if (src[i] == '[') { $ret 0; }
+        i += 1;
+    }
+    $ret 0;
+}
+# plain text of a piece between tags: "\[" stands for "["
+$fn:"terminal_render_plain"(&[uint8] src, uint64 from, uint64 to, &mut $list[uint8] text) -> void {
+    $var: uint64 i <- from;
+    $while (i < to) {
+        $if (src[i] == 92 && i + 1 < to && src[i + 1] == '[') { text.push('['); i += 2; }
+        $else { text.push(src[i]); i += 1; }
+    }
+}
+$struct:TrSpans { $list[uint64] start; $list[uint64] end; $list[uint64] add; $list[uint64] off; $list[uint64] fg; $list[uint64] bg; }
+$fn:"terminal_render_span"(&mut TrSpans sp, uint64 start, uint64 end, uint64 a, uint64 o, uint64 f, uint64 g) -> void {
+    sp.start.push(start); sp.end.push(end); sp.add.push(a); sp.off.push(o); sp.fg.push(f); sp.bg.push(g);
+}
+$fn:"terminal_render_markup_list"(&[uint8] src, uint64 system, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] text <- [];
+    $var: TrSpans spans;
+    $var: $list[uint64] st_start <- [];
+    $var: $list[uint64] st_add <- [];
+    $var: $list[uint64] st_off <- [];
+    $var: $list[uint64] st_fg <- [];
+    $var: $list[uint64] st_bg <- [];
+    $var: $list[$list[uint8]] st_name <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 run <- 0;
+    $var: uint64 a <- 0;
+    $var: uint64 o <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 g <- 0;
+    $var: $list[uint8] fw <- [];
+    $var: $list[uint8] bw <- [];
+    # pass 1: plain text and spans
+    $while (i < src.len()) {
+        run <- 0;
+        $if (src[i] == 92) { $while (i + run < src.len() && src[i + run] == 92) { run += 1; } }
+        $if (run > 0 && i + run < src.len() && src[i + run] == '[' && terminal_render_tag_end(src, i + run) != 0) {
+            terminal_render_plain(src, pos, i, &mut text);
+            k <- 0;
+            $while (k < run // 2) { text.push(92); k += 1; }
+            $if (run % 2 == 1) {
+                e <- terminal_render_tag_end(src, i + run);
+                k <- i + run;
+                $while (k <= e) { text.push(src[k]); k += 1; }
+                i <- e + 1; pos <- i;
+            } $else { i <- i + run; pos <- i; }
+        } $elif (run > 0) { i <- i + run; }
+        $elif (src[i] == '[' && terminal_render_tag_end(src, i) != 0) {
+            terminal_render_plain(src, pos, i, &mut text);
+            e <- terminal_render_tag_end(src, i);
+            $var: str body <- src[i + 1:e];
+            $if (body[0] == '/') {
+                $var: $list[uint8] want <- [];
+                $var: uint64 at <- 0;
+                $var: bool found <- false;
+                $if (body.len > 1) {
+                    # the name to close, trimmed
+                    $var: uint64 s0 <- 1;
+                    $var: uint64 s1 <- body.len;
+                    $while (s0 < s1 && body[s0] == 32) { s0 += 1; }
+                    $while (s1 > s0 && body[s1 - 1] == 32) { s1 -= 1; }
+                    $if (s1 > s0) { terminal_render_canon(body[s0:s1], &mut want); }
+                }
+                $if (want.len() > 0) {
+                    k <- st_name.len();
+                    $while (k > 0 && !found) { k -= 1; $if (terminal_render_bytes_same(&st_name[k], &want)) { found <- true; at <- k; } }
+                    $if (!found) { $ret ERR_TERMINAL_RENDER_BAD_MARKUP; }
+                } $else {
+                    $if (st_name.len() == 0) { $ret ERR_TERMINAL_RENDER_BAD_MARKUP; }
+                    at <- st_name.len() - 1;
+                }
+                terminal_render_span(&mut spans, st_start[at], text.len() as uint64, st_add[at], st_off[at], st_fg[at], st_bg[at]);
+                # remove entry at
+                $var: $list[uint64] n1 <- []; $var: $list[uint64] n2 <- []; $var: $list[uint64] n3 <- []; $var: $list[uint64] n4 <- []; $var: $list[uint64] n5 <- []; $var: $list[$list[uint8]] n6 <- [];
+                k <- 0;
+                $while (k < st_name.len()) {
+                    $if (k != at) { n1.push(st_start[k]); n2.push(st_add[k]); n3.push(st_off[k]); n4.push(st_fg[k]); n5.push(st_bg[k]); n6.push(st_name[k]); }
+                    k += 1;
+                }
+                st_start <- n1; st_add <- n2; st_off <- n3; st_fg <- n4; st_bg <- n5; st_name <- n6;
+            } $else {
+                $var: $list[uint8] canon <- [];
+                terminal_render_canon(body, &mut canon);
+                # rich ignores a style it does not know when it renders: the tag is consumed and has no effect
+                $if (!terminal_render_style_parse(body, &a, &o, &f, &g, &fw, &bw)) { a <- 0; o <- 0; f <- 0; g <- 0; }
+                st_start.push(text.len() as uint64); st_add.push(a); st_off.push(o); st_fg.push(f); st_bg.push(g); st_name.push(canon);
+            }
+            i <- e + 1; pos <- i;
+        } $else { i += 1; }
+    }
+    terminal_render_plain(src, pos, src.len(), &mut text);
+    k <- st_name.len();
+    $while (k > 0) {
+        k -= 1;
+        terminal_render_span(&mut spans, st_start[k], text.len() as uint64, st_add[k], st_off[k], st_fg[k], st_bg[k]);
+    }
+    $if (system == 0) { i <- 0; $while (i < text.len()) { out.push(text[i]); i += 1; } $ret 0; }
+    # order: the closing order reversed, then stable by start
+    $var: $list[uint64] order <- [];
+    k <- spans.start.len() as uint64;
+    $while (k > 0) {
+        k -= 1;
+        $var: uint64 at2 <- order.len() as uint64;
+        $while (at2 > 0 && spans.start[order[at2 - 1]] > spans.start[k]) { at2 -= 1; }
+        $var: $list[uint64] o2 <- [];
+        $var: uint64 q <- 0;
+        $while (q < at2) { o2.push(order[q]); q += 1; }
+        o2.push(k);
+        $while (q < order.len()) { o2.push(order[q]); q += 1; }
+        order <- o2;
+    }
+    # pass 2: sweep the text between the points where a span starts or ends
+    $var: $list[uint64] cuts <- [0, text.len() as uint64];
+    k <- 0;
+    $while (k < spans.start.len()) { cuts.push(spans.start[k]); cuts.push(spans.end[k]); k += 1; }
+    $var: bool lit <- false;
+    $var: uint64 cur_a <- 0;
+    $var: uint64 cur_f <- 0;
+    $var: uint64 cur_g <- 0;
+    $var: uint64 from <- 0;
+    $while (from < text.len() as uint64) {
+        # the next cut after from
+        $var: uint64 to <- text.len() as uint64;
+        k <- 0;
+        $while (k < cuts.len()) { $if (cuts[k] > from && cuts[k] < to) { to <- cuts[k]; } k += 1; }
+        $var: uint64 ea <- 0;
+        $var: uint64 ef <- 0;
+        $var: uint64 eg <- 0;
+        k <- 0;
+        $while (k < order.len()) {
+            $var: uint64 sidx <- order[k];
+            $if (spans.start[sidx] <= from && spans.end[sidx] >= to) {
+                ea <- (ea | spans.add[sidx]) & (TR_ATTR_ALL - spans.off[sidx]);
+                $if (spans.fg[sidx] != 0) { ef <- spans.fg[sidx]; }
+                $if (spans.bg[sidx] != 0) { eg <- spans.bg[sidx]; }
+            }
+            k += 1;
+        }
+        $if (ea != cur_a || ef != cur_f || eg != cur_g) {
+            $if (lit) { terminal_render_put(out, "\x1b[0m"); lit <- false; }
+            $if (ea != 0 || ef != 0 || eg != 0) {
+                $var: uint64 before <- out.len() as uint64;
+                terminal_render_emit_style(out, ea, ef, eg, system);
+                $if (out.len() as uint64 > before) { lit <- true; }
+            }
+            cur_a <- ea; cur_f <- ef; cur_g <- eg;
+        }
+        k <- from;
+        $while (k < to) { out.push(text[k]); k += 1; }
+        from <- to;
+    }
+    $if (lit) { terminal_render_put(out, "\x1b[0m"); }
+    $ret 0;
+}
+$fn:"terminal_render_markup_render_for"(&[uint8] markup, uint64 system, &[uint8] out, &uint64 n) -> int64 {
+    $var: $list[uint8] acc <- [];
+    $var: int64 st <- terminal_render_markup_list(markup, system, &mut acc);
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    $if (acc.len() > out.len()) { $ret ERR_TERMINAL_RENDER_BUFFER_TOO_SMALL; }
+    $while (i < acc.len()) { out[i] <- acc[i]; i += 1; }
+    *n <- acc.len();
+    $ret 0;
+}
+$fn:"terminal_render_markup_render"(&[uint8] markup, &[uint8] out) -> int64 {
+    $var: uint64 n <- 0;
+    $ret terminal_render_markup_render_for(markup, 3, out, &n);
+}
+# ---- output
+$fn:"terminal_render_print_markup"(&[uint8] text, bool newline) -> int64 {
+    $var: uint64 sys <- 0;
+    $var: $list[uint8] acc <- [];
+    $var: int64 st <- 0;
+    terminal_render_console_detect_color_system(&sys);
+    st <- terminal_render_markup_list(text, sys, &mut acc);
+    $if (st != 0) { $ret st; }
+    $if (newline) { acc.push(10); }
+    io_write_stream(1, acc[0:acc.len() as uint64]);
+    io_flush_stream(1);
+    $ret 0;
+}
+$fn:"terminal_render_print"(&[uint8] text) -> int64 { $ret terminal_render_print_markup(text, true); }
+$fn:"terminal_render_console_print"(&[uint8] text) -> int64 { $ret terminal_render_print_markup(text, true); }
+# the width of a rendered line in cells: UTF-8 characters, without the escape sequences
+$fn:"terminal_render_cells"(&[uint8] s) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $while (i < s.len()) {
+        $if (s[i] == 27 && i + 1 < s.len() && s[i + 1] == '[') {
+            i += 2;
+            $while (i < s.len() && !(s[i] >= 64 && s[i] <= 126)) { i += 1; }
+            i += 1;
+        } $else { $if ((s[i] & 192) != 128) { w += 1; } i += 1; }
+    }
+    $ret w;
+}
+$fn:"terminal_render_panel_list"(&[uint8] text, &[uint8] title, uint64 width, &mut $list[uint8] out) -> int64 {
+    $var: $list[$list[uint8]] lines <- [];
+    $var: $list[uint8] cur <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 widest <- 0;
+    $var: uint64 inner <- 0;
+    $var: uint64 k <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 sys <- 0;
+    terminal_render_console_detect_color_system(&sys);
+    $while (i <= text.len()) {
+        $if (i == text.len() || text[i] == 10) {
+            $var: $list[uint8] rendered <- [];
+            st <- terminal_render_markup_list(cur[0:cur.len() as uint64], sys, &mut rendered);
+            $if (st != 0) { $ret st; }
+            $if (terminal_render_cells(rendered[0:rendered.len() as uint64]) > widest) { widest <- terminal_render_cells(rendered[0:rendered.len() as uint64]); }
+            lines.push(rendered);
+            cur <- [];
+        } $else { cur.push(text[i]); }
+        i += 1;
+    }
+    inner <- widest;
+    $if (width >= 4 && width - 4 > inner) { inner <- width - 4; }
+    $if (title.len() + 4 > inner + 2) { inner <- title.len() + 2; }
+    # top: ╭──── title ────╮ with the title centred in the border, as rich does it
+    terminal_render_put(out, "╭");
+    $if (title.len() > 0) {
+        $var: uint64 span <- inner + 2;
+        $var: uint64 tw <- title.len() + 2;
+        $var: uint64 left <- (span - tw) // 2;
+        k <- 0;
+        $while (k < left) { terminal_render_put(out, "─"); k += 1; }
+        out.push(32);
+        k <- 0; $while (k < title.len()) { out.push(title[k]); k += 1; }
+        out.push(32);
+        k <- left + tw;
+    } $else { k <- 0; }
+    $while (k < inner + 2) { terminal_render_put(out, "─"); k += 1; }
+    terminal_render_put(out, "╮\n");
+    i <- 0;
+    $while (i < lines.len()) {
+        terminal_render_put(out, "│ ");
+        k <- 0; $while (k < lines[i].len()) { out.push(lines[i][k]); k += 1; }
+        k <- terminal_render_cells(lines[i][0:lines[i].len() as uint64]);
+        $while (k < inner) { out.push(32); k += 1; }
+        terminal_render_put(out, " │\n");
+        i += 1;
+    }
+    terminal_render_put(out, "╰");
+    k <- 0;
+    $while (k < inner + 2) { terminal_render_put(out, "─"); k += 1; }
+    terminal_render_put(out, "╯\n");
+    $ret 0;
+}
+$fn:"terminal_render_panel_titled"(&[uint8] text, &[uint8] title, &[uint8] out, &uint64 n) -> int64 {
+    $var: $list[uint8] acc <- [];
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    *n <- 0;
+    terminal_render_console_size(&w, &h);
+    st <- terminal_render_panel_list(text, title, w, &mut acc);
+    $if (st != 0) { $ret st; }
+    $if (acc.len() > out.len()) { $ret ERR_TERMINAL_RENDER_BUFFER_TOO_SMALL; }
+    $while (i < acc.len()) { out[i] <- acc[i]; i += 1; }
+    *n <- acc.len();
+    $ret 0;
+}
+$fn:"terminal_render_panel_render"(&[uint8] text, &[uint8] out) -> int64 {
+    $var: uint64 n <- 0;
+    $ret terminal_render_panel_titled(text, "", out, &n);
+}
+# ---- live display
+$var: uint64 terminal_render_live_lines;
+$var: bool terminal_render_live_open;
+$buf[uint8:262144] terminal_render_live_last;
+$var: uint64 terminal_render_live_last_len;
+$fn:"terminal_render_live_update"(&[uint8] renderable) -> int64 {
+    $var: $list[uint8] acc <- [];
+    $var: uint64 sys <- 0;
+    $var: uint64 lines <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $var: Arr[uint8:16] seq;
+    terminal_render_console_detect_color_system(&sys);
+    st <- terminal_render_markup_list(renderable, sys, &mut acc);
+    $if (st != 0) { $ret st; }
+    $if (acc.len() == 0 || acc[acc.len() - 1] != 10) { acc.push(10); }
+    $if (acc.len() > 262144) { $ret ERR_TERMINAL_RENDER_BUFFER_TOO_SMALL; }
+    $while (i < acc.len()) { $if (acc[i] == 10) { lines += 1; } i += 1; }
+    $if (!io_is_tty(1)) {
+        # no terminal: keep the newest version for live_stop
+        i <- 0;
+        $while (i < acc.len()) { terminal_render_live_last[i] <- acc[i]; i += 1; }
+        terminal_render_live_last_len <- acc.len();
+        terminal_render_live_open <- true;
+        $ret 0;
+    }
+    $if (terminal_render_live_lines > 0) {
+        $var: $list[uint8] pre <- [];
+        terminal_render_put(&mut pre, "\x1b[");
+        terminal_render_put_number(&mut pre, terminal_render_live_lines);
+        terminal_render_put(&mut pre, "F\x1b[J");
+        io_write_stream(1, pre[0:pre.len() as uint64]);
+    }
+    io_write_stream(1, acc[0:acc.len() as uint64]);
+    io_flush_stream(1);
+    terminal_render_live_lines <- lines;
+    terminal_render_live_open <- true;
+    $ret 0;
+}
+$fn:"terminal_render_live_stop"() -> int64 {
+    $if (!terminal_render_live_open) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+    $if (!io_is_tty(1) && terminal_render_live_last_len > 0) {
+        io_write_stream(1, terminal_render_live_last[0:terminal_render_live_last_len]);
+        io_flush_stream(1);
+    }
+    terminal_render_live_open <- false; terminal_render_live_lines <- 0; terminal_render_live_last_len <- 0;
+    $ret 0;
+}

@@ -1,0 +1,82 @@
+$lang: 6;
+# terminal_render_test.vtra : the console, markup, panel, JSON, inspect, traceback, live and progress parts of terminal/render. It prints sections ("## name") and tests/vdk/vlib_run/data/terminal_render_check.py runs it under several environments and checks them.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/terminal_ui/terminal/render/vpi;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct;
+$fn: section(name: str) -> void { io_print("\n## "); io_print(name); io_print("\n"); }
+$fn: markup(text: str, system: uint64) -> void {
+    $var: Arr[uint8:1024] out;
+    $var: uint64 n <- 0;
+    $var: int64 st <- terminal_render_markup_render_for(text, system, out[0:1024], &n);
+    $if (st != 0) { io_print("error="); io_print_i64(st); } $else { io_write_stream(1, out[0:n]); }
+    io_print("\n");
+}
+$fn: main() -> int32 {
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 sys <- 9;
+    $var: Arr[uint8:2048] buf;
+    $var: uint64 n <- 0;
+    section("size");
+    terminal_render_console_size(&w, &h);
+    terminal_render_console_detect_color_system(&sys);
+    io_print("w="); io_print_u64(w); io_print(" h="); io_print_u64(h); io_print(" system="); io_print_u64(sys); io_print("\n");
+    section("markup3");
+    markup("[bold red]hi[/] there", 3);
+    markup("[bold]a[italic]b[/]c[/]d", 3);
+    markup("[#ff8800 on rgb(1,2,3)]x[/]", 3);
+    markup("[color(200)]c[/] [bright_blue]b[/] [not bold][bold]n[/][/]", 3);
+    markup("\\[not a tag] [1, 2] [bold]open", 3);
+    markup("[/x]", 3);
+    markup("[nonsense]kept[/nonsense]", 3);
+    section("markup2");
+    markup("[color(200)]c[/] [#ff8800]o[/]", 2);
+    section("markup1");
+    markup("[color(200)]c[/] [#ff8800]o[/] [red]r[/]", 1);
+    section("markup0");
+    markup("[bold red]plain[/] [on blue]text[/]", 0);
+    section("print");
+    terminal_render_print("[bold]printed[/] [green]markup[/]");
+    section("panel");
+    terminal_render_panel_titled("a\n[bold]bb[/]\nccc", "t", buf[0:2048], &n);
+    io_write_stream(1, buf[0:n]);
+    terminal_render_panel_render("x", buf[0:2048]);
+    section("json");
+    terminal_render_print_json("{\"a\": 1, \"b\": [1, 2.5e3, \"s\"], \"c\": {}, \"d\": [], \"e\": true, \"f\": null, \"g\": false}");
+    io_print("bad="); io_print_i64(terminal_render_print_json("{\"a\": }")); io_print("\n");
+    io_print("bad="); io_print_i64(terminal_render_print_json("[1, 2] x")); io_print("\n");
+    section("pretty");
+    io_print_i64(terminal_render_pretty_repr("{\"a\": [1,2,3], \"name\": \"some long string value here\", \"nested\": {\"x\": [10, 20, 30, 40]}}", buf[0:2048]));
+    io_print("\n");
+    n <- 0;
+    $var: int64 len <- terminal_render_pretty_repr("{\"a\": [1,2,3], \"name\": \"some long string value here\", \"nested\": {\"x\": [10, 20, 30, 40]}}", buf[0:2048]);
+    io_write_stream(1, buf[0:len as uint64]);
+    io_print("\n");
+    len <- terminal_render_pretty_repr("[1, 2, 3]", buf[0:2048]);
+    io_write_stream(1, buf[0:len as uint64]);
+    io_print("\n");
+    section("inspect");
+    terminal_render_inspect("{\"name\": \"x\", \"list\": [1, 2], \"n\": 3}");
+    terminal_render_inspect("[1, 2, 3]");
+    terminal_render_inspect("\"text\"");
+    section("traceback");
+    terminal_render_traceback_render("ValueError: bad value", "main.vtra:10 main\nlib.vtra:44 parse", buf[0:2048], &n);
+    io_write_stream(1, buf[0:n]);
+    section("live");
+    terminal_render_live_update("first");
+    terminal_render_live_update("second\nline");
+    io_print("before-stop\n");
+    terminal_render_live_stop();
+    io_print("stop-again="); io_print_i64(terminal_render_live_stop()); io_print("\n");
+    section("progress");
+    io_print("track="); io_print_i64(terminal_render_progress_track("work", 10)); io_print("\n");
+    io_print("again="); io_print_i64(terminal_render_progress_track("w2", 10)); io_print("\n");
+    terminal_render_progress_advance(4);
+    terminal_render_progress_advance(100);
+    terminal_render_progress_stop();
+    io_print("stop-again="); io_print_i64(terminal_render_progress_stop()); io_print("\n");
+    section("main");
+    io_print("demo="); io_print_i64(terminal_render_main("bogus")); io_print("\n");
+    terminal_render_main("markup");
+    io_flush();
+    $ret 0;
+}

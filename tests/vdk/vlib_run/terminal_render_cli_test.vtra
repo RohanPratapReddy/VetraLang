@@ -1,0 +1,47 @@
+$lang: 6;
+# terminal_render_cli_test.vtra : a filter around terminal/render for the differential test (tests/vdk/vlib_run/data/terminal_render_diff.py): reads standard input and, by TR_MODE (pretty, json, markup, panel, detect), writes the result. TR_SYSTEM gives the colour system of markup, TR_TITLE the panel title; the console width is COLUMNS.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/terminal_ui/terminal/render/vpi;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct;
+$buf[uint8:262144] input_text;
+$buf[uint8:524288] output_text;
+$fn: env_text(name: str, out: &[uint8]) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (!tty_env_value(name, out, &n)) { $ret 0; }
+    $ret n;
+}
+$fn: main() -> int32 {
+    $var: Arr[uint8:64] mode;
+    $var: Arr[uint8:64] arg;
+    $var: uint64 mn <- env_text("TR_MODE", mode[0:64]);
+    $var: uint64 an <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 sys <- 0;
+    $var: int64 st <- 0;
+    io_read_all_stdin(input_text[0:262144], &len);
+    $if (mn == 6 && mode[0] == 'p' && mode[1] == 'r') {
+        st <- terminal_render_pretty_repr(input_text[0:len], output_text[0:524288]);
+        $if (st < 0) { io_print("error="); io_print_i64(st); io_print("\n"); $ret 0; }
+        io_write_stream(1, output_text[0:st as uint64]);
+    } $elif (mn == 4 && mode[0] == 'j') {
+        st <- terminal_render_print_json(input_text[0:len]);
+        $if (st != 0) { io_print("error="); io_print_i64(st); io_print("\n"); }
+    } $elif (mn == 6 && mode[0] == 'm') {
+        an <- env_text("TR_SYSTEM", arg[0:64]);
+        $if (an == 1) { sys <- (arg[0] - '0') as uint64; }
+        st <- terminal_render_markup_render_for(input_text[0:len], sys, output_text[0:524288], &n);
+        $if (st != 0) { io_print("error="); io_print_i64(st); io_print("\n"); $ret 0; }
+        io_write_stream(1, output_text[0:n]);
+    } $elif (mn == 5 && mode[0] == 'p') {
+        $var: Arr[uint8:128] title;
+        $var: uint64 tn <- env_text("TR_TITLE", title[0:128]);
+        st <- terminal_render_panel_titled(input_text[0:len], title[0:tn], output_text[0:524288], &n);
+        $if (st != 0) { io_print("error="); io_print_i64(st); io_print("\n"); $ret 0; }
+        io_write_stream(1, output_text[0:n]);
+    } $elif (mn == 6 && mode[0] == 'd') {
+        terminal_render_console_detect_color_system(&sys);
+        io_print_u64(sys);
+    }
+    io_flush();
+    $ret 0;
+}

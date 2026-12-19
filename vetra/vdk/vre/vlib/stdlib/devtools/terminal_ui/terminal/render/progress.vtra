@@ -1,0 +1,84 @@
+$lang: 6;
+# progress.vtra : rich's track(): a task with a description and a total, drawn as a bar with the percentage and the count.
+#   terminal_render_progress_track(description, total)   starts the task (one at a time; total above 0) and draws it at 0
+#   terminal_render_progress_advance(amount)             moves it on (never past the total) and redraws it in place on a terminal; without a terminal nothing is written until stop
+#   terminal_render_progress_stop()                      draws the final state and ends the line; ERR_TERMINAL_RENDER_BAD_STATE when no task runs
+# The bar is as wide as the console allows (at most 40 cells): ━ for done in green, ━ for the rest in grey when colour is available, else ━ and ─.
+$import: ./errors;
+$import: ./console;
+$import: ../../../../_base/stdio/direct;
+
+$var: bool terminal_render_progress_on;
+$var: uint64 terminal_render_progress_total;
+$var: uint64 terminal_render_progress_done;
+$var: uint64 terminal_render_progress_desc_len;
+$buf[uint8:256] terminal_render_progress_desc;
+$fn:"terminal_render_progress_line"(&mut $list[uint8] out) -> void {
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 sys <- 0;
+    $var: uint64 width <- 40;
+    $var: uint64 filled <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 pct <- 0;
+    terminal_render_console_size(&w, &h);
+    terminal_render_console_detect_color_system(&sys);
+    $while (i < terminal_render_progress_desc_len) { out.push(terminal_render_progress_desc[i]); i += 1; }
+    out.push(32);
+    $var: uint64 fixed <- terminal_render_progress_desc_len + 1 + 1 + 5 + 1 + 20;
+    $if (w > fixed && w - fixed < width) { width <- w - fixed; }
+    $if (width < 4) { width <- 4; }
+    filled <- terminal_render_progress_done * width // terminal_render_progress_total;
+    pct <- terminal_render_progress_done * 100 // terminal_render_progress_total;
+    i <- 0;
+    $if (sys != 0 && filled > 0) { terminal_render_put(out, "\x1b[32m"); }
+    $while (i < filled) { terminal_render_put(out, "━"); i += 1; }
+    $if (sys != 0) { terminal_render_put(out, "\x1b[0m\x1b[90m"); }
+    $while (i < width) { $if (sys != 0) { terminal_render_put(out, "━"); } $else { terminal_render_put(out, "─"); } i += 1; }
+    $if (sys != 0) { terminal_render_put(out, "\x1b[0m"); }
+    out.push(32);
+    terminal_render_put_number(out, pct);
+    terminal_render_put(out, "% ");
+    terminal_render_put_number(out, terminal_render_progress_done);
+    out.push('/');
+    terminal_render_put_number(out, terminal_render_progress_total);
+}
+$fn:"terminal_render_progress_draw"(bool final) -> void {
+    $var: $list[uint8] line <- [];
+    $if (io_is_tty(1)) {
+        terminal_render_put(&mut line, "\r");
+        terminal_render_progress_line(&mut line);
+        terminal_render_put(&mut line, "\x1b[K");
+        $if (final) { line.push(10); }
+        io_write_stream(1, line[0:line.len() as uint64]);
+    } $elif (final) {
+        terminal_render_progress_line(&mut line);
+        line.push(10);
+        io_write_stream(1, line[0:line.len() as uint64]);
+    }
+    io_flush_stream(1);
+}
+$fn:"terminal_render_progress_track"(&[uint8] description, uint64 total) -> int64 {
+    $var: uint64 i <- 0;
+    $if (terminal_render_progress_on || total == 0 || description.len() > 200) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+    $while (i < description.len()) { terminal_render_progress_desc[i] <- description[i]; i += 1; }
+    terminal_render_progress_desc_len <- description.len();
+    terminal_render_progress_total <- total;
+    terminal_render_progress_done <- 0;
+    terminal_render_progress_on <- true;
+    terminal_render_progress_draw(false);
+    $ret 0;
+}
+$fn:"terminal_render_progress_advance"(uint64 amount) -> int64 {
+    $if (!terminal_render_progress_on) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+    $if (amount > terminal_render_progress_total - terminal_render_progress_done) { terminal_render_progress_done <- terminal_render_progress_total; }
+    $else { terminal_render_progress_done <- terminal_render_progress_done + amount; }
+    terminal_render_progress_draw(false);
+    $ret 0;
+}
+$fn:"terminal_render_progress_stop"() -> int64 {
+    $if (!terminal_render_progress_on) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+    terminal_render_progress_draw(true);
+    terminal_render_progress_on <- false;
+    $ret 0;
+}

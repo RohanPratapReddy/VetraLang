@@ -16,22 +16,22 @@ Status values: `built`, `subset`, `stub`, `out-of-scope`. Tests: `tests/stdlib/t
 | `Color.parse` names (`red`, `bright_blue`) | subset | the 16 standard names; no `#rrggbb`, `rgb()`, `color(n)`, no 256 names |
 | `Rule` renderable | subset | plain line of U+2500, no title |
 | `cell_len`, `set_cell_size` | out-of-scope | imported from tui/cli width functions |
-| `rich.print`, `Console.print`, `Console.log`, `Console.rule`, `Console.status` | stub | needs a terminal and markup renderer |
-| `rich.print_json`, `JSON` | stub | needs the JSON module |
-| `rich.inspect(obj, methods, docs, private, dunder, sort, all, value)` | stub | needs object reflection |
-| `rich.pretty` (`pprint`, `Pretty`, `install`) | stub | needs object model |
-| `rich.traceback` (`install`, `Traceback`) | stub | needs exception objects, source files |
-| `Console` (`width`, `height`, `color_system`, `is_terminal`, `force_terminal`, `no_color`, `record`, `export_text/html/svg`) | stub | `terminal_render_console_size`, `terminal_render_console_detect_color_system` |
-| markup (`[bold red]..[/]`, `escape`) | stub | `terminal_render_markup_render` |
+| `rich.print`, `Console.print`, `Console.rule`, `Console.status` | subset | `terminal_render_print`, `console_print`; markup with rich's span model checked against rich 13.9.4 by `data/terminal_render_diff.py`; no `log`, no emoji codes, no highlighter |
+| `rich.print_json`, `JSON` | built | `terminal_render_print_json` (indent 2, coloured), strict JSON syntax, ERR_TERMINAL_RENDER_BAD_JSON |
+| `rich.inspect` | subset | `terminal_render_inspect` on JSON values (kind and per-key kinds); no object reflection exists in the language |
+| `rich.pretty` (`pprint`, `Pretty`) | built | `terminal_render_pretty_repr`, width-aware, identical to `pretty_repr` on JSON values (differential test) |
+| `rich.traceback` | subset | `traceback_render` and `report_error` over given frames; the language has no uncaught-exception hook, so `traceback_install` only switches `report_error` |
+| `Console` (`width`, `height`, `color_system`) | built | size from terminal, COLUMNS/LINES, else 80x25; colour system decision identical to rich (differential test); `record`, `export_*` not built |
+| markup (`[bold red]..[/]`) | built | closing by name, `\\[` escapes, unknown styles ignored, downgrade to 256/16 identical to rich |
 | `Text`, `Span`, `Segment`, `Style` objects, `Theme`, `Highlighter` | out-of-scope | object model; the output layer is the SGR builders |
-| `Table`, `Panel`, `Columns`, `Tree`, `Layout`, `Align`, `Padding`, `box` styles | stub | `terminal_render_table_render`, `terminal_render_panel_render`; need strings as values |
-| `Syntax` (pygments) | stub | `terminal_render_syntax_highlight`; lexers are out of scope |
+| `Table`, `Panel`, `Columns`, `Tree`, `Layout` | subset | `Panel` (title, rounded box, identical to rich on plain text), `Table`; no `Columns`, `Tree`, `Layout`; panels do not word-wrap or carry styles across lines |
+| `Syntax` (pygments) | stub | `terminal_render_syntax_highlight` removed until the lexers in editor_support/syntax_highlight exist |
 | `Markdown` | out-of-scope | markdown parser module |
-| `Progress`, `track`, `Spinner`, `Live`, `Status` | stub | `terminal_render_progress_track`, `terminal_render_live_update`; timers and terminal |
+| `Progress`, `track`, `Live` | subset | `progress_track/advance/stop`, `live_update/stop`; redraw with CR on a terminal, final line otherwise; no spinner |
 | `RichHandler` (logging) | out-of-scope | logging module |
-| `python -m rich` demo, `python -m rich.syntax` etc. | stub | `terminal_render_main` |
+| `python -m rich` demo | subset | `terminal_render_main` (all, colors, markup, json, panel) |
 | `rich.prompt` (`Prompt`, `Confirm`, `IntPrompt`) | out-of-scope | owned by cli prompts |
-| environment `NO_COLOR`, `FORCE_COLOR`, `COLORTERM`, `TERM`, `COLUMNS`, `LINES` | out-of-scope | read by the caller; detection stub returns `ERR_TERMINAL_RENDER_NO_TERMINAL` |
+| environment `NO_COLOR`, `FORCE_COLOR`, `COLORTERM`, `TERM`, `COLUMNS`, `LINES` | built | read by `console_detect_color_system` and `console_size` |
 
 ## Part `escape_color` (converted from colorama)
 

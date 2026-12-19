@@ -1,0 +1,339 @@
+$lang: 6;
+# data.vtra : structured values on the terminal: rich's print_json, the pretty printer and inspect, for values given as JSON text.
+#   terminal_render_print_json(json)          prints the value with indent 2, every non empty object and array expanded, coloured for the detected colour system (keys bold blue, strings green, numbers bold cyan, true/false/null italic)
+#   terminal_render_pretty_repr(json, out)    the value on one line when it fits the console width (counting its column and the comma after it), else expanded with indent 4, as rich's pretty_repr does; no colour. Returns the length written, or a negative error
+#   terminal_render_inspect(json)             a panel titled with the kind of the value (object with n keys, array of n items, string, number, boolean, null) holding the pretty form and, for an object, one line per key with the kind of its value
+#   terminal_render_traceback_install() / terminal_render_traceback_render(message, frames, out, &n) / terminal_render_report_error(message, frames)
+#                                             the language has no uncaught exception hook to install into, so "install" switches the error report of this library to the traceback panel: report_error writes it to stderr when installed, else the plain message
+# JSON is checked as it is read: a syntax error is ERR_TERMINAL_RENDER_BAD_JSON. Strings keep their escapes as written.
+$import: ./errors;
+$import: ./console;
+$import: ../../../../_base/stdio/direct;
+
+$fn:"terminal_render_json_ws"(&[uint8] s, &uint64 p) -> void {
+    $while (*p < s.len() && (s[*p] == 32 || s[*p] == 9 || s[*p] == 10 || s[*p] == 13)) { *p <- *p + 1; }
+}
+$fn:"terminal_render_json_style"(&mut $list[uint8] out, uint64 sys, str code) -> void {
+    $if (sys == 0) { $ret; }
+    terminal_render_put(out, "\x1b[");
+    terminal_render_put(out, code);
+    out.push('m');
+}
+$fn:"terminal_render_json_plain"(&mut $list[uint8] out, uint64 sys) -> void { $if (sys != 0) { terminal_render_put(out, "\x1b[0m"); } }
+# a string token at p (quotes included, escapes checked); out gets it styled
+$fn:"terminal_render_json_string"(&[uint8] s, &uint64 p, uint64 sys, str code, &mut $list[uint8] out) -> int64 {
+    $var: uint64 i <- *p;
+    $if (i >= s.len() || s[i] != '"') { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    terminal_render_json_style(out, sys, code);
+    out.push('"');
+    i += 1;
+    $while (i < s.len() && s[i] != '"') {
+        $if (s[i] < 32) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+        $if (s[i] == 92) {
+            $if (i + 1 >= s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+            out.push(s[i]); i += 1;
+            $if (s[i] == 'u') {
+                $var: uint64 k <- 0;
+                $if (i + 4 >= s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+                $while (k < 4) { out.push(s[i]); i += 1; $if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f') || (s[i] >= 'A' && s[i] <= 'F'))) { $ret ERR_TERMINAL_RENDER_BAD_JSON; } k += 1; }
+            } $elif (!(s[i] == '"' || s[i] == 92 || s[i] == '/' || s[i] == 'b' || s[i] == 'f' || s[i] == 'n' || s[i] == 'r' || s[i] == 't')) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+        }
+        out.push(s[i]); i += 1;
+    }
+    $if (i >= s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    out.push('"');
+    terminal_render_json_plain(out, sys);
+    *p <- i + 1;
+    $ret 0;
+}
+$fn:"terminal_render_json_word"(&[uint8] s, uint64 p, str w) -> bool {
+    $var: uint64 i <- 0;
+    $if (p + w.len > s.len()) { $ret false; }
+    $while (i < w.len) { $if (s[p + i] != w[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"terminal_render_json_scalar"(&[uint8] s, &uint64 p, uint64 sys, &mut $list[uint8] out) -> int64 {
+    $var: uint64 i <- *p;
+    $var: uint64 a <- *p;
+    $var: bool digits <- false;
+    $if (i >= s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    $if (s[i] == '"') { $ret terminal_render_json_string(s, p, sys, "32", out); }
+    $if (terminal_render_json_word(s, i, "true")) { terminal_render_json_style(out, sys, "3;92"); terminal_render_put(out, "true"); terminal_render_json_plain(out, sys); *p <- i + 4; $ret 0; }
+    $if (terminal_render_json_word(s, i, "false")) { terminal_render_json_style(out, sys, "3;91"); terminal_render_put(out, "false"); terminal_render_json_plain(out, sys); *p <- i + 5; $ret 0; }
+    $if (terminal_render_json_word(s, i, "null")) { terminal_render_json_style(out, sys, "3;35"); terminal_render_put(out, "null"); terminal_render_json_plain(out, sys); *p <- i + 4; $ret 0; }
+    # number: -? int frac? exp?
+    $if (s[i] == '-') { i += 1; }
+    $if (i < s.len() && s[i] == '0') { i += 1; digits <- true; }
+    $else { $while (i < s.len() && s[i] >= '0' && s[i] <= '9') { i += 1; digits <- true; } }
+    $if (!digits) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    $if (i < s.len() && s[i] == '.') {
+        i += 1; digits <- false;
+        $while (i < s.len() && s[i] >= '0' && s[i] <= '9') { i += 1; digits <- true; }
+        $if (!digits) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    }
+    $if (i < s.len() && (s[i] == 'e' || s[i] == 'E')) {
+        i += 1; digits <- false;
+        $if (i < s.len() && (s[i] == '+' || s[i] == '-')) { i += 1; }
+        $while (i < s.len() && s[i] >= '0' && s[i] <= '9') { i += 1; digits <- true; }
+        $if (!digits) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    }
+    terminal_render_json_style(out, sys, "1;36");
+    $while (a < i) { out.push(s[a]); a += 1; }
+    terminal_render_json_plain(out, sys);
+    *p <- i;
+    $ret 0;
+}
+$fn:"terminal_render_json_spaces"(&mut $list[uint8] out, uint64 n) -> void { $var: uint64 i <- 0; $while (i < n) { out.push(32); i += 1; } }
+# one line form; depth guards the recursion
+$fn:"terminal_render_json_compact"(&[uint8] s, &uint64 p, uint64 sys, uint64 depth, &mut $list[uint8] out) -> int64 {
+    $var: int64 st <- 0;
+    $var: bool first <- true;
+    $if (depth > 64) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    terminal_render_json_ws(s, p);
+    $if (*p >= s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    $if (s[*p] == '{' || s[*p] == '[') {
+        $var: uint8 open <- s[*p];
+        $var: uint8 close <- '}';
+        $if (open == '[') { close <- ']'; }
+        terminal_render_json_style(out, sys, "1"); out.push(open); terminal_render_json_plain(out, sys);
+        *p <- *p + 1;
+        terminal_render_json_ws(s, p);
+        $if (*p < s.len() && s[*p] == close) { *p <- *p + 1; }
+        $else {
+            $loop {
+                $if (!first) { terminal_render_put(out, ", "); }
+                first <- false;
+                terminal_render_json_ws(s, p);
+                $if (open == '{') {
+                    st <- terminal_render_json_string(s, p, sys, "1;34", out); $if (st != 0) { $ret st; }
+                    terminal_render_json_ws(s, p);
+                    $if (*p >= s.len() || s[*p] != ':') { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+                    *p <- *p + 1;
+                    terminal_render_put(out, ": ");
+                }
+                st <- terminal_render_json_compact(s, p, sys, depth + 1, out); $if (st != 0) { $ret st; }
+                terminal_render_json_ws(s, p);
+                $if (*p >= s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+                $if (s[*p] == ',') { *p <- *p + 1; }
+                $else $if (s[*p] == close) { *p <- *p + 1; $break; }
+                $else { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+            }
+        }
+        terminal_render_json_style(out, sys, "1"); out.push(close); terminal_render_json_plain(out, sys);
+        $ret 0;
+    }
+    $ret terminal_render_json_scalar(s, p, sys, out);
+}
+# expanded form: step is the indent per level, always expands every non empty container, width is the console width for the one line test
+$fn:"terminal_render_json_expand"(&[uint8] s, &uint64 p, uint64 indent, uint64 col, uint64 suffix, uint64 step, bool always, uint64 width, uint64 sys, uint64 depth, &mut $list[uint8] out) -> int64 {
+    $var: int64 st <- 0;
+    $var: bool first <- true;
+    $var: uint64 q <- 0;
+    $var: $list[uint8] trial <- [];
+    $if (depth > 64) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    terminal_render_json_ws(s, p);
+    $if (*p >= s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    $if (s[*p] != '{' && s[*p] != '[') { $ret terminal_render_json_scalar(s, p, sys, out); }
+    q <- *p;
+    st <- terminal_render_json_compact(s, &q, 0, depth, &mut trial);
+    $if (st != 0) { $ret st; }
+    # rich counts the column, the one line form and the ", " suffix that every element has, the last one too (the root has none)
+    $if (!always && col + trial.len() as uint64 + suffix <= width) { $ret terminal_render_json_compact(s, p, sys, depth, out); }
+    $var: uint8 open <- s[*p];
+    $var: uint8 close <- '}';
+    $if (open == '[') { close <- ']'; }
+    *p <- *p + 1;
+    terminal_render_json_ws(s, p);
+    terminal_render_json_style(out, sys, "1"); out.push(open); terminal_render_json_plain(out, sys);
+    $if (*p < s.len() && s[*p] == close) { *p <- *p + 1; terminal_render_json_style(out, sys, "1"); out.push(close); terminal_render_json_plain(out, sys); $ret 0; }
+    out.push(10);
+    $loop {
+        $if (!first) { terminal_render_put(out, ",\n"); }
+        first <- false;
+        terminal_render_json_ws(s, p);
+        terminal_render_json_spaces(out, indent + step);
+        $var: uint64 child_col <- indent + step;
+        $if (open == '{') {
+            $var: uint64 key_start <- *p;
+            st <- terminal_render_json_string(s, p, sys, "1;34", out); $if (st != 0) { $ret st; }
+            child_col <- child_col + (*p - key_start) + 2;
+            terminal_render_json_ws(s, p);
+            $if (*p >= s.len() || s[*p] != ':') { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+            *p <- *p + 1;
+            terminal_render_put(out, ": ");
+        }
+        st <- terminal_render_json_expand(s, p, indent + step, child_col, 2, step, always, width, sys, depth + 1, out); $if (st != 0) { $ret st; }
+        terminal_render_json_ws(s, p);
+        $if (*p >= s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+        $if (s[*p] == ',') { *p <- *p + 1; }
+        $else $if (s[*p] == close) { *p <- *p + 1; $break; }
+        $else { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    }
+    out.push(10);
+    terminal_render_json_spaces(out, indent);
+    terminal_render_json_style(out, sys, "1"); out.push(close); terminal_render_json_plain(out, sys);
+    $ret 0;
+}
+# the whole text must be exactly one value
+$fn:"terminal_render_json_format"(&[uint8] s, uint64 step, bool always, uint64 width, uint64 sys, &mut $list[uint8] out) -> int64 {
+    $var: uint64 p <- 0;
+    $var: int64 st <- terminal_render_json_expand(s, &p, 0, 0, 0, step, always, width, sys, 0, out);
+    $if (st != 0) { $ret st; }
+    terminal_render_json_ws(s, &p);
+    $if (p != s.len()) { $ret ERR_TERMINAL_RENDER_BAD_JSON; }
+    $ret 0;
+}
+$fn:"terminal_render_print_json"(&[uint8] json) -> int64 {
+    $var: $list[uint8] acc <- [];
+    $var: uint64 sys <- 0;
+    $var: int64 st <- 0;
+    terminal_render_console_detect_color_system(&sys);
+    st <- terminal_render_json_format(json, 2, true, 1000000, sys, &mut acc);
+    $if (st != 0) { $ret st; }
+    acc.push(10);
+    io_write_stream(1, acc[0:acc.len() as uint64]);
+    io_flush_stream(1);
+    $ret 0;
+}
+$fn:"terminal_render_pretty_repr"(&[uint8] json, &[uint8] out) -> int64 {
+    $var: $list[uint8] acc <- [];
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    terminal_render_console_size(&w, &h);
+    st <- terminal_render_json_format(json, 4, false, w, 0, &mut acc);
+    $if (st != 0) { $ret st; }
+    $if (acc.len() > out.len()) { $ret ERR_TERMINAL_RENDER_BUFFER_TOO_SMALL; }
+    $while (i < acc.len()) { out[i] <- acc[i]; i += 1; }
+    $ret acc.len() as int64;
+}
+$fn:"terminal_render_json_kind"(&[uint8] s, uint64 p) -> str {
+    $if (p >= s.len()) { $ret "none"; }
+    $if (s[p] == '{') { $ret "object"; }
+    $if (s[p] == '[') { $ret "array"; }
+    $if (s[p] == '"') { $ret "string"; }
+    $if (s[p] == 't' || s[p] == 'f') { $ret "boolean"; }
+    $if (s[p] == 'n') { $ret "null"; }
+    $ret "number";
+}
+$fn:"terminal_render_inspect"(&[uint8] json) -> int64 {
+    $var: $list[uint8] body <- [];
+    $var: $list[uint8] title <- [];
+    $var: $list[uint8] pretty <- [];
+    $var: $list[uint8] keys <- [];
+    $var: $list[uint8] panel <- [];
+    $var: uint64 p <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 count <- 0;
+    $var: uint64 q <- 0;
+    $var: int64 st <- 0;
+    $var: str kind <- "none";
+    terminal_render_console_size(&w, &h);
+    st <- terminal_render_json_format(json, 4, false, w, 0, &mut pretty);
+    $if (st != 0) { $ret st; }
+    terminal_render_json_ws(json, &p);
+    kind <- terminal_render_json_kind(json, p);
+    # count members and list the kinds of an object's values
+    $if (kind == "object" || kind == "array") {
+        $var: uint64 depth <- 0;
+        $var: $list[uint8] sink <- [];
+        p += 1;
+        terminal_render_json_ws(json, &p);
+        $while (p < json.len() && json[p] != '}' && json[p] != ']') {
+            $var: $list[uint8] key <- [];
+            $if (kind == "object") {
+                terminal_render_json_string(json, &p, 0, "", &mut key);
+                terminal_render_json_ws(json, &p);
+                p += 1;
+                terminal_render_json_ws(json, &p);
+            }
+            q <- p;
+            $var: str vk <- terminal_render_json_kind(json, p);
+            terminal_render_json_compact(json, &q, 0, depth, &mut sink);
+            p <- q;
+            $if (kind == "object") {
+                $var: uint64 k <- 0;
+                keys.push(10);
+                $while (k < key.len()) { keys.push(key[k]); k += 1; }
+                terminal_render_put(&mut keys, ": ");
+                terminal_render_put(&mut keys, vk);
+            }
+            count += 1;
+            terminal_render_json_ws(json, &p);
+            $if (p < json.len() && json[p] == ',') { p += 1; terminal_render_json_ws(json, &p); }
+        }
+    }
+    terminal_render_put(&mut title, kind);
+    $if (kind == "object") { terminal_render_put(&mut title, " with "); terminal_render_put_number(&mut title, count); terminal_render_put(&mut title, " keys"); }
+    $if (kind == "array") { terminal_render_put(&mut title, " of "); terminal_render_put_number(&mut title, count); terminal_render_put(&mut title, " items"); }
+    $var: uint64 i <- 0;
+    $while (i < pretty.len()) { $if (pretty[i] == 91) { body.push(92); } body.push(pretty[i]); i += 1; }
+    $if (keys.len() > 0) { terminal_render_put(&mut body, "\n"); i <- 0; $while (i < keys.len()) { $if (keys[i] == 91) { body.push(92); } body.push(keys[i]); i += 1; } }
+    st <- terminal_render_panel_list(body[0:body.len() as uint64], title[0:title.len() as uint64], w, &mut panel);
+    $if (st != 0) { $ret st; }
+    io_write_stream(1, panel[0:panel.len() as uint64]);
+    io_flush_stream(1);
+    $ret 0;
+}
+# ---- traceback
+$var: bool terminal_render_traceback_on;
+$fn:"terminal_render_traceback_install"() -> int64 { terminal_render_traceback_on <- true; $ret 0; }
+# frames: one per line, "path:line function"; the innermost last. message is the error text.
+$fn:"terminal_render_traceback_list"(&[uint8] message, &[uint8] frames, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] body <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 h <- 0;
+    terminal_render_console_size(&w, &h);
+    $while (i <= frames.len()) {
+        $if (i == frames.len() || frames[i] == 10) {
+            $if (i > start) {
+                $var: uint64 sp <- start;
+                $while (sp < i && frames[sp] != 32) { sp += 1; }
+                terminal_render_put(&mut body, "[dim]");
+                $var: uint64 k <- start;
+                $while (k < sp) { $if (frames[k] == 91) { body.push(92); } body.push(frames[k]); k += 1; }
+                terminal_render_put(&mut body, "[/] [bold yellow]");
+                k <- sp + 1;
+                $while (k < i) { $if (frames[k] == 91) { body.push(92); } body.push(frames[k]); k += 1; }
+                terminal_render_put(&mut body, "[/]\n");
+            }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    terminal_render_put(&mut body, "[bold red]");
+    i <- 0;
+    $while (i < message.len()) { $if (message[i] == 91) { body.push(92); } body.push(message[i]); i += 1; }
+    terminal_render_put(&mut body, "[/]");
+    $ret terminal_render_panel_list(body[0:body.len() as uint64], "Traceback (most recent call last)", w, out);
+}
+$fn:"terminal_render_traceback_render"(&[uint8] message, &[uint8] frames, &[uint8] out, &uint64 n) -> int64 {
+    $var: $list[uint8] acc <- [];
+    $var: int64 st <- terminal_render_traceback_list(message, frames, &mut acc);
+    $var: uint64 i <- 0;
+    *n <- 0;
+    $if (st != 0) { $ret st; }
+    $if (acc.len() > out.len()) { $ret ERR_TERMINAL_RENDER_BUFFER_TOO_SMALL; }
+    $while (i < acc.len()) { out[i] <- acc[i]; i += 1; }
+    *n <- acc.len();
+    $ret 0;
+}
+$fn:"terminal_render_report_error"(&[uint8] message, &[uint8] frames) -> int64 {
+    $var: $list[uint8] acc <- [];
+    $var: int64 st <- 0;
+    $if (!terminal_render_traceback_on) {
+        io_write_stream(2, message);
+        io_write_stream(2, "\n");
+        io_flush_stream(2);
+        $ret 0;
+    }
+    st <- terminal_render_traceback_list(message, frames, &mut acc);
+    $if (st != 0) { $ret st; }
+    io_write_stream(2, acc[0:acc.len() as uint64]);
+    io_flush_stream(2);
+    $ret 0;
+}
