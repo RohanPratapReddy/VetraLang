@@ -1,0 +1,15 @@
+# vlib functionality audit addendum, 2026-12-19
+
+Judged by what the code does, not by names. "Coded" means a working implementation with a test in `tests/vdk/vlib_run/` that was built with the stage 2 compiler and run; "not coded" means absent or answering a fixed status. None of the new code was compared with the reference implementation of its format (libwebp, libhdf5, a vendor GPU stack) because none is on the build machine; the checks are closed forms, round trips, hand worked vectors and, for SSH, a real OpenSSH 10.2 server on loopback.
+
+| Area | Coded | Not coded |
+| :--- | :--- | :--- |
+| backend/api, backend/service, cache (model and stores) | earlier commits, see their GAPS.md | see their GAPS.md |
+| file/media_formats WebP | lossy key frame VP8 decoder (all intra modes, token partitions, loop filters), ALPH alpha (raw and VP8L, four filters), animation parse and compositing, `mf_webp_decode` | lossy encoder, inter frames, ANIM background colour, colour profile and metadata chunks, bit exactness against libwebp unverified |
+| file/sqlite_hdf_five_binary | HDF5 writer (superblock 2, headers 2, contiguous datasets, groups), HDF5 reader (superblock 0 to 3, old and new groups, contiguous, compact, chunked v1 B-tree, deflate and shuffle), dbm.dumb store and shelf on files, `bf_gds_load` on the host | dense groups, v4 chunk indexes, szip and other filters, attributes, compound types, writing chunked data, GPUDirect itself, interoperability with libhdf5 unverified |
+| graphics_flow/graphics | marching cubes, OBJ, STL and PLY loading, QEM simplification, particles, XPBD cloth with sphere collider, Whitted tracer, path tracer (NEE and MIS), a trous denoiser, frame state machine, adapter identification, Lanczos, CAS, block matching frame interpolation | DLSS, FSR (EASU and RCAS), optical flow engines, GPU capability flags, dual contouring, subdivision, Delaunay, glTF, tone mapping classes |
+| graphics_flow/disp | already present: swapchain bookkeeping, 2D canvas math, layout, hit testing | windows, monitors, clipboard, IME, drag and drop, event queue, compositor, GPU submit and readback, VRR pacing, text and image drawing: all need a display server or GPU (none here); `stubs.vtra` still answers ERR_DISP_NOT_IMPLEMENTED for them |
+| net/transport/automation | SSH 2 client: curve25519-sha256 with strict kex, ssh-ed25519 host key, aes-ctr, hmac-sha2-256, password and Ed25519 key authentication, exec channels, `SshTransport` | interactive shell and pty, SFTP, forwarding, RSA and ECDSA, chacha20-poly1305 and GCM, rekeying, known_hosts parsing, NETCONF and NAPALM over SSH |
+| net/transport other | not touched in this pass | TLS client engine use from the http client, HTTP/2, HTTP/3 and QUIC, proxies (CONNECT, SOCKS), requests parity, message queue clients, EventSource |
+
+The stub and placeholder ledger `docs/.vetra/stubs-and-placeholders.tsv` was generated before these changes; rows for the removed `stubs.vtra` files of file/media_formats, file/sqlite_hdf_five_binary and graphics_flow/graphics (and the `mf_webp_decode` row SP09805) are obsolete until the ledger is regenerated.
