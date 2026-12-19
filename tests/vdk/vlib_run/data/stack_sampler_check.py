@@ -1,8 +1,8 @@
-# stack_sampler_check.py BINARY : builds stack_sampler_target.c with frame pointers, runs the test binary beside it and checks the dump, the folded file, the table, the SVG and the JSON.
+# stack_sampler_check.py BINARY : builds stack_sampler_target.c without frame pointers, runs the test binary beside it and checks the dump, the folded file, the table, the SVG and the JSON.
 import json, os, subprocess, sys, tempfile, xml.dom.minidom
 here = os.path.dirname(os.path.abspath(__file__))
 with tempfile.TemporaryDirectory() as d:
-    subprocess.run(["gcc", "-O0", "-fno-omit-frame-pointer", "-pthread", os.path.join(here, "stack_sampler_target.c"), "-o", d + "/target"], check=True)
+    subprocess.run(["gcc", "-O2", "-fomit-frame-pointer", "-fno-optimize-sibling-calls", "-pthread", os.path.join(here, "stack_sampler_target.c"), "-o", d + "/target"], check=True)
     r = subprocess.run([sys.argv[1]], cwd=d, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, ("exit", r.returncode, r.stdout, r.stderr)
     read = lambda n: open(d + "/" + n, encoding="utf-8").read()

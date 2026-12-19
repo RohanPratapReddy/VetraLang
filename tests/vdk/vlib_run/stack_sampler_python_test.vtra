@@ -1,0 +1,16 @@
+$lang: 6;
+# stack_sampler_python_test.vtra : samples a CPython program; data/stack_sampler_python_check.py starts it and writes its process id to pid.txt. Writes dump.txt and folded.txt.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/profiler/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: main() -> int32 {
+    $var: $list[uint8] d <- [];
+    $var: $list[uint8] dump <- [];
+    $var: uint64 pid <- 0;
+    $var: uint64 i <- 0;
+    $if (h_read_file_follow("pid.txt", 64, &mut d) < 0) { $ret 1; }
+    $while (i < d.len() as uint64 && d[i] >= '0' && d[i] <= '9') { pid <- pid * 10 + (d[i] - '0') as uint64; i += 1; }
+    $if (stack_sampler_dump(pid, &mut dump) != 0) { $ret 2; }
+    $if (stack_sampler_record(pid, 100, 500, "folded.txt") != 0) { $ret 3; }
+    $if (!h_write_atomic("dump.txt", &dump, 420)) { $ret 4; }
+    $ret 0;
+}

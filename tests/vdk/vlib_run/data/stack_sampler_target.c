@@ -1,4 +1,4 @@
-/* stack_sampler_target.c : two threads that spin in known call chains; built with frame pointers. Ends by itself after 30 seconds. */
+/* stack_sampler_target.c : two threads that spin in known call chains; built optimised, without frame pointers. Ends by itself after 30 seconds. */
 #include <pthread.h>
 #include <unistd.h>
 volatile unsigned long sink;

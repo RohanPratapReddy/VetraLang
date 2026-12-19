@@ -1,0 +1,151 @@
+$lang: 6;
+# stack_sampler_python.vtra : the Python frames of a thread of a CPython 3.14 process (with the GIL), read through the _Py_DebugOffsets table at the start
+# of _PyRuntime. The thread must be stopped while its frames are read. Frame names are "qualname (file:line)".
+$import: ./symbols;
+$import: ../probe;
+$import: ../../../../tools/tool_support/host_trace::*;
+
+$fn:"stack_py_read"(int64 mem, uint64 addr) -> uint64 {
+    $var: uint64 v <- 0;
+    $if (addr == 0 || !htr_read_u64(mem, addr, &v)) { $ret 0; }
+    $ret v;
+}
+$fn:"stack_py_bytes"(int64 mem, uint64 addr, uint64 n, &mut $list[uint8] out) -> bool {
+    $var: Arr[uint8:4096] chunk;
+    $var: uint64 done <- 0;
+    $var: uint64 i <- 0;
+    $while (done < n) {
+        $var: uint64 want <- n - done;
+        $if (want > 4096) { want <- 4096; }
+        $var: int64 got <- htr_read(mem, addr + done, &chunk[0] as ptr, want);
+        $if (got <= 0) { $ret false; }
+        i <- 0; $while (i < got as uint64) { out.push(chunk[i]); i += 1; }
+        done <- done + got as uint64;
+    }
+    $ret true;
+}
+# a compact str object as UTF-8
+$fn:"stack_py_str"(&StackSymbols s, int64 mem, uint64 obj, &mut $list[uint8] out) -> bool {
+    $var: uint64 state <- stack_py_read(mem, obj + s.py_off[78]) & 0xFFFFFFFF;
+    $var: uint64 n <- stack_py_read(mem, obj + s.py_off[79]);
+    $var: uint64 kind <- (state >&s 2) & 7;
+    $var: uint64 data <- obj + s.py_off[80];
+    $var: uint64 i <- 0;
+    $var: uint64 cp <- 0;
+    $var: $list[uint8] raw <- [];
+    $if (obj == 0 || (state & 32) == 0 || n > 4096 || (kind != 1 && kind != 2 && kind != 4)) { $ret false; }
+    $if ((state & 64) == 0) { data <- data + 16; }        # utf8_length and utf8 precede the characters of a non ASCII string
+    $if (!stack_py_bytes(mem, data, n * kind, &mut raw)) { $ret false; }
+    $while (i < n) {
+        cp <- stack_sampler_le(&raw, i * kind, kind);
+        $if (cp < 128) { out.push(cp as uint8); }
+        $elif (cp < 2048) { out.push((192 + cp // 64) as uint8); out.push((128 + cp % 64) as uint8); }
+        $elif (cp < 65536) { out.push((224 + cp // 4096) as uint8); out.push((128 + cp // 64 % 64) as uint8); out.push((128 + cp % 64) as uint8); }
+        $else { out.push((240 + cp // 262144) as uint8); out.push((128 + cp // 4096 % 64) as uint8); out.push((128 + cp // 64 % 64) as uint8); out.push((128 + cp % 64) as uint8); }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"stack_py_varint"(&$list[uint8] t, &uint64 at) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $var: uint64 b <- 64;
+    $while ((b & 64) != 0 && *at < t.len() as uint64 && shift < 60) { b <- t[*at] as uint64; *at <- *at + 1; v <- v | ((b & 63) <&s shift); shift += 6; }
+    $ret v;
+}
+# the line of the code unit `index` in a 3.11+ location table; 0 when it has none
+$fn:"stack_py_line"(&$list[uint8] t, uint64 first, uint64 index) -> uint64 {
+    $var: uint64 at <- 0;
+    $var: uint64 unit <- 0;
+    $var: uint64 line <- first;
+    $var: uint64 v <- 0;
+    $while (at < t.len() as uint64) {
+        $var: uint64 b <- t[at] as uint64;
+        $var: uint64 code <- (b >&s 3) & 15;
+        $var: uint64 count <- (b & 7) + 1;
+        at <- at + 1;
+        $if (code <= 9) { at <- at + 1; }
+        $elif (code <= 12) { line <- line + (code - 10); at <- at + 2; }
+        $elif (code == 13 || code == 14) {
+            v <- stack_py_varint(t, &at);
+            $if ((v & 1) == 1) { line <- line -% (v >&s 1); } $else { line <- line +% (v >&s 1); }
+            $if (code == 14) { stack_py_varint(t, &at); stack_py_varint(t, &at); stack_py_varint(t, &at); }
+        }
+        $if (index < unit + count) { $if (code == 15) { $ret 0; } $ret line; }
+        unit <- unit + count;
+    }
+    $ret 0;
+}
+# finds _PyRuntime among the files with a .PyRuntime section and reads its offsets
+$fn:"stack_py_find"(&mut StackSymbols s, int64 mem) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 k <- 0;
+    s.py_state <- 2;
+    $while (i < s.py_file.len()) {
+        m <- 0;
+        $while (m < s.start.len() as uint64) {
+            $if (s.file[m] == s.py_file[i]) {
+                $var: uint64 addr <- s.start[m] +% (s.py_vaddr[i] -% stack_sampler_vaddr(&*s, m, s.start[m]));
+                $var: $list[uint8] cookie <- [];
+                $if (stack_py_bytes(mem, addr, 8, &mut cookie) && probe_same(&cookie, "xdebugpy") && (stack_py_read(mem, addr + 8) >&s 16) == 0x030E && stack_py_read(mem, addr + 16) == 0) {
+                    k <- 1;
+                    $while (k < 81) { s.py_off[k] <- stack_py_read(mem, addr + 8 * k); k += 1; }
+                    s.py_runtime <- addr; s.py_state <- 1;
+                    $ret true;
+                }
+            }
+            m += 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+# the Python frames of the thread with system id tid, innermost first; false when it has none
+$fn:"stack_py_frames"(&StackSymbols s, int64 mem, uint64 tid, &mut $list[$list[uint8]] frames) -> bool {
+    $var: uint64 interp <- stack_py_read(mem, s.py_runtime + s.py_off[5]);
+    $var: uint64 interps <- 0;
+    $while (interp != 0 && interps < 64) {
+        $var: uint64 ts <- stack_py_read(mem, interp + s.py_off[9]);
+        $var: uint64 threads <- 0;
+        $while (ts != 0 && threads < 4096) {
+            $if (stack_py_read(mem, ts + s.py_off[28]) == tid) {
+                $var: uint64 frame <- stack_py_read(mem, ts + s.py_off[26]);
+                $var: uint64 depth <- 0;
+                $while (frame != 0 && depth < 256) {
+                    # the low bits of the executable are reference tag bits
+                    $var: uint64 code <- stack_py_read(mem, frame + s.py_off[33]) & 0xFFFFFFFFFFFFFFF8;
+                    $var: uint64 owner <- stack_py_read(mem, frame + s.py_off[36]) & 0xFF;
+                    $if (code != 0 && owner < 3) {
+                        $var: uint64 type <- stack_py_read(mem, code + s.py_off[51]);
+                        $var: $list[uint8] kind <- [];
+                        $if (stack_py_bytes(mem, stack_py_read(mem, type + s.py_off[53]), 5, &mut kind) && probe_same(&kind, "code\0")) {
+                            $var: $list[uint8] name <- [];
+                            $var: $list[uint8] table <- [];
+                            stack_py_str(s, mem, stack_py_read(mem, code + s.py_off[42]), &mut name);
+                            probe_text(&mut name, " (");
+                            stack_py_str(s, mem, stack_py_read(mem, code + s.py_off[40]), &mut name);
+                            $var: uint64 first <- stack_py_read(mem, code + s.py_off[44]) & 0xFFFFFFFF;
+                            $var: uint64 lt <- stack_py_read(mem, code + s.py_off[43]);
+                            $var: uint64 n <- stack_py_read(mem, lt + s.py_off[75]);
+                            $var: uint64 ip <- stack_py_read(mem, frame + s.py_off[34]);
+                            $var: uint64 line <- 0;
+                            $if (n < 1048576 && ip >= code + s.py_off[48] && stack_py_bytes(mem, lt + s.py_off[76], n, &mut table)) { line <- stack_py_line(&table, first, (ip - code - s.py_off[48]) // 2); }
+                            $if (line != 0) { name.push(':'); probe_u64(&mut name, line); }
+                            name.push(')');
+                            frames.push(name);
+                        }
+                    }
+                    frame <- stack_py_read(mem, frame + s.py_off[32]);
+                    depth += 1;
+                }
+                $ret frames.len() > 0;
+            }
+            ts <- stack_py_read(mem, ts + s.py_off[24]);
+            threads += 1;
+        }
+        interp <- stack_py_read(mem, interp + s.py_off[8]);
+        interps += 1;
+    }
+    $ret false;
+}

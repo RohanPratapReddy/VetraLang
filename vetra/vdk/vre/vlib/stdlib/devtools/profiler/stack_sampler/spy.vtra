@@ -1,6 +1,7 @@
 $lang: 6;
-# stack_sampler_spy.vtra : py-spy for native processes on x86_64 Linux: each thread is stopped with ptrace, its frame pointer chain is walked and the addresses are named from the ELF symbol tables.
-# A program built without frame pointers shows only the function it is in; a file without symbols shows as [file+0xoffset].
+# stack_sampler_spy.vtra : py-spy on x86_64 Linux: each thread is stopped with ptrace. A thread of a CPython 3.14 process shows its Python frames; any other
+# thread is unwound with the call frame tables of the mapped files (the frame pointer chain where there is none) and named from the ELF symbol tables.
+# A file without symbols shows as [file+0xoffset].
 #   stack_sampler_native_unwind(pid, tid, &mut addrs)                 innermost first
 #   stack_sampler_dump(pid, &mut out)                                 the stack of every thread now
 #   stack_sampler_sample(pid, rate_hz, duration_ms, &mut samples)     folded stacks with counts
@@ -10,6 +11,9 @@ $lang: 6;
 #   stack_sampler_render_viewer_json(&samples, &mut out)              speedscope "sampled" profile
 $import: ./errors;
 $import: ./target;
+$import: ./symbols;
+$import: ./unwind;
+$import: ./python;
 $import: ../probe;
 $import: ../../../../tools/tool_support/host_io::*;
 $import: ../../../../tools/tool_support/host_trace::*;
@@ -22,24 +26,6 @@ $struct:StackSamples {
     $list[uint64] counts;
     uint64 total;
 }
-# the executable mappings of a process and the function symbols of their files
-$struct:StackSymbols {
-    $list[uint64] start;
-    $list[uint64] end;
-    $list[uint64] offset;
-    $list[uint64] file;            # index into files
-    $list[$list[uint8]] files;
-    $list[uint64] loaded;          # 0 not yet read, 1 read
-    $list[uint64] sym_file;
-    $list[uint64] sym_value;
-    $list[uint64] sym_size;
-    $list[$list[uint8]] sym_name;
-    $list[uint64] load_file;       # PT_LOAD: file offset, address, size
-    $list[uint64] load_off;
-    $list[uint64] load_vaddr;
-    $list[uint64] load_size;
-}
-
 $fn:"stack_sampler_read_process_memory"(uint64 pid, uint64 addr, &[uint8] out) -> int64 {
     $var: $list[uint8] path <- [];
     $var: Arr[uint8:4096] chunk;
@@ -62,13 +48,6 @@ $fn:"stack_sampler_read_process_memory"(uint64 pid, uint64 addr, &[uint8] out) -
     $ret 0;
 }
 
-$fn:"stack_sampler_le"(&$list[uint8] d, uint64 at, uint64 n) -> uint64 {
-    $var: uint64 v <- 0;
-    $var: uint64 i <- n;
-    $if (at > d.len() as uint64 || n > d.len() as uint64 - at) { $ret 0; }
-    $while (i > 0) { i -= 1; v <- v * 256 + d[at + i] as uint64; }
-    $ret v;
-}
 # function symbols and loadable segments of a 64 bit little endian ELF file
 $fn:"stack_sampler_load_elf"(&mut StackSymbols s, uint64 f) -> void {
     $var: $list[uint8] d <- [];
@@ -100,6 +79,26 @@ $fn:"stack_sampler_load_elf"(&mut StackSymbols s, uint64 f) -> void {
         i += 1;
     }
     sh <- stack_sampler_le(&d, 40, 8); n <- stack_sampler_le(&d, 60, 2);
+    # .eh_frame for unwinding, .PyRuntime for CPython
+    $var: uint64 table <- stack_sampler_le(&d, sh + stack_sampler_le(&d, 62, 2) * stack_sampler_le(&d, 58, 2) + 24, 8);
+    i <- 0;
+    $while (i < n) {
+        at <- sh + i * stack_sampler_le(&d, 58, 2);
+        name <- table + stack_sampler_le(&d, at, 4);
+        $var: $list[uint8] title <- [];
+        $while (name < d.len() as uint64 && d[name] != 0 && title.len() < 32) { title.push(d[name]); name += 1; }
+        $if (probe_same(&title, ".eh_frame")) {
+            off <- stack_sampler_le(&d, at + 24, 8); size <- stack_sampler_le(&d, at + 32, 8);
+            $if (off <= d.len() as uint64 && size <= d.len() as uint64 - off) {
+                $var: uint64 first <- s.eh.len() as uint64;
+                j <- 0; $while (j < size) { s.eh.push(d[off + j]); j += 1; }
+                stack_eh_index(s, f, first, stack_sampler_le(&d, at + 16, 8));
+            }
+        } $elif (probe_same(&title, ".PyRuntime")) {
+            s.py_file.push(f); s.py_vaddr.push(stack_sampler_le(&d, at + 16, 8));
+        }
+        i += 1;
+    }
     # .symtab (2) when the file has one, else .dynsym (11)
     i <- 0; sec <- 0; kind <- 0;
     $while (i < n) {
@@ -160,11 +159,6 @@ $fn:"stack_sampler_load_maps"(uint64 pid, &mut StackSymbols s) -> int64 {
     }
     $ret 0;
 }
-$fn:"stack_sampler_mapping"(&StackSymbols s, uint64 addr, &uint64 at) -> bool {
-    $var: uint64 i <- 0;
-    $while (i < s.start.len()) { $if (addr >= s.start[i] && addr < s.end[i]) { *at <- i; $ret true; } i += 1; }
-    $ret false;
-}
 $fn:"stack_sampler_hex_text"(&mut $list[uint8] out, uint64 v) -> void {
     $var: uint64 d <- v % 16;
     $if (v >= 16) { stack_sampler_hex_text(out, v // 16); }
@@ -174,7 +168,6 @@ $fn:"stack_sampler_hex_text"(&mut $list[uint8] out, uint64 v) -> void {
 $fn:"stack_sampler_name"(&mut StackSymbols s, uint64 addr, &mut $list[uint8] out) -> void {
     $var: uint64 m <- 0;
     $var: uint64 f <- 0;
-    $var: uint64 off <- 0;
     $var: uint64 vaddr <- 0;
     $var: uint64 i <- 0;
     $var: uint64 best <- 0;
@@ -183,13 +176,7 @@ $fn:"stack_sampler_name"(&mut StackSymbols s, uint64 addr, &mut $list[uint8] out
     $if (!stack_sampler_mapping(s, addr, &m)) { probe_text(out, "[0x"); stack_sampler_hex_text(out, addr); out.push(']'); $ret; }
     f <- s.file[m];
     $if (s.loaded[f] == 0) { stack_sampler_load_elf(s, f); }
-    off <- addr - s.start[m] + s.offset[m];
-    vaddr <- off;
-    $while (i < s.load_file.len()) {
-        $if (s.load_file[i] == f && off >= s.load_off[i] && off - s.load_off[i] < s.load_size[i]) { vaddr <- off - s.load_off[i] + s.load_vaddr[i]; }
-        i += 1;
-    }
-    i <- 0;
+    vaddr <- stack_sampler_vaddr(&*s, m, addr);
     $while (i < s.sym_file.len()) {
         $if (s.sym_file[i] == f && s.sym_value[i] <= vaddr && (s.sym_size[i] == 0 || vaddr - s.sym_value[i] < s.sym_size[i])) {
             $if (!found || s.sym_value[i] > s.sym_value[best]) { best <- i; found <- true; }
@@ -203,23 +190,44 @@ $fn:"stack_sampler_name"(&mut StackSymbols s, uint64 addr, &mut $list[uint8] out
     i <- slash; $while (i < s.files[f].len() as uint64) { out.push(s.files[f][i]); i += 1; }
     probe_text(out, "+0x"); stack_sampler_hex_text(out, vaddr); out.push(']');
 }
-# the addresses of a stopped thread, innermost first
-$fn:"stack_sampler_walk"(&StackSymbols s, int64 mem, uint64 tid, &mut $list[uint64] addrs) -> bool {
+# the addresses of a stopped thread, innermost first: by the call frame tables, else by the frame pointer chain
+$fn:"stack_sampler_walk"(&mut StackSymbols s, int64 mem, uint64 tid, &mut $list[uint64] addrs) -> bool {
     $var: uint64 rip <- 0;
     $var: uint64 rbp <- 0;
     $var: uint64 rsp <- 0;
-    $var: uint64 next <- 0;
-    $var: uint64 ret <- 0;
+    $var: uint64 pc <- 0;
     $var: uint64 m <- 0;
+    $var: uint64 ret <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 cfa <- 0;
+    $var: uint64 base <- 0;
     $if (!htr_registers(tid, &rip, &rbp, &rsp)) { $ret false; }
     addrs.push(rip);
-    $if (rbp < rsp) { $ret true; }
-    $while ((addrs.len() as uint64) < STACK_SAMPLER_MAX_DEPTH && rbp != 0 && (rbp & 7) == 0) {
-        $if (!htr_read_u64(mem, rbp, &next) || !htr_read_u64(mem, rbp + 8, &ret)) { $break; }
-        $if (ret == 0 || !stack_sampler_mapping(s, ret - 1, &m)) { $break; }
-        addrs.push(ret - 1);
-        $if (next <= rbp) { $break; }
-        rbp <- next;
+    pc <- rip;
+    $while ((addrs.len() as uint64) < STACK_SAMPLER_MAX_DEPTH) {
+        $var: StackRules u;
+        $var: bool covered <- false;
+        $if (stack_sampler_mapping(&*s, pc, &m)) {
+            $var: uint64 f <- s.file[m];
+            $if (s.loaded[f] == 0) { stack_sampler_load_elf(s, f); }
+            covered <- stack_eh_rules(&*s, f, stack_sampler_vaddr(&*s, m, pc), &mut u);
+        }
+        $if (covered && u.ra_rule == 2) { $break; }        # the outermost frame
+        $if (covered && u.ra_rule == 1 && (u.cfa_reg == 6 || u.cfa_reg == 7)) {
+            base <- rsp;
+            $if (u.cfa_reg == 6) { base <- rbp; }
+            cfa <- base +% u.cfa_off;
+            $if (cfa <= rsp || !htr_read_u64(mem, cfa +% u.ra_off, &ret)) { $break; }
+            $if (u.rbp_rule == 1) { $if (!htr_read_u64(mem, cfa +% u.rbp_off, &rbp)) { $break; } }
+            rsp <- cfa;
+        } $else {
+            $if (rbp < rsp || (rbp & 7) != 0 || !htr_read_u64(mem, rbp, &next) || !htr_read_u64(mem, rbp + 8, &ret)) { $break; }
+            rsp <- rbp + 16;
+            rbp <- next;
+        }
+        $if (ret == 0 || !stack_sampler_mapping(&*s, ret - 1, &m)) { $break; }
+        pc <- ret - 1;
+        addrs.push(pc);
     }
     $ret true;
 }
@@ -247,7 +255,7 @@ $fn:"stack_sampler_mem_fd"(uint64 pid) -> int64 {
     $ret htr_open_memory(h_str_range(&path, 0, path.len() as uint64));
 }
 # one stack of one thread: false when the thread cannot be stopped
-$fn:"stack_sampler_grab"(&StackSymbols s, int64 mem, uint64 tid, &mut $list[uint64] addrs) -> bool {
+$fn:"stack_sampler_grab"(&mut StackSymbols s, int64 mem, uint64 tid, &mut $list[uint64] addrs) -> bool {
     $var: uint64 sig <- 0;
     $var: bool ok <- false;
     $if (!htr_stop(tid, &sig)) { $ret false; }
@@ -255,13 +263,36 @@ $fn:"stack_sampler_grab"(&StackSymbols s, int64 mem, uint64 tid, &mut $list[uint
     htr_resume(tid, sig);
     $ret ok;
 }
+# the frame names of one thread, innermost first: its Python frames when it runs CPython, else its native stack
+$fn:"stack_sampler_frame_names"(&mut StackSymbols s, int64 mem, uint64 tid, &mut $list[$list[uint8]] frames) -> bool {
+    $var: uint64 sig <- 0;
+    $var: uint64 j <- 0;
+    $var: bool python <- false;
+    $var: bool ok <- false;
+    $var: $list[uint64] addrs <- [];
+    # the files have to be read to know whether there is a CPython runtime among them
+    $while (s.py_state == 0 && j < s.files.len() as uint64) { $if (s.loaded[j] == 0) { stack_sampler_load_elf(s, j); } j += 1; }
+    $if (s.py_state == 0) { stack_py_find(s, mem); }
+    $if (!htr_stop(tid, &sig)) { $ret false; }
+    $if (s.py_state == 1) { python <- stack_py_frames(&*s, mem, tid, frames); }
+    $if (!python) { ok <- stack_sampler_walk(s, mem, tid, &mut addrs); }
+    htr_resume(tid, sig);
+    j <- 0;
+    $while (j < addrs.len() as uint64) {
+        $var: $list[uint8] name <- [];
+        stack_sampler_name(s, addrs[j], &mut name);
+        frames.push(name);
+        j += 1;
+    }
+    $ret python || ok;
+}
 $fn:"stack_sampler_native_unwind"(uint64 pid, uint64 tid, &mut $list[uint64] addrs) -> int64 {
     $var: StackSymbols s;
     $var: int64 st <- stack_sampler_load_maps(pid, &mut s);
     $if (st != 0) { $ret st; }
     $var: int64 mem <- stack_sampler_mem_fd(pid);
     $if (mem < 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
-    $var: bool ok <- stack_sampler_grab(&s, mem, tid, addrs);
+    $var: bool ok <- stack_sampler_grab(&mut s, mem, tid, addrs);
     htr_close(mem);
     $if (!ok) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
     $ret 0;
@@ -278,11 +309,11 @@ $fn:"stack_sampler_dump"(uint64 pid, &mut $list[uint8] out) -> int64 {
     $var: int64 mem <- stack_sampler_mem_fd(pid);
     $if (mem < 0) { $ret ERR_STACK_SAMPLER_INVALID_ARGUMENT; }
     $while (i < tids.len() as uint64) {
-        $var: $list[uint64] addrs <- [];
-        $if (stack_sampler_grab(&s, mem, tids[i], &mut addrs)) {
+        $var: $list[$list[uint8]] frames <- [];
+        $if (stack_sampler_frame_names(&mut s, mem, tids[i], &mut frames)) {
             probe_text(out, "Thread "); probe_u64(out, tids[i]); out.push(10);
             j <- 0;
-            $while (j < addrs.len() as uint64) { probe_text(out, "    "); stack_sampler_name(&mut s, addrs[j], out); out.push(10); j += 1; }
+            $while (j < frames.len() as uint64) { probe_text(out, "    "); probe_bytes(out, &frames[j]); out.push(10); j += 1; }
             got += 1;
         }
         i += 1;
@@ -319,11 +350,16 @@ $fn:"stack_sampler_sample"(uint64 pid, uint64 rate_hz, uint64 duration_ms, &mut 
         $if (!stack_sampler_threads(pid, &mut tids)) { $break; }
         i <- 0;
         $while (i < tids.len() as uint64) {
-            $var: $list[uint64] addrs <- [];
+            $var: $list[$list[uint8]] frames <- [];
             $var: $list[uint8] folded <- [];
-            $if (stack_sampler_grab(&s, mem, tids[i], &mut addrs)) {
-                j <- addrs.len() as uint64;
-                $while (j > 0) { j -= 1; stack_sampler_name(&mut s, addrs[j], &mut folded); $if (j > 0) { folded.push(';'); } }
+            $if (stack_sampler_frame_names(&mut s, mem, tids[i], &mut frames)) {
+                j <- frames.len() as uint64;
+                $while (j > 0) {
+                    j -= 1;
+                    $var: uint64 c <- 0;
+                    $while (c < frames[j].len() as uint64) { $if (frames[j][c] == ';') { folded.push(':'); } $else { folded.push(frames[j][c]); } c += 1; }
+                    $if (j > 0) { folded.push(';'); }
+                }
                 stack_sampler_add(r, &folded, 1);
                 got += 1;
             }

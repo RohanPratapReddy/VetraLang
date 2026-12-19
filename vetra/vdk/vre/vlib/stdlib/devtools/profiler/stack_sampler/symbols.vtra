@@ -1,0 +1,53 @@
+$lang: 6;
+# stack_sampler_symbols.vtra : what the sampler knows about the files mapped into a process: symbols, loadable segments, call frame tables and the CPython runtime.
+$struct:StackSymbols {
+    $list[uint64] start;
+    $list[uint64] end;
+    $list[uint64] offset;
+    $list[uint64] file;            # index into files
+    $list[$list[uint8]] files;
+    $list[uint64] loaded;          # 0 not yet read, 1 read
+    $list[uint64] sym_file;
+    $list[uint64] sym_value;
+    $list[uint64] sym_size;
+    $list[$list[uint8]] sym_name;
+    $list[uint64] load_file;       # PT_LOAD: file offset, address, size
+    $list[uint64] load_off;
+    $list[uint64] load_vaddr;
+    $list[uint64] load_size;
+    $list[uint8] eh;               # the .eh_frame sections of all files, one after another
+    $list[uint64] fde_file;
+    $list[uint64] fde_start;       # first address covered (as in the file)
+    $list[uint64] fde_len;
+    $list[uint64] fde_at;          # offset of the entry in eh
+    $list[uint64] fde_cie;         # offset of its CIE in eh
+    $list[uint64] py_file;         # files with a .PyRuntime section
+    $list[uint64] py_vaddr;
+    uint64 py_state;               # 0 not looked for, 1 found, 2 none
+    uint64 py_runtime;             # address of _PyRuntime in the process
+    Arr[uint64:82] py_off;         # _Py_DebugOffsets
+}
+$fn:"stack_sampler_le"(&$list[uint8] d, uint64 at, uint64 n) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- n;
+    $if (at > d.len() as uint64 || n > d.len() as uint64 - at) { $ret 0; }
+    $while (i > 0) { i -= 1; v <- v * 256 + d[at + i] as uint64; }
+    $ret v;
+}
+$fn:"stack_sampler_mapping"(&StackSymbols s, uint64 addr, &uint64 at) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < s.start.len()) { $if (addr >= s.start[i] && addr < s.end[i]) { *at <- i; $ret true; } i += 1; }
+    $ret false;
+}
+# the address as the file of mapping m numbers it
+$fn:"stack_sampler_vaddr"(&StackSymbols s, uint64 m, uint64 addr) -> uint64 {
+    $var: uint64 f <- s.file[m];
+    $var: uint64 off <- addr - s.start[m] + s.offset[m];
+    $var: uint64 vaddr <- off;
+    $var: uint64 i <- 0;
+    $while (i < s.load_file.len()) {
+        $if (s.load_file[i] == f && off >= s.load_off[i] && off - s.load_off[i] < s.load_size[i]) { vaddr <- off - s.load_off[i] + s.load_vaddr[i]; }
+        i += 1;
+    }
+    $ret vaddr;
+}

@@ -1,0 +1,214 @@
+$lang: 6;
+# stack_sampler_unwind.vtra : DWARF call frame information (.eh_frame), so a stack can be walked through code built without frame pointers. x86_64 register
+# numbers: rbp 6, rsp 7, return address 16. Signed values are kept in two's complement uint64. A rule given as a DWARF expression is not evaluated; the
+# caller then falls back to the frame pointer chain.
+$import: ./symbols;
+
+$struct:StackEh {
+    uint64 at;            # read position in eh
+    uint64 end;
+    bool bad;
+}
+$struct:StackCie {
+    uint64 code_align;
+    uint64 data_align;    # signed
+    uint64 ra_reg;
+    uint64 encoding;      # of the addresses in its FDEs
+    bool augmented;
+    uint64 code_at;       # its initial instructions
+    uint64 code_end;
+}
+$struct:StackRules {
+    uint64 cfa_reg;       # 0 unknown
+    uint64 cfa_off;
+    uint64 rbp_rule;      # 0 unchanged, 1 saved at CFA + rbp_off, 2 not recoverable
+    uint64 rbp_off;
+    uint64 ra_rule;
+    uint64 ra_off;
+}
+
+$fn:"stack_eh_u8"(&StackSymbols s, &mut StackEh r) -> uint64 {
+    $if (r.at >= r.end || r.at >= s.eh.len() as uint64) { r.bad <- true; $ret 0; }
+    r.at <- r.at + 1;
+    $ret s.eh[r.at - 1] as uint64;
+}
+$fn:"stack_eh_fixed"(&StackSymbols s, &mut StackEh r, uint64 n) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- v | (stack_eh_u8(s, r) <&s (8 * i)); i += 1; }
+    $ret v;
+}
+$fn:"stack_eh_leb"(&StackSymbols s, &mut StackEh r, bool signed) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 shift <- 0;
+    $var: uint64 b <- 128;
+    $while ((b & 128) != 0 && !r.bad && shift < 64) {
+        b <- stack_eh_u8(s, r);
+        v <- v | ((b & 127) <&s shift);
+        shift += 7;
+    }
+    $if (signed && (b & 64) != 0 && shift < 64) { v <- v | (0xFFFFFFFFFFFFFFFF <&s shift); }
+    $ret v;
+}
+# a pointer in the encoding enc; `base` is the address of the start of the section of this file, `first` its offset in eh
+$fn:"stack_eh_pointer"(&StackSymbols s, &mut StackEh r, uint64 enc, uint64 base, uint64 first) -> uint64 {
+    $var: uint64 here <- base +% (r.at - first);
+    $var: uint64 form <- enc & 15;
+    $var: uint64 v <- 0;
+    $if (form == 0 || form == 4 || form == 12) { v <- stack_eh_fixed(s, r, 8); }
+    $elif (form == 1) { v <- stack_eh_leb(s, r, false); }
+    $elif (form == 9) { v <- stack_eh_leb(s, r, true); }
+    $elif (form == 2) { v <- stack_eh_fixed(s, r, 2); }
+    $elif (form == 3) { v <- stack_eh_fixed(s, r, 4); }
+    $elif (form == 10) { v <- stack_eh_fixed(s, r, 2); $if (v >= 0x8000) { v <- v | 0xFFFFFFFFFFFF0000; } }
+    $elif (form == 11) { v <- stack_eh_fixed(s, r, 4); $if (v >= 0x80000000) { v <- v | 0xFFFFFFFF00000000; } }
+    $else { r.bad <- true; }
+    $if ((enc & 0x70) == 0x10) { v <- v +% here; }
+    $elif ((enc & 0x70) != 0) { r.bad <- true; }
+    $ret v;
+}
+$fn:"stack_eh_cie"(&StackSymbols s, uint64 at, uint64 base, uint64 first, &mut StackCie c) -> bool {
+    $var: StackEh r;
+    r.at <- at; r.end <- s.eh.len() as uint64; r.bad <- false;
+    $var: uint64 len <- stack_eh_fixed(s, &mut r, 4);
+    $if (len == 0 || len == 0xFFFFFFFF) { $ret false; }
+    r.end <- r.at + len;
+    $if (stack_eh_fixed(s, &mut r, 4) != 0) { $ret false; }
+    $var: uint64 version <- stack_eh_u8(s, &mut r);
+    $var: uint64 aug <- r.at;
+    $while (stack_eh_u8(s, &mut r) != 0 && !r.bad) { }
+    $var: uint64 aug_end <- r.at - 1;
+    $if (version >= 4) { stack_eh_fixed(s, &mut r, 2); }
+    c.code_align <- stack_eh_leb(s, &mut r, false);
+    c.data_align <- stack_eh_leb(s, &mut r, true);
+    $if (version == 1) { c.ra_reg <- stack_eh_u8(s, &mut r); } $else { c.ra_reg <- stack_eh_leb(s, &mut r, false); }
+    c.encoding <- 0;
+    c.augmented <- false;
+    $if (aug < aug_end && s.eh[aug] == 'z') {
+        c.augmented <- true;
+        $var: uint64 n <- stack_eh_leb(s, &mut r, false);
+        $var: uint64 data_end <- r.at + n;
+        $var: uint64 k <- aug + 1;
+        $while (k < aug_end) {
+            $if (s.eh[k] == 'R') { c.encoding <- stack_eh_u8(s, &mut r); }
+            $elif (s.eh[k] == 'L') { stack_eh_u8(s, &mut r); }
+            $elif (s.eh[k] == 'P') { $var: uint64 e <- stack_eh_u8(s, &mut r); stack_eh_pointer(s, &mut r, e & 0x0F, base, first); }
+            k += 1;
+        }
+        r.at <- data_end;
+    }
+    c.code_at <- r.at; c.code_end <- r.end;
+    $ret !r.bad;
+}
+# the FDEs of the section of file f that was appended to eh at `first` and is loaded at address `base`
+$fn:"stack_eh_index"(&mut StackSymbols s, uint64 f, uint64 first, uint64 base) -> void {
+    $var: uint64 at <- first;
+    $var: uint64 last_cie <- 0xFFFFFFFFFFFFFFFF;
+    $var: StackCie c;
+    $while (at + 8 <= s.eh.len() as uint64) {
+        $var: StackEh r;
+        r.at <- at; r.end <- s.eh.len() as uint64; r.bad <- false;
+        $var: uint64 len <- stack_eh_fixed(&*s, &mut r, 4);
+        $if (len == 0 || len == 0xFFFFFFFF || len > s.eh.len() as uint64 - r.at) { $break; }
+        $var: uint64 next <- r.at + len;
+        $var: uint64 id_at <- r.at;
+        $var: uint64 id <- stack_eh_fixed(&*s, &mut r, 4);
+        $if (id != 0 && id <= id_at - first) {
+            $var: uint64 cie <- id_at - id;
+            $if (cie != last_cie) { $if (stack_eh_cie(&*s, cie, base, first, &mut c)) { last_cie <- cie; } $else { last_cie <- 0xFFFFFFFFFFFFFFFF; } }
+            $if (cie == last_cie) {
+                r.end <- next;
+                $var: uint64 begin <- stack_eh_pointer(&*s, &mut r, c.encoding, base, first);
+                $var: uint64 range <- stack_eh_pointer(&*s, &mut r, c.encoding & 0x0F, base, first);
+                $if (!r.bad) { s.fde_file.push(f); s.fde_start.push(begin); s.fde_len.push(range); s.fde_at.push(at); s.fde_cie.push(cie); }
+            }
+        }
+        at <- next;
+    }
+}
+$fn:"stack_eh_set"(&mut StackRules u, uint64 reg, uint64 rule, uint64 off, uint64 ra_reg) -> void {
+    $if (reg == 6) { u.rbp_rule <- rule; u.rbp_off <- off; }
+    $elif (reg == ra_reg) { u.ra_rule <- rule; u.ra_off <- off; }
+}
+# runs the instructions of [from, to) while the location is at or below pc; initial holds the rules of the CIE for DW_CFA_restore
+$fn:"stack_eh_run"(&StackSymbols s, uint64 from, uint64 to, &StackCie c, uint64 base, uint64 first, uint64 loc, uint64 pc, &StackRules initial, &mut StackRules u) -> bool {
+    $var: Arr[uint64:48] saved;
+    $var: uint64 depth <- 0;
+    $var: StackEh r;
+    r.at <- from; r.end <- to; r.bad <- false;
+    $while (r.at < to && !r.bad) {
+        $var: uint64 op <- stack_eh_u8(s, &mut r);
+        $var: uint64 high <- op >&s 6;
+        $var: uint64 reg <- op & 63;
+        $var: uint64 n <- 0;
+        $var: bool moved <- false;
+        $if (high == 1) { loc <- loc +% reg *% c.code_align; moved <- true; }
+        $elif (high == 2) { n <- stack_eh_leb(s, &mut r, false); stack_eh_set(u, reg, 1, n *% c.data_align, c.ra_reg); }
+        $elif (high == 3) {
+            $if (reg == 6) { u.rbp_rule <- initial.rbp_rule; u.rbp_off <- initial.rbp_off; }
+            $elif (reg == c.ra_reg) { u.ra_rule <- initial.ra_rule; u.ra_off <- initial.ra_off; }
+        }
+        $elif (op == 0) { }
+        $elif (op == 1) { loc <- stack_eh_pointer(s, &mut r, c.encoding, base, first); moved <- true; }
+        $elif (op >= 2 && op <= 4) { $var: uint64 width <- 1; $if (op == 3) { width <- 2; } $elif (op == 4) { width <- 4; } loc <- loc +% stack_eh_fixed(s, &mut r, width) *% c.code_align; moved <- true; }
+        $elif (op == 5) { reg <- stack_eh_leb(s, &mut r, false); n <- stack_eh_leb(s, &mut r, false); stack_eh_set(u, reg, 1, n *% c.data_align, c.ra_reg); }
+        $elif (op == 6) {
+            reg <- stack_eh_leb(s, &mut r, false);
+            $if (reg == 6) { u.rbp_rule <- initial.rbp_rule; u.rbp_off <- initial.rbp_off; }
+        }
+        $elif (op == 7 || op == 8) { reg <- stack_eh_leb(s, &mut r, false); $var: uint64 rule <- 0; $if (op == 7) { rule <- 2; } stack_eh_set(u, reg, rule, 0, c.ra_reg); }
+        $elif (op == 9) { reg <- stack_eh_leb(s, &mut r, false); stack_eh_leb(s, &mut r, false); stack_eh_set(u, reg, 2, 0, c.ra_reg); }
+        $elif (op == 10) {
+            $if (depth == 8) { $ret false; }
+            saved[depth * 6] <- u.cfa_reg; saved[depth * 6 + 1] <- u.cfa_off; saved[depth * 6 + 2] <- u.rbp_rule;
+            saved[depth * 6 + 3] <- u.rbp_off; saved[depth * 6 + 4] <- u.ra_rule; saved[depth * 6 + 5] <- u.ra_off;
+            depth += 1;
+        }
+        $elif (op == 11) {
+            $if (depth == 0) { $ret false; }
+            depth -= 1;
+            u.cfa_reg <- saved[depth * 6]; u.cfa_off <- saved[depth * 6 + 1]; u.rbp_rule <- saved[depth * 6 + 2];
+            u.rbp_off <- saved[depth * 6 + 3]; u.ra_rule <- saved[depth * 6 + 4]; u.ra_off <- saved[depth * 6 + 5];
+        }
+        $elif (op == 12) { u.cfa_reg <- stack_eh_leb(s, &mut r, false); u.cfa_off <- stack_eh_leb(s, &mut r, false); }
+        $elif (op == 13) { u.cfa_reg <- stack_eh_leb(s, &mut r, false); }
+        $elif (op == 14) { u.cfa_off <- stack_eh_leb(s, &mut r, false); }
+        $elif (op == 15) { u.cfa_reg <- 0; n <- stack_eh_leb(s, &mut r, false); r.at <- r.at + n; }
+        $elif (op == 16 || op == 22) { reg <- stack_eh_leb(s, &mut r, false); n <- stack_eh_leb(s, &mut r, false); r.at <- r.at + n; stack_eh_set(u, reg, 2, 0, c.ra_reg); }
+        $elif (op == 17) { reg <- stack_eh_leb(s, &mut r, false); n <- stack_eh_leb(s, &mut r, true); stack_eh_set(u, reg, 1, n *% c.data_align, c.ra_reg); }
+        $elif (op == 18) { u.cfa_reg <- stack_eh_leb(s, &mut r, false); u.cfa_off <- stack_eh_leb(s, &mut r, true) *% c.data_align; }
+        $elif (op == 19) { u.cfa_off <- stack_eh_leb(s, &mut r, true) *% c.data_align; }
+        $elif (op == 20 || op == 21) { reg <- stack_eh_leb(s, &mut r, false); stack_eh_leb(s, &mut r, op == 21); stack_eh_set(u, reg, 2, 0, c.ra_reg); }
+        $elif (op == 46) { stack_eh_leb(s, &mut r, false); }
+        $else { $ret false; }
+        $if (moved && loc > pc) { $break; }
+    }
+    $ret !r.bad;
+}
+# the rules in force at address pc of file f; false when no table covers it
+$fn:"stack_eh_rules"(&StackSymbols s, uint64 f, uint64 pc, &mut StackRules u) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 first <- 0;
+    $while (i < s.fde_file.len()) {
+        $if (s.fde_file[i] == f && pc >= s.fde_start[i] && pc - s.fde_start[i] < s.fde_len[i]) { $break; }
+        i += 1;
+    }
+    $if (i == s.fde_file.len() as uint64) { $ret false; }
+    # pc relative pointers were resolved when the index was built; only DW_CFA_set_loc would need the section address again
+    $var: StackCie c;
+    $if (!stack_eh_cie(s, s.fde_cie[i], 0, first, &mut c)) { $ret false; }
+    $var: StackEh r;
+    r.at <- s.fde_at[i]; r.end <- s.eh.len() as uint64; r.bad <- false;
+    $var: uint64 len <- stack_eh_fixed(s, &mut r, 4);
+    $var: uint64 end <- r.at + len;
+    r.end <- end;
+    stack_eh_fixed(s, &mut r, 4);
+    stack_eh_pointer(s, &mut r, c.encoding & 0x0F, 0, first);
+    stack_eh_pointer(s, &mut r, c.encoding & 0x0F, 0, first);
+    $if (c.augmented) { $var: uint64 n <- stack_eh_leb(s, &mut r, false); r.at <- r.at + n; }
+    u.cfa_reg <- 0; u.cfa_off <- 0; u.rbp_rule <- 0; u.rbp_off <- 0; u.ra_rule <- 0; u.ra_off <- 0;
+    $var: StackRules initial;
+    $if (!stack_eh_run(s, c.code_at, c.code_end, &c, 0, first, s.fde_start[i], 0xFFFFFFFFFFFFFFFF, &initial, u)) { $ret false; }
+    initial.rbp_rule <- u.rbp_rule; initial.rbp_off <- u.rbp_off; initial.ra_rule <- u.ra_rule; initial.ra_off <- u.ra_off;
+    $ret !r.bad && stack_eh_run(s, r.at, end, &c, 0, first, s.fde_start[i], pc, &initial, u);
+}
