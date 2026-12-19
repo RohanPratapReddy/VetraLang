@@ -1,0 +1,245 @@
+$lang: 6;
+# resolver.vtra : a DNS stub resolver over the wire format of dns.vtra.
+#   net_lookup(host, &NetAddrList out, timeout_ms) -> int64    an address literal, localhost, /etc/hosts, else A and AAAA queries to the name servers;
+#         the addresses come IPv6 and IPv4 in turn, ready for net_connect_any
+#   net_dns_config_parse(text, &NetDnsConfig)       nameserver, search and domain lines of resolv.conf
+#   net_dns_set_server(address, port)               replaces the name servers of /etc/resolv.conf (port 53 there); net_dns_use_system() restores them
+# Queries go over UDP, over TCP when an answer is truncated; each server is asked twice. The answer must repeat the id and the question, CNAME chains in the
+# answer are followed. A name with no dot is tried with the search domains first. Answers are not cached and not validated (DNSSEC: dns_security.vtra).
+$import: ./common;
+$import: ./bytes;
+$import: ./ip;
+$import: ./dns;
+$import: ./socket/core;
+$import: ./socket/constants;
+$import: ../../../_base/os/services;
+
+$struct: NetDnsConfig {
+    NetAddrList servers;
+    Arr[uint64:8] port;
+    Arr[uint8:256] search;        # domains separated by one space
+    uint64 search_len;
+}
+$static: NetDnsConfig net_dns_config;
+$static: Arr[uint64:1] net_dns_loaded;        # 0 not yet, 1 from resolv.conf, 2 set by the program
+
+$fn:"net_dns_config_parse"(&[uint8] text, &NetDnsConfig c) {
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 family <- 0;
+    $var: Arr[uint8:16] a;
+    c.servers.count <- 0; c.search_len <- 0;
+    $while (ls < text.len()) {
+        le <- ls;
+        $while (le < text.len() && text[le] != 10) { le += 1; }
+        $var: &[uint8] line <- net_trim(text[ls:le]);
+        i <- 0;
+        $while (i < line.len() && line[i] != ' ' && line[i] != 9) { i += 1; }
+        $var: &[uint8] word <- line[0:i];
+        $while (i < line.len() && (line[i] == ' ' || line[i] == 9)) { i += 1; }
+        $if (net_eq(word, "nameserver") && c.servers.count < NET_ADDR_MAX) {
+            j <- i; $while (j < line.len() && line[j] != ' ' && line[j] != 9) { j += 1; }
+            $if (net_ip_parse(line[i:j], a[0:16], &family) == 0) {
+                $var: uint64 before <- c.servers.count;
+                $if (family == 4) { net_addr_add(&c.servers, AF_INET, a[0:16]); } $else { net_addr_add(&c.servers, AF_INET6, a[0:16]); }
+                $if (c.servers.count > before) { c.port[before] <- 53; }
+            }
+        } $elif (net_eq(word, "search") || net_eq(word, "domain")) {
+            # the last of these lines counts
+            c.search_len <- 0;
+            $while (i < line.len() && c.search_len < 256) {
+                $if (line[i] == 9) { c.search[c.search_len] <- ' '; } $else { c.search[c.search_len] <- line[i]; }
+                c.search_len += 1; i += 1;
+            }
+        }
+        ls <- le + 1;
+    }
+    $ret;
+}
+$fn:"net_dns_use_system"() { net_dns_loaded[0] <- 0; $ret; }
+$fn:"net_dns_set_server"(&[uint8] address, uint64 port) -> int64 {
+    $var: Arr[uint8:16] a;
+    $var: uint64 family <- 0;
+    $if (net_ip_parse(address, a[0:16], &family) != 0 || port == 0 || port > 65535) { $ret ERR_NET_INVALID_ARGUMENT; }
+    net_dns_config.servers.count <- 0; net_dns_config.search_len <- 0;
+    $if (family == 4) { net_addr_add(&net_dns_config.servers, AF_INET, a[0:16]); } $else { net_addr_add(&net_dns_config.servers, AF_INET6, a[0:16]); }
+    net_dns_config.port[0] <- port;
+    net_dns_loaded[0] <- 2;
+    $ret 0;
+}
+$fn:"net_dns_load"() {
+    $var: Arr[uint8:4096] file;
+    $var: uint64 len <- 0;
+    $var: int64 n <- 0;
+    $if (net_dns_loaded[0] != 0) { $ret; }
+    $var: int64 fd <- os_sys_open("/etc/resolv.conf\0", 0, 0);
+    $if (fd >= 0) {
+        $loop { n <- os_sys_read(fd, file[len:4096]); $if (n <= 0) { $break; } len += n as uint64; $if (len >= 4096) { $break; } }
+        os_sys_close(fd);
+    }
+    net_dns_config_parse(file[0:len], &net_dns_config);
+    # the resolver of this machine when no server is named
+    $if (net_dns_config.servers.count == 0) {
+        $var: Arr[uint8:16] a;
+        a[0] <- 127; a[1] <- 0; a[2] <- 0; a[3] <- 1;
+        net_addr_add(&net_dns_config.servers, AF_INET, a[0:16]);
+        net_dns_config.port[0] <- 53;
+    }
+    net_dns_loaded[0] <- 1;
+    $ret;
+}
+
+# one exchange with one server: the response in reply[0:*got]
+$fn:"net_dns_exchange"(uint64 server, &[uint8] query, &[uint8] reply, &uint64 got, bool tcp, int64 timeout_ms) -> int64 {
+    $var: NetSocket s;
+    $var: Arr[uint8:514] framed;
+    $var: uint64 family <- net_dns_config.servers.family[server];
+    $var: uint64 port <- net_dns_config.port[server];
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 have <- 0;
+    $var: uint64 want <- 0;
+    $var: uint64 kind <- SOCK_DGRAM;
+    $if (tcp) { kind <- SOCK_STREAM; }
+    $var: int64 st <- net_socket_open(&s, family, kind);
+    $if (st != 0) { $ret st; }
+    st <- net_socket_connect_timeout(&s, family, net_dns_config.servers.bytes[16 * server:16 * server + 16], port, timeout_ms);
+    $if (st != 0) { net_socket_close(&s); $ret st; }
+    $if (!tcp) {
+        st <- net_socket_send_all(&s, query, timeout_ms);
+        # datagrams that do not carry the id of this query are not its answer
+        $var: int64 deadline <- net_monotonic_ms() + timeout_ms;
+        $while (st == 0) {
+            $var: int64 left <- deadline - net_monotonic_ms();
+            $if (left <= 0) { st <- ERR_NET_TIMED_OUT; $break; }
+            st <- net_socket_recv_timeout(&s, reply, &n, left);
+            $if (st == 0 && n >= 12 && reply[0] == query[0] && reply[1] == query[1]) { *got <- n; $break; }
+        }
+    } $else {
+        framed[0] <- ((query.len() >&s 8) & 255) as uint8; framed[1] <- (query.len() & 255) as uint8;
+        $while (i < query.len()) { framed[2 + i] <- query[i]; i += 1; }
+        st <- net_socket_send_all(&s, framed[0:2 + query.len()], timeout_ms);
+        $var: Arr[uint8:2] head;
+        $while (st == 0 && have < 2) { st <- net_socket_recv_timeout(&s, head[have:2], &n, timeout_ms); $if (st == 0 && n == 0) { st <- ERR_NET_UNEXPECTED_EOF; } have += n; }
+        $if (st == 0) {
+            want <- (head[0] as uint64) * 256 + head[1] as uint64;
+            $if (want < 12 || want > reply.len()) { st <- ERR_NET_DNS_BAD_RESPONSE; }
+        }
+        have <- 0;
+        $while (st == 0 && have < want) { st <- net_socket_recv_timeout(&s, reply[have:want], &n, timeout_ms); $if (st == 0 && n == 0) { st <- ERR_NET_UNEXPECTED_EOF; } have += n; }
+        $if (st == 0) { *got <- want; }
+    }
+    net_socket_close(&s);
+    $ret st;
+}
+
+# the addresses of type qtype for name, added to out
+$fn:"net_dns_addresses"(&[uint8] msg, &[uint8] name, uint64 qtype, &NetAddrList out) -> int64 {
+    $var: Arr[uint8:256] target;
+    $var: Arr[uint8:256] owner;
+    $var: Arr[uint64:4] counts;
+    $var: DnsRr rr;
+    $var: uint64 id <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 tl <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 off <- 12;
+    $var: uint64 next <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 answers <- 0;
+    $var: uint64 end <- name.len();
+    $var: int64 st <- net_dns_response_open(msg, &id, &flags, counts[0:4]);
+    $if (st != 0) { $ret st; }
+    $if (end > 0 && name[end - 1] == '.') { end -= 1; }
+    # the question must be the one asked
+    $if (counts[0] != 1 || net_dns_name_decode(msg, 12, owner[0:256], &ol, &next) != 0 || !net_ieq(owner[0:ol], name[0:end]) || next + 4 > msg.len()
+        || (msg[next] as uint64) * 256 + msg[next + 1] as uint64 != qtype) { $ret ERR_NET_DNS_BAD_RESPONSE; }
+    off <- next + 4;
+    $while (i < end) { target[i] <- name[i]; i += 1; }
+    tl <- end;
+    i <- 0;
+    $while (i < counts[1]) {
+        st <- net_dns_next_rr(msg, off, owner[0:256], &ol, &rr, &next);
+        $if (st != 0) { $ret st; }
+        $if (rr.rclass == DNS_CLASS_IN && net_ieq(owner[0:ol], target[0:tl])) {
+            $if (rr.rtype == DNS_TYPE_CNAME) {
+                $var: uint64 after <- 0;
+                $if (net_dns_name_decode(msg, rr.rdoff, target[0:256], &tl, &after) != 0) { $ret ERR_NET_DNS_BAD_RESPONSE; }
+            } $elif (rr.rtype == qtype && qtype == DNS_TYPE_A && rr.rdlen == 4) {
+                net_addr_add(out, AF_INET, msg[rr.rdoff:rr.rdoff + 4]); answers += 1;
+            } $elif (rr.rtype == qtype && qtype == DNS_TYPE_AAAA && rr.rdlen == 16) {
+                net_addr_add(out, AF_INET6, msg[rr.rdoff:rr.rdoff + 16]); answers += 1;
+            }
+        }
+        off <- next;
+        i += 1;
+    }
+    $if (answers == 0) { $ret ERR_NET_DNS_RESOLVE_FAILED; }
+    $ret 0;
+}
+$fn:"net_dns_query"(&[uint8] name, uint64 qtype, &NetAddrList out, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:512] query;
+    $var: Arr[uint8:4096] reply;
+    $var: Arr[uint8:2] rnd;
+    $var: uint64 ql <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 attempt <- 0;
+    $var: int64 st <- 0;
+    $var: int64 last <- ERR_NET_DNS_RESOLVE_FAILED;
+    $var: int64 each <- timeout_ms;
+    $if (each > 2000) { each <- 2000; }
+    $if (os_sys_getrandom(rnd[0:2], 0) != 2) { $ret ERR_NET_DNS_RESOLVE_FAILED; }
+    $if (net_dns_query_build((rnd[0] as uint64) * 256 + rnd[1] as uint64, name, qtype, true, query[0:512], &ql) != 0) { $ret ERR_NET_ADDR_PARSE; }
+    $while (attempt < 2 * net_dns_config.servers.count) {
+        $var: uint64 server <- attempt % net_dns_config.servers.count;
+        attempt += 1;
+        st <- net_dns_exchange(server, query[0:ql], reply[0:4096], &got, false, each);
+        $if (st == 0) {
+            st <- net_dns_addresses(reply[0:got], name, qtype, out);
+            $if (st == ERR_NET_DNS_TRUNCATED) {
+                st <- net_dns_exchange(server, query[0:ql], reply[0:4096], &got, true, each);
+                $if (st == 0) { st <- net_dns_addresses(reply[0:got], name, qtype, out); }
+            }
+            # an authoritative no is final
+            $if (st == 0 || st == ERR_NET_DNS_NXDOMAIN || st == ERR_NET_DNS_RESOLVE_FAILED) { $ret st; }
+        }
+        last <- st;
+    }
+    $ret last;
+}
+$fn:"net_dns_both"(&[uint8] name, &NetAddrList out, int64 timeout_ms) -> int64 {
+    $var: NetAddrList found;
+    found.count <- 0;
+    $var: int64 six <- net_dns_query(name, DNS_TYPE_AAAA, &found, timeout_ms);
+    $var: int64 four <- net_dns_query(name, DNS_TYPE_A, &found, timeout_ms);
+    $if (found.count == 0) { $if (four != 0) { $ret four; } $ret six; }
+    net_addr_interleave(&found, out);
+    $ret 0;
+}
+$fn:"net_lookup"(&[uint8] host, &NetAddrList out, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:16] a;
+    $var: Arr[uint8:512] full;
+    $var: uint64 family <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: bool dotted <- false;
+    out.count <- 0;
+    $if (net_resolve_address(host, a[0:16], &family) == 0) { net_addr_add(out, family, a[0:16]); $ret 0; }
+    $if (!net_dns_name_valid(host)) { $ret ERR_NET_ADDR_PARSE; }
+    net_dns_load();
+    $while (i < host.len()) { $if (host[i] == '.') { dotted <- true; } i += 1; }
+    $while (!dotted && at < net_dns_config.search_len) {
+        n <- 0;
+        $while (n < host.len()) { full[n] <- host[n]; n += 1; }
+        full[n] <- '.'; n += 1;
+        $while (at < net_dns_config.search_len && net_dns_config.search[at] == ' ') { at += 1; }
+        $var: uint64 start <- at;
+        $while (at < net_dns_config.search_len && net_dns_config.search[at] != ' ' && n < 511) { full[n] <- net_dns_config.search[at]; n += 1; at += 1; }
+        $if (at > start && net_dns_both(full[0:n], out, timeout_ms) == 0) { $ret 0; }
+        $if (n >= 511) { $break; }
+    }
+    $ret net_dns_both(host, out, timeout_ms);
+}

@@ -146,10 +146,20 @@ $fn:"net_socket_poll"(&NetSocket s, uint64 events, int64 timeout_ms, &uint64 rev
     $ret 0;
 }
 
-$fn:"net_socket_connect_timeout"(&NetSocket s, uint64 family, &[uint8] addr, uint64 port, int64 timeout_ms) -> int64 {
-    $var: Arr[uint8:112] sa;
+# the pending error of a socket after a non blocking connect: 0 when it connected
+$fn:"net_socket_take_error"(&NetSocket s) -> int64 {
     $var: Arr[uint8:4] eb;
     $var: Arr[uint8:4] ln;
+    $var: int64 r <- 0;
+    eb[0] <- 0; eb[1] <- 0; eb[2] <- 0; eb[3] <- 0; ln[0] <- 4; ln[1] <- 0; ln[2] <- 0; ln[3] <- 0;
+    r <- $host_getsockopt(s.fd, 1, 4, &eb[0], &ln[0]);
+    $if (r < 0) { $ret net_socket_status(r); }
+    $if (eb[0] != 0) { $ret net_socket_status(0 - (eb[0] as int64)); }
+    $ret 0;
+}
+
+$fn:"net_socket_connect_timeout"(&NetSocket s, uint64 family, &[uint8] addr, uint64 port, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:112] sa;
     $var: uint64 n <- 0;
     $var: uint64 rev <- 0;
     $var: int64 r <- 0;
@@ -165,10 +175,8 @@ $fn:"net_socket_connect_timeout"(&NetSocket s, uint64 family, &[uint8] addr, uin
         r <- net_socket_poll(s, NET_POLL_OUT, timeout_ms, &rev);
         $if (r != 0) { os_sys_set_blocking(s.fd, true); $ret r; }
         $if (rev == 0) { os_sys_set_blocking(s.fd, true); $ret ERR_NET_TIMED_OUT; }
-        eb[0] <- 0; eb[1] <- 0; eb[2] <- 0; eb[3] <- 0; ln[0] <- 4; ln[1] <- 0; ln[2] <- 0; ln[3] <- 0;
-        r <- $host_getsockopt(s.fd, 1, 4, &eb[0], &ln[0]);
-        $if (r < 0) { os_sys_set_blocking(s.fd, true); $ret net_socket_status(r); }
-        $if (eb[0] != 0) { os_sys_set_blocking(s.fd, true); $ret net_socket_status(0 - (eb[0] as int64)); }
+        r <- net_socket_take_error(s);
+        $if (r != 0) { os_sys_set_blocking(s.fd, true); $ret r; }
         r <- 0;
     }
     os_sys_set_blocking(s.fd, true);
@@ -418,4 +426,127 @@ $fn:"net_tls_wrap"(&NetSocket s, &[uint8] server_name, &[uint8] anchors, &TlsCon
 $fn:"net_quic_connect"(&[uint8] host, uint64 port) -> int64 {
     $if (port == 0 || port > 65535) { $ret ERR_NET_INVALID_ARGUMENT; }
     $ret ERR_NET_UNSUPPORTED_PLATFORM;
+}
+
+# ---- Happy Eyeballs (RFC 8305): the addresses are tried in the order given, a new attempt every NET_HAPPY_DELAY_MS or as soon as one fails; the first to
+# connect wins and the others are closed
+$const: uint64 NET_ADDR_MAX <- 8;
+$const: int64 NET_HAPPY_DELAY_MS <- 250;
+$struct: NetAddrList {
+    Arr[uint8:128] bytes;          # sixteen bytes per address
+    Arr[uint64:8] family;          # AF_INET or AF_INET6
+    uint64 count;
+}
+$fn:"net_addr_add"(&NetAddrList l, uint64 family, &[uint8] addr) {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 16;
+    $if (family == AF_INET) { n <- 4; }
+    $if (l.count >= NET_ADDR_MAX) { $ret; }
+    $while (k < l.count) {
+        $if (l.family[k] == family) {
+            i <- 0; $while (i < n && l.bytes[16 * k + i] == addr[i]) { i += 1; }
+            $if (i == n) { $ret; }
+        }
+        k += 1;
+    }
+    i <- 0; $while (i < 16) { $if (i < n) { l.bytes[16 * l.count + i] <- addr[i]; } $else { l.bytes[16 * l.count + i] <- 0; } i += 1; }
+    l.family[l.count] <- family;
+    l.count += 1;
+    $ret;
+}
+# IPv6 first, then the families in turn
+$fn:"net_addr_interleave"(&NetAddrList from, &NetAddrList to) {
+    $var: uint64 six <- 0;
+    $var: uint64 four <- 0;
+    to.count <- 0;
+    $while (six < from.count || four < from.count) {
+        $while (six < from.count && from.family[six] != AF_INET6) { six += 1; }
+        $if (six < from.count) { net_addr_add(to, AF_INET6, from.bytes[16 * six:16 * six + 16]); six += 1; }
+        $while (four < from.count && from.family[four] != AF_INET) { four += 1; }
+        $if (four < from.count) { net_addr_add(to, AF_INET, from.bytes[16 * four:16 * four + 16]); four += 1; }
+    }
+    $ret;
+}
+$fn:"net_monotonic_ms"() -> int64 {
+    $var: uint64 sec <- 0;
+    $var: uint64 nsec <- 0;
+    os_sys_clock_gettime(1, &sec, &nsec);
+    $ret (sec * 1000 + nsec // 1000000) as int64;
+}
+# chosen: the index of the address that connected. The socket is left blocking. Failure answers the last error, or ERR_NET_TIMED_OUT
+$fn:"net_connect_any"(&NetAddrList l, uint64 port, int64 timeout_ms, &NetSocket out, &uint64 chosen) -> int64 {
+    $var: Arr[NetSocket:8] s;
+    $var: Arr[uint8:64] p;
+    $var: Arr[uint64:8] live;
+    $var: Arr[uint8:112] sa;
+    $var: uint64 started <- 0;
+    $var: uint64 alive <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 winner <- NET_ADDR_MAX;
+    $var: int64 deadline <- net_monotonic_ms() + timeout_ms;
+    $var: int64 next_start <- 0;
+    $var: int64 last <- ERR_NET_TIMED_OUT;
+    $var: int64 r <- 0;
+    $var: int64 wait <- 0;
+    $var: int64 now <- 0;
+    $if (l.count == 0 || l.count > NET_ADDR_MAX || port > 65535) { $ret ERR_NET_INVALID_ARGUMENT; }
+    $while (i < NET_ADDR_MAX) { live[i] <- 0; i += 1; }
+    $while (winner == NET_ADDR_MAX) {
+        now <- net_monotonic_ms();
+        $if (now >= deadline) { last <- ERR_NET_TIMED_OUT; $break; }
+        $if (started < l.count && (alive == 0 || now >= next_start)) {
+            i <- started;
+            started += 1;
+            next_start <- now + NET_HAPPY_DELAY_MS;
+            r <- net_socket_open(&s[i], l.family[i], SOCK_STREAM);
+            $if (r != 0) { last <- r; $continue; }
+            n <- net_sockaddr_build(l.family[i], l.bytes[16 * i:16 * i + 16], port, sa[0:112]);
+            os_sys_set_blocking(s[i].fd, false);
+            $loop { r <- os_sys_connect(s[i].fd, &sa[0], n); $if (r == 0 - 4) { $continue; } $break; }
+            $if (r == 0) { winner <- i; }
+            $elif (r == 0 - 115) { live[i] <- 1; alive += 1; }
+            $else { last <- net_socket_status(r); net_socket_close(&s[i]); }
+            $continue;
+        }
+        $if (alive == 0) { $break; }
+        # one record per live attempt: descriptor, events, returned events
+        n <- 0; i <- 0;
+        $while (i < started) {
+            $if (live[i] == 1) {
+                p[8 * n] <- (s[i].fd & 255) as uint8; p[8 * n + 1] <- ((s[i].fd >&s 8) & 255) as uint8; p[8 * n + 2] <- ((s[i].fd >&s 16) & 255) as uint8; p[8 * n + 3] <- ((s[i].fd >&s 24) & 255) as uint8;
+                p[8 * n + 4] <- NET_POLL_OUT as uint8; p[8 * n + 5] <- 0; p[8 * n + 6] <- 0; p[8 * n + 7] <- 0;
+                n += 1;
+            }
+            i += 1;
+        }
+        wait <- deadline - now;
+        $if (started < l.count && next_start - now < wait) { wait <- next_start - now; }
+        $if (wait < 0) { wait <- 0; }
+        r <- os_sys_poll(&p[0], n, wait);
+        $if (r == 0 - 4 || r == 0) { $continue; }
+        $if (r < 0) { last <- net_socket_status(r); $break; }
+        n <- 0; i <- 0;
+        $while (i < started && winner == NET_ADDR_MAX) {
+            $if (live[i] == 1) {
+                $if (p[8 * n + 6] != 0 || p[8 * n + 7] != 0) {
+                    r <- net_socket_take_error(&s[i]);
+                    $if (r == 0) { winner <- i; }
+                    $else { last <- r; net_socket_close(&s[i]); alive -= 1; next_start <- 0; }
+                    live[i] <- 0;
+                }
+                n += 1;
+            }
+            i += 1;
+        }
+    }
+    i <- 0;
+    $while (i < started) { $if (live[i] == 1 && i != winner) { net_socket_close(&s[i]); } i += 1; }
+    $if (winner == NET_ADDR_MAX) { $ret last; }
+    os_sys_set_blocking(s[winner].fd, true);
+    s[winner].state <- NET_SOCK_CONNECTED;
+    out.family <- s[winner].family; out.kind <- s[winner].kind; out.state <- s[winner].state; out.port <- s[winner].port; out.fd <- s[winner].fd;
+    *chosen <- winner;
+    $ret 0;
 }

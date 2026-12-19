@@ -1,0 +1,54 @@
+$lang: 6;
+# net_resolver_test.vtra : the stub resolver and Happy Eyeballs, run by data/net_resolver_check.py, which serves the zone.
+#   test DNS_PORT NAME [CONNECT_PORT]     prints the addresses ("error CODE" on failure); with CONNECT_PORT connects and prints which one won
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/resolver;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/socket;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/ip;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/transport;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+
+$fn: text(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i += 1; } }
+$fn: number(o: &mut $list[uint8], v: uint64) -> void { $if (v >= 10) { number(o, v // 10); } o.push('0' + (v % 10) as uint8); }
+$fn: parse(s: str) -> uint64 { $var: uint64 i <- 0; $var: uint64 v <- 0; $while (i < s.len) { v <- v * 10 + (s[i] - '0') as uint64; i += 1; } $ret v; }
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: NetAddrList found;
+    $var: $list[uint8] o <- [];
+    $var: $list[uint8] name <- [];
+    $var: Arr[uint8:64] shown;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $if (args.len() < 3) { $ret 2; }
+    $var: str host <- args[2];
+    $while (i < host.len) { name.push(host[i]); i += 1; }
+    net_dns_set_server("127.0.0.1", parse(args[1]));
+    $if (args.len() == 4) {
+        $var: HcSession s;
+        $var: $list[uint8] url <- [];
+        text(&mut url, "http://"); $while (k < name.len()) { url.push(name[k]); k += 1; }
+        url.push(':'); number(&mut url, parse(args[3])); url.push('/');
+        $var: int64 before <- net_monotonic_ms();
+        $var: int64 st <- hc_connect(url[0:url.len()], false, &s, "", 5000);
+        $if (st != 0) { text(&mut o, "error "); number(&mut o, st as uint64); }
+        $else {
+            $if (s.family == 2) { net_ip_format(4, s.addr[0:16], shown[0:64], &n); } $else { net_ip_format(6, s.addr[0:16], shown[0:64], &n); }
+            text(&mut o, "connected "); k <- 0; $while (k < n) { o.push(shown[k]); k += 1; }
+            text(&mut o, " fast="); number(&mut o, ((net_monotonic_ms() - before) < 2000) as uint64);
+            hc_close(&s);
+        }
+    } $else {
+        $var: int64 st <- net_lookup(name[0:name.len()], &found, 3000);
+        $if (st != 0) { text(&mut o, "error "); number(&mut o, st as uint64); }
+        i <- 0;
+        $while (st == 0 && i < found.count) {
+            $if (found.family[i] == 2) { net_ip_format(4, found.bytes[16 * i:16 * i + 16], shown[0:64], &n); } $else { net_ip_format(6, found.bytes[16 * i:16 * i + 16], shown[0:64], &n); }
+            $if (i > 0) { o.push(' '); }
+            k <- 0; $while (k < n) { o.push(shown[k]); k += 1; }
+            i += 1;
+        }
+    }
+    o.push(10);
+    h_write_fd(1, o.data, o.len());
+    $ret 0;
+}

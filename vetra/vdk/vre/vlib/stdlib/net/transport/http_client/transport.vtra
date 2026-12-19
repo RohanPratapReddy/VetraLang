@@ -22,6 +22,7 @@ $import: ../common;
 $import: ../bytes;
 $import: ../ip;
 $import: ../socket;
+$import: ../resolver;
 $import: ./common;
 $import: ./url;
 $import: ./headers;
@@ -169,30 +170,38 @@ $fn:"hc_alpn_is_h2"(&HcSession s) -> bool {
 
 # opens the TCP connection to host:port and keeps the host name of the session
 $fn:"hc_tcp_open"(&HcSession s, &[uint8] host, uint64 port, bool block_private, int64 timeout_ms) -> int64 {
-    $var: Arr[uint8:16] a;
+    $var: NetAddrList found;
+    $var: NetAddrList use;
     $var: Arr[uint8:64] text;
-    $var: uint64 fam <- 0;
     $var: uint64 tl <- 0;
     $var: uint64 i <- 0;
+    $var: uint64 pick <- 0;
     $var: int64 st <- 0;
     $if (host.len() == 0 || host.len() > 127) { $ret ERR_HTTP_INVALID_URL; }
     $if (block_private && hc_host_blocked(host)) { $ret ERR_HTTP_SSRF_BLOCKED; }
-    st <- net_resolve_address(host, a[0:16], &fam);
+    st <- net_lookup(host, &found, timeout_ms);
     $if (st != 0) { $ret ERR_HTTP_DNS_FAILED; }
-    $if (block_private) {
-        $if (fam == AF_INET) { net_ip_format(4, a[0:16], text[0:64], &tl); } $else { net_ip_format(6, a[0:16], text[0:64], &tl); }
-        $if (hc_host_blocked(text[0:tl])) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    # every address a name resolves to is checked; only the addresses checked here are connected to
+    use.count <- 0;
+    $while (i < found.count) {
+        $var: bool blocked <- false;
+        $if (block_private) {
+            $if (found.family[i] == AF_INET) { net_ip_format(4, found.bytes[16 * i:16 * i + 16], text[0:64], &tl); } $else { net_ip_format(6, found.bytes[16 * i:16 * i + 16], text[0:64], &tl); }
+            blocked <- hc_host_blocked(text[0:tl]);
+        }
+        $if (!blocked) { net_addr_add(&use, found.family[i], found.bytes[16 * i:16 * i + 16]); }
+        i += 1;
     }
-    s.family <- fam; s.port <- port;
+    $if (use.count == 0) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    st <- net_connect_any(&use, port, timeout_ms, &s.sock, &pick);
+    $if (st == ERR_NET_TIMED_OUT) { $ret ERR_HTTP_CONNECT_TIMEOUT; }
+    $if (st != 0) { $ret st; }
+    s.family <- use.family[pick]; s.port <- port;
     s.host_len <- host.len();
+    i <- 0;
     $while (i < s.host_len) { s.host[i] <- host[i]; i += 1; }
     i <- 0;
-    $while (i < 16) { s.addr[i] <- a[i]; i += 1; }
-    st <- net_socket_open(&s.sock, fam, SOCK_STREAM);
-    $if (st != 0) { $ret st; }
-    st <- net_socket_connect_timeout(&s.sock, fam, s.addr[0:16], s.port, timeout_ms);
-    $if (st == ERR_NET_TIMED_OUT) { net_socket_close(&s.sock); $ret ERR_HTTP_CONNECT_TIMEOUT; }
-    $if (st != 0) { net_socket_close(&s.sock); $ret st; }
+    $while (i < 16) { s.addr[i] <- use.bytes[16 * pick + i]; i += 1; }
     s.open <- 1;
     $ret 0;
 }
