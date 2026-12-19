@@ -1,0 +1,113 @@
+$lang: 6;
+# http_h3_test.vtra : an HTTP/3 client program for data/http_h3_check.py, which runs an OpenSSL QUIC server and a lossy UDP relay.
+#   test KIND URL CA METHOD BODY_BYTES COUNT       KIND fetch (the URLs of a comma separated list in turn on one connection), multi (COUNT requests open at once)
+#   or stream (the body written in pieces of 10000 bytes, the response read in pieces, COUNT times)
+# For each request it prints "status=N len=N sum=N x=<x-test header> tries=N conns=N"; a failure prints "error=NAME" and ends with status 1.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/header_packing/blocks::*;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/client;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/h3;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+
+$static: Arr[uint8:4194304] request;
+$static: Arr[uint8:65536] anchors;
+$static: HcH3 connection;
+
+$fn: say(text: &$list[uint8]) -> void { h_write_fd(1, text.data, text.len()); }
+$fn: text(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i += 1; } }
+$fn: number(o: &mut $list[uint8], v: uint64) -> void { $if (v >= 10) { number(o, v // 10); } o.push('0' + (v % 10) as uint8); }
+$fn: parse(s: str) -> uint64 { $var: uint64 i <- 0; $var: uint64 v <- 0; $while (i < s.len) { v <- v * 10 + (s[i] - '0') as uint64; i += 1; } $ret v; }
+$fn: same(a: str, b: str) -> bool { $var: uint64 i <- 0; $if (a.len != b.len) { $ret false; } $while (i < a.len) { $if (a[i] != b[i]) { $ret false; } i += 1; } $ret true; }
+$fn: failed(st: int64) -> int64 {
+    $var: $list[uint8] o <- [];
+    text(&mut o, "error="); text(&mut o, hc_error_name(st)); text(&mut o, " code="); number(&mut o, st as uint64);
+    o.push(10); say(&o);
+    $ret 1;
+}
+$fn: report(reply: &HcReply, connections: uint64) -> void {
+    $var: $list[uint8] o <- [];
+    $var: $list[uint8] x <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $while (i < reply.body.len()) { sum <- (sum * 31 + reply.body[i] as uint64) % 1000000007; i += 1; }
+    hc_reply_header(reply, "x-test", &mut x);
+    text(&mut o, "status="); number(&mut o, reply.status); text(&mut o, " len="); number(&mut o, reply.body.len()); text(&mut o, " sum="); number(&mut o, sum);
+    text(&mut o, " x="); i <- 0; $while (i < x.len()) { o.push(x[i]); i += 1; }
+    text(&mut o, " tries="); number(&mut o, reply.attempts); text(&mut o, " conns="); number(&mut o, connections);
+    o.push(10); say(&o);
+}
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $var: HcReply reply;
+    $var: $list[PackField] fields <- [];
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
+    $if (args.len() < 7) { $ret 2; }
+    $var: str url <- args[2];
+    $var: $list[uint8] ca <- [];
+    $if (h_read_file_follow(args[3], 65536, &mut ca) < 0) { $ret 2; }
+    $while (i < ca.len()) { anchors[i] <- ca[i]; i += 1; }
+    $var: uint64 an <- ca.len();
+    $var: $list[uint8] method <- []; text(&mut method, args[4]);
+    $var: uint64 size <- parse(args[5]);
+    $var: uint64 count <- parse(args[6]);
+    i <- 0; $while (i < size) { request[i] <- ((i * 7 + 1) % 256) as uint8; i += 1; }
+    $var: $list[uint8] name <- []; text(&mut name, "x-client");
+    $var: $list[uint8] value <- []; text(&mut value, "vetra");
+    fields.push(PackField { name: name, value: value, sensitive: false });
+    $if (same(args[1], "fetch")) {
+        i <- 0;
+        $while (i < url.len) {
+            $var: $list[uint8] one <- [];
+            $while (i < url.len && url[i] != ',') { one.push(url[i]); i += 1; }
+            i += 1;
+            st <- hc_h3_fetch(&mut connection, method[0:method.len()], one[0:one.len()], &fields, request[0:size], &mut reply, anchors[0:an], 10000);
+            $if (st != 0) { $ret failed(st); }
+            report(&reply, connection.connections);
+        }
+    } $else {
+        $var: $list[uint8] u <- []; text(&mut u, url);
+        st <- hc_h3_open(&mut connection, u[0:u.len()], anchors[0:an], 10000);
+        $if (st != 0) { $ret failed(st); }
+        $var: Arr[uint64:16] open;
+        $var: uint64 round <- 0;
+        $if (same(args[1], "multi")) {
+            $while (round < count) {
+                st <- hc_h3_start(&mut connection, method[0:method.len()], u[0:u.len()], &fields, false, &mut open[round], 10000);
+                $if (st != 0) { $ret failed(st); }
+                round += 1;
+            }
+        }
+        round <- 0;
+        $while (round < count) {
+            $var: bool done <- false;
+            $var: uint64 pieces <- 0;
+            $if (same(args[1], "stream")) {
+                st <- hc_h3_start(&mut connection, method[0:method.len()], u[0:u.len()], &fields, true, &mut open[round], 10000);
+                $var: uint64 at <- 0;
+                $while (st == 0 && at < size) {
+                    $var: uint64 take <- size - at;
+                    $if (take > 10000) { take <- 10000; }
+                    st <- hc_h3_write(&mut connection, open[round], request[at:at + take], false, 10000);
+                    at += take;
+                }
+                $if (st == 0) { st <- hc_h3_write(&mut connection, open[round], request[0:0], true, 10000); }
+                $if (st != 0) { $ret failed(st); }
+            }
+            hc_reply_release(&mut reply);
+            st <- hc_h3_response(&mut connection, open[round], &mut reply, 10000);
+            $while (st == 0 && !done) {
+                st <- hc_h3_read(&mut connection, open[round], &mut reply.body, &mut done, 10000);
+                pieces += 1;
+            }
+            $if (st != 0) { $ret failed(st); }
+            $if (reply.body.len() > 1000000 && pieces < 3) { $ret 3; }
+            reply.attempts <- 1;
+            report(&reply, connection.connections);
+            round += 1;
+        }
+    }
+    hc_reply_release(&mut reply);
+    hc_h3_close(&mut connection);
+    $ret 0;
+}

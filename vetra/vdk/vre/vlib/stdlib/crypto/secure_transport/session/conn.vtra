@@ -137,6 +137,11 @@ $struct: TlsConn {
     Arr[uint8:1024] hello_copy;
     uint64 hello_len;
     uint64 write_limit;
+    # QUIC (RFC 9001): handshake messages cross as raw bytes (the transport protects them); quic_params is this side's transport parameters
+    uint64 quic;
+    &[uint8] quic_params;
+    Arr[uint8:512] peer_params;
+    uint64 peer_params_len;
 }
 
 
@@ -154,6 +159,7 @@ $fn:"tls_conn_init"(&TlsConn c, uint64 role) {
     c.session_id_len <- 0; c.psk_offered <- 0; c.psk_used <- 0; c.psk_hash_len <- 0;
     c.peer_sig_ok <- 0; c.alpn_len <- 0; c.sni_len <- 0; c.saw_cert_request <- 0;
     c.ticket_in.valid <- 0; c.ticket_got <- 0; c.peer_close <- 0; c.own_close <- 0; c.ext_offered <- 0; c.alert_force <- 0; c.write_limit <- 16384;
+    c.quic <- 0; c.quic_params <- ""; c.peer_params_len <- 0;
     $ret;
 }
 
@@ -175,6 +181,15 @@ $fn:"tls_alert_code"(int64 status) -> uint64 {
 
 $fn:"tls_queue_record"(&TlsConn c, uint64 type, &[uint8] body) -> int64 {
     $var: int64 n <- 0;
+    $if (c.quic == 1) {
+        # alerts and change_cipher_spec have no place in QUIC: the transport reports errors with CONNECTION_CLOSE
+        $if (type != TLS_TYPE_HANDSHAKE) { $ret 0; }
+        $if (c.outlen + body.len() > TLS_OUTBUF) { $ret ERR_SSL_WANT_WRITE; }
+        $var: uint64 i <- 0;
+        $while (i < body.len()) { c.outbuf[c.outlen + i] <- body[i]; i += 1; }
+        c.outlen += body.len();
+        $ret 0;
+    }
     $if (c.wr.active == 1) {
         $if (c.outlen + body.len() + 22 > TLS_OUTBUF) { $ret ERR_SSL_WANT_WRITE; }
         n <- tls_record_seal(&c.wr, type, body, c.outbuf[c.outlen:TLS_OUTBUF]);

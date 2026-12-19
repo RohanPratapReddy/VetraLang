@@ -1,0 +1,526 @@
+$lang: 6;
+# h3.vtra : HTTP/3 (RFC 9114) with QPACK (RFC 9204) over the QUIC connection of quic.vtra. The dynamic table is not used (capacity 0 is what this side announces and encodes with).
+#   hc_h3_open(&mut h, url, anchors, timeout_ms)            connect to the origin of an https URL (its host name resolved, the certificate checked)
+#   hc_h3_fetch(&mut h, method, url, &headers, body, &mut reply, anchors, timeout_ms)    a whole exchange; keeps the connection for the next URL of the same origin and
+#                                                          sends a request the server rejected or never saw again (at most 3 attempts)
+#   streaming: hc_h3_start(&mut h, method, url, &headers, more, &mut request, timeout_ms), hc_h3_write(&mut h, request, data, end, timeout_ms),
+#   hc_h3_response(&mut h, request, &mut reply, timeout_ms), hc_h3_read(&mut h, request, &mut out, &mut done, timeout_ms); several requests may be open at once
+#   hc_h3_close(&mut h)
+# headers: PackField list, names in lower case. A reply has protocol 3.
+$import: ../../header_packing/blocks::*;
+$import: ../../header_packing/prefix_code::*;
+$import: ../common;
+$import: ../bytes;
+$import: ../socket;
+$import: ../resolver;
+$import: ./common;
+$import: ./url;
+$import: ./client;
+$import: ./quic;
+
+$const: uint64 H3_DATA <- 0;
+$const: uint64 H3_HEADERS <- 1;
+$const: uint64 H3_SETTINGS <- 4;
+$const: uint64 H3_PUSH_PROMISE <- 5;
+$const: uint64 H3_GOAWAY <- 7;
+$const: uint64 H3_NO_ERROR <- 0x100;
+$const: uint64 H3_REQUEST_REJECTED <- 0x10b;
+$const: uint64 H3_FRAME_UNEXPECTED <- 0x105;
+$const: uint64 H3_FIELD_LIMIT <- 65536;
+
+# name|value lines of the QPACK static table (RFC 9204 appendix A), index = line number
+$const: str H3_STATIC <- ":authority|\n:path|/\nage|0\ncontent-disposition|\ncontent-length|0\ncookie|\ndate|\netag|\nif-modified-since|\nif-none-match|\nlast-modified|\nlink|\nlocation|\nreferer|\nset-cookie|\n:method|CONNECT\n:method|DELETE\n:method|GET\n:method|HEAD\n:method|OPTIONS\n:method|POST\n:method|PUT\n:scheme|http\n:scheme|https\n:status|103\n:status|200\n:status|304\n:status|404\n:status|503\naccept|*/*\naccept|application/dns-message\naccept-encoding|gzip, deflate, br\naccept-ranges|bytes\naccess-control-allow-headers|cache-control\naccess-control-allow-headers|content-type\naccess-control-allow-origin|*\ncache-control|max-age=0\ncache-control|max-age=2592000\ncache-control|max-age=604800\ncache-control|no-cache\ncache-control|no-store\ncache-control|public, max-age=31536000\ncontent-encoding|br\ncontent-encoding|gzip\ncontent-type|application/dns-message\ncontent-type|application/javascript\ncontent-type|application/json\ncontent-type|application/x-www-form-urlencoded\ncontent-type|image/gif\ncontent-type|image/jpeg\ncontent-type|image/png\ncontent-type|text/css\ncontent-type|text/html; charset=utf-8\ncontent-type|text/plain\ncontent-type|text/plain;charset=utf-8\nrange|bytes=0-\nstrict-transport-security|max-age=31536000\nstrict-transport-security|max-age=31536000; includesubdomains\nstrict-transport-security|max-age=31536000; includesubdomains; preload\nvary|accept-encoding\nvary|origin\nx-content-type-options|nosniff\nx-xss-protection|1; mode=block\n:status|100\n:status|204\n:status|206\n:status|302\n:status|400\n:status|403\n:status|421\n:status|425\n:status|500\naccept-language|\naccess-control-allow-credentials|FALSE\naccess-control-allow-credentials|TRUE\naccess-control-allow-headers|*\naccess-control-allow-methods|get\naccess-control-allow-methods|get, post, options\naccess-control-allow-methods|options\naccess-control-expose-headers|content-length\naccess-control-request-headers|content-type\naccess-control-request-method|get\naccess-control-request-method|post\nalt-svc|clear\nauthorization|\ncontent-security-policy|script-src 'none'; object-src 'none'; base-uri 'none'\nearly-data|1\nexpect-ct|\nforwarded|\nif-range|\norigin|\npurpose|prefetch\nserver|\ntiming-allow-origin|*\nupgrade-insecure-requests|1\nuser-agent|\nx-forwarded-for|\nx-frame-options|deny\nx-frame-options|sameorigin\n";
+$const: uint64 H3_STATIC_COUNT <- 99;
+
+$struct: H3Request {
+    uint64 stream;               # index in q.streams
+    $list[uint8] raw;            # received, not yet parsed
+    $list[uint8] body;
+    $list[PackField] headers;
+    uint64 status;
+    uint64 data_left;            # of the DATA frame being received
+    bool done;
+    bool released;
+    bool head_request;
+    int64 failure;
+}
+$struct: HcH3 {
+    QuicConn q;
+    PackCode code;
+    $list[H3Request] requests;
+    Arr[uint8:256] origin;
+    uint64 origin_len;
+    bool open;
+    uint64 goaway;               # requests on stream ids from here up are not processed; 0xFFFF...: no GOAWAY
+    $list[uint8] control;        # unparsed bytes of the server's control stream
+    uint64 control_index;
+    uint64 control_skip;
+    bool got_settings;
+    uint64 connections;
+}
+
+$fn: h3_text(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i += 1; } }
+$fn: h3_is(a: &$list[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len) { $ret false; }
+    $while (i < b.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: h3_static(index: uint64, name: &mut $list[uint8], value: &mut $list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 0;
+    $if (index >= H3_STATIC_COUNT) { $ret false; }
+    $var: str table <- H3_STATIC;
+    $while (line < index) { $if (table[i] == 10) { line += 1; } i += 1; }
+    $while (table[i] != '|') { name.push(table[i]); i += 1; }
+    i += 1;
+    $while (table[i] != 10) { value.push(table[i]); i += 1; }
+    $ret true;
+}
+
+# ---- QPACK ----
+# an integer with a prefix of width bits
+$fn: h3_int(d: &[uint8], at: &mut uint64, width: uint64, out: &mut uint64) -> bool {
+    $match: pack_read_integer(d, at, width) {
+        Ok(v) => { *out <- v; $ret true; }
+        Err(e) => { $ret false; }
+    }
+}
+# a string: the huffman bit sits just above the length prefix
+$fn: h3_string(h: &HcH3, d: &[uint8], at: &mut uint64, width: uint64, out: &mut $list[uint8]) -> bool {
+    $var: uint64 n <- 0;
+    $if (*at >= d.len()) { $ret false; }
+    $var: bool huffman <- ((d[*at] as uint64 >&s width) & 1) == 1;
+    $if (!h3_int(d, at, width, &mut n) || n > d.len() - *at || n > H3_FIELD_LIMIT) { $ret false; }
+    $if (huffman) {
+        $match: pack_text_decode(&h.code, d, *at, n, H3_FIELD_LIMIT, out) {
+            Ok(x) => {}
+            Err(e) => { $ret false; }
+        }
+    } $else {
+        $var: uint64 i <- 0;
+        $while (i < n) { out.push(d[*at + i]); i += 1; }
+    }
+    *at <- *at + n;
+    $ret true;
+}
+$fn: h3_decode_section(h: &HcH3, d: &[uint8], out: &mut $list[PackField]) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 total <- 0;
+    # required insert count and base: nothing may refer to a dynamic table
+    $if (!h3_int(d, &mut at, 8, &mut v) || v != 0 || !h3_int(d, &mut at, 7, &mut v)) { $ret false; }
+    $while (at < d.len()) {
+        $var: uint64 first <- d[at] as uint64;
+        $var: $list[uint8] name <- [];
+        $var: $list[uint8] value <- [];
+        $if ((first & 0x80) != 0) {
+            $if ((first & 0x40) == 0 || !h3_int(d, &mut at, 6, &mut v) || !h3_static(v, &mut name, &mut value)) { $ret false; }
+        } $elif ((first & 0x40) != 0) {
+            $var: $list[uint8] unused <- [];
+            $if ((first & 0x10) == 0 || !h3_int(d, &mut at, 4, &mut v) || !h3_static(v, &mut name, &mut unused)) { $ret false; }
+            $if (!h3_string(h, d, &mut at, 7, &mut value)) { $ret false; }
+        } $elif ((first & 0x20) != 0) {
+            $if (!h3_string(h, d, &mut at, 3, &mut name) || !h3_string(h, d, &mut at, 7, &mut value)) { $ret false; }
+        } $else { $ret false; }
+        total <- total + name.len() + value.len() + 32;
+        $if (total > H3_FIELD_LIMIT) { $ret false; }
+        out.push(PackField { name: name, value: value, sensitive: false });
+    }
+    $ret true;
+}
+# a field line: a static entry for the name (index below 99) or the name spelled out (index 99)
+$fn: h3_line(o: &mut $list[uint8], index: uint64, name: &[uint8], value: &[uint8], sensitive: bool) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 never <- 0;
+    $if (sensitive) { never <- 1; }
+    $if (index < H3_STATIC_COUNT) { pack_write_integer(o, 0x50 | (never <&s 5), 4, index); }
+    $else {
+        pack_write_integer(o, 0x20 | (never <&s 4), 3, name.len());
+        $while (i < name.len()) { o.push(name[i]); i += 1; }
+    }
+    pack_write_integer(o, 0, 7, value.len());
+    i <- 0;
+    $while (i < value.len()) { o.push(value[i]); i += 1; }
+}
+$fn: h3_field_ok(f: &PackField) -> bool {
+    $var: uint64 i <- 0;
+    $if (f.name.len() == 0) { $ret false; }
+    $while (i < f.name.len()) { $var: uint8 c <- f.name[i]; $if (c <= 32 || c >= 127 || c == ':' || (c >= 'A' && c <= 'Z')) { $ret false; } i += 1; }
+    i <- 0;
+    $while (i < f.value.len()) { $var: uint8 c <- f.value[i]; $if (c == 0 || c == 10 || c == 13) { $ret false; } i += 1; }
+    $ret !h3_is(&f.name, "connection") && !h3_is(&f.name, "transfer-encoding") && !h3_is(&f.name, "upgrade") && !h3_is(&f.name, "keep-alive") && !h3_is(&f.name, "proxy-connection") && !h3_is(&f.name, "host");
+}
+
+# ---- connection ----
+$fn: h3_release_request(h: &mut HcH3, r: uint64) -> void {
+    $if (h.requests[r].released) { $ret; }
+    h.requests[r].raw.release(); h.requests[r].body.release();
+    pack_release_fields(&mut h.requests[r].headers);
+    quic_release_stream(&mut h.q, h.requests[r].stream);
+    h.requests[r].released <- true;
+}
+$fn: hc_h3_close(h: &mut HcH3) -> void {
+    $var: uint64 i <- 0;
+    $while (i < h.requests.len()) { h3_release_request(h, i); i += 1; }
+    h.requests.release(); h.control.release();
+    h.code.counts.release(); h.code.sorted.release(); h.code.words.release();
+    quic_close(&mut h.q, H3_NO_ERROR);
+    h.open <- false;
+}
+$fn: hc_h3_open(h: &mut HcH3, url: &[uint8], anchors: &[uint8], timeout_ms: int64) -> int64 {
+    $var: HcUrl u;
+    $var: NetAddrList found;
+    $var: Arr[uint8:256] origin;
+    $var: uint64 ol <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 index <- 0;
+    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0 || !net_ieq(hc_url_scheme(&u), "https") || hc_url_origin(&u, origin[0:256], &ol) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    hc_h3_close(h);
+    $var: int64 st <- net_lookup(hc_url_host(&u), &mut found, timeout_ms);
+    $if (st != 0) { $ret st; }
+    st <- ERR_HTTP_CONNECT_TIMEOUT;
+    # each address in turn, sharing the time
+    $var: int64 each <- timeout_ms;
+    $if (found.count > 1) { each <- timeout_ms // found.count as int64; $if (each < 1500) { each <- 1500; } }
+    $while (i < found.count && st != 0) {
+        st <- quic_connect(&mut h.q, found.family[i], found.bytes[16 * i:16 * i + 16], hc_url_port(&u), hc_url_host(&u), "h3", anchors, each);
+        i += 1;
+    }
+    $if (st != 0) { $ret st; }
+    h.code <- pack_code_build();
+    h.goaway <- 0xFFFFFFFFFFFFFFFF; h.control_index <- 0; h.control_skip <- 0; h.got_settings <- false; h.open <- true; h.connections <- h.connections + 1;
+    i <- 0;
+    $while (i < ol) { h.origin[i] <- origin[i]; i += 1; }
+    h.origin_len <- ol;
+    # the control stream: its type, then SETTINGS with the largest field section accepted
+    st <- quic_open_stream(&mut h.q, true, &mut index);
+    $if (st != 0) { hc_h3_close(h); $ret st; }
+    $var: $list[uint8] c <- [];
+    c.push(0); c.push(H3_SETTINGS as uint8); c.push(5);
+    quic_varint(&mut c, 6); quic_varint(&mut c, H3_FIELD_LIMIT);
+    quic_write(&mut h.q, index, c[0:c.len()], false);
+    c.release();
+    $ret 0;
+}
+# the server's unidirectional streams: the control stream is parsed, the others are drained
+$fn: h3_server_streams(h: &mut HcH3) -> int64 {
+    $var: uint64 i <- 3;
+    $while (i < h.q.streams.len()) {
+        $if ((h.q.streams[i].id & 3) == 3) {
+            $var: $list[uint8] got <- [];
+            quic_read(&mut h.q, i, &mut got);
+            $if (got.len() > 0) {
+                $var: uint64 from <- 0;
+                # the first byte of a stream says what it is
+                $if (h.q.streams[i].in_base == got.len() && got[0] == 0) {
+                    $if (h.control_index != 0) { got.release(); $ret ERR_HTTP_PROTOCOL; }
+                    h.control_index <- i; from <- 1;
+                }
+                $if (h.control_index == i) { $var: uint64 k <- from; $while (k < got.len()) { h.control.push(got[k]); k += 1; } }
+            }
+            got.release();
+            $if (h.control_index == i && h.q.streams[i].has_final) { $ret ERR_HTTP_PROTOCOL; }
+        }
+        i += 1;
+    }
+    # frames of the control stream
+    $var: uint64 at <- 0;
+    $var: uint64 end <- h.control.len();
+    $var: int64 st <- 0;
+    $while (at < end && st == 0) {
+        $if (h.control_skip > 0) {
+            $var: uint64 n <- end - at;
+            $if (n > h.control_skip) { n <- h.control_skip; }
+            at <- at + n; h.control_skip <- h.control_skip - n;
+            $continue;
+        }
+        $var: uint64 p <- at;
+        $var: uint64 type <- quic_get(h.control[0:end], &mut p, end);
+        $var: uint64 size <- quic_get(h.control[0:end], &mut p, end);
+        $if (type == QUIC_NONE || size == QUIC_NONE) { $break; }
+        $if (!h.got_settings && type != H3_SETTINGS) { st <- ERR_HTTP_PROTOCOL; $break; }
+        $if (type == H3_SETTINGS) { $if (h.got_settings) { st <- ERR_HTTP_PROTOCOL; $break; } h.got_settings <- true; }
+        $elif (type == H3_DATA || type == H3_HEADERS || type == H3_PUSH_PROMISE || type == 2 || type == 6 || type == 8 || type == 9) { st <- ERR_HTTP_PROTOCOL; $break; }
+        $if (type == H3_GOAWAY) {
+            $if (size > end - p) { $break; }
+            $var: uint64 q <- p;
+            $var: uint64 id <- quic_get(h.control[0:end], &mut q, p + size);
+            $if (id == QUIC_NONE || (id & 3) != 0 || id > h.goaway) { st <- ERR_HTTP_PROTOCOL; $break; }
+            h.goaway <- id;
+        }
+        at <- p; h.control_skip <- size;
+    }
+    $var: $list[uint8] rest <- [];
+    $while (at < end) { rest.push(h.control[at]); at += 1; }
+    h.control.release();
+    $var: uint64 k <- 0;
+    $while (k < rest.len()) { h.control.push(rest[k]); k += 1; }
+    rest.release();
+    $ret st;
+}
+# parses what arrived for a request: HEADERS, DATA ..., HEADERS (trailers)
+$fn: h3_parse(h: &mut HcH3, r: uint64) -> void {
+    $var: uint64 stream <- h.requests[r].stream;
+    $if (h.requests[r].done || h.requests[r].failure != 0 || h.requests[r].released) { $ret; }
+    quic_read(&mut h.q, stream, &mut h.requests[r].raw);
+    $var: uint64 at <- 0;
+    $var: uint64 end <- h.requests[r].raw.len();
+    $while (at < end && h.requests[r].failure == 0) {
+        $if (h.requests[r].data_left > 0) {
+            $var: uint64 n <- end - at;
+            $if (n > h.requests[r].data_left) { n <- h.requests[r].data_left; }
+            $var: uint64 k <- 0;
+            $while (k < n) { h.requests[r].body.push(h.requests[r].raw[at + k]); k += 1; }
+            at <- at + n; h.requests[r].data_left <- h.requests[r].data_left - n;
+            $continue;
+        }
+        $var: uint64 p <- at;
+        $var: uint64 type <- quic_get(h.requests[r].raw[0:end], &mut p, end);
+        $var: uint64 size <- quic_get(h.requests[r].raw[0:end], &mut p, end);
+        $if (type == QUIC_NONE || size == QUIC_NONE) { $break; }
+        $if (type == H3_DATA) {
+            $if (h.requests[r].status == 0) { h.requests[r].failure <- ERR_HTTP_PROTOCOL; $break; }
+            h.requests[r].data_left <- size; at <- p;
+            $continue;
+        }
+        $if (type == H3_SETTINGS || type == H3_GOAWAY || type == 3 || type == 13 || type == H3_PUSH_PROMISE || type == 2 || type == 6 || type == 8 || type == 9) { h.requests[r].failure <- ERR_HTTP_PROTOCOL; $break; }
+        $if (size > H3_FIELD_LIMIT) { h.requests[r].failure <- ERR_HTTP_HEADER_TOO_LARGE; $break; }
+        $if (size > end - p) { $break; }
+        $if (type == H3_HEADERS) {
+            $var: $list[PackField] fields <- [];
+            $if (!h3_decode_section(h, h.requests[r].raw[p:p + size], &mut fields)) { h.requests[r].failure <- ERR_HTTP_PROTOCOL; pack_release_fields(&mut fields); $break; }
+            $var: uint64 status <- 0;
+            $var: uint64 i <- 0;
+            $while (i < fields.len()) {
+                $if (fields[i].name.len() > 0 && fields[i].name[0] == ':') {
+                    $if (h.requests[r].status != 0 || !h3_is(&fields[i].name, ":status") || fields[i].value.len() != 3 || status != 0) { h.requests[r].failure <- ERR_HTTP_PROTOCOL; }
+                    $else { status <- (fields[i].value[0] as uint64 *% 100 +% fields[i].value[1] as uint64 *% 10 +% fields[i].value[2] as uint64) -% 5328; }
+                }
+                i += 1;
+            }
+            $if (h.requests[r].status == 0 && (status < 100 || status > 999)) { h.requests[r].failure <- ERR_HTTP_PROTOCOL; }
+            # an interim response is skipped
+            $if (h.requests[r].failure == 0 && !(h.requests[r].status == 0 && status < 200)) {
+                i <- 0;
+                $while (i < fields.len()) {
+                    $if (fields[i].name.len() > 0 && fields[i].name[0] != ':') {
+                        $var: $list[uint8] n <- [];
+                        $var: $list[uint8] v <- [];
+                        $var: uint64 k <- 0;
+                        $while (k < fields[i].name.len()) { n.push(fields[i].name[k]); k += 1; }
+                        k <- 0;
+                        $while (k < fields[i].value.len()) { v.push(fields[i].value[k]); k += 1; }
+                        h.requests[r].headers.push(PackField { name: n, value: v, sensitive: false });
+                    }
+                    i += 1;
+                }
+                $if (status != 0) { h.requests[r].status <- status; }
+            }
+            pack_release_fields(&mut fields);
+        }
+        at <- p + size;
+    }
+    $var: $list[uint8] rest <- [];
+    $while (at < end) { rest.push(h.requests[r].raw[at]); at += 1; }
+    h.requests[r].raw.release();
+    $var: uint64 k <- 0;
+    $while (k < rest.len()) { h.requests[r].raw.push(rest[k]); k += 1; }
+    rest.release();
+    $if (h.requests[r].body.len() > 67108864) { h.requests[r].failure <- ERR_HTTP_BODY_TOO_LARGE; }
+    $if (quic_reset_by_peer(&h.q, stream)) {
+        h.requests[r].failure <- ERR_HTTP_H2_RST_STREAM;
+        # rejected: the server did not process the request (RFC 9114 4.1.1), so it may be sent again
+        $if (h.q.streams[stream].reset_code == H3_REQUEST_REJECTED || h.q.streams[stream].id >= h.goaway) { h.requests[r].failure <- ERR_HTTP_H2_GOAWAY; }
+    }
+    $elif (quic_read_done(&h.q, stream) && h.requests[r].failure == 0) {
+        $if (h.requests[r].status == 0 || h.requests[r].raw.len() > 0 || h.requests[r].data_left > 0) { h.requests[r].failure <- ERR_HTTP_PROTOCOL; }
+        $else { h.requests[r].done <- true; }
+    }
+}
+# one round of the connection
+$fn: h3_step(h: &mut HcH3, timeout_ms: int64) -> int64 {
+    $var: int64 st <- quic_pump(&mut h.q, timeout_ms);
+    $if (st != 0) { $ret st; }
+    $ret h3_server_streams(h);
+}
+# waits until something of request r changes
+$fn: h3_wait(h: &mut HcH3, r: uint64, deadline: int64) -> int64 {
+    $var: int64 left <- deadline - net_monotonic_ms();
+    $if (left <= 0) { $ret ERR_HTTP_READ_TIMEOUT; }
+    $var: int64 st <- h3_step(h, left);
+    h3_parse(h, r);
+    $if (h.requests[r].done) { $ret 0; }
+    $if (h.requests[r].failure != 0) { $ret h.requests[r].failure; }
+    $if (h.q.streams[h.requests[r].stream].id >= h.goaway) { $ret ERR_HTTP_H2_GOAWAY; }
+    $ret st;
+}
+
+# ---- requests ----
+$fn: hc_h3_start(h: &mut HcH3, method: &[uint8], url: &[uint8], headers: &$list[PackField], more: bool, request: &mut uint64, timeout_ms: int64) -> int64 {
+    $var: HcUrl u;
+    $var: Arr[uint8:2048] path;
+    $var: Arr[uint8:192] host;
+    $var: NetOut w;
+    $var: uint64 pl <- 0;
+    $var: uint64 i <- 0;
+    $var: bool v6 <- false;
+    $var: uint64 index <- 0;
+    $if (!h.open) { $ret ERR_HTTP_H2_GOAWAY; }
+    $if (hc_url_parse(url, &u) != 0 || hc_url_request_target(&u, path[0:2048], &pl) != 0 || method.len() == 0) { $ret ERR_HTTP_INVALID_URL; }
+    $while (i < hc_url_host(&u).len()) { $if (hc_url_host(&u)[i] == ':') { v6 <- true; } i += 1; }
+    net_out_init(&w, host[0:192]);
+    $if (v6) { net_out_byte(&w, '['); } net_out_str(&w, hc_url_host(&u)); $if (v6) { net_out_byte(&w, ']'); }
+    $if (hc_url_port(&u) != 443) { net_out_byte(&w, ':'); net_out_dec(&w, hc_url_port(&u)); }
+    $if (net_out_status(&w) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    i <- 0;
+    $while (i < headers.len()) { $if (!h3_field_ok(&headers[i])) { $ret ERR_HTTP_INVALID_HEADER; } i += 1; }
+    # the peer's SETTINGS and stream credit may still be on the way
+    $var: int64 st <- quic_open_stream(&mut h.q, false, &mut index);
+    $var: int64 deadline <- net_monotonic_ms() + timeout_ms;
+    $while (st == ERR_HTTP_H2_GOAWAY && !h.q.closed && h.goaway == 0xFFFFFFFFFFFFFFFF && net_monotonic_ms() < deadline) {
+        $var: int64 pumped <- h3_step(h, deadline - net_monotonic_ms());
+        $if (pumped != 0) { $ret pumped; }
+        st <- quic_open_stream(&mut h.q, false, &mut index);
+    }
+    $if (st != 0) { $ret st; }
+    $if (h.q.streams[index].id >= h.goaway) { $ret ERR_HTTP_H2_GOAWAY; }
+    $var: $list[uint8] section <- [];
+    section.push(0); section.push(0);
+    $var: uint64 m <- 15;
+    $var: bool whole <- false;
+    $var: $list[uint8] name <- [];
+    $while (name.len() < method.len()) { name.push(method[name.len()]); }
+    $if (h3_is(&name, "GET")) { m <- 17; whole <- true; } $elif (h3_is(&name, "POST")) { m <- 20; whole <- true; }
+    $if (whole) { pack_write_integer(&mut section, 0xC0, 6, m); } $else { h3_line(&mut section, m, method[0:0], method, false); }
+    name.release();
+    pack_write_integer(&mut section, 0xC0, 6, 23);
+    h3_line(&mut section, 0, host[0:0], host[0:w.pos], false);
+    $if (pl == 1 && path[0] == '/') { pack_write_integer(&mut section, 0xC0, 6, 1); } $else { h3_line(&mut section, 1, path[0:0], path[0:pl], false); }
+    i <- 0;
+    $while (i < headers.len()) {
+        h3_line(&mut section, H3_STATIC_COUNT, headers[i].name[0:headers[i].name.len()], headers[i].value[0:headers[i].value.len()], headers[i].sensitive);
+        i += 1;
+    }
+    $var: $list[uint8] frame <- [];
+    quic_varint(&mut frame, H3_HEADERS); quic_varint(&mut frame, section.len());
+    $var: uint64 k <- 0;
+    $while (k < section.len()) { frame.push(section[k]); k += 1; }
+    quic_write(&mut h.q, index, frame[0:frame.len()], !more);
+    section.release(); frame.release();
+    $var: H3Request req;
+    req.stream <- index; req.status <- 0; req.data_left <- 0; req.done <- false; req.released <- false; req.failure <- 0;
+    req.head_request <- method.len() == 4 && method[0] == 'H';
+    h.requests.push(req);
+    *request <- h.requests.len() - 1;
+    $ret 0;
+}
+$fn: hc_h3_write(h: &mut HcH3, request: uint64, data: &[uint8], end: bool, timeout_ms: int64) -> int64 {
+    $if (request >= h.requests.len() || h.requests[request].released) { $ret ERR_HTTP_PROTOCOL; }
+    $var: uint64 stream <- h.requests[request].stream;
+    $var: int64 deadline <- net_monotonic_ms() + timeout_ms;
+    $if (data.len() > 0) {
+        $var: $list[uint8] head <- [];
+        quic_varint(&mut head, H3_DATA); quic_varint(&mut head, data.len());
+        quic_write(&mut h.q, stream, head[0:head.len()], false);
+        head.release();
+        quic_write(&mut h.q, stream, data, false);
+    }
+    $if (end) { $var: Arr[uint8:1] none; quic_write(&mut h.q, stream, none[0:0], true); }
+    # leave at most a quarter megabyte waiting for the windows
+    $while (quic_unsent(&h.q, stream) > 262144 || (end && quic_unsent(&h.q, stream) > 0)) {
+        h3_parse(h, request);
+        $if (h.requests[request].done) { $ret 0; }
+        $var: int64 st <- h3_wait(h, request, deadline);
+        $if (st != 0) { $ret st; }
+    }
+    $ret h3_step(h, 0);
+}
+$fn: hc_h3_response(h: &mut HcH3, request: uint64, r: &mut HcReply, timeout_ms: int64) -> int64 {
+    $var: int64 deadline <- net_monotonic_ms() + timeout_ms;
+    $var: uint64 i <- 0;
+    $if (request >= h.requests.len() || h.requests[request].released) { $ret ERR_HTTP_PROTOCOL; }
+    h3_parse(h, request);
+    $while (h.requests[request].status == 0) {
+        $if (h.requests[request].failure != 0) { $ret h.requests[request].failure; }
+        $var: int64 st <- h3_wait(h, request, deadline);
+        $if (st != 0) { $ret st; }
+    }
+    r.status <- h.requests[request].status; r.protocol <- 3;
+    pack_release_fields(&mut r.headers);
+    $while (i < h.requests[request].headers.len()) {
+        $var: $list[uint8] n <- [];
+        $var: $list[uint8] v <- [];
+        $var: uint64 k <- 0;
+        $while (k < h.requests[request].headers[i].name.len()) { n.push(h.requests[request].headers[i].name[k]); k += 1; }
+        k <- 0;
+        $while (k < h.requests[request].headers[i].value.len()) { v.push(h.requests[request].headers[i].value[k]); k += 1; }
+        r.headers.push(PackField { name: n, value: v, sensitive: false });
+        i += 1;
+    }
+    $ret 0;
+}
+$fn: hc_h3_read(h: &mut HcH3, request: uint64, out: &mut $list[uint8], done: &mut bool, timeout_ms: int64) -> int64 {
+    $var: int64 deadline <- net_monotonic_ms() + timeout_ms;
+    *done <- false;
+    $if (request >= h.requests.len() || h.requests[request].released) { $ret ERR_HTTP_PROTOCOL; }
+    h3_parse(h, request);
+    $while (h.requests[request].body.len() == 0 && !h.requests[request].done) {
+        $if (h.requests[request].failure != 0) { $ret h.requests[request].failure; }
+        $var: int64 st <- h3_wait(h, request, deadline);
+        $if (st != 0) { $ret st; }
+    }
+    $var: uint64 k <- 0;
+    $while (k < h.requests[request].body.len()) { out.push(h.requests[request].body[k]); k += 1; }
+    h.requests[request].body.release();
+    $if (h.requests[request].done) {
+        *done <- true;
+        h3_release_request(h, request);
+        # flush what the last read produced
+        h3_step(h, 0);
+    }
+    $ret 0;
+}
+$fn: h3_once(h: &mut HcH3, method: &[uint8], url: &[uint8], headers: &$list[PackField], body: &[uint8], r: &mut HcReply, timeout_ms: int64, request: &mut uint64) -> int64 {
+    $var: bool done <- false;
+    $var: int64 st <- hc_h3_start(h, method, url, headers, body.len() > 0, request, timeout_ms);
+    $if (st != 0) { $ret st; }
+    $if (body.len() > 0) {
+        st <- hc_h3_write(h, *request, body, true, timeout_ms);
+        $if (st != 0) { $ret st; }
+    }
+    st <- hc_h3_response(h, *request, r, timeout_ms);
+    r.body.release();
+    $while (st == 0 && !done) {
+        st <- hc_h3_read(h, *request, &mut r.body, &mut done, timeout_ms);
+        $if (st == 0 && r.body.len() > 67108864) { st <- ERR_HTTP_BODY_TOO_LARGE; }
+    }
+    $ret st;
+}
+$fn: hc_h3_fetch(h: &mut HcH3, method: &[uint8], url: &[uint8], headers: &$list[PackField], body: &[uint8], r: &mut HcReply, anchors: &[uint8], timeout_ms: int64) -> int64 {
+    $var: HcUrl u;
+    $var: Arr[uint8:256] origin;
+    $var: uint64 ol <- 0;
+    $var: uint64 attempt <- 0;
+    $if (hc_url_parse(url, &u) != 0 || hc_url_origin(&u, origin[0:256], &ol) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    $loop {
+        attempt <- attempt + 1;
+        $var: bool same <- h.open && !h.q.closed && h.q.failure == 0 && h.goaway == 0xFFFFFFFFFFFFFFFF && ol == h.origin_len;
+        $var: uint64 i <- 0;
+        $while (same && i < ol) { $if (origin[i] != h.origin[i]) { same <- false; } i += 1; }
+        $var: bool reused <- same;
+        $var: int64 st <- 0;
+        $if (!same) { st <- hc_h3_open(h, url, anchors, timeout_ms); $if (st != 0) { $ret st; } }
+        hc_reply_release(r);
+        $var: uint64 request <- 0;
+        st <- h3_once(h, method, url, headers, body, r, timeout_ms, &mut request);
+        r.attempts <- attempt;
+        $if (st == 0) { $ret 0; }
+        # sent again: a request after GOAWAY or rejected by H3_REQUEST_REJECTED, and on a kept connection that had gone away an idempotent one
+        $var: bool again <- st == ERR_HTTP_H2_GOAWAY;
+        $if (reused && st != ERR_HTTP_READ_TIMEOUT && method.len() > 0 && (method[0] == 'G' || method[0] == 'H')) { again <- true; }
+        hc_h3_close(h);
+        $if (!again || attempt >= 3) { $ret st; }
+    }
+    $ret 0;
+}

@@ -47,6 +47,7 @@ $fn:"tls_client_hello_build"(&TlsConn c, &[uint8] out) -> int64 {
     }
     s <- p; p <- tls_put_ext_begin(out, p, 43); p <- tls_put_byte(out, p, 2); p <- tls_put_short(out, p, 0x0304); p <- tls_put_ext_end(out, p, s);
     s <- p; p <- tls_put_ext_begin(out, p, 45); p <- tls_put_byte(out, p, 1); p <- tls_put_byte(out, p, 1); p <- tls_put_ext_end(out, p, s);
+    $if (c.quic == 1) { s <- p; p <- tls_put_ext_begin(out, p, 57); p <- tls_put_bytes(out, p, c.quic_params); p <- tls_put_ext_end(out, p, s); }
     s <- p; p <- tls_put_ext_begin(out, p, 51); p <- tls_put_short(out, p, 36); p <- tls_put_short(out, p, 0x001d); p <- tls_put_short(out, p, 32); p <- tls_put_bytes(out, p, c.my_pub[0:32]); p <- tls_put_ext_end(out, p, s);
     $if (c.psk_offered == 1) {
         s <- p; p <- tls_put_ext_begin(out, p, 41);
@@ -101,6 +102,12 @@ $fn:"tls_client_launch"(&TlsConn c, &[uint8] hello, uint64 compat) -> int64 {
     $if (hello.len() > 1024) { $ret ERR_TLS_CONFIG_INVALID; }
     $while (i < hello.len()) { c.hello_copy[i] <- hello[i]; i += 1; }
     c.hello_len <- hello.len();
+    $if (c.quic == 1) {
+        st <- tls_queue_record(c, TLS_TYPE_HANDSHAKE, hello);
+        $if (st != 0) { $ret st; }
+        c.state <- TLS_ST_WAIT_SERVER_HELLO;
+        $ret 0;
+    }
     $if (c.outlen + hello.len() + 5 > TLS_OUTBUF) { $ret ERR_SSL_WANT_WRITE; }
     st <- tls_record_plain(TLS_TYPE_HANDSHAKE, 769, hello, c.outbuf[c.outlen:TLS_OUTBUF]);
     $if (st < 0) { $ret st; }
@@ -120,6 +127,8 @@ $fn:"tls_client_start"(&TlsConn c) -> int64 {
     st <- rng_os_fill(c.session_id[0:32]);
     $if (st != 0) { $ret ERR_TLS_SIGNING_KEY_FAILED; }
     c.session_id_len <- 32;
+    # RFC 9001 8.4: no compatibility mode
+    $if (c.quic == 1) { c.session_id_len <- 0; }
     st <- rng_os_fill(c.my_priv[0:32]);
     $if (st != 0) { $ret ERR_TLS_SIGNING_KEY_FAILED; }
     x25519_base(c.my_pub[0:32], c.my_priv[0:32]);
@@ -291,6 +300,11 @@ $fn:"tls_client_on_encrypted_extensions"(&TlsConn c, &[uint8] msg) -> int64 {
             $var: Arr[uint8:64] pick;
             $var: uint64 pn <- 0;
             $if (!tls_alpn_pick(c.alpn_offer, msg[6 + at + 6:6 + at + 6 + 1 + n], pick[0:64], &pn)) { $ret ERR_TLS_PEER_MISBEHAVED; }
+        } $elif (t == 57 && c.quic == 1) {
+            $if (l > 512) { $ret ERR_TLS_PEER_MISBEHAVED; }
+            $var: uint64 k <- 0;
+            $while (k < l) { c.peer_params[k] <- msg[6 + at + 4 + k]; k += 1; }
+            c.peer_params_len <- l;
         } $else {
             $if (t == 28) {
                 $if (!tls_ext_was_offered(c, 28) || l != 2) { $ret ERR_TLS_PEER_MISBEHAVED; }
