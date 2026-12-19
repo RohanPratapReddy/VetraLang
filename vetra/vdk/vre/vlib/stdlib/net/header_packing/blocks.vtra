@@ -227,6 +227,21 @@ $fn: pack_decode(t: &mut PackTable, data: &[uint8], list_limit: uint64) -> Resul
     $ret Ok(fields);
 }
 
+# whether the name (or value) of the entry at `index` is `text`; compares in place, a copy per entry per field would never be freed
+$fn: pack_entry_has(t: &PackTable, index: uint64, text: &$list[uint8], value: bool) -> bool {
+    $var: uint64 i <- 0;
+    $if (index <= PACK_FIXED_COUNT) {
+        $var: str fixed <- PACK_FIXED_NAMES[index - 1];
+        $if (value) { fixed <- PACK_FIXED_VALUES[index - 1]; }
+        $if (text.len() != fixed.len) { $ret false; }
+        $while (i < fixed.len) { $if (text[i] != fixed[i]) { $ret false; } i <- i + 1; }
+        $ret true;
+    }
+    $var: uint64 at <- t.entries.len() - 1 - (index - PACK_FIXED_COUNT - 1);
+    $if (value) { $ret pack_same(&t.entries[at].value, text); }
+    $ret pack_same(&t.entries[at].name, text);
+}
+
 # encodes one header block. A sensitive field is sent as never indexed and is not added to the table.
 $fn: pack_encode(t: &mut PackTable, fields: &$list[PackField]) -> $list[uint8] {
     $var: $list[uint8] out <- [];
@@ -237,14 +252,9 @@ $fn: pack_encode(t: &mut PackTable, fields: &$list[PackField]) -> $list[uint8] {
         $var: uint64 named <- 0;
         $var: uint64 index <- 1;
         $while (index <= PACK_FIXED_COUNT + t.entries.len() && whole == 0) {
-            $match: pack_lookup(t, index) {
-                Ok(e) => {
-                    $if (pack_same(&e.name, &fields[f].name)) {
-                        $if (named == 0) { named <- index; }
-                        $if (pack_same(&e.value, &fields[f].value)) { whole <- index; }
-                    }
-                }
-                Err(x) => {}
+            $if (pack_entry_has(t, index, &fields[f].name, false)) {
+                $if (named == 0) { named <- index; }
+                $if (pack_entry_has(t, index, &fields[f].value, true)) { whole <- index; }
             }
             index <- index + 1;
         }

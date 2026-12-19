@@ -1,0 +1,505 @@
+$lang: 6;
+# proxy.vtra : HTTP client proxies (doc section 17.3): HTTP forward and CONNECT, HTTPS (TLS to the proxy), SOCKS4, SOCKS4a, SOCKS5 and socks5h.
+#   hc_proxy_parse(url, &HcProxy p) -> int64          "scheme://[user[:password]@]host[:port]"; no scheme means http
+#   hc_proxy_bypass(host, port, list) -> bool         NO_PROXY: *, host, .suffix or suffix, address, CIDR block, each with an optional :port
+#   hc_proxy_from_env(url, &environment, &HcProxy p, &bool use) -> int64     http_proxy, https_proxy, all_proxy, no_proxy (lower case wins;
+#         HTTP_PROXY in capitals is ignored when REQUEST_METHOD is set)
+#   hc_proxy_connect(url, &p, block_private, &HcSession s, anchors, proxy_anchors, timeout_ms) -> int64
+#         a session to the origin of url through p; after it hc_send, the h2 functions and the WebSocket upgrade work as on a direct one
+#   hc_pool_acquire_via(&pool, url, &p, ...)      hc_pool_acquire through a proxy; release with hc_session_pool_release
+#   hc_proxy_request_write(&s, method, url, &headers, body, out, &len) -> int64     the request in the form this session needs
+# Credentials are sent with the first CONNECT or request. A refused tunnel is ERR_HTTP_PROXY. socks4 and socks5 resolve names here, socks4a and
+# socks5h leave that to the proxy. block_private applies to the origin, as far as this side resolves it; the proxy itself is the caller's choice.
+$import: ../../../crypto/secure_transport/session;
+$import: ../../../crypto/primitives;
+$import: ../../../../_base/encoding/codec/baseenc;
+$import: ../../proxy_negotiation/socks;
+$import: ../common;
+$import: ../bytes;
+$import: ../ip;
+$import: ../socket;
+$import: ./common;
+$import: ./url;
+$import: ./headers;
+$import: ./message;
+$import: ./entry;
+$import: ./policy;
+$import: ./transport;
+
+$const: uint64 HC_PROXY_HTTP <- 1;
+$const: uint64 HC_PROXY_HTTPS <- 2;
+$const: uint64 HC_PROXY_SOCKS4 <- 3;
+$const: uint64 HC_PROXY_SOCKS4A <- 4;
+$const: uint64 HC_PROXY_SOCKS5 <- 5;
+$const: uint64 HC_PROXY_SOCKS5H <- 6;
+
+$struct: HcProxy {
+    uint64 kind;
+    uint64 port;
+    Arr[uint8:128] host;
+    uint64 host_len;
+    Arr[uint8:64] user;
+    uint64 user_len;
+    Arr[uint8:64] password;
+    uint64 password_len;
+}
+
+$fn:"hc_proxy_hex"(uint64 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $if (c >= 'a' && c <= 'f') { $ret c - 'a' + 10; }
+    $if (c >= 'A' && c <= 'F') { $ret c - 'A' + 10; }
+    $ret 16;
+}
+# percent decoding into out; false when it does not fit or an escape is broken
+$fn:"hc_proxy_decode"(&[uint8] text, &[uint8] out, &uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $while (i < text.len()) {
+        $if (w >= out.len()) { $ret false; }
+        $if (text[i] == '%') {
+            $if (i + 2 >= text.len() || hc_proxy_hex(text[i + 1] as uint64) > 15 || hc_proxy_hex(text[i + 2] as uint64) > 15) { $ret false; }
+            out[w] <- (hc_proxy_hex(text[i + 1] as uint64) * 16 + hc_proxy_hex(text[i + 2] as uint64)) as uint8;
+            i += 3;
+        } $else { out[w] <- text[i]; i += 1; }
+        w += 1;
+    }
+    *n <- w;
+    $ret true;
+}
+# a decimal port 1..65535, else 0
+$fn:"hc_proxy_port"(&[uint8] text) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $if (text.len() == 0 || text.len() > 5) { $ret 0; }
+    $while (i < text.len()) { $if (text[i] < '0' || text[i] > '9') { $ret 0; } v <- v * 10 + (text[i] - '0') as uint64; i += 1; }
+    $if (v > 65535) { $ret 0; }
+    $ret v;
+}
+$fn:"hc_proxy_parse"(&[uint8] url, &HcProxy p) -> int64 {
+    $var: uint64 n <- url.len();
+    $var: uint64 from <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 colon <- 0;
+    $var: uint64 host_from <- 0;
+    $var: uint64 host_to <- 0;
+    $var: uint64 port <- 0;
+    p.kind <- 0; p.port <- 0; p.host_len <- 0; p.user_len <- 0; p.password_len <- 0;
+    $while (i + 2 < n) { $if (url[i] == ':' && url[i + 1] == '/' && url[i + 2] == '/') { from <- i + 3; $break; } i += 1; }
+    $if (from == 0) { p.kind <- HC_PROXY_HTTP; }
+    $else {
+        $var: &[uint8] scheme <- url[0:from - 3];
+        $if (net_ieq(scheme, "http")) { p.kind <- HC_PROXY_HTTP; }
+        $elif (net_ieq(scheme, "https")) { p.kind <- HC_PROXY_HTTPS; }
+        $elif (net_ieq(scheme, "socks4")) { p.kind <- HC_PROXY_SOCKS4; }
+        $elif (net_ieq(scheme, "socks4a")) { p.kind <- HC_PROXY_SOCKS4A; }
+        $elif (net_ieq(scheme, "socks5")) { p.kind <- HC_PROXY_SOCKS5; }
+        $elif (net_ieq(scheme, "socks5h")) { p.kind <- HC_PROXY_SOCKS5H; }
+        $else { $ret ERR_HTTP_PROXY; }
+    }
+    end <- from;
+    $while (end < n && url[end] != '/' && url[end] != '?' && url[end] != '#') { end += 1; }
+    # the last @ separates the user information
+    at <- end; i <- from;
+    $while (i < end) { $if (url[i] == '@') { at <- i; } i += 1; }
+    host_from <- from;
+    $if (at < end) {
+        colon <- at; i <- from;
+        $while (i < at) { $if (url[i] == ':' && colon == at) { colon <- i; } i += 1; }
+        $if (!hc_proxy_decode(url[from:colon], p.user[0:64], &p.user_len)) { $ret ERR_HTTP_PROXY; }
+        $if (colon < at) { $if (!hc_proxy_decode(url[colon + 1:at], p.password[0:64], &p.password_len)) { $ret ERR_HTTP_PROXY; } }
+        host_from <- at + 1;
+    }
+    host_to <- end;
+    $if (host_from < end && url[host_from] == '[') {
+        i <- host_from;
+        $while (i < end && url[i] != ']') { i += 1; }
+        $if (i >= end) { $ret ERR_HTTP_PROXY; }
+        host_from <- host_from + 1; host_to <- i;
+        $if (i + 1 < end) { $if (url[i + 1] != ':') { $ret ERR_HTTP_PROXY; } port <- hc_proxy_port(url[i + 2:end]); $if (port == 0) { $ret ERR_HTTP_PROXY; } }
+    } $else {
+        i <- host_from;
+        $while (i < end) { $if (url[i] == ':') { host_to <- i; $break; } i += 1; }
+        $if (host_to < end) { port <- hc_proxy_port(url[host_to + 1:end]); $if (port == 0) { $ret ERR_HTTP_PROXY; } }
+    }
+    $if (host_to <= host_from || host_to - host_from > 127) { $ret ERR_HTTP_PROXY; }
+    i <- host_from;
+    $while (i < host_to) { $if (url[i] <= 32 || url[i] >= 127) { $ret ERR_HTTP_PROXY; } p.host[i - host_from] <- url[i]; i += 1; }
+    p.host_len <- host_to - host_from;
+    $if (port == 0) {
+        port <- 1080;
+        $if (p.kind == HC_PROXY_HTTP) { port <- 80; }
+        $if (p.kind == HC_PROXY_HTTPS) { port <- 443; }
+    }
+    p.port <- port;
+    $ret 0;
+}
+
+# ---- choosing a proxy
+$fn:"hc_proxy_cidr"(&[uint8] host, &[uint8] block, uint64 bits) -> bool {
+    $var: Arr[uint8:16] a;
+    $var: Arr[uint8:16] b;
+    $var: uint64 fa <- 0;
+    $var: uint64 fb <- 0;
+    $var: uint64 i <- 0;
+    $if (net_ip_parse(host, a[0:16], &fa) != 0 || net_ip_parse(block, b[0:16], &fb) != 0 || fa != fb) { $ret false; }
+    $if ((fa == 4 && bits > 32) || bits > 128) { $ret false; }
+    $while (i < bits) {
+        $var: uint64 diff <- (a[i // 8] ^ b[i // 8]) as uint64;
+        $if (((diff >&s (7 - i % 8)) & 1) != 0) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn:"hc_proxy_entry"(&[uint8] host, uint64 port, &[uint8] entry) -> bool {
+    $var: &[uint8] d <- entry;
+    $var: uint64 i <- 0;
+    $var: uint64 colons <- 0;
+    $var: uint64 colon <- 0;
+    $var: uint64 slash <- d.len();
+    $var: uint64 bits <- 0;
+    $if (net_eq(d, "*")) { $ret true; }
+    $while (i < d.len()) { $if (d[i] == ':') { colons += 1; colon <- i; } $if (d[i] == '/') { slash <- i; } i += 1; }
+    $if (slash < d.len()) {
+        i <- slash + 1;
+        $while (i < d.len()) { $if (d[i] < '0' || d[i] > '9' || bits > 128) { $ret false; } bits <- bits * 10 + (d[i] - '0') as uint64; i += 1; }
+        $ret hc_proxy_cidr(host, d[0:slash], bits);
+    }
+    # one colon is a port; more are an IPv6 address, whose port needs the brackets
+    $if (d.len() > 0 && d[0] == '[') {
+        i <- 0; $while (i < d.len() && d[i] != ']') { i += 1; }
+        $if (i >= d.len()) { $ret false; }
+        $if (i + 1 < d.len() && (d[i + 1] != ':' || hc_proxy_port(d[i + 2:d.len()]) != port)) { $ret false; }
+        d <- d[1:i];
+    } $elif (colons == 1) {
+        $if (hc_proxy_port(d[colon + 1:d.len()]) != port) { $ret false; }
+        d <- d[0:colon];
+    }
+    $if (d.len() > 1 && d[0] == '*' && d[1] == '.') { d <- d[1:d.len()]; }
+    $if (d.len() > 0 && d[0] == '.') { d <- d[1:d.len()]; }
+    $if (d.len() == 0) { $ret false; }
+    $if (net_ieq(host, d)) { $ret true; }
+    $ret host.len() > d.len() && host[host.len() - d.len() - 1] == '.' && net_ieq(host[host.len() - d.len():host.len()], d);
+}
+$fn:"hc_proxy_bypass"(&[uint8] host, uint64 port, &[uint8] list) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 start <- 0;
+    $while (i <= list.len()) {
+        $if (i == list.len() || list[i] == ',' || list[i] == ' ') {
+            $var: &[uint8] d <- net_trim(list[start:i]);
+            $if (d.len() > 0 && hc_proxy_entry(host, port, d)) { $ret true; }
+            start <- i + 1;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+# the index of NAME=... in the environment with a non empty value, else environment.len()
+$fn:"hc_proxy_env"(&$list[str] environment, str name) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < environment.len()) {
+        $var: str e <- environment[i];
+        $var: uint64 k <- 0;
+        $while (k < name.len && k < e.len && e[k] == name[k]) { k += 1; }
+        $if (k == name.len && k + 1 < e.len && e[k] == '=') { $ret i; }
+        i += 1;
+    }
+    $ret i;
+}
+$fn:"hc_proxy_value"(str entry, &$list[uint8] out) {
+    $var: uint64 i <- 0;
+    $while (i < entry.len && entry[i] != '=') { i += 1; }
+    i += 1;
+    $while (i < entry.len) { out.push(entry[i]); i += 1; }
+}
+$fn:"hc_proxy_from_env"(&[uint8] url, &$list[str] environment, &HcProxy p, &bool use) -> int64 {
+    $var: HcUrl u;
+    $var: uint64 n <- environment.len();
+    $var: uint64 at <- 0;
+    $var: uint64 none <- 0;
+    $var: $list[uint8] value <- [];
+    $var: $list[uint8] skip <- [];
+    $var: bool secure <- false;
+    *use <- false;
+    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0) { $ret ERR_HTTP_INVALID_URL; }
+    secure <- hc_url_is_secure(&u);
+    none <- hc_proxy_env(environment, "no_proxy");
+    $if (none == n) { none <- hc_proxy_env(environment, "NO_PROXY"); }
+    $if (none < n) {
+        hc_proxy_value(environment[none], &skip);
+        $if (hc_proxy_bypass(hc_url_host(&u), hc_url_port(&u), skip[0:skip.len()])) { $ret 0; }
+    }
+    $if (secure) { at <- hc_proxy_env(environment, "https_proxy"); $if (at == n) { at <- hc_proxy_env(environment, "HTTPS_PROXY"); } }
+    $else {
+        at <- hc_proxy_env(environment, "http_proxy");
+        # a CGI program receives the request header `Proxy` as HTTP_PROXY
+        $if (at == n && hc_proxy_env(environment, "REQUEST_METHOD") == n) { at <- hc_proxy_env(environment, "HTTP_PROXY"); }
+    }
+    $if (at == n) { at <- hc_proxy_env(environment, "all_proxy"); }
+    $if (at == n) { at <- hc_proxy_env(environment, "ALL_PROXY"); }
+    $if (at == n) { $ret 0; }
+    hc_proxy_value(environment[at], &value);
+    $var: int64 st <- hc_proxy_parse(value[0:value.len()], p);
+    $if (st != 0) { $ret st; }
+    *use <- true;
+    $ret 0;
+}
+
+# ---- the tunnels
+# "Basic ..." of the credentials
+$fn:"hc_proxy_basic"(&HcProxy p, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:132] pair;
+    $var: EncError e;
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 0;
+    $while (i < p.user_len) { pair[w] <- p.user[i]; w += 1; i += 1; }
+    pair[w] <- ':'; w += 1; i <- 0;
+    $while (i < p.password_len) { pair[w] <- p.password[i]; w += 1; i += 1; }
+    out[0] <- 'B'; out[1] <- 'a'; out[2] <- 's'; out[3] <- 'i'; out[4] <- 'c'; out[5] <- ' ';
+    $var: int64 m <- enc_b64_encode(pair[0:w], false, out[6:out.len()], &e);
+    $if (m <= 0) { $ret ERR_HTTP_PROXY; }
+    *n <- 6 + m as uint64;
+    $ret 0;
+}
+$fn:"hc_proxy_http_tunnel"(&HcSession s, &HcProxy p, &[uint8] host, uint64 port, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:1024] req;
+    $var: Arr[uint8:4096] resp;
+    $var: Arr[uint8:200] basic;
+    $var: Arr[HcHeader:32] items;
+    $var: Arr[uint8:4096] arena;
+    $var: HcHeaders h;
+    $var: HcResponse r;
+    $var: NetOut w;
+    $var: uint64 bn <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $var: bool v6 <- false;
+    $var: uint64 i <- 0;
+    $while (i < host.len()) { $if (host[i] == ':') { v6 <- true; } i += 1; }
+    net_out_init(&w, req[0:1024]);
+    net_out_str(&w, "CONNECT ");
+    $if (v6) { net_out_byte(&w, '['); } net_out_str(&w, host); $if (v6) { net_out_byte(&w, ']'); }
+    net_out_byte(&w, ':'); net_out_dec(&w, port); net_out_str(&w, " HTTP/1.1\r\nHost: ");
+    $if (v6) { net_out_byte(&w, '['); } net_out_str(&w, host); $if (v6) { net_out_byte(&w, ']'); }
+    net_out_byte(&w, ':'); net_out_dec(&w, port); net_out_str(&w, "\r\n");
+    $if (p.user_len > 0) {
+        st <- hc_proxy_basic(p, basic[0:200], &bn);
+        $if (st != 0) { $ret st; }
+        net_out_str(&w, "Proxy-Authorization: "); net_out_str(&w, basic[0:bn]); net_out_str(&w, "\r\n");
+    }
+    net_out_str(&w, "\r\n");
+    $if (net_out_status(&w) != 0) { $ret ERR_HTTP_HEADER_TOO_LARGE; }
+    st <- hc_write_all(s, req[0:w.pos], timeout_ms);
+    $if (st != 0) { $ret st; }
+    $loop {
+        $if (got >= 4096) { $ret ERR_HTTP_PROXY; }
+        st <- hc_read_some(s, resp[got:4096], &n, timeout_ms);
+        $if (st != 0) { $ret st; }
+        $if (n == 0) { $ret ERR_HTTP_PROXY; }
+        got += n;
+        hc_hdr_init(&h, items[0:32], arena[0:4096]);
+        st <- hc_response_parse_head(resp[0:got], true, &h, &r);
+        $if (st == HC_NEED_MORE) { $continue; }
+        $if (st != 0) { $ret ERR_HTTP_PROXY; }
+        $break;
+    }
+    $if (r.status == 407) { $ret ERR_HTTP_AUTH_FAILED; }
+    # nothing may follow the head: the origin speaks only after this side does
+    $if (r.status < 200 || r.status > 299 || got != r.head_len) { $ret ERR_HTTP_PROXY; }
+    $ret 0;
+}
+# reads at least one more byte of a proxy reply into reply[*got:]
+$fn:"hc_proxy_more"(&HcSession s, &[uint8] reply, &uint64 got, int64 timeout_ms) -> int64 {
+    $var: uint64 n <- 0;
+    $if (*got >= reply.len()) { $ret ERR_HTTP_PROXY; }
+    $var: int64 st <- hc_read_some(s, reply[*got:reply.len()], &n, timeout_ms);
+    $if (st != 0) { $ret st; }
+    $if (n == 0) { $ret ERR_HTTP_PROXY; }
+    *got <- *got + n;
+    $ret 0;
+}
+# the address the proxy is asked for: resolved here unless the proxy kind takes names
+$fn:"hc_proxy_target"(&[uint8] host, bool remote, bool block_private, &[uint8] a, &uint64 family) -> int64 {
+    $var: Arr[uint8:64] text;
+    $var: uint64 tl <- 0;
+    $var: uint64 fam <- 0;
+    *family <- 0;
+    $if (net_ip_parse(host, a, &fam) == 0) { *family <- fam; $ret 0; }
+    $if (remote) { $ret 0; }
+    $if (net_resolve_address(host, a, &fam) != 0) { $ret ERR_HTTP_DNS_FAILED; }
+    $if (fam == AF_INET) { *family <- 4; } $else { *family <- 6; }
+    $if (block_private) {
+        net_ip_format(*family, a, text[0:64], &tl);
+        $if (hc_host_blocked(text[0:tl])) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    }
+    $ret 0;
+}
+$fn:"hc_proxy_socks5"(&HcSession s, &HcProxy p, &[uint8] host, uint64 port, bool block_private, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:600] out;
+    $var: Arr[uint8:600] in;
+    $var: Arr[uint8:16] a;
+    $var: uint64 family <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 got <- 0;
+    $var: uint64 method <- SOCKS_NO_SIGN_IN;
+    $var: uint64 used <- 0;
+    $var: uint64 reason <- 0;
+    $var: uint64 kind <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 length <- 0;
+    $var: uint64 bound <- 0;
+    $var: int64 st <- hc_proxy_target(host, p.kind == HC_PROXY_SOCKS5H, block_private, a[0:16], &family);
+    $if (st != 0) { $ret st; }
+    $if (p.user_len > 0) { method <- SOCKS_NAME_PASSWORD; }
+    socks_greeting(method, out[0:600], &n);
+    st <- hc_write_all(s, out[0:n], timeout_ms);
+    $if (st != 0) { $ret st; }
+    st <- SOCKS_NEED_MORE;
+    $while (st == SOCKS_NEED_MORE) {
+        st <- hc_proxy_more(s, in[0:600], &got, timeout_ms);
+        $if (st != 0) { $ret st; }
+        st <- socks_method_reply(in[0:got], method);
+    }
+    $if (st == ERR_SOCKS_METHOD) { $ret ERR_HTTP_AUTH_FAILED; }
+    $if (st != 0) { $ret ERR_HTTP_PROXY; }
+    $if (method == SOCKS_NAME_PASSWORD) {
+        $if (socks_sign_in(p.user[0:p.user_len], p.password[0:p.password_len], out[0:600], &n) != 0) { $ret ERR_HTTP_AUTH_FAILED; }
+        st <- hc_write_all(s, out[0:n], timeout_ms);
+        $if (st != 0) { $ret st; }
+        got <- 0; st <- SOCKS_NEED_MORE;
+        $while (st == SOCKS_NEED_MORE) {
+            st <- hc_proxy_more(s, in[0:600], &got, timeout_ms);
+            $if (st != 0) { $ret st; }
+            st <- socks_sign_in_reply(in[0:got]);
+        }
+        $if (st != 0) { $ret ERR_HTTP_AUTH_FAILED; }
+    }
+    $if (family == 4) { st <- socks_connect_request(SOCKS_FOUR, a[0:4], port, out[0:600], &n); }
+    $elif (family == 6) { st <- socks_connect_request(SOCKS_SIX, a[0:16], port, out[0:600], &n); }
+    $else { st <- socks_connect_request(SOCKS_NAME, host, port, out[0:600], &n); }
+    $if (st != 0) { $ret ERR_HTTP_PROXY; }
+    st <- hc_write_all(s, out[0:n], timeout_ms);
+    $if (st != 0) { $ret st; }
+    got <- 0; st <- SOCKS_NEED_MORE;
+    $while (st == SOCKS_NEED_MORE) {
+        st <- hc_proxy_more(s, in[0:600], &got, timeout_ms);
+        $if (st != 0) { $ret st; }
+        st <- socks_connect_reply(in[0:got], &used, &reason, &kind, &at, &length, &bound);
+    }
+    $if (st != 0 || got != used) { $ret ERR_HTTP_PROXY; }
+    $ret 0;
+}
+# SOCKS4 and 4a: 04 01 port address user 0 [name 0]; the reply is 00 5A and six bytes to ignore
+$fn:"hc_proxy_socks4"(&HcSession s, &HcProxy p, &[uint8] host, uint64 port, bool block_private, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:600] out;
+    $var: Arr[uint8:16] in;
+    $var: Arr[uint8:16] a;
+    $var: uint64 family <- 0;
+    $var: uint64 n <- 8;
+    $var: uint64 got <- 0;
+    $var: uint64 i <- 0;
+    $var: int64 st <- hc_proxy_target(host, p.kind == HC_PROXY_SOCKS4A, block_private, a[0:16], &family);
+    $if (st != 0) { $ret st; }
+    $if (family == 6 || (family == 0 && p.kind != HC_PROXY_SOCKS4A)) { $ret ERR_HTTP_PROXY; }
+    out[0] <- 4; out[1] <- 1; out[2] <- ((port >&s 8) & 255) as uint8; out[3] <- (port & 255) as uint8;
+    $if (family == 4) { $while (i < 4) { out[4 + i] <- a[i]; i += 1; } } $else { out[4] <- 0; out[5] <- 0; out[6] <- 0; out[7] <- 1; }
+    i <- 0; $while (i < p.user_len) { out[n] <- p.user[i]; n += 1; i += 1; }
+    out[n] <- 0; n += 1;
+    $if (family == 0) { i <- 0; $while (i < host.len()) { out[n] <- host[i]; n += 1; i += 1; } out[n] <- 0; n += 1; }
+    st <- hc_write_all(s, out[0:n], timeout_ms);
+    $if (st != 0) { $ret st; }
+    $while (got < 8) { st <- hc_proxy_more(s, in[0:16], &got, timeout_ms); $if (st != 0) { $ret st; } }
+    $if (got != 8 || in[0] != 0 || in[1] != 90) { $ret ERR_HTTP_PROXY; }
+    $ret 0;
+}
+$fn:"hc_proxy_connect"(&[uint8] url, &HcProxy p, bool block_private, &HcSession s, &[uint8] anchors, &[uint8] proxy_anchors, int64 timeout_ms) -> int64 {
+    $var: HcUrl u;
+    $var: int64 st <- 0;
+    $var: bool secure <- false;
+    $var: bool web <- p.kind == HC_PROXY_HTTP || p.kind == HC_PROXY_HTTPS;
+    $var: uint64 want <- s.want_h2;
+    s.open <- 0; s.secure <- 0; s.via <- 0; s.forward <- 0; s.nested <- 0; s.auth_len <- 0; s.want_h2 <- 0;
+    $if (p.kind < HC_PROXY_HTTP || p.kind > HC_PROXY_SOCKS5H || p.host_len == 0) { $ret ERR_HTTP_PROXY; }
+    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0 || hc_url_host(&u).len() == 0 || hc_url_host(&u).len() > 127) { $ret ERR_HTTP_INVALID_URL; }
+    $if (!(net_ieq(hc_url_scheme(&u), "http") || net_ieq(hc_url_scheme(&u), "https") || net_ieq(hc_url_scheme(&u), "ws") || net_ieq(hc_url_scheme(&u), "wss"))) { $ret ERR_HTTP_INVALID_URL; }
+    $if (block_private && hc_host_blocked(hc_url_host(&u))) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    secure <- hc_url_is_secure(&u);
+    st <- hc_tcp_open(s, p.host[0:p.host_len], p.port, false, timeout_ms);
+    $if (st != 0) { $ret st; }
+    s.via <- p.kind;
+    $if (p.kind == HC_PROXY_HTTPS) {
+        st <- hc_tls_handshake(s, p.host[0:p.host_len], proxy_anchors, timeout_ms);
+        $if (st != 0) { hc_close(s); $ret st; }
+    }
+    # a plain origin behind a web proxy needs no tunnel (WebSocket and HTTP/2 do)
+    $if (web && !secure && want == 0 && !net_ieq(hc_url_scheme(&u), "ws")) {
+        s.forward <- 1;
+        $if (p.user_len > 0) { st <- hc_proxy_basic(p, s.auth[0:256], &s.auth_len); $if (st != 0) { hc_close(s); $ret st; } }
+        $ret 0;
+    }
+    $if (web) { st <- hc_proxy_http_tunnel(s, p, hc_url_host(&u), hc_url_port(&u), timeout_ms); }
+    $elif (p.kind == HC_PROXY_SOCKS5 || p.kind == HC_PROXY_SOCKS5H) { st <- hc_proxy_socks5(s, p, hc_url_host(&u), hc_url_port(&u), block_private, timeout_ms); }
+    $else { st <- hc_proxy_socks4(s, p, hc_url_host(&u), hc_url_port(&u), block_private, timeout_ms); }
+    $if (st != 0) { hc_close(s); $ret st; }
+    s.want_h2 <- want;
+    $if (secure) {
+        st <- hc_tls_handshake(s, hc_url_host(&u), anchors, timeout_ms);
+        $if (st != 0) { hc_close(s); $ret st; }
+    }
+    $ret 0;
+}
+# a forward session takes the absolute form and the credentials, any other the origin form
+$fn:"hc_proxy_request_write"(&HcSession s, uint64 method, &[uint8] url, &HcHeaders h, &[uint8] body, &[uint8] out, &uint64 len) -> int64 {
+    $var: HcUrl u;
+    $var: Arr[uint8:2048] target;
+    $var: Arr[uint8:2048] path;
+    $var: Arr[uint8:192] host;
+    $var: NetOut w;
+    $var: NetOut hw;
+    $var: uint64 pl <- 0;
+    $var: uint64 i <- 0;
+    $var: bool v6 <- false;
+    $if (hc_url_parse(url, &u) != 0 || hc_url_request_target(&u, path[0:2048], &pl) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    $while (i < hc_url_host(&u).len()) { $if (hc_url_host(&u)[i] == ':') { v6 <- true; } i += 1; }
+    net_out_init(&hw, host[0:192]);
+    $if (v6) { net_out_byte(&hw, '['); } net_out_str(&hw, hc_url_host(&u)); $if (v6) { net_out_byte(&hw, ']'); }
+    $if (hc_url_port(&u) != hc_url_default_port(hc_url_scheme(&u))) { net_out_byte(&hw, ':'); net_out_dec(&hw, hc_url_port(&u)); }
+    $if (net_out_status(&hw) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    $if (s.forward != 1) { $ret hc_request_write(method, path[0:pl], host[0:hw.pos], h, body, out, len); }
+    net_out_init(&w, target[0:2048]);
+    net_out_str(&w, "http://"); net_out_str(&w, host[0:hw.pos]); net_out_str(&w, path[0:pl]);
+    $if (net_out_status(&w) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    $if (s.auth_len > 0) { $var: int64 st <- hc_hdr_set(h, "Proxy-Authorization", s.auth[0:s.auth_len]); $if (st != 0) { $ret st; } }
+    $ret hc_request_write(method, target[0:w.pos], host[0:hw.pos], h, body, out, len);
+}
+
+# hc_pool_acquire through a proxy: the key covers the origin, the proxy and the user, so sessions of different routes never mix
+$fn:"hc_pool_acquire_via"(&HcSessionPool p, &[uint8] url, &HcProxy x, bool block_private, &[uint8] anchors, &[uint8] proxy_anchors, int64 timeout_ms, &uint64 slot) -> int64 {
+    $var: HcUrl u;
+    $var: Arr[uint8:512] route;
+    $var: NetOut w;
+    $var: uint64 ol <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 key <- 0;
+    $var: int64 st <- 0;
+    $if (hc_url_parse(url, &u) != 0 || hc_url_origin(&u, route[0:256], &ol) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    net_out_init(&w, route[ol:512]);
+    net_out_byte(&w, ' '); net_out_dec(&w, x.kind); net_out_byte(&w, ' '); net_out_str(&w, x.host[0:x.host_len]);
+    net_out_byte(&w, ' '); net_out_dec(&w, x.port); net_out_byte(&w, ' '); net_out_str(&w, x.user[0:x.user_len]);
+    $if (net_out_status(&w) != 0) { $ret ERR_HTTP_PROXY; }
+    key <- hc_pool_key(route[0:ol + w.pos]);
+    $while (i < 4) {
+        $if (p.pool.state[i] == 1 && p.pool.key[i] == key) {
+            $if (hc_session_alive(&p.sess[i])) { p.pool.state[i] <- 2; p.pool.uses[i] += 1; *slot <- i; $ret 0; }
+            hc_close(&p.sess[i]); p.pool.state[i] <- 0;
+        }
+        i += 1;
+    }
+    st <- hc_pool_take(&p.pool, key, slot);
+    $if (st != 0) { $ret st; }
+    st <- hc_proxy_connect(url, x, block_private, &p.sess[*slot], anchors, proxy_anchors, timeout_ms);
+    $if (st != 0) { hc_pool_release(&p.pool, *slot, false); $ret st; }
+    $ret 0;
+}

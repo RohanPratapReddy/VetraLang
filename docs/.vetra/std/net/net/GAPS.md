@@ -16,7 +16,7 @@ Rigorous tests still to write: IPv4 and IPv6 parse corpora (Python `ipaddress` a
 
 | constant tables (socket_constants:socket) | vars | built | data tables added by the constants pass |
 
-## http_client (parts `http_client_common`, `http_client_cookie`, `http_client_date`, `http_client_entry`, `http_client_headers`, `http_client_message`, `http_client_policy`, `http_client_status`, `http_client_transport`, `http_client_url`)
+## http_client (parts `http_client_common`, `http_client_cookie`, `http_client_date`, `http_client_entry`, `http_client_headers`, `http_client_message`, `http_client_policy`, `http_client_status`, `http_client_transport`, `http_client_url`, `http_client_proxy`, `http_client_h2`, `http_client_h2_session`)
 
 Rigorous tests still to write: RFC 3986 section 5.4 full vector table plus the abnormal examples, URL parser corpus (WHATWG and RFC 3986 differences, IPv6 literals, percent edge cases), header block and chunked decoder fuzz corpus including request smuggling cases, Set-Cookie corpus (curl and Public Suffix List test files), HTTP date round trip over the whole range, redirect and retry tables from httpwg, cache age arithmetic, `status` table against the IANA registry.
 
@@ -29,17 +29,18 @@ Rigorous tests still to write: RFC 3986 section 5.4 full vector table plus the a
 | 3 native `$std::http`, 5 httpx, 6 urllib3 and curl_cffi | subset | `client`: transport trait, mock, retrying execute with sleep closure; real sockets, sessions, multipart, fingerprints blocked |
 | 4 requests parity | blocked | names only through the status table |
 | 7.1 redirects, 7.2 retries | subset | decisions and backoff schedule (integer milliseconds); no execution |
-| 7.3 proxies | subset | `hc_no_proxy_match`; CONNECT and SOCKS blocked |
+| 7.3 proxies | done | `proxy.vtra`: URL and environment configuration (NO_PROXY with names, suffixes, addresses, CIDR blocks, ports), HTTP forward, CONNECT, HTTPS proxy with TLS inside TLS, SOCKS4, 4a, 5, 5h; credentials are sent with the first CONNECT or request (no 407 round trip); `hc_pool_acquire_via` keys the pool on origin and proxy |
 | 7.4 cookies | subset | parse, jar, ordering, prefixes, caps; short built in public suffix list; SameSite not enforced (as the document); Netscape file format blocked |
 | 7.5 HSTS | subset | header parse and a four host store with subdomain lookup |
 | 7.6 caching | subset | Cache-Control parse, current age, freshness lifetime; no store, no Vary, no revalidation |
 | 7.7 authentication | subset | Basic; Digest, Bearer flows and NTLM blocked (MD5 not imported here) |
 | 7.8 compression, charset, multipart, URLs | subset | URL parts, `hc_param_get` for charset and boundary; compression and multipart blocked; percent coding is `$sc::encoding` |
-| 7.9 to 7.11 HTTP/2, HTTP/3, Happy Eyeballs | blocked | not built: no HTTP/2 (HPACK, framing, streams) or HTTP/3 (needs QUIC) client; hc_h2_open and hc_h3_open do not exist; hc_send speaks HTTP/1.1 only |
+| 7.9 HTTP/2 | subset | `h2.vtra` (protocol engine) and `h2_session.vtra`: ALPN h2 and h2c prior knowledge, direct or through a proxy, many streams at once, both flow control windows, CONTINUATION, trailers, GOAWAY and RST_STREAM with `h2_retryable`, abuse limits; not built: automatic reissue (retry, HTTP_1_1_REQUIRED), connection coalescing and 421, priority, streaming bodies, the reset rate is capped per connection rather than per second |
+| 7.10 HTTP/3, 7.11 Happy Eyeballs | blocked | not built: HTTP/3 needs QUIC; `hc_h3_open` does not exist |
 | 7.12 WebSocket | subset | accept key, frame write and read with masking (`client`) |
 | 8 pool | done | `client`: four slot pool, async fetch future; fingerprint machine blocked |
 | 10 error taxonomy | done | all 30 codes and names |
-| 12 edge cases | subset | CL and TE conflicts, duplicate lengths, redirect method rewrite, credential stripping, header injection, retry-after, HEAD framing, IPv6 brackets; HTTP/2 and 100-continue rows blocked |
+| 12 edge cases | subset | CL and TE conflicts, duplicate lengths, redirect method rewrite, credential stripping, header injection, retry-after, HEAD framing, IPv6 brackets, HTTP/2 protocol violations; 100-continue rows blocked |
 | 13 security | subset | SSRF guard for literal addresses (`hc_host_blocked`); name resolution checks need the resolver |
 
 ## automation (parts `automation_common`, `automation_entry`, `automation_ipnet`, `automation_platform`, `automation_session`, `automation_ssh`)
@@ -88,3 +89,12 @@ Rigorous tests still to write: selector conformance corpus (web-platform-tests s
 Built: version exchange, algorithm lists, curve25519-sha256 key exchange with the strict kex extension, ssh-ed25519 host key (signature verified, pinned key or policy), aes256-ctr and aes128-ctr, hmac-sha2-256 (encrypt and MAC), packets in both directions with sequence numbers, MAC checks, ignore, debug and extension info messages passed over; password and Ed25519 public key authentication; exec channels (several one after another on one connection), standard output and standard error, exit status, window adjustment for large output; `SshTransport` as the `NaTransport` of the device runner. Checked against OpenSSH 10.2 on loopback (the session part of the test runs only when an sshd listens on 127.0.0.1:22222 and says so when it is skipped).
 
 Not built: interactive shells and pseudo terminals (so no prompt driven Netmiko sessions: `na_run_command` still strips the prompt of the mock device), SFTP, port forwarding, agent forwarding, keyboard interactive authentication, RSA and ECDSA keys, certificates, chacha20-poly1305 and the GCM ciphers, curve448, ecdh-nistp, diffie-hellman groups, sha1 macs, compression, re-keying during a session (a server that asks for it is not answered), known_hosts file parsing, encrypted or OpenSSH-format private key files (the Ed25519 key is passed as its 32 byte seed), IPv6 and host names (the socket layer takes dotted IPv4 or `localhost`), keep-alives. A packet's AES key schedule is recomputed for every packet (slow for bulk data: 300 KB took well under a second here, not tuned).
+
+## HTTP/2 and proxies (tests `tests/vdk/vlib_run/http_h2_proxy_test.vtra` with `data/http_h2_proxy_check.py`, and `http_h2_engine_test.vtra`)
+
+Checked against node's HTTP/1.1, HTTP/2, CONNECT and forward servers and SOCKS servers in the test (59 cases), and against hostile and damaged server bytes. Limits:
+
+- Receiving over AES-GCM is about 170 KB/s (the AES S-box is computed bit by bit in `crypto/primitives`); ChaCha20-Poly1305 is many times faster, but the server picks the suite.
+- One TLS connection is driven at a time (one more for TLS inside an HTTPS proxy).
+- The compiler does not free lists held by a struct that is returned or is an element of a list; each request and response leaves some tens of KB behind until the process ends.
+- Host names resolve as for direct connections: addresses, `localhost` and `/etc/hosts` only.

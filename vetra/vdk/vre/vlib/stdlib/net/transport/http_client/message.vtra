@@ -15,6 +15,7 @@ $lang: 6;
 #   hc_chunked_decode(&[uint8] data, &[uint8] out, &uint64 outlen, &uint64 consumed) -> int64
 #         0 when the terminating chunk and trailers were read, HC_NEED_MORE when the data ends early, ERR_HTTP_PROTOCOL for a bad size (non hex, over 15 digits) or missing CRLF,
 #         ERR_HTTP_BODY_TOO_LARGE when out is too small; chunk extensions are skipped and trailer fields are dropped
+#   hc_chunked_scan(&[uint8] data, &uint64 outlen, &uint64 consumed) -> int64        the same without an output buffer
 #   hc_chunked_encode(&[uint8] body, uint64 chunk, &[uint8] out, &uint64 len) -> int64     chunks of at most `chunk` bytes and the final 0 chunk
 #   hc_connection_reusable(uint64 minor, &HcHeaders h, uint64 kind) -> bool    HTTP/1.1 persistent unless "Connection: close"; HTTP/1.0 only with keep-alive; never after an until-close body
 
@@ -150,6 +151,15 @@ $fn:"hc_body_framing"(uint64 method, uint64 status, &HcHeaders h, bool strict, &
 }
 
 $fn:"hc_chunked_decode"(&[uint8] data, &[uint8] out, &uint64 outlen, &uint64 consumed) -> int64 {
+    $ret hc_chunked_walk(data, out, true, outlen, consumed);
+}
+# the same checks without writing the body: is it complete, how long is it
+$fn:"hc_chunked_scan"(&[uint8] data, &uint64 outlen, &uint64 consumed) -> int64 {
+    $var: Arr[uint8:1] none;
+    $ret hc_chunked_walk(data, none[0:0], false, outlen, consumed);
+}
+
+$fn:"hc_chunked_walk"(&[uint8] data, &[uint8] out, bool keep, &uint64 outlen, &uint64 consumed) -> int64 {
     $var: uint64 p <- 0;
     $var: uint64 w <- 0;
     $var: uint64 size <- 0;
@@ -181,9 +191,12 @@ $fn:"hc_chunked_decode"(&[uint8] data, &[uint8] out, &uint64 outlen, &uint64 con
             }
         }
         $if (p + size + 2 > data.len()) { $ret HC_NEED_MORE; }
-        $if (w + size > out.len()) { $ret ERR_HTTP_BODY_TOO_LARGE; }
-        k <- 0;
-        $while (k < size) { out[w] <- data[p + k]; w += 1; k += 1; }
+        $if (keep) {
+            $if (w + size > out.len()) { $ret ERR_HTTP_BODY_TOO_LARGE; }
+            k <- 0;
+            $while (k < size) { out[w + k] <- data[p + k]; k += 1; }
+        }
+        w += size;
         p += size;
         $if (data[p] != 13 || data[p + 1] != 10) { $ret ERR_HTTP_PROTOCOL; }
         p += 2;

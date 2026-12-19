@@ -1,0 +1,549 @@
+$lang: 6;
+# h2.vtra : the client side of HTTP/2 (RFC 9113) as a protocol engine over bytes: no sockets here, so it runs over TCP, TLS or a proxy tunnel.
+#   h2_init(&mut c)                                  queues the preface, SETTINGS (push disabled, 1 MiB stream windows, 64 KiB header lists) and the connection window
+#   h2_request(&mut c, method, scheme, authority, path, &headers, body, &uint32 id) -> int64      opens a stream; many may be open at once
+#   h2_feed(&mut c, data) -> int64                   bytes from the peer; after an error a GOAWAY is queued and the connection is dead
+#   h2_take_output(&mut c, &mut out)                 bytes for the peer
+#   h2_done(&c, id), h2_result(&c, id) -> int64, h2_status(&c, id), h2_header(&c, id, name, &mut out), h2_body(&c, id, &mut out)
+#   h2_retryable(&c, id)                             the peer did not process the request (REFUSED_STREAM, or above the last id of a GOAWAY)
+#   h2_cancel(&mut c, id), h2_ping(&mut c, data8), h2_shutdown(&mut c)
+# Response headers are checked as section 8 requires; authorization, cookie and proxy-authorization are sent never-indexed. Trailers are appended to the
+# headers. Server push is disabled and a PUSH_PROMISE is a protocol error. Abuse limits close with ENHANCE_YOUR_CALM.
+$import: ../../header_packing/blocks::*;
+$import: ../../header_packing/prefix_code::{PackError};
+$import: ../../wire_headers/web_frames::*;
+$import: ../../wire_headers/packets::{WireError};
+$import: ./common;
+
+$const: uint64 H2_NO_ERROR <- 0;
+$const: uint64 H2_PROTOCOL_ERROR <- 1;
+$const: uint64 H2_INTERNAL_ERROR <- 2;
+$const: uint64 H2_FLOW_CONTROL_ERROR <- 3;
+$const: uint64 H2_STREAM_CLOSED <- 5;
+$const: uint64 H2_FRAME_SIZE_ERROR <- 6;
+$const: uint64 H2_REFUSED_STREAM <- 7;
+$const: uint64 H2_CANCEL <- 8;
+$const: uint64 H2_COMPRESSION_ERROR <- 9;
+$const: uint64 H2_ENHANCE_YOUR_CALM <- 11;
+$const: uint64 H2_HTTP_1_1_REQUIRED <- 13;
+$const: int64 H2_STREAM_WINDOW <- 1048576;
+$const: int64 H2_CONN_WINDOW <- 16777216;
+$const: int64 H2_LARGEST_WINDOW <- 2147483647;
+$const: uint64 H2_HEADER_LIMIT <- 65536;
+$const: uint64 H2_BODY_LIMIT <- 67108864;
+$const: uint64 H2_NO_CODE <- 0xFFFFFFFF;
+
+$struct: H2Stream {
+    uint32 id;
+    uint64 status;                 # 0 until the final response headers
+    bool local_closed;
+    bool remote_closed;
+    uint64 reset;                  # H2_NO_CODE: not reset
+    bool refused;
+    int64 failure;                 # status of a locally detected fault of this stream
+    int64 send_window;
+    int64 recv_window;
+    uint64 consumed;               # received and not yet given back with WINDOW_UPDATE
+    $list[PackField] headers;
+    $list[uint8] body;
+    $list[uint8] pending;          # request body not yet sent
+    uint64 sent;
+    uint64 expected;               # content-length of the response, H2_NO_CODE when absent
+    bool head_request;
+}
+$struct: H2Conn {
+    PackTable enc;
+    PackTable dec;
+    $list[H2Stream] streams;
+    $list[uint8] input;
+    $list[uint8] output;
+    uint32 next_id;
+    uint64 peer_frame;
+    int64 peer_window;
+    uint64 peer_streams;
+    int64 send_window;
+    int64 recv_window;
+    uint64 consumed;
+    bool got_settings;
+    bool settings_acked;
+    bool goaway_received;
+    uint64 goaway_last;
+    uint64 goaway_code;
+    bool dead;                     # this side gave up
+    uint64 ping_answers;
+    # the header block being assembled
+    $list[uint8] block;
+    uint32 block_stream;
+    bool block_end_stream;
+    uint64 block_frames;
+    # abuse counters
+    uint64 peer_resets;
+    uint64 empty_data;
+}
+
+$fn: h2_put(out: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { out.push(s[i]); i += 1; } }
+$fn: h2_copy(s: &[uint8]) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < s.len()) { o.push(s[i]); i += 1; } $ret o; }
+$fn: h2_is(a: &$list[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() != b.len) { $ret false; }
+    $while (i < b.len) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: h2_frame(c: &mut H2Conn, kind: uint64, flags: uint64, stream: uint32, payload: &[uint8]) -> void {
+    $var: uint64 n <- payload.len();
+    $var: uint64 s <- stream as uint64;
+    $var: uint64 i <- 0;
+    c.output.push(((n >&s 16) & 255) as uint8); c.output.push(((n >&s 8) & 255) as uint8); c.output.push((n & 255) as uint8);
+    c.output.push(kind as uint8); c.output.push(flags as uint8);
+    c.output.push(((s >&s 24) & 127) as uint8); c.output.push(((s >&s 16) & 255) as uint8); c.output.push(((s >&s 8) & 255) as uint8); c.output.push((s & 255) as uint8);
+    $while (i < n) { c.output.push(payload[i]); i += 1; }
+}
+$fn: h2_word(out: &mut $list[uint8], v: uint64) -> void {
+    out.push(((v >&s 24) & 255) as uint8); out.push(((v >&s 16) & 255) as uint8); out.push(((v >&s 8) & 255) as uint8); out.push((v & 255) as uint8);
+}
+$fn: h2_read(d: &$list[uint8], at: uint64, n: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) { v <- v * 256 + d[at + i] as uint64; i += 1; }
+    $ret v;
+}
+$fn: h2_window_update(c: &mut H2Conn, stream: uint32, n: uint64) -> void {
+    $var: $list[uint8] p <- [];
+    h2_word(&mut p, n);
+    h2_frame(c, 8, 0, stream, p[0:p.len()]);
+}
+$fn: h2_reset_frame(c: &mut H2Conn, stream: uint32, code: uint64) -> void {
+    $var: $list[uint8] p <- [];
+    h2_word(&mut p, code);
+    h2_frame(c, 3, 0, stream, p[0:p.len()]);
+}
+$fn: h2_goaway_frame(c: &mut H2Conn, code: uint64) -> void {
+    $var: $list[uint8] p <- [];
+    h2_word(&mut p, 0); h2_word(&mut p, code);
+    h2_frame(c, 7, 0, 0, p[0:p.len()]);
+}
+# a connection error: tell the peer and stop
+$fn: h2_fail(c: &mut H2Conn, code: uint64) -> int64 {
+    $if (!c.dead) { h2_goaway_frame(c, code); c.dead <- true; }
+    $if (code == H2_PROTOCOL_ERROR || code == H2_COMPRESSION_ERROR || code == H2_FRAME_SIZE_ERROR) { $ret ERR_HTTP_PROTOCOL; }
+    $ret ERR_HTTP_H2_GOAWAY;
+}
+
+$fn: h2_init(c: &mut H2Conn) -> void {
+    $var: $list[uint8] p <- [];
+    $var: $list[uint8] none <- [];
+    $var: $list[H2Stream] no_streams <- [];
+    $var: $list[uint8] no_input <- [];
+    $var: $list[uint8] no_output <- [];
+    $var: $list[uint8] no_block <- [];
+    c.streams <- no_streams; c.input <- no_input; c.output <- no_output; c.block <- no_block; c.block_end_stream <- false;
+    c.enc <- pack_table_new(4096); c.dec <- pack_table_new(4096);
+    c.next_id <- 1; c.peer_frame <- 16384; c.peer_window <- 65535; c.peer_streams <- 100;
+    c.send_window <- 65535; c.recv_window <- H2_CONN_WINDOW; c.consumed <- 0;
+    c.got_settings <- false; c.settings_acked <- false; c.goaway_received <- false; c.goaway_last <- 0; c.goaway_code <- 0; c.dead <- false;
+    c.ping_answers <- 0; c.block_stream <- 0; c.block_frames <- 0; c.peer_resets <- 0; c.empty_data <- 0;
+    h2_put(&mut c.output, "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
+    p.push(0); p.push(2); h2_word(&mut p, 0);
+    p.push(0); p.push(4); h2_word(&mut p, H2_STREAM_WINDOW as uint64);
+    p.push(0); p.push(6); h2_word(&mut p, H2_HEADER_LIMIT);
+    h2_frame(c, 4, 0, 0, p[0:p.len()]);
+    h2_window_update(c, 0, (H2_CONN_WINDOW - 65535) as uint64);
+}
+
+$fn: h2_find(c: &H2Conn, id: uint32) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < c.streams.len()) { $if (c.streams[i].id == id) { $ret i; } i += 1; }
+    $ret i;
+}
+$fn: h2_open_count(c: &H2Conn) -> uint64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $while (i < c.streams.len()) { $if (!c.streams[i].remote_closed && c.streams[i].reset == H2_NO_CODE && !c.streams[i].refused && c.streams[i].failure == 0) { n += 1; } i += 1; }
+    $ret n;
+}
+# sends as much request body as the windows allow
+$fn: h2_flush_bodies(c: &mut H2Conn) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.streams.len()) {
+        $while (!c.streams[i].local_closed && c.streams[i].reset == H2_NO_CODE && !c.streams[i].refused) {
+            $var: uint64 left <- c.streams[i].pending.len() - c.streams[i].sent;
+            $var: uint64 n <- left;
+            $if (n > c.peer_frame) { n <- c.peer_frame; }
+            $if (c.send_window <= 0 || c.streams[i].send_window <= 0) { $break; }
+            $if (n > c.send_window as uint64) { n <- c.send_window as uint64; }
+            $if (n > c.streams[i].send_window as uint64) { n <- c.streams[i].send_window as uint64; }
+            $var: $list[uint8] part <- [];
+            $var: uint64 k <- 0;
+            $while (k < n) { part.push(c.streams[i].pending[c.streams[i].sent + k]); k += 1; }
+            $var: uint64 flags <- 0;
+            $if (n == left) { flags <- 1; c.streams[i].local_closed <- true; }
+            h2_frame(c, 0, flags, c.streams[i].id, part[0:part.len()]);
+            c.streams[i].sent <- c.streams[i].sent + n;
+            c.send_window <- c.send_window - n as int64;
+            c.streams[i].send_window <- c.streams[i].send_window - n as int64;
+        }
+        i += 1;
+    }
+}
+$fn: h2_lower_ok(name: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $if (name.len() == 0) { $ret false; }
+    $while (i < name.len()) { $if (name[i] <= 32 || name[i] >= 127 || (name[i] >= 'A' && name[i] <= 'Z') || (name[i] == ':' && i != 0)) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: h2_value_ok(v: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < v.len()) { $if (v[i] == 0 || v[i] == 10 || v[i] == 13) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: h2_connection_specific(name: &$list[uint8]) -> bool {
+    $ret h2_is(name, "connection") || h2_is(name, "keep-alive") || h2_is(name, "proxy-connection") || h2_is(name, "transfer-encoding") || h2_is(name, "upgrade");
+}
+$fn: h2_field(out: &mut $list[PackField], name: &[uint8], value: &[uint8]) -> void {
+    $var: $list[uint8] n <- h2_copy(name);
+    $var: bool secret <- h2_is(&n, "authorization") || h2_is(&n, "cookie") || h2_is(&n, "proxy-authorization");
+    out.push(PackField { name: n, value: h2_copy(value), sensitive: secret });
+}
+# headers: the request fields other than the pseudo fields, names in lower case; `host` is left out in favour of :authority
+$fn: h2_request(c: &mut H2Conn, method: &[uint8], scheme: &[uint8], authority: &[uint8], path: &[uint8], headers: &$list[PackField], body: &[uint8], id: &mut uint32) -> int64 {
+    $var: $list[PackField] fields <- [];
+    $var: uint64 i <- 0;
+    *id <- 0;
+    $if (c.dead || c.goaway_received) { $ret ERR_HTTP_H2_GOAWAY; }
+    $if (c.next_id > 0x7FFFFFFF || h2_open_count(c) >= c.peer_streams) { $ret ERR_HTTP_POOL_TIMEOUT; }
+    $if (method.len() == 0 || authority.len() == 0 || path.len() == 0) { $ret ERR_HTTP_INVALID_URL; }
+    h2_field(&mut fields, ":method", method); h2_field(&mut fields, ":scheme", scheme); h2_field(&mut fields, ":authority", authority); h2_field(&mut fields, ":path", path);
+    $while (i < headers.len()) {
+        $if (!h2_lower_ok(&headers[i].name) || !h2_value_ok(&headers[i].value) || headers[i].name[0] == ':' || h2_connection_specific(&headers[i].name)) { $ret ERR_HTTP_INVALID_HEADER; }
+        $if (h2_is(&headers[i].name, "te") && !h2_is(&headers[i].value, "trailers")) { $ret ERR_HTTP_INVALID_HEADER; }
+        $if (!h2_is(&headers[i].name, "host")) { h2_field(&mut fields, headers[i].name[0:headers[i].name.len()], headers[i].value[0:headers[i].value.len()]); }
+        i += 1;
+    }
+    $var: $list[uint8] block <- pack_encode(&mut c.enc, &fields);
+    $var: uint32 sid <- c.next_id;
+    c.next_id <- c.next_id + 2;
+    $var: H2Stream st;
+    st.id <- sid; st.status <- 0; st.local_closed <- false; st.remote_closed <- false; st.reset <- H2_NO_CODE; st.refused <- false; st.failure <- 0;
+    st.send_window <- c.peer_window; st.recv_window <- H2_STREAM_WINDOW; st.consumed <- 0; st.sent <- 0; st.expected <- H2_NO_CODE;
+    st.head_request <- method.len() == 4 && method[0] == 'H' && method[1] == 'E' && method[2] == 'A' && method[3] == 'D';
+    st.pending <- h2_copy(body);
+    $var: bool end <- body.len() == 0;
+    st.local_closed <- end;
+    c.streams.push(st);
+    # HEADERS and as many CONTINUATION frames as the block needs
+    $var: uint64 at <- 0;
+    $var: bool first <- true;
+    $loop {
+        $var: uint64 n <- block.len() - at;
+        $if (n > c.peer_frame) { n <- c.peer_frame; }
+        $var: uint64 flags <- 0;
+        $if (at + n == block.len()) { flags <- 4; }
+        $var: uint64 kind <- 9;
+        $if (first) { kind <- 1; $if (end) { flags <- flags | 1; } }
+        h2_frame(c, kind, flags, sid, block[at:at + n]);
+        first <- false;
+        at += n;
+        $if (at >= block.len()) { $break; }
+    }
+    h2_flush_bodies(c);
+    *id <- sid;
+    $ret 0;
+}
+
+$fn: h2_stream_fault(c: &mut H2Conn, i: uint64, code: uint64, failure: int64) -> void {
+    $if (c.streams[i].reset == H2_NO_CODE && c.streams[i].failure == 0) { h2_reset_frame(c, c.streams[i].id, code); c.streams[i].failure <- failure; }
+}
+$fn: h2_parse_length(v: &$list[uint8], out: &mut uint64) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $if (v.len() == 0 || v.len() > 18) { $ret false; }
+    $while (i < v.len()) { $if (v[i] < '0' || v[i] > '9') { $ret false; } n <- n * 10 + (v[i] - '0') as uint64; i += 1; }
+    *out <- n;
+    $ret true;
+}
+# the response header block of stream i: section 8.3.2
+$fn: h2_accept_headers(c: &mut H2Conn, i: uint64, fields: &$list[PackField], end: bool) -> void {
+    $var: uint64 k <- 0;
+    $var: uint64 status <- 0;
+    $var: bool regular <- false;
+    $var: bool bad <- false;
+    $var: bool trailers <- c.streams[i].status != 0;
+    $var: uint64 length <- H2_NO_CODE;
+    $while (k < fields.len()) {
+        $if (!h2_lower_ok(&fields[k].name) || !h2_value_ok(&fields[k].value)) { bad <- true; }
+        $elif (fields[k].name[0] == ':') {
+            $if (trailers || regular || status != 0 || !h2_is(&fields[k].name, ":status") || !h2_parse_length(&fields[k].value, &mut status) || status < 100 || status > 999) { bad <- true; }
+        } $else {
+            regular <- true;
+            $if (h2_connection_specific(&fields[k].name)) { bad <- true; }
+            $if (h2_is(&fields[k].name, "content-length")) {
+                $var: uint64 n <- 0;
+                $if (!h2_parse_length(&fields[k].value, &mut n) || (length != H2_NO_CODE && length != n)) { bad <- true; }
+                length <- n;
+            }
+        }
+        k += 1;
+    }
+    $if (!trailers && status == 0) { bad <- true; }
+    $if (trailers && !end) { bad <- true; }
+    # an informational response is followed by the real one
+    $if (!trailers && status < 200 && (end || status == 101)) { bad <- true; }
+    $if (bad) { h2_stream_fault(c, i, H2_PROTOCOL_ERROR, ERR_HTTP_PROTOCOL); $ret; }
+    $if (!trailers && status < 200) { $ret; }
+    k <- 0;
+    $while (k < fields.len()) {
+        $if (fields[k].name[0] != ':') { h2_field(&mut c.streams[i].headers, fields[k].name[0:fields[k].name.len()], fields[k].value[0:fields[k].value.len()]); }
+        k += 1;
+    }
+    $if (!trailers) { c.streams[i].status <- status; c.streams[i].expected <- length; }
+}
+$fn: h2_end_remote(c: &mut H2Conn, i: uint64) -> void {
+    c.streams[i].remote_closed <- true;
+    $if (c.streams[i].failure == 0 && c.streams[i].expected != H2_NO_CODE && !c.streams[i].head_request && c.streams[i].status != 304
+        && c.streams[i].expected != c.streams[i].body.len()) { c.streams[i].failure <- ERR_HTTP_PROTOCOL; }
+}
+# the assembled block is always decoded, so that the table stays in step, even for a stream that is gone
+$fn: h2_finish_block(c: &mut H2Conn) -> int64 {
+    $var: uint32 id <- c.block_stream;
+    $var: bool end <- c.block_end_stream;
+    $var: $list[PackField] fields <- [];
+    $var: bool ok <- true;
+    c.block_stream <- 0; c.block_frames <- 0;
+    $match: pack_decode(&mut c.dec, c.block[0:c.block.len()], H2_HEADER_LIMIT) {
+        Ok(f) => { fields <- f; },
+        Err(e) => { ok <- false; }
+    }
+    $var: $list[uint8] none <- [];
+    c.block <- none;
+    $if (!ok) { $ret h2_fail(c, H2_COMPRESSION_ERROR); }
+    $var: uint64 i <- h2_find(c, id);
+    $if (c.streams[i].remote_closed || c.streams[i].reset != H2_NO_CODE || c.streams[i].failure != 0) { $ret 0; }
+    h2_accept_headers(c, i, &fields, end);
+    $if (end) { h2_end_remote(c, i); }
+    $ret 0;
+}
+$fn: h2_settings(c: &mut H2Conn, p: &$list[uint8], flags: uint64) -> int64 {
+    $var: uint64 at <- 0;
+    $if ((flags & 1) != 0) { c.settings_acked <- true; $ret 0; }
+    $while (at + 6 <= p.len()) {
+        $var: uint64 key <- h2_read(p, at, 2);
+        $var: uint64 v <- h2_read(p, at + 2, 4);
+        $if (key == 1) { $var: uint64 cap <- v; $if (cap > 4096) { cap <- 4096; } pack_set_ceiling(&mut c.enc, cap); }
+        $elif (key == 2) { $if (v != 0) { $ret h2_fail(c, H2_PROTOCOL_ERROR); } }
+        $elif (key == 3) { c.peer_streams <- v; }
+        $elif (key == 4) {
+            $if (v > H2_LARGEST_WINDOW as uint64) { $ret h2_fail(c, H2_FLOW_CONTROL_ERROR); }
+            $var: int64 delta <- v as int64 - c.peer_window;
+            $var: uint64 i <- 0;
+            $while (i < c.streams.len()) {
+                c.streams[i].send_window <- c.streams[i].send_window + delta;
+                $if (c.streams[i].send_window > H2_LARGEST_WINDOW) { $ret h2_fail(c, H2_FLOW_CONTROL_ERROR); }
+                i += 1;
+            }
+            c.peer_window <- v as int64;
+        } $elif (key == 5) {
+            $if (v < 16384 || v > 16777215) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
+            c.peer_frame <- v;
+        }
+        at += 6;
+    }
+    $var: $list[uint8] none <- [];
+    h2_frame(c, 4, 1, 0, none[0:0]);
+    $ret 0;
+}
+$fn: h2_data(c: &mut H2Conn, i: uint64, p: &$list[uint8], flags: uint64) -> int64 {
+    $var: uint64 n <- p.len();
+    $var: uint64 from <- 0;
+    $var: uint64 to <- n;
+    $if ((flags & 8) != 0) {
+        $if (n == 0 || p[0] as uint64 >= n) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
+        from <- 1; to <- n - p[0] as uint64;
+    }
+    $if (n == 0 && (flags & 1) == 0) { c.empty_data <- c.empty_data + 1; $if (c.empty_data > 100) { $ret h2_fail(c, H2_ENHANCE_YOUR_CALM); } } $else { c.empty_data <- 0; }
+    c.recv_window <- c.recv_window - n as int64;
+    $if (c.recv_window < 0) { $ret h2_fail(c, H2_FLOW_CONTROL_ERROR); }
+    c.consumed <- c.consumed + n;
+    $if (c.consumed >= (H2_CONN_WINDOW // 4) as uint64) { h2_window_update(c, 0, c.consumed); c.recv_window <- c.recv_window + c.consumed as int64; c.consumed <- 0; }
+    $if (c.streams[i].reset != H2_NO_CODE || c.streams[i].failure != 0) { $ret 0; }
+    $if (c.streams[i].remote_closed) { h2_stream_fault(c, i, H2_STREAM_CLOSED, ERR_HTTP_PROTOCOL); $ret 0; }
+    $if (c.streams[i].status == 0) { h2_stream_fault(c, i, H2_PROTOCOL_ERROR, ERR_HTTP_PROTOCOL); $ret 0; }
+    c.streams[i].recv_window <- c.streams[i].recv_window - n as int64;
+    $if (c.streams[i].recv_window < 0) { h2_stream_fault(c, i, H2_FLOW_CONTROL_ERROR, ERR_HTTP_PROTOCOL); $ret 0; }
+    $if (c.streams[i].body.len() + (to - from) > H2_BODY_LIMIT) { h2_stream_fault(c, i, H2_CANCEL, ERR_HTTP_BODY_TOO_LARGE); $ret 0; }
+    $var: uint64 k <- from;
+    $while (k < to) { c.streams[i].body.push(p[k]); k += 1; }
+    $if ((flags & 1) != 0) { h2_end_remote(c, i); $ret 0; }
+    c.streams[i].consumed <- c.streams[i].consumed + n;
+    $if (c.streams[i].consumed >= (H2_STREAM_WINDOW // 4) as uint64) {
+        h2_window_update(c, c.streams[i].id, c.streams[i].consumed);
+        c.streams[i].recv_window <- c.streams[i].recv_window + c.streams[i].consumed as int64;
+        c.streams[i].consumed <- 0;
+    }
+    $ret 0;
+}
+$fn: h2_dispatch(c: &mut H2Conn, kind: uint64, flags: uint64, id: uint32, p: &$list[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 from <- 0;
+    $var: uint64 to <- p.len();
+    $var: uint64 k <- 0;
+    # the server preface is SETTINGS
+    $if (!c.got_settings) { $if (kind != 4 || (flags & 1) != 0) { $ret h2_fail(c, H2_PROTOCOL_ERROR); } c.got_settings <- true; }
+    $if (c.block_stream != 0 && (kind != 9 || id != c.block_stream)) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
+    # a stream this side never opened (even ids would be pushed streams)
+    $if (id != 0 && (id % 2 == 0 || id >= c.next_id) && kind != 2 && kind <= 9) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
+    i <- h2_find(c, id);
+    $if (kind == 0) { $ret h2_data(c, i, p, flags); }
+    $if (kind == 1) {
+        $if ((flags & 8) != 0) { $if (p.len() == 0 || p[0] as uint64 >= p.len()) { $ret h2_fail(c, H2_PROTOCOL_ERROR); } from <- 1; to <- p.len() - p[0] as uint64; }
+        $if ((flags & 32) != 0) { from <- from + 5; }
+        $if (from > to) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
+        c.block_stream <- id; c.block_end_stream <- (flags & 1) != 0; c.block_frames <- 0;
+        k <- from; $while (k < to) { c.block.push(p[k]); k += 1; }
+        $if (c.block.len() > H2_HEADER_LIMIT) { $ret h2_fail(c, H2_ENHANCE_YOUR_CALM); }
+        $if ((flags & 4) != 0) { $ret h2_finish_block(c); }
+        $ret 0;
+    }
+    $if (kind == 9) {
+        $if (c.block_stream == 0) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
+        c.block_frames <- c.block_frames + 1;
+        k <- 0; $while (k < p.len()) { c.block.push(p[k]); k += 1; }
+        $if (c.block.len() > H2_HEADER_LIMIT || c.block_frames > 64) { $ret h2_fail(c, H2_ENHANCE_YOUR_CALM); }
+        $if ((flags & 4) != 0) { $ret h2_finish_block(c); }
+        $ret 0;
+    }
+    $if (kind == 3) {
+        c.peer_resets <- c.peer_resets + 1;
+        $if (c.peer_resets > 100 + c.streams.len()) { $ret h2_fail(c, H2_ENHANCE_YOUR_CALM); }
+        $var: uint64 code <- h2_read(p, 0, 4);
+        $if (!c.streams[i].remote_closed && c.streams[i].failure == 0) {
+            c.streams[i].reset <- code;
+            $if (code == H2_REFUSED_STREAM) { c.streams[i].refused <- true; }
+        }
+        c.streams[i].local_closed <- true;
+        $ret 0;
+    }
+    $if (kind == 4) { $var: int64 st <- h2_settings(c, p, flags); $if (st == 0) { h2_flush_bodies(c); } $ret st; }
+    $if (kind == 5) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
+    $if (kind == 6) {
+        $if ((flags & 1) != 0) { c.ping_answers <- c.ping_answers + 1; $ret 0; }
+        h2_frame(c, 6, 1, 0, p[0:p.len()]);
+        $if (c.output.len() > 1048576) { $ret h2_fail(c, H2_ENHANCE_YOUR_CALM); }
+        $ret 0;
+    }
+    $if (kind == 7) {
+        c.goaway_received <- true; c.goaway_last <- h2_read(p, 0, 4) & 0x7FFFFFFF; c.goaway_code <- h2_read(p, 4, 4);
+        k <- 0;
+        $while (k < c.streams.len()) { $if (c.streams[k].id as uint64 > c.goaway_last && !c.streams[k].remote_closed) { c.streams[k].refused <- true; } k += 1; }
+        $ret 0;
+    }
+    $if (kind == 8) {
+        $var: int64 n <- (h2_read(p, 0, 4) & 0x7FFFFFFF) as int64;
+        $if (id == 0) {
+            $if (n == 0) { $ret h2_fail(c, H2_PROTOCOL_ERROR); }
+            c.send_window <- c.send_window + n;
+            $if (c.send_window > H2_LARGEST_WINDOW) { $ret h2_fail(c, H2_FLOW_CONTROL_ERROR); }
+        } $else {
+            $if (n == 0) { h2_stream_fault(c, i, H2_PROTOCOL_ERROR, ERR_HTTP_PROTOCOL); $ret 0; }
+            c.streams[i].send_window <- c.streams[i].send_window + n;
+            $if (c.streams[i].send_window > H2_LARGEST_WINDOW) { h2_stream_fault(c, i, H2_FLOW_CONTROL_ERROR, ERR_HTTP_PROTOCOL); $ret 0; }
+        }
+        h2_flush_bodies(c);
+        $ret 0;
+    }
+    # priority and unknown types are ignored
+    $ret 0;
+}
+$fn: h2_feed(c: &mut H2Conn, data: &[uint8]) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 at <- 0;
+    $var: int64 st <- 0;
+    $if (c.dead) { $ret ERR_HTTP_H2_GOAWAY; }
+    $while (i < data.len()) { c.input.push(data[i]); i += 1; }
+    $while (st == 0 && at + 9 <= c.input.len()) {
+        $var: uint64 length <- h2_read(&c.input, at, 3);
+        # this side never raised SETTINGS_MAX_FRAME_SIZE
+        $if (length > 16384) { st <- h2_fail(c, H2_FRAME_SIZE_ERROR); $break; }
+        $if (at + 9 + length > c.input.len()) { $break; }
+        $var: uint64 kind <- 0;
+        $var: uint64 flags <- 0;
+        $var: uint32 id <- 0;
+        $var: bool ok <- true;
+        $match: frame_parse(c.input[at:at + 9], 16384) {
+            Ok(f) => { kind <- f.kind as uint64; flags <- f.flags as uint64; id <- f.stream; },
+            Err(e) => { ok <- false; }
+        }
+        $if (!ok) { st <- h2_fail(c, H2_PROTOCOL_ERROR); $break; }
+        $var: $list[uint8] payload <- [];
+        i <- at + 9;
+        $while (i < at + 9 + length) { payload.push(c.input[i]); i += 1; }
+        at <- at + 9 + length;
+        st <- h2_dispatch(c, kind, flags, id, &payload);
+    }
+    $var: $list[uint8] rest <- [];
+    $while (at < c.input.len()) { rest.push(c.input[at]); at += 1; }
+    c.input <- rest;
+    $ret st;
+}
+$fn: h2_take_output(c: &mut H2Conn, out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.output.len()) { out.push(c.output[i]); i += 1; }
+    $var: $list[uint8] none <- [];
+    c.output <- none;
+}
+
+# ---- results
+$fn: h2_done(c: &H2Conn, id: uint32) -> bool {
+    $var: uint64 i <- h2_find(c, id);
+    $if (i == c.streams.len()) { $ret true; }
+    $ret c.dead || c.streams[i].remote_closed || c.streams[i].reset != H2_NO_CODE || c.streams[i].refused || c.streams[i].failure != 0;
+}
+$fn: h2_result(c: &H2Conn, id: uint32) -> int64 {
+    $var: uint64 i <- h2_find(c, id);
+    $if (i == c.streams.len()) { $ret ERR_HTTP_PROTOCOL; }
+    $if (c.streams[i].failure != 0) { $ret c.streams[i].failure; }
+    $if (c.streams[i].refused) { $ret ERR_HTTP_H2_GOAWAY; }
+    # NO_ERROR after a complete response only says the rest of the request is not wanted
+    $if (c.streams[i].reset != H2_NO_CODE && !(c.streams[i].remote_closed && c.streams[i].reset == H2_NO_ERROR)) { $ret ERR_HTTP_H2_RST_STREAM; }
+    $if (c.streams[i].remote_closed) { $ret 0; }
+    $if (c.dead || c.goaway_received) { $ret ERR_HTTP_H2_GOAWAY; }
+    $ret ERR_HTTP_PROTOCOL;
+}
+$fn: h2_retryable(c: &H2Conn, id: uint32) -> bool { $var: uint64 i <- h2_find(c, id); $if (i == c.streams.len()) { $ret false; } $ret c.streams[i].refused; }
+$fn: h2_reset_code(c: &H2Conn, id: uint32) -> uint64 { $var: uint64 i <- h2_find(c, id); $if (i == c.streams.len()) { $ret H2_NO_CODE; } $ret c.streams[i].reset; }
+$fn: h2_status(c: &H2Conn, id: uint32) -> uint64 { $var: uint64 i <- h2_find(c, id); $if (i == c.streams.len()) { $ret 0; } $ret c.streams[i].status; }
+# the first value of a response header (name in lower case); false when absent
+$fn: h2_header(c: &H2Conn, id: uint32, name: str, out: &mut $list[uint8]) -> bool {
+    $var: uint64 i <- h2_find(c, id);
+    $var: uint64 k <- 0;
+    $var: uint64 j <- 0;
+    $if (i == c.streams.len()) { $ret false; }
+    $while (k < c.streams[i].headers.len()) {
+        $if (h2_is(&c.streams[i].headers[k].name, name)) {
+            $while (j < c.streams[i].headers[k].value.len()) { out.push(c.streams[i].headers[k].value[j]); j += 1; }
+            $ret true;
+        }
+        k += 1;
+    }
+    $ret false;
+}
+$fn: h2_body(c: &H2Conn, id: uint32, out: &mut $list[uint8]) -> void {
+    $var: uint64 i <- h2_find(c, id);
+    $var: uint64 k <- 0;
+    $if (i == c.streams.len()) { $ret; }
+    $while (k < c.streams[i].body.len()) { out.push(c.streams[i].body[k]); k += 1; }
+}
+$fn: h2_cancel(c: &mut H2Conn, id: uint32) -> void {
+    $var: uint64 i <- h2_find(c, id);
+    $if (i == c.streams.len() || c.streams[i].remote_closed || c.streams[i].reset != H2_NO_CODE) { $ret; }
+    h2_reset_frame(c, id, H2_CANCEL);
+    c.streams[i].reset <- H2_CANCEL; c.streams[i].local_closed <- true;
+}
+$fn: h2_ping(c: &mut H2Conn, data: &[uint8]) -> void {
+    $var: Arr[uint8:8] p;
+    $var: uint64 i <- 0;
+    $while (i < 8) { p[i] <- 0; $if (i < data.len()) { p[i] <- data[i]; } i += 1; }
+    h2_frame(c, 6, 0, 0, p[0:8]);
+}
+$fn: h2_shutdown(c: &mut H2Conn) -> void { $if (!c.dead) { h2_goaway_frame(c, H2_NO_ERROR); c.dead <- true; } }
+
+$export: $all;

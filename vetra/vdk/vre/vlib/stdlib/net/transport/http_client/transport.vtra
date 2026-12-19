@@ -12,7 +12,9 @@ $lang: 6;
 #   $struct:HcSessionPool { pool sess }, hc_session_pool_init(&HcSessionPool p), hc_pool_acquire(&HcSessionPool p, &[uint8] url, bool block_private, &[uint8] anchors, int64 timeout_ms, &uint64 slot) -> int64,
 #   hc_session_pool_release(&HcSessionPool p, uint64 slot, bool reusable) -> int64         four connections, keyed by origin; an idle one is reused when its peer has not closed it
 #   hc_websocket_upgrade(&HcSession s, &[uint8] url, int64 timeout_ms) -> int64, hc_websocket_upgrade_with_key(&HcSession s, &[uint8] url, &[uint8] key, int64 timeout_ms) -> int64   RFC 6455 section 4.1 client handshake
-#   Not built: HTTP/2 (hc_h2_open) and HTTP/3 (hc_h3_open): see docs/.vetra/std/net/net/GAPS.md.
+#   Proxies are in proxy.vtra, HTTP/2 in h2.vtra and h2_session.vtra. A session through an HTTPS proxy to a secure origin runs a second TLS connection inside
+#   the first (one such nested session at a time).
+#   Not built: HTTP/3 (hc_h3_open): see docs/.vetra/std/net/net/GAPS.md.
 $import: ../../../crypto/secure_transport/session;
 $import: ../../../crypto/primitives;
 $import: ../../../../_base/encoding/codec/baseenc;
@@ -36,6 +38,12 @@ $struct: HcSession {
     Arr[uint8:16] addr;
     Arr[uint8:128] host;
     uint64 host_len;
+    uint64 via;                  # the proxy kind, 0: direct
+    uint64 forward;              # 1: requests go to the proxy in absolute form
+    uint64 nested;               # 1: TLS to the origin inside TLS to the proxy
+    uint64 want_h2;              # offer h2 in the TLS handshake
+    Arr[uint8:256] auth;         # the Proxy-Authorization value of a forward session
+    uint64 auth_len;
 }
 
 $struct: HcSessionPool {
@@ -44,14 +52,75 @@ $struct: HcSessionPool {
 }
 
 $static: TlsConn hc_tls_slot;
-$static: Arr[uint8:65536] hc_scratch;
+$static: TlsConn hc_tls_inner;
+$static: Arr[uint8:16384] hc_inner_in;
+$static: Arr[uint64:2] hc_inner_pend;        # the part of hc_inner_in not yet given to the inner connection
+$static: Arr[uint8:16384] hc_inner_out;
+$static: Arr[uint8:3] hc_alpn_h2;
+
+# ---- TLS inside TLS: the inner connection works over memory buffers, the outer one carries them
+$fn:"hc_inner_flush"(&HcSession s, int64 timeout_ms) -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $loop {
+        st <- tls_conn_drain(&hc_tls_inner, hc_inner_out[0:16384], &n);
+        $if (st != 0) { $ret st; }
+        $if (n == 0) { $break; }
+        st <- tls_stream_write(&hc_tls_slot, s.sock.fd, hc_inner_out[0:n], timeout_ms);
+        $if (st != 0) { $ret st; }
+    }
+    $ret 0;
+}
+$fn:"hc_inner_pull"(&HcSession s, int64 timeout_ms) -> int64 {
+    $var: uint64 n <- 0;
+    $var: uint64 used <- 0;
+    $var: int64 st <- 0;
+    $if (hc_inner_pend[0] == hc_inner_pend[1]) {
+        st <- tls_stream_read(&hc_tls_slot, s.sock.fd, hc_inner_in[0:16384], &n, timeout_ms);
+        $if (st == ERR_SSL_ZERO_RETURN || st == 0 && n == 0) { $ret ERR_SSL_UNEXPECTED_EOF; }
+        $if (st != 0) { $ret st; }
+        hc_inner_pend[0] <- 0; hc_inner_pend[1] <- n;
+    }
+    st <- tls_conn_feed(&hc_tls_inner, hc_inner_in[hc_inner_pend[0]:hc_inner_pend[1]], &used);
+    hc_inner_pend[0] <- hc_inner_pend[0] + used;
+    $if (st == ERR_SSL_WANT_READ || st == ERR_SSL_WANT_WRITE) { $ret 0; }
+    $ret st;
+}
+$fn:"hc_inner_read"(&HcSession s, &[uint8] out, &uint64 n, int64 timeout_ms) -> int64 {
+    $var: int64 st <- 0;
+    $loop {
+        st <- tls_conn_read(&hc_tls_inner, out, n);
+        $if (st != ERR_SSL_WANT_READ) { $ret st; }
+        st <- hc_inner_flush(s, timeout_ms);
+        $if (st != 0) { $ret st; }
+        st <- hc_inner_pull(s, timeout_ms);
+        $if (st != 0) { $ret st; }
+    }
+    $ret 0;
+}
+$fn:"hc_inner_write"(&HcSession s, &[uint8] data, int64 timeout_ms) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $while (at < data.len()) {
+        st <- tls_conn_write(&hc_tls_inner, data[at:data.len()], &n);
+        $if (st == ERR_SSL_WANT_WRITE) { st <- hc_inner_flush(s, timeout_ms); $if (st != 0) { $ret st; } $continue; }
+        $if (st == ERR_SSL_WANT_READ) { st <- hc_inner_pull(s, timeout_ms); $if (st != 0) { $ret st; } $continue; }
+        $if (st != 0) { $ret st; }
+        at += n;
+        st <- hc_inner_flush(s, timeout_ms);
+        $if (st != 0) { $ret st; }
+    }
+    $ret 0;
+}
 
 $fn:"hc_close"(&HcSession s) {
     $if (s.open == 1) {
+        $if (s.nested == 1) { tls_conn_close(&hc_tls_inner); hc_inner_flush(s, 2000); }
         $if (s.secure == 1) { tls_stream_close(&hc_tls_slot, s.sock.fd); }
         net_socket_close(&s.sock);
     }
-    s.open <- 0; s.secure <- 0;
+    s.open <- 0; s.secure <- 0; s.via <- 0; s.forward <- 0; s.nested <- 0; s.want_h2 <- 0; s.auth_len <- 0;
     $ret;
 }
 
@@ -61,41 +130,62 @@ $fn:"hc_tls_status"(int64 st) -> int64 {
     $ret st;
 }
 
+$fn:"hc_tls_prepare"(&HcSession s, &TlsConn c, &[uint8] server_name, &[uint8] anchors) {
+    tls_conn_init(c, 0);
+    tls_conn_set_server_name(c, server_name);
+    tls_conn_set_anchors(c, anchors);
+    $if (s.want_h2 == 1) { hc_alpn_h2[0] <- 2; hc_alpn_h2[1] <- 'h'; hc_alpn_h2[2] <- '2'; tls_conn_set_alpn(c, hc_alpn_h2[0:3]); }
+    $ret;
+}
+# TLS to server_name over the open session; inside the TLS of the proxy when the session is already secure
 $fn:"hc_tls_handshake"(&HcSession s, &[uint8] server_name, &[uint8] anchors, int64 timeout_ms) -> int64 {
     $var: int64 st <- 0;
     $if (s.open != 1) { $ret ERR_NET_NOT_CONNECTED; }
-    tls_conn_init(&hc_tls_slot, 0);
-    tls_conn_set_server_name(&hc_tls_slot, server_name);
-    tls_conn_set_anchors(&hc_tls_slot, anchors);
+    $if (s.secure == 1) {
+        hc_tls_prepare(s, &hc_tls_inner, server_name, anchors);
+        hc_inner_pend[0] <- 0; hc_inner_pend[1] <- 0;
+        st <- tls_conn_begin(&hc_tls_inner);
+        $while (st == 0) {
+            st <- hc_inner_flush(s, timeout_ms);
+            $if (st != 0 || tls_conn_established(&hc_tls_inner)) { $break; }
+            st <- hc_inner_pull(s, timeout_ms);
+        }
+        $if (st != 0) { hc_inner_flush(s, 100); $ret hc_tls_status(st); }
+        s.nested <- 1;
+        $ret 0;
+    }
+    hc_tls_prepare(s, &hc_tls_slot, server_name, anchors);
     hc_tls_slot.fd <- s.sock.fd;
     st <- tls_stream_handshake(&hc_tls_slot, s.sock.fd, timeout_ms);
     $if (st != 0) { $ret hc_tls_status(st); }
     s.secure <- 1;
     $ret 0;
 }
+# true when the peer of the innermost TLS connection selected h2
+$fn:"hc_alpn_is_h2"(&HcSession s) -> bool {
+    $if (s.nested == 1) { $ret hc_tls_inner.alpn_len == 2 && hc_tls_inner.alpn_selected[0] == 'h' && hc_tls_inner.alpn_selected[1] == '2'; }
+    $ret s.secure == 1 && hc_tls_slot.alpn_len == 2 && hc_tls_slot.alpn_selected[0] == 'h' && hc_tls_slot.alpn_selected[1] == '2';
+}
 
-$fn:"hc_connect"(&[uint8] url, bool block_private, &HcSession s, &[uint8] anchors, int64 timeout_ms) -> int64 {
-    $var: HcUrl u;
+# opens the TCP connection to host:port and keeps the host name of the session
+$fn:"hc_tcp_open"(&HcSession s, &[uint8] host, uint64 port, bool block_private, int64 timeout_ms) -> int64 {
     $var: Arr[uint8:16] a;
     $var: Arr[uint8:64] text;
     $var: uint64 fam <- 0;
     $var: uint64 tl <- 0;
     $var: uint64 i <- 0;
     $var: int64 st <- 0;
-    s.open <- 0; s.secure <- 0;
-    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0) { $ret ERR_HTTP_INVALID_URL; }
-    $if (!(net_ieq(hc_url_scheme(&u), "http") || net_ieq(hc_url_scheme(&u), "https") || net_ieq(hc_url_scheme(&u), "ws") || net_ieq(hc_url_scheme(&u), "wss"))) { $ret ERR_HTTP_INVALID_URL; }
-    $if (hc_url_host(&u).len() == 0 || hc_url_host(&u).len() > 127) { $ret ERR_HTTP_INVALID_URL; }
-    $if (block_private && hc_host_blocked(hc_url_host(&u))) { $ret ERR_HTTP_SSRF_BLOCKED; }
-    st <- net_resolve_address(hc_url_host(&u), a[0:16], &fam);
+    $if (host.len() == 0 || host.len() > 127) { $ret ERR_HTTP_INVALID_URL; }
+    $if (block_private && hc_host_blocked(host)) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    st <- net_resolve_address(host, a[0:16], &fam);
     $if (st != 0) { $ret ERR_HTTP_DNS_FAILED; }
     $if (block_private) {
         $if (fam == AF_INET) { net_ip_format(4, a[0:16], text[0:64], &tl); } $else { net_ip_format(6, a[0:16], text[0:64], &tl); }
         $if (hc_host_blocked(text[0:tl])) { $ret ERR_HTTP_SSRF_BLOCKED; }
     }
-    s.family <- fam; s.port <- hc_url_port(&u);
-    s.host_len <- hc_url_host(&u).len();
-    $while (i < s.host_len) { s.host[i] <- hc_url_host(&u)[i]; i += 1; }
+    s.family <- fam; s.port <- port;
+    s.host_len <- host.len();
+    $while (i < s.host_len) { s.host[i] <- host[i]; i += 1; }
     i <- 0;
     $while (i < 16) { s.addr[i] <- a[i]; i += 1; }
     st <- net_socket_open(&s.sock, fam, SOCK_STREAM);
@@ -104,6 +194,17 @@ $fn:"hc_connect"(&[uint8] url, bool block_private, &HcSession s, &[uint8] anchor
     $if (st == ERR_NET_TIMED_OUT) { net_socket_close(&s.sock); $ret ERR_HTTP_CONNECT_TIMEOUT; }
     $if (st != 0) { net_socket_close(&s.sock); $ret st; }
     s.open <- 1;
+    $ret 0;
+}
+
+$fn:"hc_connect"(&[uint8] url, bool block_private, &HcSession s, &[uint8] anchors, int64 timeout_ms) -> int64 {
+    $var: HcUrl u;
+    $var: int64 st <- 0;
+    s.open <- 0; s.secure <- 0; s.via <- 0; s.forward <- 0; s.nested <- 0; s.auth_len <- 0;
+    $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0) { $ret ERR_HTTP_INVALID_URL; }
+    $if (!(net_ieq(hc_url_scheme(&u), "http") || net_ieq(hc_url_scheme(&u), "https") || net_ieq(hc_url_scheme(&u), "ws") || net_ieq(hc_url_scheme(&u), "wss"))) { $ret ERR_HTTP_INVALID_URL; }
+    st <- hc_tcp_open(s, hc_url_host(&u), hc_url_port(&u), block_private, timeout_ms);
+    $if (st != 0) { $ret st; }
     $if (hc_url_is_secure(&u)) {
         st <- hc_tls_handshake(s, s.host[0:s.host_len], anchors, timeout_ms);
         $if (st != 0) { hc_close(s); $ret st; }
@@ -116,7 +217,8 @@ $fn:"hc_read_some"(&HcSession s, &[uint8] buf, &uint64 n, int64 timeout_ms) -> i
     $var: int64 st <- 0;
     *n <- 0;
     $if (s.secure == 1) {
-        st <- tls_stream_read(&hc_tls_slot, s.sock.fd, buf, n, timeout_ms);
+        $if (s.nested == 1) { st <- hc_inner_read(s, buf, n, timeout_ms); }
+        $else { st <- tls_stream_read(&hc_tls_slot, s.sock.fd, buf, n, timeout_ms); }
         $if (st == ERR_SSL_ZERO_RETURN || st == ERR_SSL_UNEXPECTED_EOF) { *n <- 0; $ret 0; }
         $if (st == ERR_TLS_HANDSHAKE_TIMEOUT) { $ret ERR_HTTP_READ_TIMEOUT; }
         $ret st;
@@ -128,7 +230,7 @@ $fn:"hc_read_some"(&HcSession s, &[uint8] buf, &uint64 n, int64 timeout_ms) -> i
 
 $fn:"hc_write_all"(&HcSession s, &[uint8] data, int64 timeout_ms) -> int64 {
     $var: int64 st <- 0;
-    $if (s.secure == 1) { st <- tls_stream_write(&hc_tls_slot, s.sock.fd, data, timeout_ms); $if (st == ERR_TLS_HANDSHAKE_TIMEOUT) { $ret ERR_HTTP_WRITE_TIMEOUT; } $ret st; }
+    $if (s.secure == 1) { $if (s.nested == 1) { st <- hc_inner_write(s, data, timeout_ms); } $else { st <- tls_stream_write(&hc_tls_slot, s.sock.fd, data, timeout_ms); } $if (st == ERR_TLS_HANDSHAKE_TIMEOUT) { $ret ERR_HTTP_WRITE_TIMEOUT; } $ret st; }
     st <- net_socket_send_all(&s.sock, data, timeout_ms);
     $if (st == ERR_NET_TIMED_OUT) { $ret ERR_HTTP_WRITE_TIMEOUT; }
     $ret st;
@@ -178,7 +280,7 @@ $fn:"hc_send"(&HcSession s, uint64 method, &[uint8] request, &[uint8] out, &uint
             $if (got >= r.head_len + blen) { complete <- true; got <- r.head_len + blen; }
         }
         $if (kind == HC_BODY_CHUNKED) {
-            st <- hc_chunked_decode(out[r.head_len:got], hc_scratch[0:65536], &dn, &used);
+            st <- hc_chunked_scan(out[r.head_len:got], &dn, &used);
             $if (st == 0) { complete <- true; got <- r.head_len + used; }
             $else { $if (st != HC_NEED_MORE) { $ret st; } }
         }
@@ -217,7 +319,7 @@ $fn:"hc_response_body"(&[uint8] raw, uint64 method, &[uint8] body, &uint64 n) ->
 $fn:"hc_session_pool_init"(&HcSessionPool p) {
     $var: uint64 i <- 0;
     hc_pool_init(&p.pool);
-    $while (i < 4) { p.sess[i].open <- 0; p.sess[i].secure <- 0; i += 1; }
+    $while (i < 4) { p.sess[i].open <- 0; p.sess[i].secure <- 0; p.sess[i].nested <- 0; p.sess[i].want_h2 <- 0; i += 1; }
     $ret;
 }
 

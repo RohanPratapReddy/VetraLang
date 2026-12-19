@@ -1,0 +1,71 @@
+$lang: 6;
+# h2_session.vtra : HTTP/2 over a client session (TCP, TLS with ALPN h2, or a proxy tunnel); the protocol is in h2.vtra.
+#   hc_h2_open(url, block_private, &HcSession s, &mut H2Conn c, anchors, timeout_ms) -> int64          https negotiates h2 (ERR_HTTP_PROTOCOL when the server
+#         does not select it); http speaks HTTP/2 with prior knowledge (h2c)
+#   hc_h2_open_via(url, &proxy, block_private, &s, &mut c, anchors, proxy_anchors, timeout_ms)          the same through a proxy tunnel
+#   h2_request(...) as often as wanted, then
+#   hc_h2_run(&s, &mut c, id, timeout_ms) -> int64    drives the connection until stream id is complete; answers h2_result
+#   hc_h2_close(&s, &mut c)
+$import: ../../../crypto/secure_transport/session;
+$import: ../common;
+$import: ../socket;
+$import: ./common;
+$import: ./url;
+$import: ./transport;
+$import: ./proxy;
+$import: ./h2::*;
+
+$fn:"hc_h2_flush"(&HcSession s, &mut H2Conn c, int64 timeout_ms) -> int64 {
+    $var: $list[uint8] out <- [];
+    h2_take_output(c, &mut out);
+    $if (out.len() == 0) { $ret 0; }
+    $ret hc_write_all(s, out[0:out.len()], timeout_ms);
+}
+$fn:"hc_h2_start"(&HcSession s, &mut H2Conn c, bool secure, int64 timeout_ms) -> int64 {
+    $if (secure && !hc_alpn_is_h2(s)) { hc_close(s); $ret ERR_HTTP_PROTOCOL; }
+    h2_init(c);
+    $var: int64 st <- hc_h2_flush(s, c, timeout_ms);
+    $if (st != 0) { hc_close(s); }
+    $ret st;
+}
+$fn:"hc_h2_open"(&[uint8] url, bool block_private, &HcSession s, &mut H2Conn c, &[uint8] anchors, int64 timeout_ms) -> int64 {
+    $var: HcUrl u;
+    $if (hc_url_parse(url, &u) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    s.want_h2 <- 1;
+    $var: int64 st <- hc_connect(url, block_private, s, anchors, timeout_ms);
+    $if (st != 0) { s.want_h2 <- 0; $ret st; }
+    $ret hc_h2_start(s, c, hc_url_is_secure(&u), timeout_ms);
+}
+$fn:"hc_h2_open_via"(&[uint8] url, &HcProxy p, bool block_private, &HcSession s, &mut H2Conn c, &[uint8] anchors, &[uint8] proxy_anchors, int64 timeout_ms) -> int64 {
+    $var: HcUrl u;
+    $if (hc_url_parse(url, &u) != 0) { $ret ERR_HTTP_INVALID_URL; }
+    s.want_h2 <- 1;
+    $var: int64 st <- hc_proxy_connect(url, p, block_private, s, anchors, proxy_anchors, timeout_ms);
+    $if (st != 0) { s.want_h2 <- 0; $ret st; }
+    $ret hc_h2_start(s, c, hc_url_is_secure(&u), timeout_ms);
+}
+$fn:"hc_h2_run"(&HcSession s, &mut H2Conn c, uint32 id, int64 timeout_ms) -> int64 {
+    $var: Arr[uint8:16384] buf;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $var: int64 fed <- 0;
+    $while (!h2_done(c, id)) {
+        st <- hc_h2_flush(s, c, timeout_ms);
+        $if (st != 0) { $ret st; }
+        st <- hc_read_some(s, buf[0:16384], &n, timeout_ms);
+        $if (st != 0) { $ret st; }
+        $if (n == 0) { $break; }
+        fed <- h2_feed(c, buf[0:n]);
+        $if (fed != 0) { hc_h2_flush(s, c, timeout_ms); $ret fed; }
+    }
+    st <- hc_h2_flush(s, c, timeout_ms);
+    $var: int64 result <- h2_result(c, id);
+    $if (result != 0) { $ret result; }
+    $ret st;
+}
+$fn:"hc_h2_close"(&HcSession s, &mut H2Conn c) {
+    h2_shutdown(c);
+    $if (s.open == 1) { hc_h2_flush(s, c, 2000); }
+    hc_close(s);
+    $ret;
+}
