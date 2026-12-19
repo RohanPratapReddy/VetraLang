@@ -1,0 +1,81 @@
+$lang: 6;
+# step_debug_test.vtra : the pdb-like debugger driven by command scripts over a small marked program; writes the transcript to session.txt. Exit 0 on success.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/debugger/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: has(a: &$list[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i + b.len <= a.len() as uint64) {
+        k <- 0;
+        $while (k < b.len && a[i + k] == b[k]) { k += 1; }
+        $if (k == b.len) { $ret true; }
+        i += 1;
+    }
+    $var: $list[uint8] m <- h_bytes(b);
+    h_out_bytes(&m);
+    $ret false;
+}
+$fn: num(v: uint64, out: &mut $list[uint8]) -> void { $if (v >= 10) { num(v // 10, out); } out.push('0' + (v % 10) as uint8); }
+# the debugged program: sums squares, marking the lines of prog.src
+$fn: square(s: &mut DebugSession, i: uint64) -> uint64 {
+    $var: $list[uint8] t <- [];
+    debug_enter(s, "square", "prog.src", 6);
+    num(i, &mut t); debug_var(s, "i", t[0:t.len()]);
+    step_debug_line(s, 7);
+    $var: $list[uint8] r <- [];
+    num(i * i, &mut r);
+    step_debug_exit(s, r[0:r.len()]);
+    $ret i * i;
+}
+$fn: program(s: &mut DebugSession) -> uint64 {
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 1;
+    debug_enter(s, "main", "prog.src", 1);
+    step_debug_line(s, 2);
+    debug_var(s, "total", "0");
+    $while (i <= 3) {
+        $var: $list[uint8] t <- [];
+        step_debug_line(s, 3);
+        total += square(s, i);
+        num(total, &mut t); debug_var(s, "total", t[0:t.len()]);
+        step_debug_line(s, 4);
+        i += 1;
+    }
+    step_debug_line(s, 5);
+    step_debug_exit(s, "done");
+    $ret total;
+}
+$fn: main() -> int32 {
+    $var: DebugSession s;
+    $var: $list[uint8] src <- h_bytes("fn main():\n    total = 0\n    for i in 1..3:\n        total += square(i)\n    print(total)\nfn square(i):\n    return i * i\n");
+    $if (!h_write_atomic("prog.src", &src, 420)) { $ret 1; }
+    step_debug_input(&mut s, "help\nl\nn\np total\nwhatis total\ns\nw\nargs\np i\nu\np total\nd\nb 4, total > 0\ntbreak 7\nc\np total\nc\np i\nc\np total\np total >= 5\ndisplay total\nalias pi p %1\npi total\n! total = 100\np total\nunalias pi\ncondition 1\nignore 1 1\nb\nbogus\nr\nrv\nj 3\ncl 1\nc\n");
+    step_debug_set_trace(&mut s);
+    $var: uint64 total <- program(&mut s);
+    $if (total != 14) { $ret 2; }
+    h_write_atomic("session.txt", &s.out, 420);
+    $if (!has(&s.out, "> prog.src(2)main()\n-> total = 0\n(Pdb) help\n")) { $ret 3; }
+    $if (!has(&s.out, "  2  ->\t    total = 0\n")) { $ret 4; }
+    $if (!has(&s.out, "(Pdb) p total\n0\n(Pdb) whatis total\nint\n")) { $ret 5; }
+    $if (!has(&s.out, "> prog.src(7)square()\n-> return i * i\n(Pdb) w\n  prog.src(3)main()\n> prog.src(7)square()\n")) { $ret 6; }
+    $if (!has(&s.out, "(Pdb) args\ni = 1\n(Pdb) p i\n1\n")) { $ret 7; }
+    $if (!has(&s.out, "Breakpoint 1 at prog.src:4\n") || !has(&s.out, "Breakpoint 2 at prog.src:7\n")) { $ret 8; }
+    $if (!has(&s.out, "> prog.src(4)main()\n-> total += square(i)\n(Pdb) p total\n1\n") || !has(&s.out, "Deleted breakpoint 2\n(Pdb) p i\n2\n") || !has(&s.out, "(Pdb) p total >= 5\nTrue\n")) { $ret 9; }
+    $if (!has(&s.out, "(Pdb) pi total\n") || !has(&s.out, "(Pdb) p total\n100\n")) { $ret 10; }
+    $if (!has(&s.out, "ignore next 1 hits") || !has(&s.out, "*** NameError: name 'bogus' is not defined")) { $ret 11; }
+    $if (!has(&s.out, "Jump failed") || !has(&s.out, "Deleted breakpoint 1\n")) { $ret 12; }
+    $if (debug_depth(&s) != 0) { $ret 13; }
+    # quit and post mortem
+    $var: DebugSession q;
+    step_debug_input(&mut q, "q\n");
+    step_debug_set_trace(&mut q);
+    debug_enter(&mut q, "main", "prog.src", 1);
+    $if (step_debug_line(&mut q, 2) != 1) { $ret 14; }
+    debug_var(&mut q, "x", "41");
+    debug_exception(&mut q, "boom");
+    debug_pop(&mut q);
+    step_debug_input(&mut q, "p x\nexceptions\nc\n");
+    $if (step_debug_pm(&mut q) != 0 || !has(&q.out, "Uncaught exception: boom\n") || !has(&q.out, "(Pdb) p x\n41\n")) { $ret 15; }
+    $if (debug_depth(&q) != 0) { $ret 16; }
+    $ret 0;
+}

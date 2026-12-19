@@ -1,0 +1,57 @@
+$lang: 6;
+# host_serve.vtra : a TCP server on the loopback address and line input from a descriptor, for libraries that serve one client (x86_64 Linux system call numbers).
+# It lives under tools/ because $sys_call is a host word. The listener binds 127.0.0.1 only: nothing outside this machine can connect.
+$import: ./host_io::*;
+# a listening socket on 127.0.0.1:port (port 0: any free port, reported in actual), or -1
+$fn: hs_listen(port: int64, actual: &uint64) -> int64 {
+    $if (port < 0 || port > 65535) { $ret 0 - 1; }
+    $var: ptr block <- $sys_mmap(4096) as ptr;
+    $var: int64 fd <- $sys_call(41, 2, 1, 0);
+    $var: uint64 i <- 0;
+    $var: bool ok <- fd >= 0;
+    $while (i < 64) { store_u8(block + i, 0); i <- i + 1; }
+    $if (ok) {
+        store_i32(block + 32, 1);
+        $sys_call(54, fd, 1, 2, block + 32, 4);
+        store_u8(block, 2);
+        store_u8(block + 2, (port >&s 8) as uint8);
+        store_u8(block + 3, (port & 255) as uint8);
+        store_u8(block + 4, 127);
+        store_u8(block + 7, 1);
+        ok <- $sys_call(49, fd, block, 16) == 0 && $sys_call(50, fd, 1) == 0;
+    }
+    $if (ok) {
+        store_i32(block + 32, 16);
+        ok <- $sys_call(51, fd, block, block + 32) == 0;
+        *actual <- load_u8(block + 2) as uint64 * 256 + load_u8(block + 3) as uint64;
+    }
+    $sys_munmap(block, 4096);
+    $if (!ok) { $if (fd >= 0) { $sys_close(fd); } $ret 0 - 1; }
+    $ret fd;
+}
+# waits up to timeout_ms for a client: its descriptor, or -1
+$fn: hs_accept(fd: int64, timeout_ms: int64) -> int64 {
+    $var: ptr p <- $sys_mmap(4096) as ptr;
+    store_i32(p, fd as int32);
+    store_i32(p + 4, 1);
+    $var: int64 w <- $host_poll(p, 1, timeout_ms);
+    $sys_munmap(p, 4096);
+    $if (w <= 0) { $ret 0 - 1; }
+    $ret $sys_call(43, fd, 0, 0);
+}
+# the next line of fd without its line feed (a carriage return before it is dropped); false at the end of input
+$fn: hs_read_line(fd: int64, out: &mut $list[uint8]) -> bool {
+    $var: ptr p <- $sys_mmap(4096) as ptr;
+    $var: bool any <- false;
+    $loop {
+        $if ($sys_read(fd, p, 1) != 1) { $break; }
+        any <- true;
+        $if (load_u8(p) == 10) { $break; }
+        out.push(load_u8(p));
+    }
+    $if (out.len() > 0 && out[out.len() - 1] == 13) { out.pop(); }
+    $sys_munmap(p, 4096);
+    $ret any;
+}
+$fn: hs_close(fd: int64) -> void { $sys_close(fd); }
+$export: $all;

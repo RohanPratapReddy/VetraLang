@@ -1,0 +1,775 @@
+$lang: 6;
+# step_debug_session.vtra : pdb for programs that mark their functions, lines and variables; the other debugger parts share this session.
+# The language has no trace hook and no interpreter, so the program reports what it does:
+#   debug_enter(&s, "func", "file", first line) ... debug_line(&s, n) ... debug_var(&s, "name", "value text") ... debug_exit(&s, "return text")
+#   step_debug_line(&s, n) is debug_line followed by the prompt when a breakpoint or step stops there; it returns 1 after "quit" and 2 after "restart"
+#   step_debug_set_trace(&s) stops at the next marked line; debug_exception(&s, "message") keeps the stack for step_debug_post_mortem / _pm
+# Commands come from standard input (in_fd 0), a socket, or a script (step_debug_input); output goes to out_fd, or collects in out when out_fd is below 0.
+$import: ./errors;
+$import: ./commands;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_serve::*;
+
+$const: uint64 DEBUG_STOP_NONE <- 0;
+$const: uint64 DEBUG_STOP_STEP <- 1;
+$const: uint64 DEBUG_STOP_BREAKPOINT <- 2;
+
+$struct:DebugStack {
+    $list[$list[uint8]] func;
+    $list[$list[uint8]] file;
+    $list[uint64] first;
+    $list[uint64] line;
+    $list[uint64] vstart;        # the variables of frame i are vstart[i] up to vstart[i+1]
+    $list[$list[uint8]] name;
+    $list[$list[uint8]] value;
+}
+$struct:DebugSession {
+    DebugStack stack;
+    DebugStack dead;             # the stack of the last exception
+    $list[uint8] exception;
+    $list[uint8] retval;
+    $list[$list[uint8]] b_file;
+    $list[uint64] b_line;        # 0: cleared
+    $list[uint64] b_temp;
+    $list[uint64] b_enabled;
+    $list[uint64] b_ignore;
+    $list[uint64] b_hits;
+    $list[$list[uint8]] b_cond;
+    $list[$list[uint8]] b_commands;
+    $list[$list[uint8]] display;
+    $list[$list[uint8]] display_last;
+    $list[$list[uint8]] alias_name;
+    $list[$list[uint8]] alias_text;
+    $list[uint8] last_command;
+    $list[uint8] input;
+    uint64 input_at;
+    bool scripted;
+    int64 in_fd;
+    int64 out_fd;                # -1 keeps the text in out; a fresh session writes to standard output (see debug_open)
+    bool keep;
+    $list[uint8] out;
+    uint64 mode;                 # 0 run, 1 step, 2 next, 3 return, 4 until
+    uint64 mode_depth;
+    uint64 until_line;
+    uint64 selected;
+    uint64 list_next;
+    uint64 context;              # source lines shown at a stop (0: the current line only)
+    uint64 resume;               # set by a command: 1 leave the prompt
+    bool quit;
+    bool restart;
+    bool pm_on_exception;
+    bool returning;
+}
+
+$fn:"debug_copy"(&[uint8] s) -> $list[uint8] {
+    $var: $list[uint8] r <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.len()) { r.push(s[i]); i += 1; }
+    $ret r;
+}
+$fn:"debug_same"(&$list[uint8] a, &[uint8] b) -> bool {
+    $var: uint64 i <- 0;
+    $if (a.len() as uint64 != b.len()) { $ret false; }
+    $while (i < b.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"debug_put"(&mut $list[uint8] o, str t) -> void { $var: uint64 i <- 0; $while (i < t.len) { o.push(t[i]); i += 1; } }
+$fn:"debug_bytes"(&mut $list[uint8] o, &$list[uint8] b) -> void { $var: uint64 i <- 0; $while (i < b.len()) { o.push(b[i]); i += 1; } }
+$fn:"debug_number"(&mut $list[uint8] o, uint64 v) -> void {
+    $var: Arr[uint8:20] t; $var: uint64 n <- 0; $var: uint64 x <- v;
+    $if (x == 0) { o.push('0'); $ret; }
+    $while (x > 0) { t[n] <- '0' + (x % 10) as uint8; x <- x // 10; n += 1; }
+    $while (n > 0) { n -= 1; o.push(t[n]); }
+}
+# sends the collected text to out_fd
+$fn:"debug_flush"(&mut DebugSession s) -> void {
+    $var: $list[uint8] none <- [];
+    $if (s.keep || s.out.len() == 0) { $ret; }
+    h_write_fd(s.out_fd, s.out.data, s.out.len());
+    s.out <- none;
+}
+# commands from standard input, answers on standard output
+$fn:"debug_open"(&mut DebugSession s) -> void { s.in_fd <- 0; s.out_fd <- 1; s.keep <- false; s.scripted <- false; }
+# commands from a text (one per line), answers kept in s.out
+$fn:"step_debug_input"(&mut DebugSession s, &[uint8] script) -> void { s.input <- debug_copy(script); s.input_at <- 0; s.scripted <- true; s.keep <- true; }
+$fn:"debug_read"(&mut DebugSession s, &mut $list[uint8] line) -> bool {
+    $var: uint64 n <- s.input.len() as uint64;
+    $var: bool any <- false;
+    $if (!s.scripted) { $ret hs_read_line(s.in_fd, line); }
+    $while (s.input_at < n) {
+        any <- true;
+        $if (s.input[s.input_at] == 10) { s.input_at <- s.input_at + 1; $break; }
+        line.push(s.input[s.input_at]); s.input_at <- s.input_at + 1;
+    }
+    $ret any;
+}
+
+# ---- the program's marks
+$fn:"debug_depth"(&DebugSession s) -> uint64 { $ret s.stack.func.len() as uint64; }
+$fn:"debug_enter"(&mut DebugSession s, &[uint8] func, &[uint8] file, uint64 first) -> void {
+    s.stack.func.push(debug_copy(func)); s.stack.file.push(debug_copy(file)); s.stack.first.push(first); s.stack.line.push(first);
+    s.stack.vstart.push(s.stack.name.len() as uint64);
+}
+# sets a variable of frame f (the innermost frame may gain one)
+$fn:"debug_assign"(&mut DebugSession s, uint64 f, &[uint8] name, &[uint8] value) -> bool {
+    $var: uint64 n <- debug_depth(s);
+    $var: uint64 i <- 0;
+    $var: uint64 end <- s.stack.name.len() as uint64;
+    $if (f >= n) { $ret false; }
+    $if (f + 1 < n) { end <- s.stack.vstart[f + 1]; }
+    i <- s.stack.vstart[f];
+    $while (i < end) { $if (debug_same(&s.stack.name[i], name)) { s.stack.value[i] <- debug_copy(value); $ret true; } i += 1; }
+    $if (f + 1 != n) { $ret false; }
+    s.stack.name.push(debug_copy(name)); s.stack.value.push(debug_copy(value));
+    $ret true;
+}
+$fn:"debug_var"(&mut DebugSession s, &[uint8] name, &[uint8] value) -> void {
+    $var: uint64 n <- debug_depth(s);
+    $if (n > 0) { debug_assign(s, n - 1, name, value); }
+}
+# the value of a variable of frame f, or of any outer frame
+$fn:"debug_lookup"(&DebugStack k, uint64 f, &[uint8] name, &uint64 at) -> bool {
+    $var: uint64 n <- k.func.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 g <- f + 1;
+    $if (f >= n) { $ret false; }
+    $while (g > 0) {
+        g -= 1;
+        end <- k.name.len() as uint64;
+        $if (g + 1 < n) { end <- k.vstart[g + 1]; }
+        i <- k.vstart[g];
+        $while (i < end) { $if (debug_same(&k.name[i], name)) { *at <- i; $ret true; } i += 1; }
+    }
+    $ret false;
+}
+$fn:"debug_get_var"(&DebugSession s, &[uint8] name, &mut $list[uint8] value) -> bool {
+    $var: uint64 at <- 0;
+    $if (debug_depth(s) == 0 || !debug_lookup(&s.stack, debug_depth(s) - 1, name, &at)) { $ret false; }
+    debug_bytes(value, &s.stack.value[at]);
+    $ret true;
+}
+$fn:"debug_pop"(&mut DebugSession s) -> void {
+    $var: uint64 n <- debug_depth(s);
+    $if (n == 0) { $ret; }
+    $while (s.stack.name.len() as uint64 > s.stack.vstart[n - 1]) { s.stack.name.pop(); s.stack.value.pop(); }
+    s.stack.func.pop(); s.stack.file.pop(); s.stack.first.pop(); s.stack.line.pop(); s.stack.vstart.pop();
+}
+$fn:"debug_stack_copy"(&DebugStack from, &mut DebugStack to) -> void {
+    $var: DebugStack empty;
+    $var: uint64 i <- 0;
+    *to <- empty;
+    $while (i < from.func.len()) {
+        to.func.push(debug_copy(from.func[i][0:from.func[i].len()])); to.file.push(debug_copy(from.file[i][0:from.file[i].len()]));
+        to.first.push(from.first[i]); to.line.push(from.line[i]); to.vstart.push(from.vstart[i]);
+        i += 1;
+    }
+    i <- 0;
+    $while (i < from.name.len()) { to.name.push(debug_copy(from.name[i][0:from.name[i].len()])); to.value.push(debug_copy(from.value[i][0:from.value[i].len()])); i += 1; }
+}
+
+# ---- breakpoints
+# 1 when path is file, or ends in "/" and file
+$fn:"debug_file_matches"(&$list[uint8] path, &$list[uint8] file) -> bool {
+    $var: uint64 p <- path.len() as uint64;
+    $var: uint64 f <- file.len() as uint64;
+    $var: uint64 i <- 0;
+    $if (f == 0 || f > p) { $ret false; }
+    $if (f < p && path[p - f - 1] != '/') { $ret false; }
+    $while (i < f) { $if (path[p - f + i] != file[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"debug_add_breakpoint"(&mut DebugSession s, &[uint8] file, uint64 line, &[uint8] cond, bool temporary) -> uint64 {
+    s.b_file.push(debug_copy(file)); s.b_line.push(line); s.b_temp.push(if_one(temporary)); s.b_enabled.push(1); s.b_ignore.push(0); s.b_hits.push(0);
+    s.b_cond.push(debug_copy(cond)); s.b_commands.push(debug_copy(""));
+    $ret s.b_line.len() as uint64;
+}
+$fn:"if_one"(bool b) -> uint64 { $if (b) { $ret 1; } $ret 0; }
+$fn:"debug_is_number"(&[uint8] t) -> bool {
+    $var: uint64 i <- 0;
+    $if (t.len() > 0 && t[0] == '-') { i <- 1; }
+    $if (i >= t.len() || t.len() - i > 18) { $ret false; }
+    $while (i < t.len()) { $if (t[i] < '0' || t[i] > '9') { $ret false; } i += 1; }
+    $ret true;
+}
+$fn:"debug_int"(&[uint8] t) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 v <- 0;
+    $if (t.len() > 0 && t[0] == '-') { i <- 1; }
+    $while (i < t.len()) { v <- v * 10 + (t[i] - '0') as int64; i += 1; }
+    $if (t.len() > 0 && t[0] == '-') { v <- 0 - v; }
+    $ret v;
+}
+$fn:"debug_trim"(&[uint8] t) -> $list[uint8] {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- t.len();
+    $while (a < b && (t[a] == 32 || t[a] == 9)) { a += 1; }
+    $while (b > a && (t[b - 1] == 32 || t[b - 1] == 9)) { b -= 1; }
+    $ret debug_copy(t[a:b]);
+}
+# an operand: a variable of frame f, else a quoted text without its quotes, a number, True or False
+$fn:"debug_operand"(&DebugStack k, uint64 f, &[uint8] text, &mut $list[uint8] out) -> bool {
+    $var: $list[uint8] t <- debug_trim(text);
+    $var: uint64 at <- 0;
+    $var: uint64 n <- t.len() as uint64;
+    $if (n == 0) { $ret false; }
+    $if (debug_lookup(k, f, t[0:n], &at)) { debug_bytes(out, &k.value[at]); $ret true; }
+    $if (n >= 2 && (t[0] == '"' || t[0] == 39) && t[n - 1] == t[0]) { $var: uint64 i <- 1; $while (i + 1 < n) { out.push(t[i]); i += 1; } $ret true; }
+    $if (debug_is_number(t[0:n]) || debug_same(&t, "True") || debug_same(&t, "False")) { debug_bytes(out, &t); $ret true; }
+    $ret false;
+}
+# "operand", "operand OP operand" (== != < <= > >=; ordering needs numbers) or "len(operand)": the result text in out; false when it cannot be evaluated
+$fn:"debug_evaluate"(&DebugStack k, uint64 f, &[uint8] expr, &mut $list[uint8] out) -> bool {
+    $var: $list[uint8] e <- debug_trim(expr);
+    $var: uint64 n <- e.len() as uint64;
+    $var: uint64 i <- 0;
+    $var: uint64 op <- 0;
+    $var: uint64 width <- 0;
+    $var: uint8 q <- 0;
+    $var: bool r <- false;
+    $if (n > 5 && e[0] == 'l' && e[1] == 'e' && e[2] == 'n' && e[3] == '(' && e[n - 1] == ')') {
+        $var: $list[uint8] inner <- [];
+        $if (!debug_operand(k, f, e[4:n - 1], &mut inner)) { $ret false; }
+        debug_number(out, inner.len() as uint64);
+        $ret true;
+    }
+    $while (i < n && op == 0) {
+        $if (q != 0) { $if (e[i] == q) { q <- 0; } }
+        $elif (e[i] == '"' || e[i] == 39) { q <- e[i]; }
+        $elif (i + 1 < n && e[i + 1] == '=' && (e[i] == '=' || e[i] == '!' || e[i] == '<' || e[i] == '>')) {
+            $if (e[i] == '=') { op <- 1; } $elif (e[i] == '!') { op <- 2; } $elif (e[i] == '<') { op <- 4; } $else { op <- 6; }
+            width <- 2;
+        }
+        $elif (e[i] == '<') { op <- 3; width <- 1; }
+        $elif (e[i] == '>') { op <- 5; width <- 1; }
+        i += 1;
+    }
+    $if (op == 0) { $ret debug_operand(k, f, e[0:n], out); }
+    i -= 1;
+    $var: $list[uint8] a <- [];
+    $var: $list[uint8] b <- [];
+    $if (!debug_operand(k, f, e[0:i], &mut a) || !debug_operand(k, f, e[i + width:n], &mut b)) { $ret false; }
+    $if (op <= 2) {
+        r <- debug_same(&a, b[0:b.len()]);
+        $if (op == 2) { r <- !r; }
+    } $else {
+        $if (!debug_is_number(a[0:a.len()]) || !debug_is_number(b[0:b.len()])) { $ret false; }
+        $var: int64 x <- debug_int(a[0:a.len()]);
+        $var: int64 y <- debug_int(b[0:b.len()]);
+        $if (op == 3) { r <- x < y; } $elif (op == 4) { r <- x <= y; } $elif (op == 5) { r <- x > y; } $else { r <- x >= y; }
+    }
+    $if (r) { debug_put(out, "True"); } $else { debug_put(out, "False"); }
+    $ret true;
+}
+$fn:"debug_truth"(&DebugStack k, uint64 f, &$list[uint8] cond) -> bool {
+    $var: $list[uint8] v <- [];
+    # as in pdb, a condition that cannot be evaluated stops
+    $if (!debug_evaluate(k, f, cond[0:cond.len()], &mut v)) { $ret true; }
+    $ret v.len() > 0 && !debug_same(&v, "0") && !debug_same(&v, "False");
+}
+# records the line and says whether to stop there; hit is the breakpoint number that stopped, or 0
+$fn:"debug_check"(&mut DebugSession s, uint64 line, &uint64 hit) -> uint64 {
+    $var: uint64 n <- debug_depth(s);
+    $var: uint64 i <- 0;
+    *hit <- 0;
+    $if (n == 0 || s.quit) { $ret DEBUG_STOP_NONE; }
+    s.stack.line[n - 1] <- line;
+    $while (i < s.b_line.len()) {
+        $if (s.b_line[i] == line && s.b_enabled[i] == 1 && *hit == 0 && debug_file_matches(&s.stack.file[n - 1], &s.b_file[i])) {
+            $if (s.b_cond[i].len() == 0 || debug_truth(&s.stack, n - 1, &s.b_cond[i])) {
+                s.b_hits[i] <- s.b_hits[i] + 1;
+                $if (s.b_ignore[i] > 0) { s.b_ignore[i] <- s.b_ignore[i] - 1; } $else { *hit <- i + 1; }
+            }
+        }
+        i += 1;
+    }
+    $if (*hit != 0) { $ret DEBUG_STOP_BREAKPOINT; }
+    $if (s.mode == 1) { $ret DEBUG_STOP_STEP; }
+    $if (s.mode == 2 && n <= s.mode_depth) { $ret DEBUG_STOP_STEP; }
+    $if (s.mode == 3 && n < s.mode_depth) { $ret DEBUG_STOP_STEP; }
+    $if (s.mode == 4 && (n < s.mode_depth || (n == s.mode_depth && line > s.until_line))) { $ret DEBUG_STOP_STEP; }
+    $ret DEBUG_STOP_NONE;
+}
+
+# ---- listing
+# source line n (1 based) of a file; false when the file or line is missing
+$fn:"debug_source_line"(&$list[uint8] file, uint64 n, &mut $list[uint8] out) -> bool {
+    $var: $list[uint8] data <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 line <- 1;
+    $if (file.len() == 0 || h_read_file_follow(h_str_range(file, 0, file.len() as uint64), 16777216, &mut data) < 0) { $ret false; }
+    $while (i < data.len() as uint64 && line < n) { $if (data[i] == 10) { line += 1; } i += 1; }
+    $if (i >= data.len() as uint64 || n == 0) { $ret false; }
+    $while (i < data.len() as uint64 && data[i] != 10) { out.push(data[i]); i += 1; }
+    $ret true;
+}
+# lines first..last of frame f with "->" at its current line and "B" at breakpoints; returns the last line printed
+$fn:"debug_listing"(&mut DebugSession s, uint64 f, uint64 first, uint64 last) -> uint64 {
+    $var: uint64 n <- first;
+    $var: uint64 i <- 0;
+    $var: uint64 num <- 0;
+    $var: bool brk <- false;
+    $while (n <= last) {
+        $var: $list[uint8] text <- [];
+        $if (!debug_source_line(&s.stack.file[f], n, &mut text)) { $break; }
+        num <- n; $while (num < 100) { s.out.push(32); num <- num * 10 + 1; }
+        debug_number(&mut s.out, n);
+        brk <- false; i <- 0;
+        $while (i < s.b_line.len()) { $if (s.b_line[i] == n && debug_file_matches(&s.stack.file[f], &s.b_file[i])) { brk <- true; } i += 1; }
+        $if (brk) { debug_put(&mut s.out, " B"); } $else { debug_put(&mut s.out, "  "); }
+        $if (n == s.stack.line[f]) { debug_put(&mut s.out, "->\t"); } $else { debug_put(&mut s.out, "  \t"); }
+        debug_bytes(&mut s.out, &text); s.out.push(10);
+        n += 1;
+    }
+    $ret n - 1;
+}
+# "> file(line)func()" of frame f
+$fn:"debug_frame_header"(&mut DebugSession s, uint64 f) -> void {
+    debug_bytes(&mut s.out, &s.stack.file[f]); s.out.push('('); debug_number(&mut s.out, s.stack.line[f]); s.out.push(')');
+    debug_bytes(&mut s.out, &s.stack.func[f]); debug_put(&mut s.out, "()");
+}
+$fn:"debug_location"(&mut DebugSession s, uint64 f) -> void {
+    $var: $list[uint8] text <- [];
+    $var: uint64 first <- 0;
+    $var: uint64 line <- s.stack.line[f];
+    debug_put(&mut s.out, "> "); debug_frame_header(s, f);
+    $if (s.returning) { debug_put(&mut s.out, "->"); debug_bytes(&mut s.out, &s.retval); }
+    s.out.push(10);
+    $if (s.context > 1) {
+        first <- 1; $if (line > s.context // 2) { first <- line - s.context // 2; }
+        debug_listing(s, f, first, first + s.context - 1);
+    } $elif (debug_source_line(&s.stack.file[f], line, &mut text)) {
+        $var: $list[uint8] t <- debug_trim(text[0:text.len()]);
+        debug_put(&mut s.out, "-> "); debug_bytes(&mut s.out, &t); s.out.push(10);
+    }
+}
+
+# ---- commands
+$fn:"debug_error"(&mut DebugSession s, str message) -> void { debug_put(&mut s.out, "*** "); debug_put(&mut s.out, message); s.out.push(10); }
+$fn:"debug_print_breakpoint"(&mut DebugSession s, uint64 i) -> void {
+    debug_number(&mut s.out, i + 1);
+    $if (s.b_temp[i] == 1) { debug_put(&mut s.out, "   breakpoint   del  "); } $else { debug_put(&mut s.out, "   breakpoint   keep "); }
+    $if (s.b_enabled[i] == 1) { debug_put(&mut s.out, "yes   at "); } $else { debug_put(&mut s.out, "no    at "); }
+    debug_bytes(&mut s.out, &s.b_file[i]); s.out.push(':'); debug_number(&mut s.out, s.b_line[i]); s.out.push(10);
+    $if (s.b_cond[i].len() > 0) { debug_put(&mut s.out, "\tstop only if "); debug_bytes(&mut s.out, &s.b_cond[i]); s.out.push(10); }
+    $if (s.b_ignore[i] > 0) { debug_put(&mut s.out, "\tignore next "); debug_number(&mut s.out, s.b_ignore[i]); debug_put(&mut s.out, " hits\n"); }
+    $if (s.b_hits[i] > 0) { debug_put(&mut s.out, "\tbreakpoint already hit "); debug_number(&mut s.out, s.b_hits[i]); debug_put(&mut s.out, " times\n"); }
+}
+# the first blank separated word of arg and the rest
+$fn:"debug_word"(&[uint8] arg, &uint64 end, &uint64 rest) -> void {
+    $var: uint64 i <- 0;
+    $while (i < arg.len() && arg[i] != 32 && arg[i] != 9) { i += 1; }
+    *end <- i;
+    $while (i < arg.len() && (arg[i] == 32 || arg[i] == 9)) { i += 1; }
+    *rest <- i;
+}
+# the breakpoint index named by a number text
+$fn:"debug_breakpoint_index"(&mut DebugSession s, &[uint8] text, &uint64 index) -> bool {
+    $var: uint64 v <- 0;
+    $if (step_debug_parse_uint(text, &v) != 0 || v == 0 || v > s.b_line.len() as uint64 || s.b_line[v - 1] == 0) { debug_error(s, "Breakpoint number does not exist"); $ret false; }
+    *index <- v - 1;
+    $ret true;
+}
+$fn:"debug_cmd_break"(&mut DebugSession s, &[uint8] arg, bool temporary) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 comma <- arg.len();
+    $var: uint64 colon <- 0;
+    $var: uint64 line <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 f <- s.selected;
+    $if (arg.len() == 0) {
+        $while (i < s.b_line.len()) { $if (s.b_line[i] != 0) { debug_print_breakpoint(s, i); } i += 1; }
+        $ret;
+    }
+    $while (i < arg.len()) { $if (arg[i] == ',') { comma <- i; $break; } i += 1; }
+    $var: $list[uint8] where <- debug_trim(arg[0:comma]);
+    $var: $list[uint8] cond <- [];
+    $if (comma < arg.len()) { cond <- debug_trim(arg[comma + 1:arg.len()]); }
+    $var: $list[uint8] file <- [];
+    $if (step_debug_split_location(where[0:where.len()], &colon) == 0) {
+        file <- debug_copy(where[0:colon]);
+        $if (step_debug_parse_uint(where[colon + 1:where.len()], &line) != 0) { debug_error(s, "Bad lineno"); $ret; }
+    } $elif (step_debug_parse_uint(where[0:where.len()], &line) == 0) {
+        $if (debug_depth(s) == 0) { debug_error(s, "no current file"); $ret; }
+        file <- debug_copy(s.stack.file[f][0:s.stack.file[f].len()]);
+    } $else {
+        # a function: the first line of a frame of that name
+        i <- 0;
+        $while (i < debug_depth(s)) { $if (debug_same(&s.stack.func[i], where[0:where.len()])) { line <- s.stack.first[i]; file <- debug_copy(s.stack.file[i][0:s.stack.file[i].len()]); } i += 1; }
+    }
+    $if (line == 0 || file.len() == 0) { debug_error(s, "The specified object was not found"); $ret; }
+    id <- debug_add_breakpoint(s, file[0:file.len()], line, cond[0:cond.len()], temporary);
+    debug_put(&mut s.out, "Breakpoint "); debug_number(&mut s.out, id); debug_put(&mut s.out, " at "); debug_bytes(&mut s.out, &file); s.out.push(':'); debug_number(&mut s.out, line); s.out.push(10);
+}
+# clear: "file:line", breakpoint numbers, or nothing (all)
+$fn:"debug_cmd_clear"(&mut DebugSession s, &[uint8] arg) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 colon <- 0;
+    $var: uint64 line <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 rest <- 0;
+    $var: uint64 at <- 0;
+    $if (arg.len() == 0) {
+        $while (i < s.b_line.len()) { s.b_line[i] <- 0; i += 1; }
+        debug_put(&mut s.out, "All breakpoints deleted\n");
+        $ret;
+    }
+    $if (step_debug_split_location(arg, &colon) == 0) {
+        $if (step_debug_parse_uint(arg[colon + 1:arg.len()], &line) != 0) { debug_error(s, "Bad lineno"); $ret; }
+        $var: $list[uint8] file <- debug_copy(arg[0:colon]);
+        $while (i < s.b_line.len()) {
+            $if (s.b_line[i] == line && debug_file_matches(&s.b_file[i], &file)) { s.b_line[i] <- 0; debug_put(&mut s.out, "Deleted breakpoint "); debug_number(&mut s.out, i + 1); s.out.push(10); }
+            i += 1;
+        }
+        $ret;
+    }
+    $while (at < arg.len()) {
+        debug_word(arg[at:arg.len()], &end, &rest);
+        $if (debug_breakpoint_index(s, arg[at:at + end], &i)) { s.b_line[i] <- 0; debug_put(&mut s.out, "Deleted breakpoint "); debug_number(&mut s.out, i + 1); s.out.push(10); }
+        at <- at + rest;
+    }
+}
+$fn:"debug_show_value"(&mut DebugSession s, &[uint8] expr, bool pretty) -> void {
+    $var: $list[uint8] v <- [];
+    $if (debug_depth(s) == 0 || !debug_evaluate(&s.stack, s.selected, expr, &mut v)) { debug_put(&mut s.out, "*** NameError: name '"); $var: $list[uint8] e <- debug_copy(expr); debug_bytes(&mut s.out, &e); debug_put(&mut s.out, "' is not defined\n"); $ret; }
+    $var: uint64 i <- 0;
+    # pp breaks a long value after commas
+    $while (i < v.len() as uint64) { s.out.push(v[i]); $if (pretty && v.len() > 80 && v[i] == ',') { s.out.push(10); } i += 1; }
+    s.out.push(10);
+}
+$fn:"debug_cmd_help"(&mut DebugSession s) -> void {
+    debug_put(&mut s.out, "Commands: help where down up break tbreak clear disable enable condition ignore commands continue next step return until\n");
+    debug_put(&mut s.out, "list longlist args p pp whatis source display undisplay alias unalias quit restart retval ! exceptions\n");
+    debug_put(&mut s.out, "Not available without an interpreter: jump, interact, debug\n");
+}
+# runs command id (step_debug_command_id) with its argument; resume is set when the program should go on
+$fn:"step_debug_execute"(&mut DebugSession s, uint64 command, &[uint8] arg) -> int64 {
+    $var: uint64 n <- debug_depth(&*s);
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 rest <- 0;
+    $var: uint64 first <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 f <- s.selected;
+    s.resume <- 0;
+    $if (command == 0 || command == 33 || command > 38) { $ret ERR_STEP_DEBUG_UNKNOWN_COMMAND; }
+    $if (n == 0 && (command == 2 || command == 3 || command == 4 || (command >= 14 && command <= 26))) { debug_error(s, "no active frame"); $ret 0; }
+    $if (command == 1) { debug_cmd_help(s); }
+    $elif (command == 2) {
+        $while (i < n) {
+            $if (i == f) { debug_put(&mut s.out, "> "); } $else { debug_put(&mut s.out, "  "); }
+            debug_frame_header(s, i); s.out.push(10);
+            i += 1;
+        }
+    }
+    $elif (command == 3 || command == 4) {
+        v <- 1;
+        $if (arg.len() > 0 && step_debug_parse_uint(arg, &v) != 0) { debug_error(s, "Invalid frame count"); $ret 0; }
+        $if (command == 4) {
+            $if (f == 0) { debug_error(s, "Oldest frame"); $ret 0; }
+            $if (v > f) { v <- f; }
+            s.selected <- f - v;
+        } $else {
+            $if (f + 1 >= n) { debug_error(s, "Newest frame"); $ret 0; }
+            $if (v > n - 1 - f) { v <- n - 1 - f; }
+            s.selected <- f + v;
+        }
+        s.list_next <- 0;
+        debug_location(s, s.selected);
+    }
+    $elif (command == 5) { debug_cmd_break(s, arg, false); }
+    $elif (command == 6) { debug_cmd_break(s, arg, true); }
+    $elif (command == 7) { debug_cmd_clear(s, arg); }
+    $elif (command == 8 || command == 9) {
+        $while (v < arg.len()) {
+            debug_word(arg[v:arg.len()], &end, &rest);
+            $if (debug_breakpoint_index(s, arg[v:v + end], &i)) {
+                $if (command == 8) { s.b_enabled[i] <- 0; debug_put(&mut s.out, "Disabled breakpoint "); } $else { s.b_enabled[i] <- 1; debug_put(&mut s.out, "Enabled breakpoint "); }
+                debug_number(&mut s.out, i + 1); s.out.push(10);
+            }
+            v <- v + rest;
+        }
+    }
+    $elif (command == 10 || command == 11 || command == 12) {
+        debug_word(arg, &end, &rest);
+        $if (!debug_breakpoint_index(s, arg[0:end], &i)) { $ret 0; }
+        $if (command == 10) { s.b_cond[i] <- debug_copy(arg[rest:arg.len()]); }
+        $elif (command == 11) {
+            v <- 0;
+            $if (rest < arg.len() && step_debug_parse_uint(arg[rest:arg.len()], &v) != 0) { debug_error(s, "Invalid count"); $ret 0; }
+            s.b_ignore[i] <- v;
+        } $else {
+            # the commands follow on the same line, separated by ";"
+            s.b_commands[i] <- debug_copy(arg[rest:arg.len()]);
+        }
+    }
+    $elif (command == 13) { s.mode <- 0; s.resume <- 1; }
+    $elif (command == 14) { s.mode <- 2; s.mode_depth <- n; s.resume <- 1; }
+    $elif (command == 15) { s.mode <- 1; s.resume <- 1; }
+    $elif (command == 16) { s.mode <- 3; s.mode_depth <- n; s.resume <- 1; }
+    $elif (command == 17) {
+        s.until_line <- s.stack.line[n - 1];
+        $if (arg.len() > 0 && (step_debug_parse_uint(arg, &v) != 0 || v <= s.stack.line[n - 1])) { debug_error(s, "\"until\" line number is smaller than current line number"); $ret 0; }
+        $if (arg.len() > 0) { s.until_line <- v - 1; }
+        s.mode <- 4; s.mode_depth <- n; s.resume <- 1;
+    }
+    $elif (command == 18) { debug_error(s, "Jump failed: the program's control flow cannot be changed"); }
+    $elif (command == 19) {
+        $if (arg.len() > 0 && !debug_same_slice(arg, ".")) {
+            debug_word(arg, &end, &rest);
+            $var: uint64 comma <- 0; $while (comma < arg.len() && arg[comma] != ',') { comma += 1; }
+            $var: $list[uint8] a <- debug_trim(arg[0:comma]);
+            $if (step_debug_parse_uint(a[0:a.len()], &v) != 0) { debug_error(s, "Error in argument"); $ret 0; }
+            $if (comma < arg.len()) {
+                $var: $list[uint8] b <- debug_trim(arg[comma + 1:arg.len()]);
+                $if (step_debug_parse_uint(b[0:b.len()], &last) != 0) { debug_error(s, "Error in argument"); $ret 0; }
+                first <- v;
+                $if (last < v) { last <- v + last; }
+            } $elif (step_debug_list_window(v, &first, &last) != 0) { $ret 0; }
+        } $elif (arg.len() == 0 && s.list_next > 0) { first <- s.list_next; last <- first + 10; }
+        $else { step_debug_list_window(s.stack.line[f], &first, &last); }
+        v <- debug_listing(s, f, first, last);
+        $if (v < first) { debug_put(&mut s.out, "[EOF]\n"); }
+        s.list_next <- v + 1;
+    }
+    $elif (command == 20 || command == 25) {
+        i <- f;
+        $if (command == 25) {
+            i <- n;
+            $while (v < n) { $if (debug_same(&s.stack.func[v], arg)) { i <- v; } v += 1; }
+            $if (i == n) { debug_error(s, "no frame has a function of that name"); $ret 0; }
+        }
+        # the function runs to its closing brace at column 0, or the next blank line
+        first <- s.stack.first[i]; last <- first;
+        $var: bool more <- true;
+        $while (more && last < first + 400) {
+            $var: $list[uint8] text <- [];
+            $if (!debug_source_line(&s.stack.file[i], last, &mut text)) { $if (last > first) { last -= 1; } more <- false; }
+            $elif (last > first && text.len() > 0 && text[0] == '}') { more <- false; }
+            $elif (last > first && text.len() == 0) { last -= 1; more <- false; }
+            $else { last += 1; }
+        }
+        debug_listing(s, i, first, last);
+    }
+    $elif (command == 21) {
+        i <- s.stack.vstart[f]; v <- s.stack.name.len() as uint64;
+        $if (f + 1 < n) { v <- s.stack.vstart[f + 1]; }
+        $while (i < v) { debug_bytes(&mut s.out, &s.stack.name[i]); debug_put(&mut s.out, " = "); debug_bytes(&mut s.out, &s.stack.value[i]); s.out.push(10); i += 1; }
+    }
+    $elif (command == 22) { debug_show_value(s, arg, false); }
+    $elif (command == 23) { debug_show_value(s, arg, true); }
+    $elif (command == 24) {
+        $var: $list[uint8] val <- [];
+        $if (!debug_evaluate(&s.stack, f, arg, &mut val)) { debug_error(s, "NameError"); $ret 0; }
+        $if (debug_is_number(val[0:val.len()])) { debug_put(&mut s.out, "int\n"); }
+        $elif (debug_same(&val, "True") || debug_same(&val, "False")) { debug_put(&mut s.out, "bool\n"); }
+        $else { debug_put(&mut s.out, "str\n"); }
+    }
+    $elif (command == 26) {
+        $if (arg.len() == 0) {
+            debug_put(&mut s.out, "Currently displaying:\n");
+            $while (i < s.display.len()) { debug_bytes(&mut s.out, &s.display[i]); debug_put(&mut s.out, ": "); debug_bytes(&mut s.out, &s.display_last[i]); s.out.push(10); i += 1; }
+        } $else {
+            $var: $list[uint8] val <- [];
+            $if (!debug_evaluate(&s.stack, f, arg, &mut val)) { val <- debug_copy("<not defined>"); }
+            debug_put(&mut s.out, "display "); $var: $list[uint8] e <- debug_copy(arg); debug_bytes(&mut s.out, &e); debug_put(&mut s.out, ": "); debug_bytes(&mut s.out, &val); s.out.push(10);
+            s.display.push(e); s.display_last.push(val);
+        }
+    }
+    $elif (command == 27) {
+        $var: $list[$list[uint8]] d <- [];
+        $var: $list[$list[uint8]] l <- [];
+        $while (i < s.display.len()) {
+            $if (arg.len() > 0 && !debug_same(&s.display[i], arg)) { d.push(debug_copy(s.display[i][0:s.display[i].len()])); l.push(debug_copy(s.display_last[i][0:s.display_last[i].len()])); }
+            i += 1;
+        }
+        s.display <- d; s.display_last <- l;
+    }
+    $elif (command == 28 || command == 35) { debug_error(s, "not available without an interpreter"); }
+    $elif (command == 29) {
+        debug_word(arg, &end, &rest);
+        $if (end == 0) { $while (i < s.alias_name.len()) { debug_bytes(&mut s.out, &s.alias_name[i]); debug_put(&mut s.out, " = "); debug_bytes(&mut s.out, &s.alias_text[i]); s.out.push(10); i += 1; } $ret 0; }
+        v <- s.alias_name.len() as uint64;
+        $while (i < s.alias_name.len()) { $if (debug_same(&s.alias_name[i], arg[0:end])) { v <- i; } i += 1; }
+        $if (rest >= arg.len()) {
+            $if (v < s.alias_name.len() as uint64) { debug_bytes(&mut s.out, &s.alias_name[v]); debug_put(&mut s.out, " = "); debug_bytes(&mut s.out, &s.alias_text[v]); s.out.push(10); } $else { debug_error(s, "Unknown alias"); }
+        } $elif (v < s.alias_name.len() as uint64) { s.alias_text[v] <- debug_copy(arg[rest:arg.len()]); }
+        $else { s.alias_name.push(debug_copy(arg[0:end])); s.alias_text.push(debug_copy(arg[rest:arg.len()])); }
+    }
+    $elif (command == 30) {
+        $while (i < s.alias_name.len()) { $if (debug_same(&s.alias_name[i], arg)) { s.alias_name[i] <- debug_copy(""); s.alias_text[i] <- debug_copy(""); } i += 1; }
+    }
+    $elif (command == 31 || command == 36) { s.quit <- true; s.mode <- 0; s.resume <- 1; }
+    $elif (command == 32) { s.restart <- true; s.quit <- true; s.mode <- 0; s.resume <- 1; }
+    $elif (command == 34) {
+        $if (s.retval.len() == 0) { debug_error(s, "Not yet returned!"); } $else { debug_bytes(&mut s.out, &s.retval); s.out.push(10); }
+    }
+    $elif (command == 37) {
+        # "! name = operand" sets a variable of the selected frame
+        $var: uint64 eq <- 0; $while (eq < arg.len() && arg[eq] != '=') { eq += 1; }
+        $var: $list[uint8] val <- [];
+        $if (n == 0 || eq == 0 || eq >= arg.len() || !debug_operand(&s.stack, f, arg[eq + 1:arg.len()], &mut val)) { debug_error(s, "only assignments of the form name = value can be run"); $ret 0; }
+        $var: $list[uint8] name <- debug_trim(arg[0:eq]);
+        $if (debug_lookup(&s.stack, f, name[0:name.len()], &i)) { s.stack.value[i] <- val; }
+        $elif (!debug_assign(s, f, name[0:name.len()], val[0:val.len()])) { debug_error(s, "no such variable in the selected frame"); }
+    }
+    $elif (command == 38) {
+        $if (s.exception.len() == 0) { debug_put(&mut s.out, "no exception recorded\n"); } $else { debug_bytes(&mut s.out, &s.exception); s.out.push(10); }
+    }
+    $ret 0;
+}
+$fn:"debug_same_slice"(&[uint8] a, &[uint8] b) -> bool { $ret step_debug_eq(a, b) == 1; }
+# an alias with %1 .. %9 and %* replaced by the words of arg
+$fn:"debug_expand"(&$list[uint8] text, &[uint8] arg, &mut $list[uint8] out) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 rest <- 0;
+    $var: uint64 j <- 0;
+    $while (i < text.len() as uint64) {
+        $if (text[i] == '%' && i + 1 < text.len() as uint64 && text[i + 1] == '*') { j <- 0; $while (j < arg.len()) { out.push(arg[j]); j += 1; } i += 2; }
+        $elif (text[i] == '%' && i + 1 < text.len() as uint64 && text[i + 1] >= '1' && text[i + 1] <= '9') {
+            at <- 0; k <- (text[i + 1] - '1') as uint64;
+            $while (at < arg.len() && k > 0) { debug_word(arg[at:arg.len()], &end, &rest); at <- at + rest; k -= 1; }
+            $if (at < arg.len()) { debug_word(arg[at:arg.len()], &end, &rest); j <- 0; $while (j < end) { out.push(arg[at + j]); j += 1; } }
+            i += 2;
+        }
+        $else { out.push(text[i]); i += 1; }
+    }
+}
+# one input line: ";;" separates commands, aliases expand, an empty line repeats the last command
+$fn:"step_debug_command_line"(&mut DebugSession s, &[uint8] input) -> void {
+    $var: uint64 start <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 cl <- 0;
+    $var: uint64 aa <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 id <- 0;
+    $var: uint64 a <- 0;
+    $var: $list[uint8] line <- debug_trim(input);
+    s.resume <- 0;
+    $if (line.len() == 0) { line <- debug_copy(s.last_command[0:s.last_command.len()]); }
+    $if (line.len() == 0) { $ret; }
+    s.last_command <- debug_copy(line[0:line.len()]);
+    $while (start < line.len() as uint64 && s.resume == 0) {
+        step_debug_next_semis(line[0:line.len()], start, &at);
+        $var: $list[uint8] one <- debug_trim(line[start:at]);
+        start <- at + 2;
+        $if (one.len() > 0) {
+            step_debug_split_line(one[0:one.len()], &cl, &aa);
+            a <- 0; $while (a < one.len() as uint64 && (one[a] == 32)) { a += 1; }
+            i <- 0;
+            $while (i < s.alias_name.len()) {
+                $if (s.alias_name[i].len() > 0 && debug_same(&s.alias_name[i], one[a:cl])) {
+                    $var: $list[uint8] full <- [];
+                    debug_expand(&s.alias_text[i], one[aa:one.len()], &mut full);
+                    one <- full;
+                    step_debug_split_line(one[0:one.len()], &cl, &aa);
+                    $break;
+                }
+                i += 1;
+            }
+            id <- step_debug_command_id(one[0:cl]);
+            $if (id == 0) {
+                # as in pdb, other text is evaluated
+                debug_show_value(s, one[0:one.len()], false);
+            } $else {
+                step_debug_execute(s, id, one[aa:one.len()]);
+            }
+        }
+    }
+}
+# prompts and runs commands until one resumes the program
+$fn:"step_debug_cmdloop"(&mut DebugSession s) -> int64 {
+    $var: uint64 n <- debug_depth(&*s);
+    $var: uint64 i <- 0;
+    $if (n > 0) { s.selected <- n - 1; }
+    s.list_next <- 0; s.resume <- 0;
+    $while (s.resume == 0) {
+        debug_put(&mut s.out, "(Pdb) "); debug_flush(s);
+        $var: $list[uint8] line <- [];
+        $if (!debug_read(s, &mut line)) { s.quit <- true; s.mode <- 0; $break; }
+        $if (s.scripted) { debug_bytes(&mut s.out, &line); s.out.push(10); }
+        step_debug_command_line(s, line[0:line.len()]);
+    }
+    debug_flush(s);
+    $ret 0;
+}
+# the location, the displays that changed, the commands of the breakpoint and the prompt
+$fn:"step_debug_stop"(&mut DebugSession s, uint64 hit) -> int64 {
+    $var: uint64 n <- debug_depth(&*s);
+    $var: uint64 i <- 0;
+    $var: uint64 a <- 0;
+    $if (n == 0) { $ret ERR_STEP_DEBUG_BAD_STATE; }
+    s.mode <- 0; s.selected <- n - 1; s.resume <- 0;
+    debug_location(s, n - 1);
+    $while (i < s.display.len()) {
+        $var: $list[uint8] val <- [];
+        $if (!debug_evaluate(&s.stack, n - 1, s.display[i][0:s.display[i].len()], &mut val)) { val <- debug_copy("<not defined>"); }
+        $if (!debug_same(&val, s.display_last[i][0:s.display_last[i].len()])) {
+            debug_put(&mut s.out, "display "); debug_bytes(&mut s.out, &s.display[i]); debug_put(&mut s.out, ": "); debug_bytes(&mut s.out, &val);
+            debug_put(&mut s.out, "  [old: "); debug_bytes(&mut s.out, &s.display_last[i]); debug_put(&mut s.out, "]\n");
+            s.display_last[i] <- val;
+        }
+        i += 1;
+    }
+    $if (hit > 0) {
+        $var: $list[uint8] cmds <- debug_copy(s.b_commands[hit - 1][0:s.b_commands[hit - 1].len()]);
+        $if (s.b_temp[hit - 1] == 1) { s.b_line[hit - 1] <- 0; debug_put(&mut s.out, "Deleted breakpoint "); debug_number(&mut s.out, hit); s.out.push(10); }
+        i <- 0; a <- 0;
+        $while (i <= cmds.len() as uint64 && cmds.len() > 0 && s.resume == 0) {
+            $if (i == cmds.len() as uint64 || cmds[i] == ';') { $if (i > a) { step_debug_command_line(s, cmds[a:i]); } a <- i + 1; }
+            i += 1;
+        }
+        $if (s.resume != 0) { debug_flush(s); $ret 0; }
+    }
+    $ret step_debug_cmdloop(s);
+}
+$fn:"step_debug_result"(&DebugSession s) -> int64 { $if (s.restart) { $ret 2; } $if (s.quit) { $ret 1; } $ret 0; }
+$fn:"step_debug_line"(&mut DebugSession s, uint64 line) -> int64 {
+    $var: uint64 hit <- 0;
+    s.returning <- false;
+    $if (debug_check(s, line, &hit) != DEBUG_STOP_NONE) { step_debug_stop(s, hit); }
+    $ret step_debug_result(&*s);
+}
+# the end of the innermost function: "return" stops here
+$fn:"step_debug_exit"(&mut DebugSession s, &[uint8] value) -> int64 {
+    $var: uint64 n <- debug_depth(&*s);
+    $if (n == 0) { $ret ERR_STEP_DEBUG_BAD_STATE; }
+    s.retval <- debug_copy(value);
+    $if (!s.quit && s.mode == 3 && n == s.mode_depth) {
+        s.returning <- true;
+        debug_put(&mut s.out, "--Return--\n");
+        step_debug_stop(s, 0);
+        s.returning <- false;
+    }
+    debug_pop(s);
+    $ret step_debug_result(&*s);
+}
+$fn:"step_debug_set_trace"(&mut DebugSession s) -> int64 { s.mode <- 1; s.quit <- false; s.restart <- false; $ret 0; }
+# keeps the stack and message of a failure; with pm_on_exception the post mortem prompt opens at once
+$fn:"debug_exception"(&mut DebugSession s, &[uint8] message) -> void {
+    debug_stack_copy(&s.stack, &mut s.dead);
+    s.exception <- debug_copy(message);
+    $if (s.pm_on_exception) { step_debug_post_mortem(s); }
+}
+# the prompt on the stack of the last exception; the live stack is put back afterwards
+$fn:"step_debug_post_mortem"(&mut DebugSession s) -> int64 {
+    $var: DebugStack live;
+    $var: uint64 mode <- s.mode;
+    $var: bool quit <- s.quit;
+    $if (s.dead.func.len() == 0) { $ret ERR_STEP_DEBUG_BAD_STATE; }
+    debug_stack_copy(&s.stack, &mut live);
+    debug_stack_copy(&s.dead, &mut s.stack);
+    s.selected <- debug_depth(&*s) - 1;
+    debug_put(&mut s.out, "Uncaught exception: "); debug_bytes(&mut s.out, &s.exception); s.out.push(10);
+    debug_location(s, s.selected);
+    step_debug_cmdloop(s);
+    debug_stack_copy(&live, &mut s.stack);
+    s.mode <- mode; s.quit <- quit;
+    $ret 0;
+}
+$fn:"step_debug_pm"(&mut DebugSession s) -> int64 { $ret step_debug_post_mortem(s); }
+$export: $all;
