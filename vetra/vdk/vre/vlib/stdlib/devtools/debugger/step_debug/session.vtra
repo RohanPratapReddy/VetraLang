@@ -688,7 +688,8 @@ $fn:"step_debug_cmdloop"(&mut DebugSession s) -> int64 {
     $if (n > 0) { s.selected <- n - 1; }
     s.list_next <- 0; s.resume <- 0;
     $while (s.resume == 0) {
-        debug_put(&mut s.out, "(Pdb) "); debug_flush(s);
+        $if (s.context > 0) { debug_put(&mut s.out, "ipdb> "); } $else { debug_put(&mut s.out, "(Pdb) "); }
+        debug_flush(s);
         $var: $list[uint8] line <- [];
         $if (!debug_read(s, &mut line)) { s.quit <- true; s.mode <- 0; $break; }
         $if (s.scripted) { debug_bytes(&mut s.out, &line); s.out.push(10); }

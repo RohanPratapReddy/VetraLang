@@ -1,0 +1,118 @@
+$lang: 6;
+# print_inspect_show.vtra : icecream. The language cannot see the caller's source, so the caller passes the expression text and the value texts:
+#   print_inspect_show(&mut p, "file", line, "func", "a, b", &values)    writes "ic| a: 1, b: 2" (standard error, or p.out with keep)
+#   with no expressions the line is "ic| file:line in func() at HH:MM:SS.mmm"
+$import: ./errors;
+$import: ./format;
+$import: ../step_debug/session;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_time::*;
+
+$struct:PrintInspect {
+    $list[uint8] prefix;        # empty: "ic| "
+    $list[uint8] out;
+    uint64 width;               # 0: 70
+    bool include_context;
+    bool disabled;
+    bool keep;
+}
+
+$fn:"print_inspect_enable"(&mut PrintInspect p) -> void { p.disabled <- false; }
+$fn:"print_inspect_disable"(&mut PrintInspect p) -> void { p.disabled <- true; }
+$fn:"print_inspect_enabled"(&PrintInspect p) -> bool { $ret !p.disabled; }
+$fn:"print_inspect_configure_output"(&mut PrintInspect p, &[uint8] prefix, bool include_context) -> void { p.prefix <- debug_copy(prefix); p.include_context <- include_context; }
+$fn:"print_inspect_set_line_wrap_width"(&mut PrintInspect p, uint64 width) -> int64 {
+    $if (width == 0) { $ret ERR_PRINT_INSPECT_BAD_ARGUMENT; }
+    p.width <- width;
+    $ret 0;
+}
+$fn:"print_inspect_hex"(uint8 v) -> uint8 { $if (v < 10) { $ret '0' + v; } $ret 'a' + v - 10; }
+# numbers, True, False and None as they are; other text quoted as Python's repr does
+$fn:"print_inspect_argument_to_string"(&[uint8] value, &mut $list[uint8] out) -> void {
+    $var: uint64 i <- 0;
+    $var: uint64 dots <- 0;
+    $var: uint8 c <- 0;
+    $var: $list[uint8] v <- debug_copy(value);
+    $var: bool number <- v.len() > 0;
+    $if (v.len() > 0 && v[0] == '-') { i <- 1; number <- v.len() > 1; }
+    $while (i < v.len() as uint64) { $if (v[i] == '.') { dots += 1; } $elif (v[i] < '0' || v[i] > '9') { number <- false; } i += 1; }
+    $if ((number && dots <= 1) || debug_same(&v, "True") || debug_same(&v, "False") || debug_same(&v, "None")) { debug_bytes(out, &v); $ret; }
+    out.push(39); i <- 0;
+    $while (i < v.len() as uint64) {
+        c <- v[i];
+        $if (c == 10) { debug_put(out, "\\n"); }
+        $elif (c == 9) { debug_put(out, "\\t"); }
+        $elif (c == 13) { debug_put(out, "\\r"); }
+        $elif (c == 39 || c == 92) { out.push(92); out.push(c); }
+        $elif (c < 32 || c == 127) { debug_put(out, "\\x"); out.push(print_inspect_hex(c / 16)); out.push(print_inspect_hex(c % 16)); }
+        $else { out.push(c); }
+        i += 1;
+    }
+    out.push(39);
+}
+$fn:"print_inspect_two"(&mut $list[uint8] o, uint64 v) -> void { o.push('0' + (v / 10 % 10) as uint8); o.push('0' + (v % 10) as uint8); }
+# the text show writes, without the final line feed; exprs holds the argument list as written
+$fn:"print_inspect_format"(&PrintInspect p, &[uint8] file, uint64 line, &[uint8] func, &[uint8] exprs, &$list[str] values, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] prefix <- [];
+    $var: $list[$list[uint8]] pairs <- [];
+    $var: $list[uint8] context <- [];
+    $var: uint64 at <- 0;
+    $var: uint64 end <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 one <- 0;
+    $var: uint64 width <- p.width;
+    $var: bool multi <- false;
+    $var: $list[uint8] f <- debug_copy(file);
+    $var: $list[uint8] fun <- debug_copy(func);
+    $if (width == 0) { width <- PRINT_INSPECT_LINE_WRAP_WIDTH; }
+    $if (p.prefix.len() == 0) { debug_put(&mut prefix, "ic| "); } $else { debug_bytes(&mut prefix, &p.prefix); }
+    debug_bytes(&mut context, &f); context.push(':'); debug_number(&mut context, line);
+    $if (fun.len() > 0) { debug_put(&mut context, " in "); debug_bytes(&mut context, &fun); debug_put(&mut context, "()"); }
+    $if (values.len() == 0) {
+        $var: uint64 ms <- (ht_realtime_ns() // 1000000) % 86400000;
+        debug_bytes(out, &prefix); debug_bytes(out, &context); debug_put(out, " at ");
+        print_inspect_two(out, ms // 3600000); out.push(':'); print_inspect_two(out, ms // 60000 % 60); out.push(':'); print_inspect_two(out, ms // 1000 % 60); out.push('.');
+        out.push('0' + (ms % 1000 / 100) as uint8); print_inspect_two(out, ms % 100);
+        $ret 0;
+    }
+    $while (i < values.len() as uint64) {
+        $var: int64 st <- print_inspect_arg_end(exprs, at, &end);
+        $if (st != 0) { $ret st; }
+        $var: $list[uint8] expr <- debug_trim(exprs[at:end]);
+        $var: $list[uint8] pair <- debug_copy(expr[0:expr.len()]);
+        $var: $list[uint8] val <- debug_copy(values[i]);
+        debug_put(&mut pair, ": ");
+        # a literal argument is shown by its value alone
+        $var: $list[uint8] shown <- [];
+        print_inspect_argument_to_string(val[0:val.len()], &mut shown);
+        $if (debug_same(&shown, expr[0:expr.len()])) { pair <- shown; } $else { debug_bytes(&mut pair, &shown); }
+        one <- one + pair.len() as uint64 + 2;
+        $var: uint64 q <- 0; $while (q < pair.len() as uint64) { $if (pair[q] == 10) { multi <- true; } q += 1; }
+        pairs.push(pair);
+        at <- end + 1;
+        i += 1;
+    }
+    $if (at < exprs.len()) { $ret ERR_PRINT_INSPECT_BAD_ARGUMENT; }
+    debug_bytes(out, &prefix);
+    $if (p.include_context) { debug_bytes(out, &context); debug_put(out, "- "); one <- one + context.len() as uint64 + 2; }
+    i <- 0;
+    $while (i < pairs.len() as uint64) {
+        $if (i > 0) {
+            $if (multi || one + prefix.len() as uint64 > width) { out.push(10); k <- 0; $while (k < prefix.len() as uint64) { out.push(32); k += 1; } }
+            $else { debug_put(out, ", "); }
+        }
+        debug_bytes(out, &pairs[i]);
+        i += 1;
+    }
+    $ret 0;
+}
+$fn:"print_inspect_show"(&mut PrintInspect p, &[uint8] file, uint64 line, &[uint8] func, &[uint8] exprs, &$list[str] values) -> int64 {
+    $var: $list[uint8] text <- [];
+    $if (p.disabled) { $ret 0; }
+    $var: int64 st <- print_inspect_format(&*p, file, line, func, exprs, values, &mut text);
+    $if (st != 0) { $ret st; }
+    text.push(10);
+    $if (p.keep) { debug_bytes(&mut p.out, &text); } $else { h_write_fd(2, text.data, text.len()); }
+    $ret 0;
+}

@@ -1,0 +1,75 @@
+$lang: 6;
+# step_debug_enhanced_session.vtra : ipdb over the step_debug session: the same commands with a source window of `context` lines at every stop.
+# The context comes from the environment (IPDB_CONTEXT_SIZE) or a "context = N" line of the file IPDB_CONFIG names.
+$import: ./errors;
+$import: ./config;
+$import: ../session;
+$import: ../../../../../../tools/tool_support/host_io::*;
+
+# IPDB_CONTEXT_SIZE, else the config file, else 21
+$fn:"step_debug_enhanced_get_context"() -> uint64 {
+    $var: $list[uint8] env <- [];
+    $var: $list[uint8] cfg <- [];
+    $var: $list[uint8] path <- [];
+    $var: uint64 a <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 val <- 0;
+    $var: uint64 key <- 0;
+    h_read_file_follow("/proc/self/environ", 1048576, &mut env);
+    $while (i < env.len() as uint64) {
+        $if (env[i] == 0) {
+            $var: uint64 eq <- a; $while (eq < i && env[eq] != '=') { eq += 1; }
+            $if (eq < i) {
+                $var: uint64 id <- step_debug_enhanced_env_id(env[a:eq]);
+                $if (id == STEP_DEBUG_ENHANCED_ENV_CONTEXT_SIZE && step_debug_enhanced_parse_context(env[eq + 1:i], &v) == 0) { $ret v; }
+                $if (id == STEP_DEBUG_ENHANCED_ENV_CONFIG) { $var: uint64 k <- eq + 1; $while (k < i) { path.push(env[k]); k += 1; } }
+            }
+            a <- i + 1;
+        }
+        i += 1;
+    }
+    $if (path.len() > 0 && h_read_file_follow(h_str_range(&path, 0, path.len() as uint64), 1048576, &mut cfg) >= 0) {
+        a <- 0; i <- 0;
+        $while (i <= cfg.len() as uint64) {
+            $if (i == cfg.len() as uint64 || cfg[i] == 10) {
+                $if (i > a && step_debug_enhanced_config_line(cfg[a:i], &val, &key) == 0 && key == STEP_DEBUG_ENHANCED_KEY_CONTEXT
+                     && step_debug_enhanced_parse_context(cfg[a + val:i], &v) == 0) { $ret v; }
+                a <- i + 1;
+            }
+            i += 1;
+        }
+    }
+    $ret STEP_DEBUG_ENHANCED_DEFAULT_CONTEXT;
+}
+$fn:"step_debug_enhanced_set_trace"(&mut DebugSession s) -> int64 {
+    s.context <- step_debug_enhanced_get_context();
+    $ret step_debug_set_trace(s);
+}
+# the prompt at frame `frame` (0 is the outermost) of the current stack, with `context` source lines
+$fn:"step_debug_enhanced_set_trace_frame"(&mut DebugSession s, uint64 frame, uint64 context) -> int64 {
+    $if (context == 0) { $ret ERR_STEP_DEBUG_ENHANCED_BAD_CONTEXT; }
+    $if (frame >= debug_depth(&*s)) { $ret ERR_STEP_DEBUG_ENHANCED_BAD_STATE; }
+    s.context <- context; s.mode <- 0; s.selected <- frame; s.list_next <- 0; s.resume <- 0;
+    debug_location(s, frame);
+    $while (s.resume == 0) {
+        debug_put(&mut s.out, "ipdb> "); debug_flush(s);
+        $var: $list[uint8] line <- [];
+        $if (!debug_read(s, &mut line)) { s.quit <- true; $break; }
+        $if (s.scripted) { debug_bytes(&mut s.out, &line); s.out.push(10); }
+        step_debug_command_line(s, line[0:line.len()]);
+    }
+    debug_flush(s);
+    $ret 0;
+}
+$fn:"step_debug_enhanced_post_mortem"(&mut DebugSession s) -> int64 {
+    s.context <- step_debug_enhanced_get_context();
+    $if (step_debug_post_mortem(s) != 0) { $ret ERR_STEP_DEBUG_ENHANCED_BAD_STATE; }
+    $ret 0;
+}
+$fn:"step_debug_enhanced_pm"(&mut DebugSession s) -> int64 { $ret step_debug_enhanced_post_mortem(s); }
+# from now on debug_exception opens the post mortem prompt
+$fn:"step_debug_enhanced_launch_on_exception"(&mut DebugSession s) -> int64 {
+    s.context <- step_debug_enhanced_get_context(); s.pm_on_exception <- true;
+    $ret 0;
+}

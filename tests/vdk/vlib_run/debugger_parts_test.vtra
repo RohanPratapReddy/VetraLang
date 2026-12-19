@@ -1,0 +1,122 @@
+$lang: 6;
+# debugger_parts_test.vtra : the ipdb, pudb, PySnooper and icecream parts of the debugger over a small marked program. Exit 0 on success.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/debugger/vpi;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: has(a: &$list[uint8], b: str) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i + b.len <= a.len() as uint64) {
+        k <- 0;
+        $while (k < b.len && a[i + k] == b[k]) { k += 1; }
+        $if (k == b.len) { $ret true; }
+        i += 1;
+    }
+    $var: $list[uint8] m <- h_bytes(b);
+    h_out_bytes(&m);
+    h_out_bytes(a);
+    $ret false;
+}
+$fn: enhanced() -> int32 {
+    $var: DebugSession s;
+    $var: DebugSession t;
+    step_debug_input(&mut s, "c\n");
+    step_debug_enhanced_set_trace(&mut s);
+    s.context <- 3;
+    debug_enter(&mut s, "main", "prog.src", 1);
+    step_debug_line(&mut s, 3);
+    $if (!has(&s.out, "> prog.src(3)main()\n  2    \t    total = 0\n  3  ->\t    for i in 1..3:\n  4    \t        total += square(i)\nipdb> c\n")) { $ret 1; }
+    debug_enter(&mut s, "square", "prog.src", 6);
+    step_debug_input(&mut s, "w\nc\n");
+    $if (step_debug_enhanced_set_trace_frame(&mut s, 0, 1) != 0 || !has(&s.out, "> prog.src(3)main()\n-> for i in 1..3:\nipdb> w\n> prog.src(3)main()\n  prog.src(6)square()\n")) { $ret 2; }
+    $if (step_debug_enhanced_set_trace_frame(&mut s, 5, 3) == 0) { $ret 3; }
+    step_debug_input(&mut t, "p x\nc\n");
+    step_debug_enhanced_launch_on_exception(&mut t);
+    debug_enter(&mut t, "f", "prog.src", 1);
+    debug_var(&mut t, "x", "7");
+    debug_exception(&mut t, "bad");
+    $if (!has(&t.out, "Uncaught exception: bad\n") || !has(&t.out, "ipdb> p x\n7\n")) { $ret 4; }
+    $ret 0;
+}
+$fn: console() -> int32 {
+    $var: ConsoleDebug c;
+    $var: ConsoleDebug d;
+    step_debug_input(&mut c.s, "/print\nb\n/nothing here\nL 2\nb\nB 2 total > 0\nm\n! p total\n?\nz\nc\nq\n");
+    console_debug_set_trace(&mut c);
+    debug_enter(&mut c.s, "main", "prog.src", 1);
+    debug_var(&mut c.s, "total", "5");
+    $if (console_debug_line(&mut c, 3) != 0) { $ret 10; }
+    $if (!has(&c.s.out, "  -> 3     for i in 1..3:\n")) { $ret 11; }
+    $if (!has(&c.s.out, ">* ") || !has(&c.s.out, "---- variables ----\ntotal: 5\n---- stack ----\n>> prog.src(3)main()\n---- breakpoints ----\n1   breakpoint   keep yes   at prog.src:5\n")) { $ret 12; }
+    $if (!has(&c.s.out, "not found\n") || !has(&c.s.out, "stop only if total > 0\n") || !has(&c.s.out, "unbound key\n") || !has(&c.s.out, "n next, s step")) { $ret 13; }
+    $if (console_debug_save_breakpoints(&c, "bps.txt") != 0 || console_debug_load_breakpoints(&mut d, "bps.txt") != 0) { $ret 14; }
+    $if (d.s.b_line.len() != 2 || d.s.b_line[0] != 5 || d.s.b_line[1] != 2 || d.s.b_cond[1].len() != 9) { $ret 15; }
+    c.stringifier <- 3; c.rows <- 4;
+    $if (console_debug_save_settings(&c, "set.txt") != 0 || console_debug_load_settings(&mut d, "set.txt") != 0 || d.stringifier != 3 || d.rows != 4) { $ret 16; }
+    $if (console_debug_line(&mut c, 5) != 1) { $ret 17; }
+    $ret 0;
+}
+$fn: snoop() -> int32 {
+    $var: LineTrace t;
+    $var: $list[uint8] lines <- [];
+    $var: Arr[uint64:2] names <- [1, 2];
+    $var: Arr[uint64:2] values <- [10, 20];
+    $var: Arr[uint64:2] kind <- [0, 0];
+    t.keep <- true; t.clock_us <- 3723000004;
+    line_trace_snoop(&mut t, "", 2);
+    line_trace_watch(&mut t, "limit");
+    line_trace_watch_explode(&mut t, "d");
+    line_trace_snoop_enter(&mut t, "prog.src", "main", 1);
+    line_trace_var(&mut t, "limit", "3");
+    line_trace_line(&mut t, 2);
+    line_trace_var(&mut t, "d[0]", "a");
+    line_trace_line(&mut t, 3);
+    line_trace_snoop_enter(&mut t, "prog.src", "square", 6);
+    line_trace_var(&mut t, "i", "2");
+    line_trace_line(&mut t, 7);
+    line_trace_snoop_exit(&mut t, "4");
+    line_trace_var(&mut t, "d[0]", "b");
+    line_trace_snoop_exit(&mut t, "done");
+    $var: str want <- "Source path:... prog.src\nStarting var:.. limit = 3\n01:02:03.000004 call         1 fn main():\n01:02:03.000004 line         2     total = 0\nNew var:....... d[0] = a\n01:02:03.000004 line         3     for i in 1..3:\n    Source path:... prog.src\n    Starting var:.. limit = 3\n    Starting var:.. d[0] = a\n    Starting var:.. i = 2\n    01:02:03.000004 call         6 fn square(i):\n    01:02:03.000004 line         7     return i * i\n    01:02:03.000004 return       7     return i * i\n    Return value:.. 4\n    Elapsed time: 00:00:00.000000\nModified var:.. d[0] = b\n01:02:03.000004 return       3     for i in 1..3:\nReturn value:.. done\nElapsed time: 00:00:00.000000\n";
+    $if (!has(&t.out, want) || t.out.len() as uint64 != want.len) { $ret 20; }
+    $if (line_trace_snapshot_variables(&mut t, names[0:2], values[0:2], kind[0:2]) != 2) { $ret 21; }
+    values[1] <- 21;
+    $if (line_trace_snapshot_variables(&mut t, names[0:2], values[0:2], kind[0:2]) != 1 || kind[0] != 0 || kind[1] != 2) { $ret 22; }
+    $if (line_trace_get_source_lines("prog.src", 2, 3, &mut lines) != 0 || !has(&lines, "    total = 0\n    for i in 1..3:\n")) { $ret 23; }
+    $ret 0;
+}
+$fn: inspect() -> int32 {
+    $var: PrintInspect p;
+    $var: $list[str] two <- ["1", "x y"];
+    $var: $list[str] one <- ["42"];
+    $var: $list[str] lit <- ["3"];
+    $var: $list[str] none <- [];
+    $var: $list[str] long <- ["1234567890123456789012345678901234567890", "1234567890123456789012345678901234567890"];
+    p.keep <- true;
+    $if (print_inspect_show(&mut p, "a.vtra", 3, "f", "a, g(b, c)", &two) != 0 || !has(&p.out, "ic| a: 1, g(b, c): 'x y'\n")) { $ret 30; }
+    print_inspect_configure_output(&mut p, "dbg> ", true);
+    print_inspect_show(&mut p, "a.vtra", 4, "f", "n", &one);
+    print_inspect_show(&mut p, "a.vtra", 5, "", "3", &lit);
+    $if (!has(&p.out, "dbg> a.vtra:4 in f()- n: 42\ndbg> a.vtra:5- 3\n")) { $ret 31; }
+    print_inspect_configure_output(&mut p, "", false);
+    print_inspect_show(&mut p, "a.vtra", 6, "f", "a, b", &long);
+    $if (!has(&p.out, "ic| a: 1234567890123456789012345678901234567890\n    b: 1234567890123456789012345678901234567890\n")) { $ret 32; }
+    print_inspect_show(&mut p, "a.vtra", 7, "f", "", &none);
+    $if (!has(&p.out, "ic| a.vtra:7 in f() at ")) { $ret 33; }
+    $var: uint64 before <- p.out.len() as uint64;
+    print_inspect_disable(&mut p);
+    print_inspect_show(&mut p, "a.vtra", 8, "f", "n", &one);
+    $if (p.out.len() as uint64 != before || print_inspect_enabled(&p)) { $ret 34; }
+    $if (print_inspect_set_line_wrap_width(&mut p, 0) == 0) { $ret 35; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    $var: $list[uint8] src <- h_bytes("fn main():\n    total = 0\n    for i in 1..3:\n        total += square(i)\n    print(total)\nfn square(i):\n    return i * i\n");
+    $if (!h_write_atomic("prog.src", &src, 420)) { $ret 99; }
+    $var: int32 r <- enhanced();
+    $if (r != 0) { $ret r; }
+    r <- console();
+    $if (r != 0) { $ret r; }
+    r <- snoop();
+    $if (r != 0) { $ret r; }
+    $ret inspect();
+}

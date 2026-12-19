@@ -1,0 +1,185 @@
+$lang: 6;
+# line_trace_snoop.vtra : PySnooper for programs that mark their functions, lines and variables. The log shows each line with the variables it created or changed.
+#   line_trace_snoop(&mut t, output path or "" for standard error, depth)      depth: how many nested traced calls are written (1: the first only)
+#   line_trace_snoop_enter(&mut t, "file", "func", line)    arguments are reported with line_trace_var before the first line
+#   line_trace_line(&mut t, n) / line_trace_var(&mut t, "name", "value") / line_trace_snoop_exit(&mut t, "return value")
+#   line_trace_watch(&mut t, "name") reports a variable of an outer frame too; line_trace_watch_explode(&mut t, "d") reports d[...] and d.x entries
+# Times are UTC.
+$import: ./errors;
+$import: ./trace;
+$import: ../step_debug/session;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_time::*;
+
+$struct:LineTrace {
+    DebugSession s;              # the marked stack
+    $list[uint64] shown_at;      # per frame: the variables already reported, shown[shown_at[i]..]
+    $list[uint64] pending;       # per frame: 1 until the first line event
+    $list[uint64] began;
+    $list[$list[uint8]] shown_name;
+    $list[$list[uint8]] shown_value;
+    $list[$list[uint8]] watch;
+    $list[uint64] explode;
+    $list[uint64] hash_name;     # snapshot_variables
+    $list[uint64] hash_value;
+    $list[uint8] path;
+    $list[uint8] out;
+    uint64 depth;
+    uint64 clock_us;             # 0: the real clock
+    bool keep;                   # keep the log in out
+}
+
+$fn:"line_trace_now_us"(&LineTrace t) -> uint64 {
+    $if (t.clock_us != 0) { $ret t.clock_us; }
+    $ret ht_realtime_ns() // 1000;
+}
+$fn:"line_trace_flush"(&mut LineTrace t) -> void {
+    $var: $list[uint8] none <- [];
+    $var: $list[uint8] old <- [];
+    $if (t.keep || t.out.len() == 0) { $ret; }
+    $if (t.path.len() == 0) { h_write_fd(2, t.out.data, t.out.len()); }
+    $else {
+        $var: str p <- h_str_range(&t.path, 0, t.path.len() as uint64);
+        h_read_file_follow(p, 67108864, &mut old);
+        debug_bytes(&mut old, &t.out);
+        h_write_atomic(p, &old, 420);
+    }
+    t.out <- none;
+}
+$fn:"line_trace_snoop"(&mut LineTrace t, &[uint8] output, uint64 depth) -> int64 {
+    $if (depth == 0) { $ret ERR_LINE_TRACE_BAD_ARGUMENT; }
+    t.path <- debug_copy(output); t.depth <- depth;
+    $ret 0;
+}
+$fn:"line_trace_indent"(&mut LineTrace t, uint64 level) -> void { $var: uint64 i <- 0; $while (i < level * 4) { t.out.push(32); i += 1; } }
+$fn:"line_trace_is_watched"(&LineTrace t, &$list[uint8] name) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    $while (i < t.watch.len()) {
+        n <- t.watch[i].len() as uint64;
+        $if (t.explode[i] == 0) { $if (debug_same(name, t.watch[i][0:n])) { $ret true; } }
+        $elif (name.len() as uint64 > n && (name[n] == '[' || name[n] == '.')) {
+            k <- 0; $while (k < n && name[k] == t.watch[i][k]) { k += 1; }
+            $if (k == n) { $ret true; }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+$fn:"line_trace_report_one"(&mut LineTrace t, uint64 f, uint64 v, bool starting) -> void {
+    $var: uint64 i <- t.shown_at[f];
+    $var: uint64 end <- t.shown_name.len() as uint64;
+    $var: bool known <- false;
+    $while (i < end) {
+        $if (debug_same(&t.shown_name[i], t.s.stack.name[v][0:t.s.stack.name[v].len()])) {
+            $if (debug_same(&t.shown_value[i], t.s.stack.value[v][0:t.s.stack.value[v].len()])) { $ret; }
+            t.shown_value[i] <- debug_copy(t.s.stack.value[v][0:t.s.stack.value[v].len()]);
+            known <- true;
+        }
+        i += 1;
+    }
+    $if (!known) { t.shown_name.push(debug_copy(t.s.stack.name[v][0:t.s.stack.name[v].len()])); t.shown_value.push(debug_copy(t.s.stack.value[v][0:t.s.stack.value[v].len()])); }
+    line_trace_indent(t, f);
+    $if (starting) { debug_put(&mut t.out, "Starting var:.. "); } $elif (known) { debug_put(&mut t.out, "Modified var:.. "); } $else { debug_put(&mut t.out, "New var:....... "); }
+    debug_bytes(&mut t.out, &t.s.stack.name[v]); debug_put(&mut t.out, " = "); debug_bytes(&mut t.out, &t.s.stack.value[v]); t.out.push(10);
+}
+# the variables of the innermost frame, and the watched ones of outer frames, that changed since the last report
+$fn:"line_trace_report"(&mut LineTrace t, bool starting) -> void {
+    $var: uint64 n <- debug_depth(&t.s);
+    $var: uint64 v <- 0;
+    $if (n == 0 || n > t.depth) { $ret; }
+    $var: uint64 own <- t.s.stack.vstart[n - 1];
+    $while (v < own) { $if (line_trace_is_watched(&*t, &t.s.stack.name[v])) { line_trace_report_one(t, n - 1, v, starting); } v += 1; }
+    $while (v < t.s.stack.name.len() as uint64) { line_trace_report_one(t, n - 1, v, starting); v += 1; }
+}
+$fn:"line_trace_event"(&mut LineTrace t, str event, uint64 line) -> void {
+    $var: uint64 n <- debug_depth(&t.s);
+    $var: Arr[uint8:1024] b;
+    $var: uint64 len <- 0;
+    $var: $list[uint8] src <- [];
+    $if (n == 0 || n > t.depth) { $ret; }
+    debug_source_line(&t.s.stack.file[n - 1], line, &mut src);
+    $while (src.len() > 900) { src.pop(); }
+    $if (line_trace_text_format_event(n - 1, line_trace_now_us(&*t) % 86400000000, event, line, src[0:src.len()], b[0:1024], &len) != 0) { $ret; }
+    $var: uint64 i <- 0;
+    $while (i < len) { t.out.push(b[i]); i += 1; }
+    t.out.push(10);
+}
+$fn:"line_trace_snoop_enter"(&mut LineTrace t, &[uint8] file, &[uint8] func, uint64 line) -> int64 {
+    $if (t.depth == 0) { t.depth <- 1; }
+    debug_enter(&mut t.s, func, file, line);
+    t.shown_at.push(t.shown_name.len() as uint64); t.pending.push(1); t.began.push(line_trace_now_us(&*t));
+    $if (debug_depth(&t.s) <= t.depth) {
+        line_trace_indent(t, debug_depth(&t.s) - 1); debug_put(&mut t.out, "Source path:... "); $var: $list[uint8] p <- debug_copy(file); debug_bytes(&mut t.out, &p); t.out.push(10);
+    }
+    $ret 0;
+}
+$fn:"line_trace_var"(&mut LineTrace t, &[uint8] name, &[uint8] value) -> void { debug_var(&mut t.s, name, value); }
+# the call event is written before the first line, once the arguments are known
+$fn:"line_trace_begin"(&mut LineTrace t) -> void {
+    $var: uint64 n <- debug_depth(&t.s);
+    $if (n == 0 || t.pending[n - 1] == 0) { $ret; }
+    t.pending[n - 1] <- 0;
+    line_trace_report(t, true);
+    line_trace_event(t, "call", t.s.stack.first[n - 1]);
+}
+$fn:"line_trace_line"(&mut LineTrace t, uint64 line) -> int64 {
+    $var: uint64 n <- debug_depth(&t.s);
+    $if (n == 0) { $ret ERR_LINE_TRACE_BAD_STATE; }
+    $if (t.pending[n - 1] == 1) { line_trace_begin(t); } $else { line_trace_report(t, false); }
+    t.s.stack.line[n - 1] <- line;
+    line_trace_event(t, "line", line);
+    line_trace_flush(t);
+    $ret 0;
+}
+$fn:"line_trace_snoop_exit"(&mut LineTrace t, &[uint8] value) -> int64 {
+    $var: uint64 n <- debug_depth(&t.s);
+    $var: Arr[uint8:32] b;
+    $var: uint64 len <- 0;
+    $var: uint64 i <- 0;
+    $if (n == 0) { $ret ERR_LINE_TRACE_BAD_STATE; }
+    $if (t.pending[n - 1] == 1) { line_trace_begin(t); } $else { line_trace_report(t, false); }
+    $if (n <= t.depth) {
+        line_trace_event(t, "return", t.s.stack.line[n - 1]);
+        line_trace_indent(t, n - 1); debug_put(&mut t.out, "Return value:.. "); $var: $list[uint8] v <- debug_copy(value); debug_bytes(&mut t.out, &v); t.out.push(10);
+        line_trace_indent(t, n - 1); debug_put(&mut t.out, "Elapsed time: ");
+        line_trace_text_format_time((line_trace_now_us(&*t) - t.began[n - 1]) % 86400000000, b[0:32], &len);
+        $while (i < len) { t.out.push(b[i]); i += 1; }
+        t.out.push(10);
+    }
+    $while (t.shown_name.len() as uint64 > t.shown_at[n - 1]) { t.shown_name.pop(); t.shown_value.pop(); }
+    t.shown_at.pop(); t.pending.pop(); t.began.pop();
+    debug_pop(&mut t.s);
+    line_trace_flush(t);
+    $ret 0;
+}
+$fn:"line_trace_watch"(&mut LineTrace t, &[uint8] expression) -> int64 {
+    $if (expression.len() == 0) { $ret ERR_LINE_TRACE_BAD_ARGUMENT; }
+    t.watch.push(debug_copy(expression)); t.explode.push(0);
+    $ret 0;
+}
+$fn:"line_trace_watch_explode"(&mut LineTrace t, &[uint8] expression) -> int64 {
+    $if (expression.len() == 0) { $ret ERR_LINE_TRACE_BAD_ARGUMENT; }
+    t.watch.push(debug_copy(expression)); t.explode.push(1);
+    $ret 0;
+}
+# compares hashed variables with the last snapshot; kind[i] is new, modified or unchanged; returns the number changed
+$fn:"line_trace_snapshot_variables"(&mut LineTrace t, &[uint64] names, &[uint64] values, &[uint64] kind) -> int64 {
+    $var: $list[uint64] n <- [];
+    $var: $list[uint64] v <- [];
+    $var: uint64 i <- 0;
+    $if (values.len() != names.len() || kind.len() < names.len()) { $ret ERR_LINE_TRACE_BAD_ARGUMENT; }
+    $var: int64 changed <- line_trace_text_diff(t.hash_name[0:t.hash_name.len()], t.hash_value[0:t.hash_value.len()], t.hash_name.len() as uint64, names, values, names.len(), kind);
+    $while (i < names.len()) { n.push(names[i]); v.push(values[i]); i += 1; }
+    t.hash_name <- n; t.hash_value <- v;
+    $ret changed;
+}
+$fn:"line_trace_get_source_lines"(&[uint8] file, uint64 first, uint64 last, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] p <- debug_copy(file);
+    $var: uint64 n <- first;
+    $if (first == 0 || last < first) { $ret ERR_LINE_TRACE_BAD_ARGUMENT; }
+    $while (n <= last && debug_source_line(&p, n, out)) { out.push(10); n += 1; }
+    $if (n == first) { $ret ERR_LINE_TRACE_NO_SOURCE; }
+    $ret 0;
+}
