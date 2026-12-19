@@ -1,0 +1,70 @@
+$lang: 6;
+# terminal.vtra : the operating system dependent parts of the command line toolkit: the size of the terminal and the pager.
+#   cli_terminal_size(&cols, &rows)   the window size of stdout, else stdin, else stderr; without a terminal the COLUMNS and LINES variables of the environment; ERR_CLI_NOT_A_TTY when neither says
+#   open_pager(text)                  shows the text through the pager of $PAGER (default `less -FRX`, run by /bin/sh, so it may carry options) when stdout is a terminal; otherwise, or when the pager
+#                                     cannot run, the text goes to stdout as it is (the second case answers ERR_CLI_PAGER_SPAWN_FAILED after writing). A pager that quits before reading everything is not an error.
+$import: ./errors;
+$import: ../../../_base/stdio/direct;
+$import: ../../../../tools/tool_support/host_io::*;
+$import: ../../../../tools/tool_support/host_proc::*;
+
+# the decimal value of an environment text, 0 when it is empty or not a number
+$fn:"cli_env_decimal"(&[uint8] v, uint64 n) -> uint64 {
+    $var: uint64 r <- 0;
+    $var: uint64 i <- 0;
+    $if (n == 0 || n > 9) { $ret 0; }
+    $while (i < n) {
+        $if (v[i] < '0' || v[i] > '9') { $ret 0; }
+        r <- r * 10 + (v[i] - '0') as uint64;
+        i += 1;
+    }
+    $ret r;
+}
+$fn:"cli_terminal_size"(&uint64 cols, &uint64 rows) -> int64 {
+    $var: Arr[uint8:16] v;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    *cols <- 0;
+    *rows <- 0;
+    $if (io_terminal_size(&c, &r) == 0 && c > 0 && r > 0) { *cols <- c; *rows <- r; $ret 0; }
+    $if (tty_env_value("COLUMNS", v[0:16], &n)) { c <- cli_env_decimal(v[0:16], n); }
+    $if (tty_env_value("LINES", v[0:16], &n)) { r <- cli_env_decimal(v[0:16], n); }
+    $if (c > 0 && r > 0) { *cols <- c; *rows <- r; $ret 0; }
+    $ret ERR_CLI_NOT_A_TTY;
+}
+$fn:"open_pager"(&[uint8] text) -> int64 {
+    $var: $list[str] args <- ["/bin/sh", "-c", "exec ${PAGER:-less -FRX}"];
+    $var: $list[str] env <- [];
+    $var: Arr[uint8:16] v;
+    $var: uint64 n <- 0;
+    $var: int64 wfd <- 0 - 1;
+    $var: int64 pid <- 0;
+    $var: int64 st <- 0;
+    $if (!io_is_tty(1)) { io_write_all(1, text); $ret 0; }
+    # the pager needs TERM and the user's LESS and PAGER settings: pass the environment of this process on
+    env <- cli_environment();
+    pid <- hp_spawn_stdin(&args, &env, &wfd);
+    $if (pid < 0) { io_write_all(1, text); $ret ERR_CLI_PAGER_SPAWN_FAILED; }
+    # a pager that quits early must not kill this process
+    $sys_call(13, 13, 1, 0);
+    io_write_all(wfd, text);
+    io_close(wfd);
+    st <- h_wait(pid);
+    # 127 is the shell's answer for a pager that does not exist
+    $if (st == 127 || st == 126) { io_write_all(1, text); $ret ERR_CLI_PAGER_SPAWN_FAILED; }
+    $ret 0;
+}
+# the environment of this process as NAME=value texts (from /proc/self/environ)
+$fn: cli_environment() -> $list[str] {
+    $var: $list[uint8] raw <- [];
+    $var: $list[str] out <- [];
+    $var: uint64 start <- 0;
+    $var: uint64 i <- 0;
+    $if (h_read_file("/proc/self/environ", 4194304, &mut raw) != 0) { $ret out; }
+    $while (i < raw.len()) {
+        $if (raw[i] == 0) { $if (i > start) { out.push(h_str_range(&raw, start, i)); } start <- i + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}

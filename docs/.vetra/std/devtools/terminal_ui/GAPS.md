@@ -206,3 +206,7 @@ Status words: built, subset, stub, out-of-scope.
 | Style, Attrs, HTML, ANSI, FormattedText | out-of-scope | use syntax_highlighting and colorama modules |
 | prompt, PromptSession, confirm, print_formatted_text, shortcuts | stub | line_editor_prompt |
 | contrib telnet, ssh, regular_languages | out-of-scope | network and grammar compilers |
+
+## Update 2026-12-19: escape/text and escape/color
+
+`escape/text/environment.vtra`: `escape_text_probe_environment` (termcolor's colour decision from ANSI_COLORS_DISABLED, NO_COLOR, FORCE_COLOR, TERM=dumb and isatty), `escape_text_cprint`, `escape_text_colored_rgb` (24 bit foreground). `escape/color/runtime.vtra`: `escape_color_init`, `escape_color_deinit`, `escape_color_stream_write` (strips escape sequences when stdout is not a terminal, appends the autoreset), `escape_color_just_fix_windows_console` (nothing to fix on POSIX), and the two win32 entries done as their POSIX equivalent (an attribute word becomes the matching `ESC[0;fg;bgm`; the screen buffer info is the terminal size). Conversion of ANSI sequences into console API calls is accepted and has no effect, because the terminal understands them. Output larger than 1 MiB in one `escape_color_stream_write` with stripping on answers ERR_ESCAPE_COLOR_BUFFER_TOO_SMALL. Tested with a pseudo terminal and several environments (`tests/vdk/vlib_run/data/escape_runtime_check.py`).

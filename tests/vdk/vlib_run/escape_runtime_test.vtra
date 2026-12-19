@@ -1,0 +1,56 @@
+$lang: 6;
+# escape_runtime_test.vtra : the process level parts of termcolor (escape/text) and colorama (escape/color). It prints what it does; tests/vdk/vlib_run/data/escape_runtime_check.py runs it with different environments, with and without a terminal, and checks the bytes.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/terminal_ui/escape/text/vpi;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/terminal_ui/escape/color/vpi;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct;
+$fn: main() -> int32 {
+    $var: uint64 can <- 7;
+    $var: uint64 wrote <- 0;
+    $var: Arr[uint8:128] out;
+    $var: uint64 info <- 0;
+    escape_text_probe_environment(&can);
+    io_print("can=");
+    io_print_u64(can);
+    io_print("\n");
+    escape_text_cprint("hello", 31, 47);
+    escape_text_colored_rgb("rgb", 16711935, out[0:128], &wrote);
+    io_write_stream(1, out[0:wrote]);
+    io_print("\n");
+    io_print("rgbstatus=");
+    io_print_i64(escape_text_colored_rgb("x", 16777216, out[0:128], &wrote));
+    io_print("\n");
+    # colorama
+    io_print("init=");
+    io_print_i64(escape_color_init(1, 0, 0, 1));
+    io_print("\n");
+    escape_color_stream_write("\x1b[32mgreen\x1b[0m plain\n", &wrote);
+    io_print("wrote=");
+    io_print_u64(wrote);
+    io_print("\n");
+    escape_color_deinit();
+    escape_color_stream_write("\x1b[1mbold\x1b[0m\n", &wrote);
+    io_print("autoreset-without-wrap=");
+    io_print_i64(escape_color_init(1, 0, 0, 0));
+    io_print("\n");
+    io_print("fix=");
+    io_print_i64(escape_color_just_fix_windows_console());
+    io_print("\n");
+    io_flush();
+    io_print_i64(escape_color_win32_set_attrs(1, 12 + 16 * 1));
+    io_print("\n");
+    io_print_i64(escape_color_win32_set_attrs(1, 7 + 128 + 16 * 2));
+    io_print("\n");
+    io_print_i64(escape_color_win32_set_attrs(5, 7));
+    io_print("\n");
+    io_print("info st=");
+    io_print_i64(escape_color_win32_get_screen_buffer_info(1, &info));
+    io_print(" cols=");
+    io_print_u64(info & 65535);
+    io_print(" rows=");
+    io_print_u64((info // 65536) & 65535);
+    io_print(" attr=");
+    io_print_u64(info // 4294967296);
+    io_print("\n");
+    io_flush();
+    $ret 0;
+}

@@ -1,0 +1,64 @@
+$lang: 6;
+# environment.vtra : the parts of termcolor that look at the process: the colour decision from the environment, cprint, and 24 bit colours.
+#   escape_text_probe_environment(&can_colour)   termcolor's _can_do_colour with no arguments: ANSI_COLORS_DISABLED or NO_COLOR present (even empty) turns colour off, FORCE_COLOR present turns it on, TERM=dumb turns it off, else stdout is a terminal
+#   escape_text_cprint(text, color, on_color)    colored() then print: the text, with colour when the probe allows it, and a newline, on stdout
+#   escape_text_colored_rgb(text, rgb, out, &wrote)   a 24 bit foreground colour (rgb is 0xRRGGBB): ESC[38;2;R;G;Bm text ESC[0m when colour is allowed, else the text unchanged
+$import: ./errors;
+$import: ./colors;
+$import: ../../../../_base/stdio/direct;
+
+$fn:"escape_text_env_present"(str name) -> bool {
+    $var: Arr[uint8:64] v;
+    $var: uint64 n <- 0;
+    $ret tty_env_value(name, v[0:64], &n);
+}
+$fn:"escape_text_probe_environment"(&uint64 can_colour) -> int64 {
+    $var: Arr[uint8:16] t;
+    $var: uint64 n <- 0;
+    $var: uint64 dumb <- 0;
+    $var: uint64 tty <- 0;
+    $var: uint64 off <- 0;
+    $var: uint64 nc <- 0;
+    $var: uint64 force <- 0;
+    $if (tty_env_value("TERM", t[0:16], &n) && n == 4 && t[0] == 'd' && t[1] == 'u' && t[2] == 'm' && t[3] == 'b') { dumb <- 1; }
+    $if (io_is_tty(1)) { tty <- 1; }
+    $if (escape_text_env_present("ANSI_COLORS_DISABLED")) { off <- 1; }
+    $if (escape_text_env_present("NO_COLOR")) { nc <- 1; }
+    $if (escape_text_env_present("FORCE_COLOR")) { force <- 1; }
+    $if (escape_text_can_do_colour(0, 0, off, nc, force, dumb, tty)) { *can_colour <- 1; } $else { *can_colour <- 0; }
+    $ret 0;
+}
+$buf[uint8:65536] escape_text_scratch;
+$fn:"escape_text_cprint"(&[uint8] text, uint64 color, uint64 on_color) -> int64 {
+    $var: uint64 can <- 0;
+    $var: uint64 wrote <- 0;
+    $var: Arr[uint64:1] none;
+    $var: int64 st <- 0;
+    escape_text_probe_environment(&can);
+    st <- escape_text_colored(text, color, on_color, none[0:0], 0, can, escape_text_scratch[0:65536], &wrote);
+    $if (st != 0) { $ret st; }
+    io_write_stream(1, escape_text_scratch[0:wrote]);
+    io_write_stream(1, "\n");
+    io_flush_stream(1);
+    $ret 0;
+}
+$fn:"escape_text_colored_rgb"(&[uint8] text, uint64 rgb, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: uint64 can <- 0;
+    $var: EscapeTextOut w;
+    $var: uint64 i <- 0;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    *wrote <- 0;
+    $if (rgb > 16777215) { $ret ERR_ESCAPE_TEXT_UNKNOWN_COLOR; }
+    escape_text_probe_environment(&can);
+    $if (can != 0) {
+        escape_text_put(&w, 27); escape_text_put(&w, '['); escape_text_put(&w, '3'); escape_text_put(&w, '8'); escape_text_put(&w, ';'); escape_text_put(&w, '2'); escape_text_put(&w, ';');
+        escape_text_dec(&w, (rgb // 65536) & 255); escape_text_put(&w, ';');
+        escape_text_dec(&w, (rgb // 256) & 255); escape_text_put(&w, ';');
+        escape_text_dec(&w, rgb & 255); escape_text_put(&w, 'm');
+    }
+    $while (i < text.len()) { escape_text_put(&w, text[i] as uint64); i += 1; }
+    $if (can != 0) { escape_text_prefix(&w, ESCAPE_TEXT_RESET_CODE); }
+    *wrote <- w.pos;
+    $if (w.failed != 0) { $ret ERR_ESCAPE_TEXT_BUFFER_TOO_SMALL; }
+    $ret 0;
+}

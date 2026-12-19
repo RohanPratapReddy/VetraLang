@@ -1,0 +1,81 @@
+$lang: 6;
+# runtime.vtra : colorama's process level behaviour on a POSIX terminal.
+#   escape_color_init(autoreset, convert, strip, wrap)   remembers the options (convert and strip: 0 decide, 1 yes, 2 no, as in escape_color_wrap_policy; wrap 0 leaves output alone). With strip deciding, escape sequences are
+#                                                        removed when stdout is not a terminal. autoreset with wrap 0 is refused, as colorama refuses it.
+#   escape_color_stream_write(data, &wrote)              writes data to stdout under those options: stripped when strip is on, followed by ESC[0m when autoreset is on. Without init it is a plain write.
+#   escape_color_deinit()                                forgets the options
+#   escape_color_just_fix_windows_console()              there is nothing to fix on a POSIX terminal: 0
+#   escape_color_win32_set_attrs(handle, attr)           a Windows console attribute word (bits 0..3 foreground with intensity 8, bits 4..7 background with intensity 128) as the equivalent ESC[0;fg;bgm on descriptor 1 or 2
+#   escape_color_win32_get_screen_buffer_info(handle, &info)   info = columns, rows << 16, default attribute 7 << 32 of the terminal on descriptor 1 or 2
+#   Conversion of ANSI sequences into console API calls has no meaning here (the terminal understands them): convert is accepted and has no effect.
+$import: ./errors;
+$import: ./codes;
+$import: ./escape_sequences;
+$import: ../../../../_base/stdio/direct;
+
+$var: uint64 escape_color_active;
+$var: uint64 escape_color_autoreset;
+$var: uint64 escape_color_strip_on;
+$var: uint64 escape_color_wrapping;
+$buf[uint8:1048576] escape_color_scratch;
+$fn:"escape_color_init"(uint64 autoreset, uint64 convert, uint64 strip, uint64 wrap) -> int64 {
+    $var: uint64 s <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 tty <- 0;
+    $if (autoreset != 0 && wrap == 0) { $ret ERR_ESCAPE_COLOR_BAD_CODE; }
+    $if (io_is_tty(1)) { tty <- 1; }
+    $if (escape_color_wrap_policy(0, tty, 0, strip, convert, &s, &c) != 0) { $ret ERR_ESCAPE_COLOR_BAD_CODE; }
+    escape_color_active <- 1; escape_color_autoreset <- autoreset; escape_color_strip_on <- s; escape_color_wrapping <- wrap;
+    $ret 0;
+}
+$fn:"escape_color_deinit"() -> int64 {
+    escape_color_active <- 0; escape_color_autoreset <- 0; escape_color_strip_on <- 0; escape_color_wrapping <- 0;
+    $ret 0;
+}
+$fn:"escape_color_just_fix_windows_console"() -> int64 { $ret 0; }
+$fn:"escape_color_stream_write"(&[uint8] data, &uint64 wrote) -> int64 {
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    *wrote <- 0;
+    $if (escape_color_active == 0 || escape_color_wrapping == 0) {
+        $if (io_write_stream(1, data) < 0) { $ret ERR_ESCAPE_COLOR_NOT_FOUND; }
+        *wrote <- data.len();
+        $ret 0;
+    }
+    $if (escape_color_strip_on != 0) {
+        st <- escape_color_strip_escape(data, escape_color_scratch[0:1048576], &n);
+        $if (st != 0) { $ret st; }
+        io_write_stream(1, escape_color_scratch[0:n]);
+    } $else { io_write_stream(1, data); }
+    # colorama writes the reset only when it is not stripping
+    $if (escape_color_autoreset != 0 && escape_color_strip_on == 0) { io_write_stream(1, "\x1b[0m"); }
+    io_flush_stream(1);
+    *wrote <- data.len();
+    $ret 0;
+}
+$fn:"escape_color_win32_set_attrs"(uint64 handle, uint64 attr) -> int64 {
+    $var: EscapeColorOut w;
+    $var: Arr[uint8:32] b;
+    $var: uint64 fg <- 0;
+    $var: uint64 bg <- 0;
+    $var: uint64 wrote <- 0;
+    $if (handle != 1 && handle != 2) { $ret ERR_ESCAPE_COLOR_BAD_CODE; }
+    fg <- escape_color_win_color(attr & 7) + 30 + ((attr // 8) & 1) * 60;
+    bg <- escape_color_win_color((attr // 16) & 7) + 40 + ((attr // 128) & 1) * 60;
+    w.out <- b[0:32]; w.pos <- 0; w.failed <- 0;
+    escape_color_put(&w, 27); escape_color_put(&w, '['); escape_color_put(&w, '0'); escape_color_put(&w, ';');
+    escape_color_dec(&w, fg); escape_color_put(&w, ';'); escape_color_dec(&w, bg); escape_color_put(&w, 'm');
+    $if (escape_color_finish(&w, &wrote) != 0) { $ret ERR_ESCAPE_COLOR_BUFFER_TOO_SMALL; }
+    $if (io_write_stream(handle as int64, b[0:wrote]) < 0) { $ret ERR_ESCAPE_COLOR_NOT_FOUND; }
+    io_flush_stream(handle as int64);
+    $ret 0;
+}
+$fn:"escape_color_win32_get_screen_buffer_info"(uint64 handle, &uint64 info) -> int64 {
+    $var: uint64 c <- 0;
+    $var: uint64 r <- 0;
+    *info <- 0;
+    $if (handle != 1 && handle != 2) { $ret ERR_ESCAPE_COLOR_BAD_CODE; }
+    $if (io_terminal_size_fd(handle as int64, &c, &r) != 0) { $ret ERR_ESCAPE_COLOR_NOT_FOUND; }
+    *info <- c + r * 65536 + 7 * 4294967296;
+    $ret 0;
+}
