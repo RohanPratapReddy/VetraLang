@@ -1,0 +1,224 @@
+$lang: 6;
+# broker.vtra : the message queue broker client of component 1 (docs/std/loom/std-loom-sysdgn-components-and-builders-library.md, section 2): a NATS client over TCP
+# (the text protocol of nats-server: INFO, CONNECT, PING and PONG, PUB, SUB, UNSUB, MSG) with JetStream style publishing (a request on the stream subject whose reply carries
+# {"stream":..,"seq":..} or {"error":..}), partition routing by jump hash of the routing key (the document's publish_partitioned), and the dead letter rule. Kafka
+# (BROKER_KAFKA of the document) is not built: its binary protocol, consumer groups and offsets are a separate client. TLS, authentication, headers, pull consumers and
+# stream management through the JetStream API are not built.
+#   sd_broker_connect(b, host, port, timeout_ms) -> int64          0 connected, ERR_SD_BAD_ARGUMENT otherwise
+#   sd_broker_publish(b, subject, payload) -> int64                fire and forget
+#   sd_broker_publish_ack(b, subject, payload, seq) -> int64       waits for the JetStream acknowledgement: 0 with the sequence number, 1 the broker answered an error
+#   sd_broker_publish_partitioned(b, stream, partitions, key, payload, partition) -> int64    publishes to stream.N where N = jump hash of the key, with acknowledgement
+#   sd_broker_subscribe(b, subject, queue_group, sid) -> int64     sd_broker_next(b, msg, timeout_ms) -> int64    1 a message, 0 none within the time, negative on a broken connection
+#   sd_broker_ping(b) -> int64      sd_broker_close(b)      sd_broker_dlq(msg_id, code, dlq_subject) -> bool
+$import: ./errors;
+$import: ./template;
+$import: ./hash;
+$import: ./cdn;
+$import: ../../../../tools/tool_support/host_io::*;
+$import: ../../../../tools/tool_support/host_net::*;
+
+$struct: SdBroker { int64 fd; $list[uint8] buf; int64 timeout_ms; uint64 next_sid; str info; $list[str] pend_subject; $list[uint64] pend_sid; $list[str] pend_reply; $list[uint8] pend_flat; $list[uint64] pend_len; }
+$struct: SdBrokerMsg { str subject; uint64 sid; str reply; $list[uint8] payload; }
+$fn: sd_broker_new() -> SdBroker { $ret SdBroker { fd: 0 - 1, buf: [], timeout_ms: 2000, next_sid: 1, info: "", pend_subject: [], pend_sid: [], pend_reply: [], pend_flat: [], pend_len: [] }; }
+$fn: _br_fill(b: &mut SdBroker, timeout_ms: int64) -> int64 {
+    $var: int64 r <- hn_recv(b.fd, &mut b.buf, 65536, timeout_ms);
+    $if (r == HN_TIMEOUT) { $ret 0; }
+    $if (r <= 0) { $ret 0 - 1; }
+    $ret 1;
+}
+# a line (without CRLF) from the buffer; 1 got it, 0 not within the time, -1 broken
+$fn: _br_line(b: &mut SdBroker, line: &mut str, timeout_ms: int64) -> int64 {
+    $while (true) {
+        $var: int64 p <- _cd_find_bytes(&b.buf, "\r\n", 0);
+        $if (p >= 0) {
+            *line <- h_str_range(&b.buf, 0, p as uint64);
+            $var: $list[uint8] rest <- [];
+            $var: uint64 i <- (p as uint64) + 2;
+            $while (i < b.buf.len()) { rest.push(b.buf[i]); i <- i + 1; }
+            b.buf <- rest;
+            $ret 1;
+        }
+        $var: int64 f <- _br_fill(b, timeout_ms);
+        $if (f <= 0) { $ret f; }
+    }
+    $ret 0 - 1;
+}
+$fn: _br_send(b: &SdBroker, text: str, payload: &$list[uint8]) -> bool {
+    $var: $list[uint8] d <- h_bytes(text);
+    $var: uint64 i <- 0;
+    $while (i < payload.len()) { d.push(payload[i]); i <- i + 1; }
+    $ret hn_send(b.fd, &d);
+}
+$fn: sd_broker_connect(b: &mut SdBroker, host: str, port: int64, timeout_ms: int64) -> int64 {
+    *b <- sd_broker_new();
+    b.timeout_ms <- timeout_ms;
+    b.fd <- hn_connect(host, port, timeout_ms);
+    $if (b.fd < 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str line <- "";
+    $if (_br_line(b, &mut line, timeout_ms) != 1 || line.length < 5 || !_tp_eq(_cd_prefix(line, 4), "INFO")) { sd_broker_close(b); $ret ERR_SD_BAD_ARGUMENT; }
+    b.info <- line;
+    $var: $list[uint8] none <- [];
+    $if (!_br_send(b, "CONNECT {\"verbose\":false,\"pedantic\":false,\"name\":\"vetra\",\"lang\":\"vetra\",\"version\":\"1\",\"protocol\":1,\"echo\":true,\"headers\":false}\r\nPING\r\n", &none)) { sd_broker_close(b); $ret ERR_SD_BAD_ARGUMENT; }
+    $var: bool ok <- false;
+    $while (!ok) {
+        $if (_br_line(b, &mut line, timeout_ms) != 1) { sd_broker_close(b); $ret ERR_SD_BAD_ARGUMENT; }
+        $if (_tp_eq(line, "PONG")) { ok <- true; }
+        $elif (line.length >= 4 && _tp_eq(_cd_prefix(line, 4), "-ERR")) { sd_broker_close(b); $ret ERR_SD_BAD_ARGUMENT; }
+    }
+    $ret 0;
+}
+$fn: _cd_prefix(s: str, n: uint64) -> str { $var: $list[uint8] d <- h_bytes(s); $ret h_str_range(&d, 0, n); }
+$fn: sd_broker_close(b: &mut SdBroker) -> void { $if (b.fd >= 0) { hn_close(b.fd); b.fd <- 0 - 1; } }
+$fn: sd_broker_publish(b: &mut SdBroker, subject: str, payload: &$list[uint8]) -> int64 {
+    $if (b.fd < 0 || subject.length == 0 || payload.len() > 1048576) { $ret ERR_SD_BAD_ARGUMENT; }
+    $if (!_br_send(b, "PUB " + subject + " " + _tp_int_str(payload.len() as int64) + "\r\n", payload)) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: $list[uint8] crlf <- [13, 10];
+    $if (!hn_send(b.fd, &crlf)) { $ret ERR_SD_BAD_ARGUMENT; }
+    $ret 0;
+}
+$fn: sd_broker_subscribe(b: &mut SdBroker, subject: str, queue_group: str, sid: &mut uint64) -> int64 {
+    $if (b.fd < 0 || subject.length == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    *sid <- b.next_sid;
+    b.next_sid <- b.next_sid + 1;
+    $var: str cmd <- "SUB " + subject + " ";
+    $if (queue_group.length > 0) { cmd <- cmd + queue_group + " "; }
+    cmd <- cmd + _tp_int_str(*sid as int64) + "\r\n";
+    $var: $list[uint8] none <- [];
+    $if (!_br_send(b, cmd, &none)) { $ret ERR_SD_BAD_ARGUMENT; }
+    $ret 0;
+}
+$fn: sd_broker_ping(b: &mut SdBroker) -> int64 {
+    $var: $list[uint8] none <- [];
+    $if (b.fd < 0 || !_br_send(b, "PING\r\n", &none)) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str line <- "";
+    $var: uint64 guard <- 0;
+    $while (guard < 1000) {
+        guard <- guard + 1;
+        $var: int64 r <- _br_line(b, &mut line, b.timeout_ms);
+        $if (r != 1) { $ret ERR_SD_BAD_ARGUMENT; }
+        $if (_tp_eq(line, "PONG")) { $ret 0; }
+        $if (_tp_eq(line, "PING")) { _br_send(b, "PONG\r\n", &none); }
+        $elif (line.length > 3 && _tp_eq(_cd_prefix(line, 3), "MSG")) { _br_take_msg(b, line); }
+    }
+    $ret ERR_SD_BAD_ARGUMENT;
+}
+# reads the payload of a MSG line and parks the message in the pending lists
+$fn: _br_take_msg(b: &mut SdBroker, line: str) -> bool {
+    $var: $list[str] w <- h_split(line, 32);
+    $if (w.len() < 4) { $ret false; }
+    $var: str reply <- "";
+    $var: str lens <- w[w.len() - 1];
+    $if (w.len() == 5) { reply <- w[3]; }
+    $if (!_tp_is_int(lens) || !_tp_is_int(w[2])) { $ret false; }
+    $var: uint64 n <- _tp_to_int(lens) as uint64;
+    $if (n > 1048576) { $ret false; }
+    $while (b.buf.len() < n + 2) { $if (_br_fill(b, b.timeout_ms) <= 0) { $ret false; } }
+    $var: uint64 i <- 0;
+    $while (i < n) { b.pend_flat.push(b.buf[i]); i <- i + 1; }
+    $var: $list[uint8] rest <- [];
+    i <- n + 2;
+    $while (i < b.buf.len()) { rest.push(b.buf[i]); i <- i + 1; }
+    b.buf <- rest;
+    b.pend_subject.push(w[1]); b.pend_sid.push(_tp_to_int(w[2]) as uint64); b.pend_reply.push(reply); b.pend_len.push(n);
+    $ret true;
+}
+$fn: _br_pop(b: &mut SdBroker, m: &mut SdBrokerMsg) -> void {
+    m.subject <- b.pend_subject[0]; m.sid <- b.pend_sid[0]; m.reply <- b.pend_reply[0];
+    m.payload <- [];
+    $var: uint64 n <- b.pend_len[0];
+    $var: uint64 i <- 0;
+    $while (i < n) { m.payload.push(b.pend_flat[i]); i <- i + 1; }
+    $var: $list[uint8] rest <- [];
+    i <- n;
+    $while (i < b.pend_flat.len()) { rest.push(b.pend_flat[i]); i <- i + 1; }
+    b.pend_flat <- rest;
+    $var: $list[str] s2 <- []; $var: $list[uint64] i2 <- []; $var: $list[str] r2 <- []; $var: $list[uint64] l2 <- [];
+    i <- 1;
+    $while (i < b.pend_subject.len()) { s2.push(b.pend_subject[i]); i2.push(b.pend_sid[i]); r2.push(b.pend_reply[i]); l2.push(b.pend_len[i]); i <- i + 1; }
+    b.pend_subject <- s2; b.pend_sid <- i2; b.pend_reply <- r2; b.pend_len <- l2;
+}
+$fn: sd_broker_next(b: &mut SdBroker, m: &mut SdBrokerMsg, timeout_ms: int64) -> int64 {
+    $if (b.pend_subject.len() > 0) { _br_pop(b, m); $ret 1; }
+    $var: int64 left <- timeout_ms;
+    $var: $list[uint8] none <- [];
+    $while (true) {
+        $var: str line <- "";
+        $var: int64 r <- _br_line(b, &mut line, left);
+        $if (r == 0) { $ret 0; }
+        $if (r < 0) { $ret 0 - 1; }
+        $if (_tp_eq(line, "PING")) { _br_send(b, "PONG\r\n", &none); }
+        $elif (line.length > 3 && _tp_eq(_cd_prefix(line, 3), "MSG")) { $if (!_br_take_msg(b, line)) { $ret 0 - 1; } _br_pop(b, m); $ret 1; }
+        $elif (line.length >= 4 && _tp_eq(_cd_prefix(line, 4), "-ERR")) { $ret 0 - 1; }
+    }
+    $ret 0 - 1;
+}
+# publishes and waits for the JetStream acknowledgement on a private inbox
+$fn: sd_broker_publish_ack(b: &mut SdBroker, subject: str, payload: &$list[uint8], seq: &mut uint64) -> int64 {
+    $if (b.fd < 0 || subject.length == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str inbox <- "_INBOX.vetra." + _tp_int_str(b.next_sid as int64);
+    $var: uint64 sid <- 0;
+    $if (sd_broker_subscribe(b, inbox, "", &mut sid) != 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $if (!_br_send(b, "PUB " + subject + " " + inbox + " " + _tp_int_str(payload.len() as int64) + "\r\n", payload)) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: $list[uint8] crlf <- [13, 10];
+    $if (!hn_send(b.fd, &crlf)) { $ret ERR_SD_BAD_ARGUMENT; }
+    # messages for other subscriptions that arrive meanwhile stay queued
+    $var: $list[uint8] none <- [];
+    $var: bool got <- false;
+    $var: str answer <- "";
+    $while (!got) {
+        $var: str line <- "";
+        $var: int64 r <- _br_line(b, &mut line, b.timeout_ms);
+        $if (r != 1) { _br_send(b, "UNSUB " + _tp_int_str(sid as int64) + "\r\n", &none); $ret ERR_SD_BAD_ARGUMENT; }
+        $if (_tp_eq(line, "PING")) { _br_send(b, "PONG\r\n", &none); }
+        $elif (line.length > 3 && _tp_eq(_cd_prefix(line, 3), "MSG")) {
+            $if (!_br_take_msg(b, line)) { $ret ERR_SD_BAD_ARGUMENT; }
+            # is it ours (the last queued)
+            $var: uint64 last <- b.pend_sid.len() as uint64 - 1;
+            $if (b.pend_sid[last] == sid) {
+                $var: SdBrokerMsg mine <- SdBrokerMsg { subject: "", sid: 0, reply: "", payload: [] };
+                $var: $list[str] s2 <- []; $var: $list[uint64] i2 <- []; $var: $list[str] r2 <- []; $var: $list[uint64] l2 <- []; $var: $list[uint8] flat <- [];
+                $var: uint64 off <- 0;
+                $var: uint64 k <- 0;
+                $while (k < b.pend_len.len()) {
+                    $if (k == last) { $var: uint64 q <- 0; $while (q < b.pend_len[k]) { mine.payload.push(b.pend_flat[off + q]); q <- q + 1; } }
+                    $else { s2.push(b.pend_subject[k]); i2.push(b.pend_sid[k]); r2.push(b.pend_reply[k]); l2.push(b.pend_len[k]); $var: uint64 q2 <- 0; $while (q2 < b.pend_len[k]) { flat.push(b.pend_flat[off + q2]); q2 <- q2 + 1; } }
+                    off <- off + b.pend_len[k];
+                    k <- k + 1;
+                }
+                b.pend_subject <- s2; b.pend_sid <- i2; b.pend_reply <- r2; b.pend_len <- l2; b.pend_flat <- flat;
+                answer <- h_str_range(&mine.payload, 0, mine.payload.len());
+                got <- true;
+            }
+        }
+    }
+    _br_send(b, "UNSUB " + _tp_int_str(sid as int64) + "\r\n", &none);
+    $var: str v <- "";
+    $if (_et_field_lite(answer, "error")) { $ret 1; }
+    $if (_et_field_lite2(answer, "seq", &mut v) && _tp_is_int(v)) { *seq <- _tp_to_int(v) as uint64; $ret 0; }
+    $ret ERR_SD_BAD_ARGUMENT;
+}
+$fn: _et_field_lite(json: str, name: str) -> bool { $var: $list[uint8] d <- h_bytes(json); $ret _cd_find_bytes(&d, "\"" + name + "\":", 0) >= 0; }
+$fn: _et_field_lite2(json: str, name: str, out: &mut str) -> bool {
+    $var: str pat <- "\"" + name + "\":";
+    $var: $list[uint8] d <- h_bytes(json);
+    $var: int64 p <- _cd_find_bytes(&d, pat, 0);
+    $if (p < 0) { $ret false; }
+    $var: uint64 i <- (p as uint64) + pat.length;
+    $var: uint64 a <- i;
+    $while (i < d.len() && d[i] != 44 && d[i] != 125) { i <- i + 1; }
+    *out <- _tp_trim(h_str_range(&d, a, i));
+    $ret true;
+}
+$fn: sd_broker_publish_partitioned(b: &mut SdBroker, stream: str, partitions: uint64, key: str, payload: &$list[uint8], partition: &mut uint64) -> int64 {
+    $if (partitions == 0 || partitions > 65536) { $ret ERR_SD_BAD_ARGUMENT; }
+    # FNV-1a of the key, kept below 2^31 so the arithmetic cannot overflow, then the mix and jump hash of the hash module
+    $var: uint64 h <- 2166136261;
+    $var: uint64 i <- 0;
+    $while (i < key.length) { h <- ((h ^ (key.byte_at(i) as uint64)) * 16777619) % 2147483647; i <- i + 1; }
+    $var: uint64 part <- sd_jump_hash(sd_mix(h), partitions);
+    *partition <- part;
+    $var: uint64 seq <- 0;
+    $ret sd_broker_publish_ack(b, stream + "." + _tp_int_str(part as int64), payload, &mut seq);
+}
+$fn: sd_broker_dlq(msg_id: str, code: uint64, dlq_subject: str) -> bool { $ret code != 0 && dlq_subject.length > 0 && msg_id.length > 0; }
+$export: $all;

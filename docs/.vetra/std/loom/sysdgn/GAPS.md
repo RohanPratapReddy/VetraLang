@@ -18,7 +18,9 @@
 | CDN edge cache | subset | `cdn.vtra`: HTTP/1.1 over plain TCP, LRU byte budget, max-age, no-store, ETag and Last-Modified revalidation, stale on error, chunked bodies; no TLS, redirects, ranges, Vary. Tested against a Python origin written for the test |
 | process control | subset | `process.vtra`: local supervisor with real child processes, restart policies and back off, SIGTERM then SIGKILL; the PROCESS-LAYER tables, Redis claims and Mongo mirror of the document (shared stores) are not built |
 | hub-ipc | subset | `hubipc.vtra`: framed requests over a Unix socket (wire format of this module, tested against a Python mock); no memfd or SCM_RIGHTS descriptor passing |
-| mesh, fabric and dcompute engines, etcd lease, broker | blocked | still `stubs.vtra` answering ERR_SD_NOT_IMPLEMENTED |
+| etcd lease | subset | `etcd.vtra`: grant, exclusive take by transaction, keepalive, revoke, read, over the JSON gateway on plain HTTP; no TLS, auth, watches. Tested only against a Python mock of the gateway (no etcd on this machine) |
+| message broker | subset | `broker.vtra`: NATS core protocol client, JetStream style publish acknowledgement, queue groups, wildcard subscriptions, jump hash partitions; Kafka, TLS, auth, headers, stream management not built. Tested only against a Python mock of the NATS text protocol. `sd_mix` and `sd_jump_hash` in `hash.vtra` trapped on overflow and now wrap |
+| mesh, fabric and dcompute engines | blocked | still `stubs.vtra` answering ERR_SD_NOT_IMPLEMENTED |
 
 ## Container adapters (part `container`)
 

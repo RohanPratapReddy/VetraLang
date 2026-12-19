@@ -1,0 +1,44 @@
+$lang: 6;
+# sd_etcd_test.vtra : the etcd lease client against tests/vdk/vlib_run/data/mock_etcd.py (127.0.0.1:23790, a mock that follows the JSON gateway's shapes, not a real etcd);
+# skipped, with a line saying so, when it is not running. The base64 helpers and the JSON field reader are checked on their own first.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/etcd;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/template;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$import: ../../../vetra/vdk/tools/tool_support/host_net::*;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: main() -> int32 {
+    check(_tp_eq(_et_b64(""), "") && _tp_eq(_et_b64("f"), "Zg==") && _tp_eq(_et_b64("fo"), "Zm8=") && _tp_eq(_et_b64("foo"), "Zm9v") && _tp_eq(_et_b64("foobar"), "Zm9vYmFy"), "base64 of the RFC 4648 vectors");
+    check(_tp_eq(_et_unb64("Zm9vYmE="), "fooba") && _tp_eq(_et_unb64("Zg=="), "f") && _tp_eq(_et_unb64(_et_b64("/swarm/leader-0")), "/swarm/leader-0"), "base64 decoding");
+    $var: str v <- "";
+    check(_et_field("{\"header\":{\"revision\":\"5\"},\"ID\":\"123\",\"TTL\":\"3\",\"ok\":true}", "ID", &mut v) && _tp_eq(v, "123"), "string field");
+    check(_et_field("{\"a\":1,\"ok\": true}", "ok", &mut v) && _tp_eq(v, "true") && _et_field("{\"a\":1}", "a", &mut v) && _tp_eq(v, "1") && !_et_field("{\"a\":1}", "b", &mut v), "bare fields and a missing one");
+    $var: SdEtcd e <- sd_etcd_new("127.0.0.1", 23790, 2000);
+    $var: str l1 <- "";
+    $var: int64 rc <- sd_lease_etcd_acquire(&e, "/swarm/leader", "node-a", 2, &mut l1);
+    $if (rc == ERR_SD_BAD_ARGUMENT) { say("etcd tests skipped: run tests/vdk/vlib_run/data/mock_etcd.py\n"); $if (bad != 0) { $ret 1; } $ret 0; }
+    check(rc == 0 && l1.length > 10, "the lease is acquired");
+    $var: str got <- "";
+    check(sd_etcd_get(&e, "/swarm/leader", &mut got) == 0 && _tp_eq(got, "node-a"), "the holder is readable");
+    $var: str l2 <- "";
+    check(sd_lease_etcd_acquire(&e, "/swarm/leader", "node-b", 2, &mut l2) == 1, "a second node does not get it");
+    check(sd_etcd_get(&e, "/swarm/leader", &mut got) == 0 && _tp_eq(got, "node-a"), "and the first holder stays");
+    $var: uint64 left <- 0;
+    check(sd_etcd_keepalive(&e, l1, &mut left) == 0 && left == 2, "keepalive renews");
+    hn_sleep(1500);
+    check(sd_etcd_keepalive(&e, l1, &mut left) == 0, "kept alive past the first deadline");
+    hn_sleep(1500);
+    check(sd_etcd_get(&e, "/swarm/leader", &mut got) == 0, "still held after 3 s because of the keepalive");
+    # without keepalive the lease runs out
+    hn_sleep(2600);
+    check(sd_etcd_get(&e, "/swarm/leader", &mut got) == 1, "gone after the lease ran out");
+    check(sd_etcd_keepalive(&e, l1, &mut left) == 1, "keepalive of an expired lease");
+    check(sd_lease_etcd_acquire(&e, "/swarm/leader", "node-b", 5, &mut l2) == 0, "a new holder takes it");
+    check(sd_etcd_revoke(&e, l2) == 0 && sd_etcd_get(&e, "/swarm/leader", &mut got) == 1, "revoking frees the key");
+    check(sd_lease_etcd_acquire(&e, "", "x", 5, &mut l2) == ERR_SD_BAD_ARGUMENT && sd_lease_etcd_acquire(&e, "k", "x", 0, &mut l2) == ERR_SD_BAD_ARGUMENT, "bad arguments");
+    $var: SdEtcd off <- sd_etcd_new("127.0.0.1", 23999, 200);
+    check(sd_lease_etcd_acquire(&off, "k", "v", 3, &mut l2) == ERR_SD_BAD_ARGUMENT, "no server");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

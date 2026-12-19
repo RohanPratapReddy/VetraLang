@@ -2,9 +2,9 @@ $lang: 6;
 # hash.vtra : mixing, jump hash, rendezvous (HRW), consistent hash ring and Bloom filter (components library sections 1).
 $import: ./errors;
 $fn:"sd_mix"(uint64 x) -> uint64 {
-    $var: uint64 z <- x + 0x9E3779B97F4A7C15;
-    z <- (z ^ (z // 1073741824)) * 0xBF58476D1CE4E5B9;
-    z <- (z ^ (z // 134217728)) * 0x94D049BB133111EB;
+    $var: uint64 z <- wrapping_add(x, 0x9E3779B97F4A7C15);
+    z <- wrapping_mul(z ^ (z // 1073741824), 0xBF58476D1CE4E5B9);
+    z <- wrapping_mul(z ^ (z // 134217728), 0x94D049BB133111EB);
     $ret z ^ (z // 2147483648);
 }
 # Lamping and Veach jump consistent hash in integer arithmetic (the double step of the paper is a scaled division)
@@ -13,7 +13,7 @@ $fn:"sd_jump_hash"(uint64 key, uint64 buckets) -> uint64 {
     $if (buckets == 0) { $ret 0; }
     $while (j < nb) {
         b <- j;
-        k <- k * 2862933555777941757 + 1;
+        k <- wrapping_add(wrapping_mul(k, 2862933555777941757), 1);
         f <- ((b + 1) as float64) * (2147483648.0 / (((k // 8589934592) + 1) as float64));
         j <- f as int64;
     }

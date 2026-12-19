@@ -1,0 +1,113 @@
+$lang: 6;
+# etcd.vtra : leases on etcd (docs/std/loom/std-loom-sysdgn-components-and-builders-library.md, section 4, component 7, and the lease lifecycle of dcompute): a client of the etcd
+# v3 JSON gateway (grpc-gateway, POST /v3/...) over plain HTTP/1.1 on the etcd client port (the document names 23790). It grants a lease, takes a key bound to the lease only
+# when nobody holds it (a transaction comparing create_revision with 0), keeps the lease alive, reads the holder, and revokes. Binary keys and values travel base64 encoded as the
+# gateway requires. TLS and authentication (tokens) are not built, and neither are watches.
+#   sd_etcd_new(host, port, timeout_ms) -> SdEtcd
+#   sd_lease_etcd_acquire(etcd, key, value, ttl_s, lease_id) -> int64     0 acquired (lease_id set), 1 the key is held by someone else, ERR_SD_BAD_ARGUMENT otherwise
+#   sd_etcd_keepalive(etcd, lease_id, ttl_left) -> int64     0 renewed (ttl_left seconds), 1 the lease is gone, ERR_SD_BAD_ARGUMENT
+#   sd_etcd_revoke(etcd, lease_id) -> int64      sd_etcd_get(etcd, key, value) -> int64   0 found, 1 missing
+$import: ./errors;
+$import: ./template;
+$import: ./cdn;
+$import: ../../../../tools/tool_support/host_io::*;
+
+$struct: SdEtcd { str host; int64 port; int64 timeout_ms; }
+$fn: sd_etcd_new(host: str, port: int64, timeout_ms: int64) -> SdEtcd { $ret SdEtcd { host: host, port: port, timeout_ms: timeout_ms }; }
+$fn: _et_b64(s: str) -> str {
+    $var: $list[uint8] o <- [];
+    $var: str al <- "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint64 a <- s.byte_at(i) as uint64;
+        $var: uint64 b <- 0; $var: uint64 c <- 0;
+        $var: uint64 have <- 1;
+        $if (i + 1 < s.length) { b <- s.byte_at(i + 1) as uint64; have <- 2; }
+        $if (i + 2 < s.length) { c <- s.byte_at(i + 2) as uint64; have <- 3; }
+        $var: uint64 w <- (a <&s 16) | (b <&s 8) | c;
+        o.push(al.byte_at((w >&s 18) & 63));
+        o.push(al.byte_at((w >&s 12) & 63));
+        $if (have >= 2) { o.push(al.byte_at((w >&s 6) & 63)); } $else { o.push(61); }
+        $if (have >= 3) { o.push(al.byte_at(w & 63)); } $else { o.push(61); }
+        i <- i + 3;
+    }
+    $ret h_str_range(&o, 0, o.len());
+}
+$fn: _et_unb64(s: str) -> str {
+    $var: $list[uint8] o <- [];
+    $var: uint64 acc <- 0; $var: uint64 bits <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint64 c <- s.byte_at(i) as uint64;
+        $var: uint64 v <- 99;
+        $if (c >= 65 && c <= 90) { v <- c - 65; } $elif (c >= 97 && c <= 122) { v <- c - 71; } $elif (c >= 48 && c <= 57) { v <- c + 4; } $elif (c == 43) { v <- 62; } $elif (c == 47) { v <- 63; }
+        $if (v < 64) { acc <- (acc <&s 6) | v; bits <- bits + 6; $if (bits >= 8) { bits <- bits - 8; o.push(((acc >&s bits) & 255) as uint8); acc <- acc & ((1 <&s bits) - 1); } }
+        i <- i + 1;
+    }
+    $ret h_str_range(&o, 0, o.len());
+}
+# the text value of "name":"value" or "name":number in a JSON document (first match, any depth); false when absent
+$fn: _et_field(json: str, name: str, out: &mut str) -> bool {
+    $var: str pat <- "\"" + name + "\":";
+    $var: $list[uint8] d <- h_bytes(json);
+    $var: int64 p <- _cd_find_bytes(&d, pat, 0);
+    $if (p < 0) { $ret false; }
+    $var: uint64 i <- (p as uint64) + pat.length;
+    $while (i < d.len() && (d[i] == 32 || d[i] == 10)) { i <- i + 1; }
+    $if (i >= d.len()) { $ret false; }
+    $var: uint64 a <- i;
+    $if (d[i] == 34) {
+        a <- i + 1; i <- a;
+        $while (i < d.len() && d[i] != 34) { i <- i + 1; }
+    } $else { $while (i < d.len() && d[i] != 44 && d[i] != 125 && d[i] != 93) { i <- i + 1; } }
+    *out <- h_str_range(&d, a, i);
+    $ret true;
+}
+$fn: _et_post(e: &SdEtcd, path: str, json: str, reply: &mut str) -> int64 {
+    $var: $list[uint8] rb <- h_bytes(json);
+    $var: str head <- "";
+    $var: $list[uint8] body <- [];
+    $var: uint64 st <- _cd_request("POST", e.host, e.port, path, "Content-Type: application/json\r\n", &rb, e.timeout_ms, &mut head, &mut body);
+    $if (st != 200) { $ret ERR_SD_BAD_ARGUMENT; }
+    *reply <- h_str_range(&body, 0, body.len());
+    $ret 0;
+}
+$fn: sd_lease_etcd_acquire(e: &SdEtcd, key: str, value: str, ttl_s: uint64, lease_id: &mut str) -> int64 {
+    $if (key.length == 0 || ttl_s == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str r <- "";
+    $if (_et_post(e, "/v3/lease/grant", "{\"TTL\":\"" + _tp_int_str(ttl_s as int64) + "\"}", &mut r) != 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str id <- "";
+    $if (!_et_field(r, "ID", &mut id) || id.length == 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str k <- _et_b64(key);
+    $var: str txn <- "{\"compare\":[{\"key\":\"" + k + "\",\"target\":\"CREATE\",\"result\":\"EQUAL\",\"create_revision\":\"0\"}],\"success\":[{\"request_put\":{\"key\":\"" + k + "\",\"value\":\"" + _et_b64(value) + "\",\"lease\":\"" + id + "\"}}],\"failure\":[{\"request_range\":{\"key\":\"" + k + "\"}}]}";
+    $if (_et_post(e, "/v3/kv/txn", txn, &mut r) != 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str ok <- "";
+    $if (_et_field(r, "succeeded", &mut ok) && _tp_eq(ok, "true")) { *lease_id <- id; $ret 0; }
+    # someone holds the key: give the unused lease back
+    sd_etcd_revoke(e, id);
+    $ret 1;
+}
+$fn: sd_etcd_keepalive(e: &SdEtcd, lease_id: str, ttl_left: &mut uint64) -> int64 {
+    $var: str r <- "";
+    $if (_et_post(e, "/v3/lease/keepalive", "{\"ID\":\"" + lease_id + "\"}", &mut r) != 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str ttl <- "";
+    $if (!_et_field(r, "TTL", &mut ttl)) { $ret 1; }
+    $var: int64 t <- 0;
+    $if (_tp_is_int(ttl)) { t <- _tp_to_int(ttl); }
+    $if (t <= 0) { $ret 1; }
+    *ttl_left <- t as uint64;
+    $ret 0;
+}
+$fn: sd_etcd_revoke(e: &SdEtcd, lease_id: str) -> int64 {
+    $var: str r <- "";
+    $ret _et_post(e, "/v3/lease/revoke", "{\"ID\":\"" + lease_id + "\"}", &mut r);
+}
+$fn: sd_etcd_get(e: &SdEtcd, key: str, value: &mut str) -> int64 {
+    $var: str r <- "";
+    $if (_et_post(e, "/v3/kv/range", "{\"key\":\"" + _et_b64(key) + "\"}", &mut r) != 0) { $ret ERR_SD_BAD_ARGUMENT; }
+    $var: str v <- "";
+    $if (!_et_field(r, "value", &mut v)) { $ret 1; }
+    *value <- _et_unb64(v);
+    $ret 0;
+}
+$export: $all;

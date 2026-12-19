@@ -1,0 +1,85 @@
+$lang: 6;
+# sd_broker_test.vtra : the NATS client against tests/vdk/vlib_run/data/mock_nats.py (127.0.0.1:14222, a subset of the text protocol written for the test, not nats-server);
+# skipped, with a line saying so, when it is not running.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/broker;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/template;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/errors;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/loom/sysdgn/hash;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: is(b: &$list[uint8], s: str) -> bool {
+    $if (b.len() != s.length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < b.len()) { $if (b[i] != s.byte_at(i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: lit(s: str) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < s.length) { o.push(s.byte_at(i)); i <- i + 1; } $ret o; }
+$fn: main() -> int32 {
+    check(sd_broker_dlq("m1", 5, "orders.dlq") && !sd_broker_dlq("m1", 0, "orders.dlq") && !sd_broker_dlq("m1", 5, "") && !sd_broker_dlq("", 5, "x"), "dead letter rule");
+    check(sd_mix(12345) == 2454886589211414944, "sd_mix agrees with splitmix64 computed in Python");
+    $var: SdBroker b <- sd_broker_new();
+    $if (sd_broker_connect(&mut b, "127.0.0.1", 14222, 2000) != 0) { say("NATS tests skipped: run tests/vdk/vlib_run/data/mock_nats.py\n"); $ret 0; }
+    check(b.info.length > 10 && _tp_eq(_cd_prefix(b.info, 4), "INFO"), "server info");
+    check(sd_broker_ping(&mut b) == 0, "ping");
+    $var: SdBroker c <- sd_broker_new();
+    check(sd_broker_connect(&mut c, "127.0.0.1", 14222, 2000) == 0, "second client");
+    $var: uint64 sid <- 0;
+    check(sd_broker_subscribe(&mut c, "swarm.events", "", &mut sid) == 0 && sd_broker_ping(&mut c) == 0, "subscribe");
+    check(sd_broker_publish(&mut b, "swarm.events", &lit("hello")) == 0, "publish");
+    $var: SdBrokerMsg m <- SdBrokerMsg { subject: "", sid: 0, reply: "", payload: [] };
+    check(sd_broker_next(&mut c, &mut m, 2000) == 1 && _tp_eq(m.subject, "swarm.events") && m.sid == sid && is(&m.payload, "hello"), "message arrives");
+    check(sd_broker_next(&mut c, &mut m, 150) == 0, "nothing more");
+    $var: $list[uint8] big <- [];
+    $var: uint64 i <- 0;
+    $while (i < 100000) { big.push((i % 200 + 30) as uint8); i <- i + 1; }
+    sd_broker_publish(&mut b, "swarm.events", &big);
+    check(sd_broker_next(&mut c, &mut m, 2000) == 1 && m.payload.len() == 100000 && m.payload[99999] == big[99999], "large payload");
+    $var: uint64 s2 <- 0;
+    sd_broker_subscribe(&mut c, "swarm.>", "", &mut s2);
+    sd_broker_ping(&mut c);
+    sd_broker_publish(&mut b, "swarm.x.y", &lit("w"));
+    check(sd_broker_next(&mut c, &mut m, 2000) == 1 && m.sid == s2 && _tp_eq(m.subject, "swarm.x.y"), "wildcard subscription");
+    # JetStream style acknowledgements
+    $var: uint64 seq <- 0;
+    $var: uint64 first <- 0;
+    check(sd_broker_publish_ack(&mut b, "orders.1", &lit("o1"), &mut first) == 0 && first > 0, "first acknowledgement");
+    check(sd_broker_publish_ack(&mut b, "orders.2", &lit("o2"), &mut seq) == 0 && seq == first + 1, "second acknowledgement counts on");
+    check(sd_broker_publish_ack(&mut b, "broken.1", &lit("x"), &mut seq) == 1, "broker error");
+    # a message for another subscription that arrives while waiting for an ack is kept
+    $var: uint64 s3 <- 0;
+    sd_broker_subscribe(&mut b, "swarm.self", "", &mut s3);
+    sd_broker_publish(&mut b, "swarm.self", &lit("mine"));
+    check(sd_broker_publish_ack(&mut b, "orders.3", &lit("o3"), &mut seq) == 0 && seq == first + 2, "ack with a message in between");
+    check(sd_broker_next(&mut b, &mut m, 1000) == 1 && is(&m.payload, "mine"), "the message in between was kept");
+    # queue groups share the work
+    $var: SdBroker w1 <- sd_broker_new(); $var: SdBroker w2 <- sd_broker_new();
+    sd_broker_connect(&mut w1, "127.0.0.1", 14222, 2000); sd_broker_connect(&mut w2, "127.0.0.1", 14222, 2000);
+    $var: uint64 q1 <- 0; $var: uint64 q2 <- 0;
+    sd_broker_subscribe(&mut w1, "jobs", "workers", &mut q1); sd_broker_subscribe(&mut w2, "jobs", "workers", &mut q2);
+    sd_broker_ping(&mut w1); sd_broker_ping(&mut w2);
+    sd_broker_publish(&mut b, "jobs", &lit("j1"));
+    $var: int64 g1 <- sd_broker_next(&mut w1, &mut m, 300);
+    $var: int64 g2 <- sd_broker_next(&mut w2, &mut m, 300);
+    check(g1 + g2 == 1, "one worker of the group gets the job");
+    # partition routing: stable for a key, inside the range, and spread over the partitions
+    $var: uint64 p1 <- 0; $var: uint64 p2 <- 0;
+    check(sd_broker_publish_partitioned(&mut b, "orders", 8, "customer-42", &lit("p"), &mut p1) == 1 || p1 < 8, "partition in range");
+    sd_broker_publish_partitioned(&mut b, "orders", 8, "customer-42", &lit("p"), &mut p2);
+    check(p1 == p2 && p1 < 8, "same key, same partition");
+    $var: uint64 seen <- 0;
+    $var: uint64 k <- 0;
+    $while (k < 64) {
+        $var: uint64 pk <- 0;
+        sd_broker_publish_partitioned(&mut b, "orders", 8, "key-" + _tp_int_str(k as int64), &lit("p"), &mut pk);
+        seen <- seen | (1 <&s pk);
+        k <- k + 1;
+    }
+    check(seen == 255, "64 keys reach all 8 partitions");
+    check(sd_broker_publish_partitioned(&mut b, "orders", 0, "k", &lit("p"), &mut p1) == ERR_SD_BAD_ARGUMENT, "no partitions");
+    sd_broker_close(&mut b); sd_broker_close(&mut c); sd_broker_close(&mut w1); sd_broker_close(&mut w2);
+    check(sd_broker_publish(&mut b, "x", &lit("y")) == ERR_SD_BAD_ARGUMENT, "closed");
+    check(sd_broker_connect(&mut b, "127.0.0.1", 14999, 200) == ERR_SD_BAD_ARGUMENT, "no server");
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

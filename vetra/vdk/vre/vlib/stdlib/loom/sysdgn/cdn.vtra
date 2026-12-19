@@ -87,13 +87,22 @@ $fn: _cd_max_age(cc: str, out: &mut uint64, nostore: &mut bool) -> bool {
 $fn: _cd_find_text(s: str, pat: str) -> int64 { $var: $list[uint8] d <- h_bytes(s); $ret _cd_find_bytes(&d, pat, 0); }
 # one request; returns the status code, or 0 when nothing usable came back
 $fn: _cd_get(host: str, port: int64, path: str, etag: str, lm: str, timeout_ms: int64, head: &mut str, body: &mut $list[uint8]) -> uint64 {
+    $var: str extra <- "";
+    $if (etag.length > 0) { extra <- extra + "If-None-Match: " + etag + "\r\n"; }
+    $if (lm.length > 0) { extra <- extra + "If-Modified-Since: " + lm + "\r\n"; }
+    $var: $list[uint8] none <- [];
+    $ret _cd_request("GET", host, port, path, extra, &none, timeout_ms, head, body);
+}
+# any method with extra header lines (each ending in CRLF) and a request body
+$fn: _cd_request(method: str, host: str, port: int64, path: str, extra: str, reqbody: &$list[uint8], timeout_ms: int64, head: &mut str, body: &mut $list[uint8]) -> uint64 {
     $var: int64 fd <- hn_connect(host, port, timeout_ms);
     $if (fd < 0) { $ret 0; }
-    $var: str req <- "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nAccept-Encoding: identity\r\n";
-    $if (etag.length > 0) { req <- req + "If-None-Match: " + etag + "\r\n"; }
-    $if (lm.length > 0) { req <- req + "If-Modified-Since: " + lm + "\r\n"; }
+    $var: str req <- method + " " + path + " HTTP/1.1\r\nHost: " + host + "\r\nConnection: close\r\nAccept-Encoding: identity\r\n" + extra;
+    $if (reqbody.len() > 0 || _tp_eq(method, "POST") || _tp_eq(method, "PUT")) { req <- req + "Content-Length: " + _tp_int_str(reqbody.len() as int64) + "\r\n"; }
     req <- req + "\r\n";
     $var: $list[uint8] rb <- h_bytes(req);
+    $var: uint64 bi <- 0;
+    $while (bi < reqbody.len()) { rb.push(reqbody[bi]); bi <- bi + 1; }
     $if (!hn_send(fd, &rb)) { hn_close(fd); $ret 0; }
     $var: $list[uint8] buf <- [];
     $var: int64 hend <- 0 - 1;
