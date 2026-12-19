@@ -1,0 +1,190 @@
+$lang: 6;
+# disp_session_test.vtra : the software backend of disp (images, swapchain, canvas with clip, image blit, TrueType text, command queue, VRR pacing) and the
+# window session (windows, events, clipboard, IME, drag and drop, compositor, monitors from /sys/class/drm).
+$import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/disp/session;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/disp/errors;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/graphics_flow/disp/core;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+$fn: say(s: str) -> void { $sys_call(1, 1, s.ptr, s.len); }
+$var: int64 bad;
+$fn: check(ok: bool, what: str) -> void { $if (!ok) { bad <- bad + 1; say("FAIL: "); say(what); say("\n"); } }
+$fn: lit(s: str) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i <- i + 1; } $ret o; }
+
+$fn: main() -> int32 {
+    # images and blending
+    $var: DispImage a <- disp_image_new();
+    check(disp_image_make(&mut a, 4, 4, 1) == 0, "image");
+    disp_image_put(&mut a, 1, 1, 0x112233FF);
+    check(disp_image_get(&a, 1, 1) == 0x112233FF && a.px[(1 * 4 + 1) * 4] == 0x33, "bgra order");
+    check(disp_image_make(&mut a, 4, 4, 9) == ERR_DISP_UNSUPPORTED_COLOR_FORMAT, "bad format");
+    $var: DispImage b <- disp_image_new();
+    disp_image_make(&mut b, 2, 2, 0);
+    disp_image_put(&mut b, 0, 0, 0xFF000080);
+    _dp_blend(&mut b, 0, 0, 0x0000FFFF, 128);        # half covered opaque blue over half transparent red
+    $var: uint64 p <- disp_image_get(&b, 0, 0);
+    check((p & 255) > 160 && (p & 255) < 200 && ((p >&s 8) & 255) > 120 && ((p >&s 24) & 255) < 90, "source over");
+
+    # swapchain: acquire, present, order, errors
+    $var: DispSwapchain sc <- disp_swapchain_new();
+    check(disp_swapchain_create(&mut sc, 8, 8, 2, 1, 0, 0) == ERR_DISP_HDR_UNSUPPORTED, "hdr format needs hdr");
+    check(disp_swapchain_create(&mut sc, 8, 8, 0, 4, 0, 0) == ERR_DISP_VRR_UNSUPPORTED, "vrr needs vrr");
+    check(disp_swapchain_create(&mut sc, 8, 8, 0, 1, 0, 0) == 0 && sc.images.len() == 3, "mailbox has three images");
+    $var: uint64 i0 <- 0; $var: uint64 i1 <- 0;
+    $var: DispImage none <- disp_image_new();
+    check(disp_swapchain_acquire(&mut sc, &mut i0) == 0, "acquire");
+    check(disp_swapchain_acquire(&mut sc, &mut i1) == ERR_DISP_INVALID_STATE, "second acquire before present");
+    disp_image_put(&mut sc.images[i0], 3, 3, 0xAABBCCFF);
+    check(disp_swapchain_present(&mut sc, i0, &mut none) == 0, "present");
+    check(disp_swapchain_present(&mut sc, i0, &mut none) == ERR_DISP_FRAME_ALREADY_PRESENTED, "present twice");
+    check(disp_swapchain_present(&mut sc, 2, &mut none) == ERR_DISP_FRAME_NOT_ACQUIRED, "present not acquired");
+    check(disp_swapchain_acquire(&mut sc, &mut i1) == 0 && i1 != i0, "next acquire gives another image");
+    check(disp_swapchain_present(&mut sc, i1, &mut none) == 0, "present 2");
+    check(disp_swapchain_resize(&mut sc, 16, 12) == 0 && sc.images[0].w == 16 && sc.images[0].h == 12, "resize");
+    $var: DispHdr hd <- DispHdr { prim_x0: 34000, prim_y0: 16000, prim_x1: 13250, prim_y1: 34500, prim_x2: 7500, prim_y2: 3000, white_x: 15635, white_y: 16450, max_lum: 1000, min_lum: 50, max_cll: 1000, max_fall: 400 };
+    check(disp_hdr_metadata_set(&mut sc, &hd) == ERR_DISP_HDR_UNSUPPORTED, "metadata on an sdr chain");
+    $var: DispSwapchain hs <- disp_swapchain_new();
+    check(disp_swapchain_create(&mut hs, 8, 8, 2, 2, 0, 1) == 0 && hs.images.len() == 2, "hdr chain");
+    check(disp_hdr_metadata_set(&mut hs, &hd) == 0 && hs.hdr_set, "metadata set");
+    hd.max_fall <- 2000;
+    check(disp_hdr_metadata_set(&mut hs, &hd) == ERR_DISP_INVALID_STATE, "fall above cll refused");
+
+    # canvas: clip stack, image blit
+    $var: DispImage dst <- disp_image_new();
+    disp_image_make(&mut dst, 8, 8, 0);
+    $var: DispImage src <- disp_image_new();
+    disp_image_make(&mut src, 2, 2, 0);
+    $var: uint64 q <- 0;
+    $while (q < 4) { disp_image_put(&mut src, q % 2, q // 2, 0xFF0000FF); q <- q + 1; }
+    $var: DispCanvas c <- disp_canvas_new();
+    check(disp_canvas_draw_image(&c, &mut dst, &src, 0, 0, 4, 4, 255) == ERR_DISP_CANVAS_NO_TARGET, "no target");
+    check(disp_canvas_begin(&mut c, &dst) == 0, "begin");
+    check(disp_canvas_clip_push(&mut c, 2, 2, 4, 4) == 0, "clip push");
+    check(disp_canvas_draw_image(&c, &mut dst, &src, 0, 0, 8, 8, 255) == 0, "blit stretched");
+    check(disp_image_get(&dst, 1, 1) == 0 && disp_image_get(&dst, 2, 2) == 0xFF0000FF && disp_image_get(&dst, 5, 5) == 0xFF0000FF && disp_image_get(&dst, 6, 6) == 0, "clip honoured");
+    check(disp_canvas_end(&mut c) == ERR_DISP_INVALID_STATE, "end with open clip");
+    check(disp_canvas_begin(&mut c, &dst) == 0 && disp_canvas_clip_pop(&mut c) == ERR_DISP_CLIP_STACK_UNDERFLOW, "underflow");
+    check(disp_canvas_end(&mut c) == 0, "end");
+
+    # text with a real font
+    $var: $list[uint8] font <- [];
+    $var: int64 fr <- h_read_file("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 4194304, &mut font);
+    $if (fr == 0) {
+        $var: DispImage cv <- disp_image_new();
+        disp_image_make(&mut cv, 80, 30, 0);
+        $var: uint64 y <- 0;
+        $while (y < 30) { $var: uint64 x <- 0; $while (x < 80) { disp_image_put(&mut cv, x, y, 0xFFFFFFFF); x <- x + 1; } y <- y + 1; }
+        disp_canvas_begin(&mut c, &cv);
+        $var: float64 adv <- 0.0;
+        check(disp_canvas_draw_text(&c, &mut cv, &font, 24.0, 2.0, 22.0, 0x000000FF, &lit("Hi"), &mut adv) == 0, "draw text");
+        check(adv > 24.0 && adv < 26.0, "advance of Hi at 24px");
+        $var: uint64 dark <- 0; $var: uint64 mid <- 0; $var: uint64 below <- 0;
+        y <- 0;
+        $while (y < 30) {
+            $var: uint64 x <- 0;
+            $while (x < 80) {
+                $var: uint64 v <- (disp_image_get(&cv, x, y) >&s 8) & 255;
+                $if (v < 64) { dark <- dark + 1; $if (y > 24) { below <- below + 1; } }
+                $if (v >= 64 && v < 192) { mid <- mid + 1; }
+                x <- x + 1;
+            }
+            y <- y + 1;
+        }
+        check(dark > 30 && mid > 10 && below == 0, "glyphs have solid and antialiased pixels, nothing under the baseline");
+        # the H has two vertical stems: a row through the middle of the H crosses ink at two separate places on the left letter
+        $var: uint64 runs <- 0; $var: bool inside <- false; $var: uint64 xx <- 0;
+        $while (xx < 22) { $var: bool ink <- ((disp_image_get(&cv, xx, 15) >&s 8) & 255) < 128; $if (ink && !inside) { runs <- runs + 1; } inside <- ink; xx <- xx + 1; }
+        check(runs == 2, "H crossbar row shows two stems");
+        check(disp_canvas_end(&mut c) == 0, "end text");
+        check(disp_canvas_begin(&mut c, &cv) == 0 && disp_canvas_draw_text(&c, &mut cv, &lit("not a font"), 12.0, 0.0, 10.0, 255, &lit("a"), &mut adv) == ERR_DISP_FONT_NOT_FOUND, "bad font");
+        disp_canvas_end(&mut c);
+    } $else { say("text tests skipped: no DejaVu font\n"); }
+
+    # the command queue
+    $var: DispDevice dev <- disp_device_new();
+    $var: uint64 t0 <- 0; $var: uint64 t1 <- 0;
+    check(disp_device_image(&mut dev, 4, 4, 0, &mut t0) == 0 && disp_device_image(&mut dev, 4, 4, 0, &mut t1) == 0, "device images");
+    $var: $list[int64] cmds <- [0, 0, 0x102030FF, 1, 0, 1, 1, 2, 2, 0xFF0000FF, 2, 1, 0, 1, 1, 2, 2, 0, 0];
+    check(disp_gpu_submit(&mut dev, &cmds) == 1, "submit");
+    $var: $list[uint8] rb <- [];
+    check(disp_gpu_readback(&dev, 0, &mut rb) == 0 && rb.len() == 64 && rb[0] == 0x10 && rb[(1 * 4 + 1) * 4] == 0xFF, "readback fill");
+    check(disp_image_get(&dev.images[1], 0, 0) == 0xFF0000FF && disp_image_get(&dev.images[1], 2, 2) == 0, "blit between images");
+    check(disp_gpu_submit(&mut dev, &[7]) == 0 - ERR_DISP_INVALID_STATE, "bad command");
+    check(disp_gpu_submit(&mut dev, &[0, 9, 1]) == 0 - ERR_DISP_INVALID_STATE, "bad target");
+
+    # VRR pacing: 48 to 144 Hz panel
+    $var: $list[uint64] pn <- []; $var: $list[uint64] rp <- [];
+    $var: $list[uint64] rt <- [5000000, 5000000, 30000000, 10000000, 60000000];
+    check(disp_vrr_pacer_run(&rt, 48000, 144000, &mut pn, &mut rp) == 0, "pacer");
+    check(pn[0] == 5000000 && pn[1] == 5000000 + 6944444, "a frame faster than the fastest refresh waits");
+    check(rp[0] == 1 && rp[1] == 1 && rp[2] == 2 && rp[3] == 1 && rp[4] == 3, "slow frames repeated (30 ms is 2 refreshes, 60 ms is 3, at a 48 Hz minimum)");
+    check(disp_vrr_pacer_run(&rt, 0, 144000, &mut pn, &mut rp) == ERR_DISP_VRR_UNSUPPORTED, "bad range");
+
+    # session: windows, events, clipboard, IME, drag and drop
+    $var: DispSession s <- disp_session_new();
+    $var: uint64 w1 <- 0; $var: uint64 w2 <- 0;
+    check(disp_window_create(&mut s, "one", 0, 0, 40, 30, &mut w1) == 0 && disp_window_create(&mut s, "two", 20, 10, 40, 30, &mut w2) == 0 && w1 != w2, "windows");
+    check(disp_window_create(&mut s, "bad", 0, 0, 0, 5, &mut w1) == ERR_DISP_INVALID_WINDOW_CONFIG, "bad size");
+    check(disp_window_set_cursor(&mut s, w1, 2) == 0 && disp_window_set_cursor(&mut s, w1, 99) == ERR_DISP_INVALID_WINDOW_CONFIG, "cursor");
+    check(disp_window_set_title(&mut s, w1, "renamed") == 0 && s.windows[0].title.len() == 7, "title");
+    $var: DispEvent ev <- DispEvent { kind: 0, window: 0, a: 0, b: 0, c: 0, d: 0 };
+    check(disp_event_poll(&mut s, &mut ev) == 0, "empty queue");
+    check(disp_event_wait(&mut s, &mut ev, 10) == ERR_DISP_NO_DISPLAY, "wait on empty queue");
+    check(disp_window_resize(&mut s, w1, 50, 40) == 0 && disp_event_poll(&mut s, &mut ev) == 1 && ev.kind == 6 && ev.a == 50 && ev.b == 40 && s.windows[0].surface.w == 50, "resize event");
+    $var: uint64 k <- 0;
+    $while (k < 1024) { disp_event_post(&mut s, &DispEvent { kind: 3, window: w1, a: k as int64, b: 0, c: 0, d: 0 }); k <- k + 1; }
+    check(disp_event_post(&mut s, &ev) == ERR_DISP_EVENT_OVERFLOW, "queue overflow");
+    check(disp_event_poll(&mut s, &mut ev) == 1 && ev.a == 0 && disp_event_poll(&mut s, &mut ev) == 1 && ev.a == 1, "events in order");
+    s.queue <- [];
+    check(disp_clipboard_get(&s, "text/plain", &mut rb) == ERR_DISP_INVALID_STATE, "empty clipboard");
+    check(disp_clipboard_set(&mut s, "text/plain;charset=utf-8", &lit("copied")) == 0 && disp_clipboard_get(&s, "text/plain", &mut rb) == 0 && rb.len() == 6, "clipboard round trip");
+    check(disp_clipboard_get(&s, "image/png", &mut rb) == ERR_DISP_INVALID_STATE, "other mime");
+    check(disp_ime_preedit(&mut s, w1, "ni", 2) == ERR_DISP_INVALID_STATE, "ime off");
+    disp_ime_enable(&mut s, w1, true);
+    check(disp_ime_preedit(&mut s, w1, "ni", 2) == 0 && disp_ime_commit(&mut s, w1) == 0 && s.ime_text.len() == 2 && s.windows[0].preedit.len() == 0, "ime commit");
+    check(disp_event_poll(&mut s, &mut ev) == 1 && ev.kind == 9 && disp_event_poll(&mut s, &mut ev) == 1 && ev.kind == 8 && ev.a == 2, "ime events");
+    check(disp_dnd_drop(&mut s, 25, 15, &mut w2) == ERR_DISP_INVALID_STATE, "drop without drag");
+    check(disp_dnd_begin(&mut s, w1, "text/uri-list", &lit("file:///x")) == 0 && disp_dnd_begin(&mut s, w1, "a", &lit("b")) == ERR_DISP_INVALID_STATE, "drag");
+    $var: uint64 tgt <- 0;
+    check(disp_dnd_drop(&mut s, 25, 15, &mut tgt) == 0 && tgt == w2, "drop lands on the window on top");
+    check(disp_event_poll(&mut s, &mut ev) == 1 && ev.kind == 10 && ev.window == w2 && ev.a == 5 && ev.b == 5 && ev.c == 9, "drop event");
+    disp_dnd_begin(&mut s, w1, "a", &lit("b"));
+    check(disp_dnd_drop(&mut s, 500, 500, &mut tgt) == ERR_DISP_MONITOR_NOT_FOUND, "drop outside every window");
+    # compositor: the window drawn after is on top and overlap uses the upper one
+    $var: DispImage scr <- disp_image_new();
+    disp_image_make(&mut scr, 80, 60, 0);
+    $var: uint64 yy <- 0;
+    $while (yy < 30) { $var: uint64 xx2 <- 0; $while (xx2 < 50) { disp_image_put(&mut s.windows[0].surface, xx2, yy, 0xFF0000FF); xx2 <- xx2 + 1; } yy <- yy + 1; }
+    yy <- 0;
+    $while (yy < 30) { $var: uint64 xx3 <- 0; $while (xx3 < 40) { disp_image_put(&mut s.windows[1].surface, xx3, yy, 0x0000FFFF); xx3 <- xx3 + 1; } yy <- yy + 1; }
+    $var: DispRect all <- DispRect { x: 0, y: 0, w: 80, h: 60 };
+    check(disp_compositor_commit(&s, &mut scr, &all) == 0, "composite");
+    check(disp_image_get(&scr, 5, 5) == 0xFF0000FF && disp_image_get(&scr, 30, 20) == 0x0000FFFF && disp_image_get(&scr, 70, 50) == 0x000000FF, "stacking and background");
+    disp_window_raise(&mut s, w1);
+    disp_compositor_commit(&s, &mut scr, &all);
+    check(disp_image_get(&scr, 30, 20) == 0xFF0000FF, "raised window on top");
+    disp_window_show(&mut s, w1, false);
+    disp_compositor_commit(&s, &mut scr, &all);
+    check(disp_image_get(&scr, 5, 5) == 0x000000FF && disp_image_get(&scr, 30, 20) == 0x0000FFFF, "hidden window");
+    $var: DispRect bad_r <- DispRect { x: 70, y: 0, w: 20, h: 5 };
+    check(disp_compositor_commit(&s, &mut scr, &bad_r) == ERR_DISP_DAMAGE_RECT_INVALID, "damage outside");
+    check(disp_window_close(&mut s, w2) == 0 && disp_window_set_title(&mut s, w2, "x") == ERR_DISP_SURFACE_LOST, "close");
+
+    # monitors
+    $var: $list[DispMonitor] mons <- [];
+    $var: int64 mr <- disp_monitor_list("/sys/class/drm", &mut mons);
+    $if (mr == 0) {
+        $var: uint64 mi <- 0;
+        $var: bool any <- false;
+        $while (mi < mons.len()) { $if (mons[mi].connected && mons[mi].widths.len() > 0) { any <- true; } mi <- mi + 1; }
+        check(mons.len() == 0 || any, "a connected monitor has modes");
+        say("monitors read: "); $var: $list[uint8] cnt <- [(48 + mons.len()) as uint8, 10]; $sys_call(1, 1, cnt.ptr, 2);
+    }
+    check(disp_monitor_list("/nonexistent-dir", &mut mons) == ERR_DISP_NO_DISPLAY, "no connector directory");
+    $var: $list[DispMonitor] fake <- [];
+    $if (mons.len() > 0) {
+        $var: $list[uint64] mw <- []; $var: $list[uint64] mh <- [];
+        check((disp_monitor_modes(&mons[0], &mut mw, &mut mh) == 0) == (mons[0].widths.len() > 0), "modes call");
+    }
+    $if (bad != 0) { $ret 1; }
+    $ret 0;
+}

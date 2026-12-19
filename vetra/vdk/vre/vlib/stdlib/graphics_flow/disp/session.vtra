@@ -1,0 +1,328 @@
+$lang: 6;
+# session.vtra : the window system of the disp module without a display server: windows are in process surfaces, events are posted and polled from a queue, the
+# clipboard, IME and drag and drop live in the session, a compositor stacks the visible windows into a screen image, and the monitor list is read from the
+# kernel's DRM connectors in /sys/class/drm (the real displays and their modes). Nothing here talks to X11, Wayland or a GPU: a program that wants pixels on a real
+# screen has to send the screen image (disp_compositor_commit) to a framebuffer itself.
+#   disp_session_new() -> DispSession
+#   disp_monitor_list(root, out) -> int64          connectors with status, modes, EDID size (root is "/sys/class/drm" normally)
+#   disp_monitor_modes(m, w, h) -> int64           the modes of one monitor as widths and heights
+#   disp_window_create(s, title, x, y, w, h, id) -> int64    disp_window_close(s, id)    disp_window_set_title(s, id, title)    disp_window_set_cursor(s, id, cursor)
+#   disp_window_resize(s, id, w, h)   disp_window_show(s, id, visible)   disp_window_raise(s, id)   disp_window_surface(s, id) -> index of the surface for presenting
+#   disp_event_post(s, ev) -> int64    disp_event_poll(s, ev) -> int64 (1 an event, 0 none)    disp_event_wait(s, ev, timeout_ms) -> int64
+#   disp_clipboard_set(s, mime, data)  disp_clipboard_get(s, mime, out)
+#   disp_ime_enable(s, id, on)   disp_ime_preedit(s, id, text, cursor)   disp_ime_commit(s, id)
+#   disp_dnd_begin(s, id, mime, payload)   disp_dnd_drop(s, target, x, y)   disp_dnd_cancel(s)
+#   disp_compositor_commit(s, screen, damage) -> int64
+$import: ./errors;
+$import: ./core;
+$import: ./software;
+$import: ../../../../../tools/tool_support/host_io::*;
+
+# ---------------------------------------------------------------- monitors
+$struct: DispMonitor { $list[uint8] name; bool connected; bool enabled; uint64 edid_bytes; $list[uint64] widths; $list[uint64] heights; }
+$fn: _ds_read(path: str) -> $list[uint8] {
+    $var: $list[uint8] d <- [];
+    $if (h_read_file(path, 1048576, &mut d) != H_READ_OK) { $ret []; }
+    $ret d;
+}
+$fn: _ds_cat(a: str, b: str) -> str { $ret a + b; }
+$fn: disp_monitor_list(root: str, out: &mut $list[DispMonitor]) -> int64 {
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(root, 256, &mut names)) { $ret ERR_DISP_NO_DISPLAY; }
+    $var: uint64 i <- 0;
+    *out <- [];
+    $while (i < names.len()) {
+        $var: str n <- names[i];
+        # connector directories look like card0-HDMI-A-1: they have a '-' after the card name
+        $var: bool dash <- false;
+        $var: uint64 k <- 0;
+        $while (k < n.len) { $if (n[k] == 45) { dash <- true; } k <- k + 1; }
+        $if (dash && n.len > 5 && n[0] == 99 && n[1] == 97 && n[2] == 114 && n[3] == 100) {
+            $var: str base <- root + "/" + n;
+            $var: $list[uint8] st <- _ds_read(base + "/status");
+            $var: $list[uint8] en <- _ds_read(base + "/enabled");
+            $var: $list[uint8] ed <- _ds_read(base + "/edid");
+            $var: $list[uint8] md <- _ds_read(base + "/modes");
+            $var: DispMonitor m <- DispMonitor { name: [], connected: st.len() >= 9 && st[0] == 99 && st[1] == 111, enabled: en.len() >= 7 && en[0] == 101, edid_bytes: ed.len() as uint64, widths: [], heights: [] };
+            k <- 0;
+            $while (k < n.len) { m.name.push(n[k]); k <- k + 1; }
+            $var: uint64 w <- 0; $var: uint64 h <- 0; $var: bool second <- false;
+            k <- 0;
+            $while (k < md.len()) {
+                $var: uint8 c <- md[k];
+                $if (c >= 48 && c <= 57) { $if (second) { h <- h * 10 + ((c - 48) as uint64); } $else { w <- w * 10 + ((c - 48) as uint64); } }
+                $elif (c == 120 && !second) { second <- true; }
+                $elif (c == 10) { $if (w > 0 && h > 0) { m.widths.push(w); m.heights.push(h); } w <- 0; h <- 0; second <- false; }
+                $else { # a refresh suffix such as "1920x1080i" or "1920x1080@60": the rest of the line is ignored
+                    $while (k < md.len() && md[k] != 10) { k <- k + 1; }
+                    $if (w > 0 && h > 0) { m.widths.push(w); m.heights.push(h); }
+                    w <- 0; h <- 0; second <- false;
+                }
+                k <- k + 1;
+            }
+            $if (w > 0 && h > 0) { m.widths.push(w); m.heights.push(h); }
+            out.push(m);
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+$fn: disp_monitor_modes(m: &DispMonitor, w: &mut $list[uint64], h: &mut $list[uint64]) -> int64 {
+    $if (m.widths.len() == 0) { $ret ERR_DISP_MONITOR_NOT_FOUND; }
+    *w <- m.widths.clone();
+    *h <- m.heights.clone();
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- the session
+# event kinds: 1 key down, 2 key up, 3 pointer move, 4 button down, 5 button up, 6 resize, 7 close request, 8 text commit, 9 preedit change, 10 drop, 11 focus change
+$struct: DispEvent { uint64 kind; uint64 window; int64 a; int64 b; int64 c; int64 d; }
+$struct: DispWindow {
+    uint64 id; bool alive; bool visible; $list[uint8] title; int64 x; int64 y; uint64 cursor;
+    DispImage surface; bool ime; $list[uint8] preedit; uint64 preedit_cursor;
+}
+$struct: DispSession {
+    $list[DispWindow] windows;
+    $list[uint64] z;                     # window indexes, bottom first
+    $list[DispEvent] queue;
+    uint64 next_id;
+    $list[uint8] clip_mime; $list[uint8] clip_data; bool clip_set;
+    $list[uint8] ime_text;
+    bool dnd_active; $list[uint8] dnd_mime; $list[uint8] dnd_payload; uint64 dnd_source;
+    uint64 focus;
+}
+$fn: disp_session_new() -> DispSession {
+    $ret DispSession { windows: [], z: [], queue: [], next_id: 1, clip_mime: [], clip_data: [], clip_set: false, ime_text: [], dnd_active: false, dnd_mime: [], dnd_payload: [], dnd_source: 0, focus: 0 };
+}
+$fn: _ds_find(s: &DispSession, id: uint64) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.windows.len()) { $if (s.windows[i].alive && s.windows[i].id == id) { $ret i as int64; } i <- i + 1; }
+    $ret 0 - 1;
+}
+$fn: _ds_bytes(t: str) -> $list[uint8] { $var: $list[uint8] o <- []; $var: uint64 i <- 0; $while (i < t.len) { o.push(t[i]); i <- i + 1; } $ret o; }
+$fn: disp_event_post(s: &mut DispSession, ev: &DispEvent) -> int64 {
+    $if (s.queue.len() >= 1024) { $ret ERR_DISP_EVENT_OVERFLOW; }
+    s.queue.push(*ev);
+    $ret 0;
+}
+$fn: _ds_post(s: &mut DispSession, kind: uint64, window: uint64, a: int64, b: int64) -> void {
+    disp_event_post(s, &DispEvent { kind: kind, window: window, a: a, b: b, c: 0, d: 0 });
+}
+$fn: disp_event_poll(s: &mut DispSession, ev: &mut DispEvent) -> int64 {
+    $if (s.queue.len() == 0) { $ret 0; }
+    *ev <- s.queue[0];
+    $var: $list[DispEvent] rest <- [];
+    $var: uint64 i <- 1;
+    $while (i < s.queue.len()) { rest.push(s.queue[i]); i <- i + 1; }
+    s.queue <- rest;
+    $ret 1;
+}
+# the session is driven by one routine, so no other producer can post while this waits: an empty queue is answered at once instead of blocking forever
+$fn: disp_event_wait(s: &mut DispSession, ev: &mut DispEvent, timeout_ms: int64) -> int64 {
+    $if (disp_event_poll(s, ev) == 1) { $ret 0; }
+    $ret ERR_DISP_NO_DISPLAY;
+}
+
+# ---------------------------------------------------------------- windows
+$fn: disp_window_create(s: &mut DispSession, title: str, x: int64, y: int64, w: uint64, h: uint64, id: &mut uint64) -> int64 {
+    $if (w == 0 || h == 0 || w > 16384 || h > 16384) { $ret ERR_DISP_INVALID_WINDOW_CONFIG; }
+    $var: DispImage surf <- disp_image_new();
+    $var: int64 rc <- disp_image_make(&mut surf, w, h, 0);
+    $if (rc != 0) { $ret ERR_DISP_WINDOW_CREATE_FAILED; }
+    s.windows.push(DispWindow { id: s.next_id, alive: true, visible: true, title: _ds_bytes(title), x: x, y: y, cursor: 0, surface: surf, ime: false, preedit: [], preedit_cursor: 0 });
+    s.z.push((s.windows.len() - 1) as uint64);
+    *id <- s.next_id;
+    s.focus <- s.next_id;
+    s.next_id <- s.next_id + 1;
+    $ret 0;
+}
+$fn: disp_window_close(s: &mut DispSession, id: uint64) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    s.windows[i as uint64].alive <- false;
+    s.windows[i as uint64].visible <- false;
+    $var: $list[uint64] nz <- [];
+    $var: uint64 k <- 0;
+    $while (k < s.z.len()) { $if (s.z[k] != (i as uint64)) { nz.push(s.z[k]); } k <- k + 1; }
+    s.z <- nz;
+    $if (s.focus == id) { s.focus <- 0; $if (nz.len() > 0) { s.focus <- s.windows[nz[nz.len() - 1]].id; } }
+    $ret 0;
+}
+$fn: disp_window_request_close(s: &mut DispSession, id: uint64) -> int64 {
+    $if (_ds_find(s, id) < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    _ds_post(s, 7, id, 0, 0);
+    $ret 0;
+}
+$fn: disp_window_set_title(s: &mut DispSession, id: uint64, title: str) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    s.windows[i as uint64].title <- _ds_bytes(title);
+    $ret 0;
+}
+# cursor shapes 0 arrow, 1 text, 2 hand, 3 crosshair, 4 resize horizontal, 5 resize vertical, 6 wait, 7 hidden
+$fn: disp_window_set_cursor(s: &mut DispSession, id: uint64, cursor: uint64) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    $if (cursor > 7) { $ret ERR_DISP_INVALID_WINDOW_CONFIG; }
+    s.windows[i as uint64].cursor <- cursor;
+    $ret 0;
+}
+$fn: disp_window_resize(s: &mut DispSession, id: uint64, w: uint64, h: uint64) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    $var: DispImage surf <- disp_image_new();
+    $var: int64 rc <- disp_image_make(&mut surf, w, h, 0);
+    $if (rc != 0) { $ret rc; }
+    s.windows[i as uint64].surface <- surf;
+    _ds_post(s, 6, id, w as int64, h as int64);
+    $ret 0;
+}
+$fn: disp_window_show(s: &mut DispSession, id: uint64, visible: bool) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    s.windows[i as uint64].visible <- visible;
+    $ret 0;
+}
+$fn: disp_window_raise(s: &mut DispSession, id: uint64) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    $var: $list[uint64] nz <- [];
+    $var: uint64 k <- 0;
+    $while (k < s.z.len()) { $if (s.z[k] != (i as uint64)) { nz.push(s.z[k]); } k <- k + 1; }
+    nz.push(i as uint64);
+    s.z <- nz;
+    $if (s.focus != id) { _ds_post(s, 11, s.focus, 0, 0); _ds_post(s, 11, id, 1, 0); s.focus <- id; }
+    $ret 0;
+}
+# the index of the window's surface in s.windows, to hand to disp_swapchain_present as &mut s.windows[index].surface
+$fn: disp_window_surface(s: &DispSession, id: uint64) -> int64 { $ret _ds_find(s, id); }
+
+# ---------------------------------------------------------------- clipboard
+$fn: disp_clipboard_set(s: &mut DispSession, mime: str, data: &$list[uint8]) -> int64 {
+    $if (data.len() > 67108864) { $ret ERR_DISP_OUT_OF_VRAM; }
+    s.clip_mime <- _ds_bytes(mime);
+    s.clip_data <- data.clone();
+    s.clip_set <- true;
+    $ret 0;
+}
+# the data when the stored mime type is the asked one (text/plain is also served from text/plain;charset=utf-8 and the reverse)
+$fn: disp_clipboard_get(s: &DispSession, mime: str, out: &mut $list[uint8]) -> int64 {
+    $if (!s.clip_set) { $ret ERR_DISP_INVALID_STATE; }
+    $var: uint64 n <- mime.len;
+    $var: uint64 m <- s.clip_mime.len();
+    $var: uint64 a <- n; $var: uint64 b <- m;
+    $var: uint64 k <- 0;
+    $while (k < n) { $if (mime[k] == 59) { a <- k; $break; } k <- k + 1; }
+    k <- 0;
+    $while (k < m) { $if (s.clip_mime[k] == 59) { b <- k; $break; } k <- k + 1; }
+    $if (a != b) { $ret ERR_DISP_INVALID_STATE; }
+    k <- 0;
+    $while (k < a) { $if (mime[k] != s.clip_mime[k]) { $ret ERR_DISP_INVALID_STATE; } k <- k + 1; }
+    *out <- s.clip_data.clone();
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- input method
+$fn: disp_ime_enable(s: &mut DispSession, id: uint64, on: bool) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    s.windows[i as uint64].ime <- on;
+    $if (!on) { s.windows[i as uint64].preedit <- []; s.windows[i as uint64].preedit_cursor <- 0; }
+    $ret 0;
+}
+$fn: disp_ime_preedit(s: &mut DispSession, id: uint64, text: str, cursor: uint64) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    $if (!s.windows[i as uint64].ime || cursor > text.len) { $ret ERR_DISP_INVALID_STATE; }
+    s.windows[i as uint64].preedit <- _ds_bytes(text);
+    s.windows[i as uint64].preedit_cursor <- cursor;
+    _ds_post(s, 9, id, text.len as int64, cursor as int64);
+    $ret 0;
+}
+# the pre-edit text becomes committed text (in s.ime_text) and a text commit event with its length is posted
+$fn: disp_ime_commit(s: &mut DispSession, id: uint64) -> int64 {
+    $var: int64 i <- _ds_find(s, id);
+    $if (i < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    $if (!s.windows[i as uint64].ime || s.windows[i as uint64].preedit.len() == 0) { $ret ERR_DISP_INVALID_STATE; }
+    s.ime_text <- s.windows[i as uint64].preedit.clone();
+    s.windows[i as uint64].preedit <- [];
+    s.windows[i as uint64].preedit_cursor <- 0;
+    _ds_post(s, 8, id, s.ime_text.len() as int64, 0);
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- drag and drop
+$fn: disp_dnd_begin(s: &mut DispSession, id: uint64, mime: str, payload: &$list[uint8]) -> int64 {
+    $if (_ds_find(s, id) < 0) { $ret ERR_DISP_SURFACE_LOST; }
+    $if (s.dnd_active) { $ret ERR_DISP_INVALID_STATE; }
+    s.dnd_active <- true; s.dnd_source <- id; s.dnd_mime <- _ds_bytes(mime); s.dnd_payload <- payload.clone();
+    $ret 0;
+}
+# drops on the window under (x, y) in screen coordinates (the topmost visible window that contains it) and posts a drop event with the payload length; the
+# payload stays in s.dnd_payload until the next begin
+$fn: disp_dnd_drop(s: &mut DispSession, x: int64, y: int64, target: &mut uint64) -> int64 {
+    $if (!s.dnd_active) { $ret ERR_DISP_INVALID_STATE; }
+    $var: uint64 k <- s.z.len();
+    $while (k > 0) {
+        k <- k - 1;
+        $var: uint64 wi <- s.z[k];
+        $if (s.windows[wi].visible) {
+            $var: int64 wx <- s.windows[wi].x; $var: int64 wy <- s.windows[wi].y;
+            $var: int64 ww <- s.windows[wi].surface.w as int64; $var: int64 wh <- s.windows[wi].surface.h as int64;
+            $if (x >= wx && y >= wy && x < wx + ww && y < wy + wh) {
+                s.dnd_active <- false;
+                *target <- s.windows[wi].id;
+                disp_event_post(s, &DispEvent { kind: 10, window: s.windows[wi].id, a: x - wx, b: y - wy, c: s.dnd_payload.len() as int64, d: 0 });
+                $ret 0;
+            }
+        }
+    }
+    s.dnd_active <- false;
+    $ret ERR_DISP_MONITOR_NOT_FOUND;
+}
+$fn: disp_dnd_cancel(s: &mut DispSession) -> int64 {
+    $if (!s.dnd_active) { $ret ERR_DISP_INVALID_STATE; }
+    s.dnd_active <- false; s.dnd_payload <- [];
+    $ret 0;
+}
+
+# ---------------------------------------------------------------- compositor
+# redraws the damage rectangle of the screen: a black opaque background, then every visible window from bottom to top at its position, source over
+$fn: disp_compositor_commit(s: &DispSession, screen: &mut DispImage, damage: &DispRect) -> int64 {
+    $if (screen.w == 0) { $ret ERR_DISP_CANVAS_NO_TARGET; }
+    $if (screen.fmt > 1) { $ret ERR_DISP_UNSUPPORTED_COLOR_FORMAT; }
+    $var: int64 sw <- screen.w as int64; $var: int64 sh <- screen.h as int64;
+    $var: int64 rc <- disp_damage_check(damage, sw, sh);
+    $if (rc != 0) { $ret rc; }
+    $var: int64 y <- damage.y;
+    $while (y < damage.y + damage.h) {
+        $var: int64 x <- damage.x;
+        $while (x < damage.x + damage.w) { disp_image_put(screen, x as uint64, y as uint64, 255); x <- x + 1; }
+        y <- y + 1;
+    }
+    $var: uint64 k <- 0;
+    $while (k < s.z.len()) {
+        $var: uint64 wi <- s.z[k];
+        $if (s.windows[wi].visible) {
+            $var: int64 wx <- s.windows[wi].x; $var: int64 wy <- s.windows[wi].y;
+            $var: int64 ww <- s.windows[wi].surface.w as int64; $var: int64 wh <- s.windows[wi].surface.h as int64;
+            $var: int64 y0 <- damage.y; $if (wy > y0) { y0 <- wy; }
+            $var: int64 y1 <- damage.y + damage.h; $if (wy + wh < y1) { y1 <- wy + wh; }
+            $var: int64 x0 <- damage.x; $if (wx > x0) { x0 <- wx; }
+            $var: int64 x1 <- damage.x + damage.w; $if (wx + ww < x1) { x1 <- wx + ww; }
+            $var: int64 yy <- y0;
+            $while (yy < y1) {
+                $var: int64 xx <- x0;
+                $while (xx < x1) {
+                    $var: uint64 px <- disp_image_get(&s.windows[wi].surface, (xx - wx) as uint64, (yy - wy) as uint64);
+                    _dp_blend(screen, xx as uint64, yy as uint64, px, 255);
+                    xx <- xx + 1;
+                }
+                yy <- yy + 1;
+            }
+        }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+$export: $all;
