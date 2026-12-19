@@ -1,0 +1,125 @@
+$lang: 6;
+# debug_adapter_json.vtra : reading the fields of a request and writing JSON text.
+$fn:"dap_skip_space"(&$list[uint8] d, uint64 at) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < d.len() as uint64 && (d[i] == 32 || d[i] == 9 || d[i] == 10 || d[i] == 13)) { i += 1; }
+    $ret i;
+}
+# the index after the value that starts at `at`
+$fn:"dap_skip_value"(&$list[uint8] d, uint64 at) -> uint64 {
+    $var: uint64 i <- dap_skip_space(d, at);
+    $var: uint64 n <- d.len() as uint64;
+    $var: uint64 depth <- 0;
+    $var: bool text <- false;
+    $while (i < n) {
+        $var: uint8 c <- d[i];
+        $if (text) {
+            $if (c == 92) { i += 1; } $elif (c == 34) { text <- false; $if (depth == 0) { $ret i + 1; } }
+        }
+        $elif (c == 34) { text <- true; }
+        $elif (c == '{' || c == '[') { depth += 1; }
+        $elif (c == '}' || c == ']') { $if (depth == 0) { $ret i; } depth -= 1; $if (depth == 0) { $ret i + 1; } }
+        $elif (depth == 0 && (c == ',' || c == 32 || c == 10 || c == 13)) { $ret i; }
+        i += 1;
+    }
+    $ret n;
+}
+# the unescaped text of the string that starts at `at`
+$fn:"dap_string"(&$list[uint8] d, uint64 at, &mut $list[uint8] out) -> bool {
+    $var: uint64 i <- dap_skip_space(d, at);
+    $var: uint64 n <- d.len() as uint64;
+    $var: uint64 v <- 0;
+    $var: uint64 k <- 0;
+    $if (i >= n || d[i] != 34) { $ret false; }
+    i += 1;
+    $while (i < n && d[i] != 34) {
+        $if (d[i] == 92 && i + 1 < n) {
+            i += 1;
+            $var: uint8 c <- d[i];
+            $if (c == 'n') { out.push(10); } $elif (c == 't') { out.push(9); } $elif (c == 'r') { out.push(13); }
+            $elif (c == 'b') { out.push(8); } $elif (c == 'f') { out.push(12); }
+            $elif (c == 'u' && i + 4 < n) {
+                v <- 0; k <- 1;
+                $while (k <= 4) {
+                    $var: uint8 h <- d[i + k];
+                    $if (h >= '0' && h <= '9') { v <- v * 16 + (h - '0') as uint64; }
+                    $elif (h >= 'a' && h <= 'f') { v <- v * 16 + (h - 'a') as uint64 + 10; }
+                    $elif (h >= 'A' && h <= 'F') { v <- v * 16 + (h - 'A') as uint64 + 10; }
+                    k += 1;
+                }
+                i <- i + 4;
+                $if (v < 128) { out.push(v as uint8); }
+                $elif (v < 2048) { out.push((192 + v // 64) as uint8); out.push((128 + v % 64) as uint8); }
+                $else { out.push((224 + v // 4096) as uint8); out.push((128 + v // 64 % 64) as uint8); out.push((128 + v % 64) as uint8); }
+            }
+            $else { out.push(c); }
+        } $else { out.push(d[i]); }
+        i += 1;
+    }
+    $ret i < n;
+}
+# the value of member `key` of the object that starts at `at`
+$fn:"dap_member"(&$list[uint8] d, uint64 at, str key, &uint64 value) -> bool {
+    $var: uint64 i <- dap_skip_space(d, at);
+    $var: uint64 n <- d.len() as uint64;
+    $var: uint64 k <- 0;
+    $if (i >= n || d[i] != '{') { $ret false; }
+    i += 1;
+    $while (true) {
+        i <- dap_skip_space(d, i);
+        $if (i >= n || d[i] != 34) { $ret false; }
+        $var: $list[uint8] name <- [];
+        $if (!dap_string(d, i, &mut name)) { $ret false; }
+        i <- dap_skip_space(d, dap_skip_value(d, i));
+        $if (i >= n || d[i] != ':') { $ret false; }
+        i <- dap_skip_space(d, i + 1);
+        k <- 0;
+        $while (k < key.len && k < name.len() as uint64 && name[k] == key[k]) { k += 1; }
+        $if (k == key.len && name.len() as uint64 == key.len) { *value <- i; $ret true; }
+        i <- dap_skip_space(d, dap_skip_value(d, i));
+        $if (i >= n || d[i] != ',') { $ret false; }
+        i += 1;
+    }
+    $ret false;
+}
+# element `index` of the array that starts at `at`
+$fn:"dap_element"(&$list[uint8] d, uint64 at, uint64 index, &uint64 value) -> bool {
+    $var: uint64 i <- dap_skip_space(d, at);
+    $var: uint64 n <- d.len() as uint64;
+    $var: uint64 k <- 0;
+    $if (i >= n || d[i] != '[') { $ret false; }
+    i <- dap_skip_space(d, i + 1);
+    $while (i < n && d[i] != ']') {
+        $if (k == index) { *value <- i; $ret true; }
+        i <- dap_skip_space(d, dap_skip_value(d, i));
+        $if (i >= n || d[i] != ',') { $ret false; }
+        i <- dap_skip_space(d, i + 1);
+        k += 1;
+    }
+    $ret false;
+}
+$fn:"dap_uint"(&$list[uint8] d, uint64 at, &uint64 v) -> bool {
+    $var: uint64 i <- dap_skip_space(d, at);
+    $var: uint64 n <- 0;
+    $var: uint64 x <- 0;
+    $while (i < d.len() as uint64 && d[i] >= '0' && d[i] <= '9' && n < 18) { x <- x * 10 + (d[i] - '0') as uint64; i += 1; n += 1; }
+    $if (n == 0) { $ret false; }
+    *v <- x;
+    $ret true;
+}
+$fn:"dap_put"(&mut $list[uint8] o, str t) -> void { $var: uint64 i <- 0; $while (i < t.len) { o.push(t[i]); i += 1; } }
+$fn:"dap_hex"(uint8 v) -> uint8 { $if (v < 10) { $ret '0' + v; } $ret 'a' + v - 10; }
+# a JSON string literal
+$fn:"dap_quote"(&mut $list[uint8] o, &[uint8] t) -> void {
+    $var: uint64 i <- 0;
+    o.push(34);
+    $while (i < t.len()) {
+        $var: uint8 c <- t[i];
+        $if (c == 34 || c == 92) { o.push(92); o.push(c); }
+        $elif (c == 10) { dap_put(o, "\\n"); }
+        $elif (c < 32) { dap_put(o, "\\u00"); o.push(dap_hex(c / 16)); o.push(dap_hex(c % 16)); }
+        $else { o.push(c); }
+        i += 1;
+    }
+    o.push(34);
+}

@@ -1,0 +1,343 @@
+$lang: 6;
+# debug_adapter_server.vtra : debugpy's role for programs that mark their functions, lines and variables: a Debug Adapter Protocol server an editor attaches to.
+# It listens on 127.0.0.1 only.
+#   debug_adapter_listen(&mut a, "127.0.0.1:5678") / debug_adapter_wait_for_client(&mut a, timeout_ms)   or  debug_adapter_connect(&mut a, "host:port")
+#   debug_adapter_enter(&mut a, "func", "file", line), debug_adapter_line(&mut a, n), debug_adapter_var(&mut a, name, value), debug_adapter_exit(&mut a, value)
+#   debug_adapter_breakpoint(&mut a)  stop at the next line       debug_adapter_output(&mut a, text)       debug_adapter_close(&mut a)
+#   debug_adapter_dispatch(&mut a, command id, request JSON, &mut out)   the protocol without a socket
+$import: ./errors;
+$import: ./protocol;
+$import: ./json;
+$import: ../step_debug/session;
+$import: ../../../../../tools/tool_support/host_io::*;
+$import: ../../../../../tools/tool_support/host_net::*;
+$import: ../../../../../tools/tool_support/host_serve::*;
+
+$struct:DebugAdapter {
+    DebugSession s;
+    $list[uint8] inbuf;
+    $list[uint8] log_path;
+    $list[uint8] log;
+    int64 listener;
+    int64 fd;
+    uint64 port;
+    uint64 seq;
+    bool connected;
+    bool configured;
+    bool resume;
+    bool untraced;
+    bool stop_on_entry;
+    bool break_on_exception;
+    bool terminated;
+}
+
+$fn:"debug_adapter_log_to"(&mut DebugAdapter a, &[uint8] path) -> int64 { a.log_path <- debug_copy(path); $ret 0; }
+$fn:"debug_adapter_log"(&mut DebugAdapter a, str direction, &$list[uint8] message) -> void {
+    $if (a.log_path.len() == 0) { $ret; }
+    debug_put(&mut a.log, direction); debug_bytes(&mut a.log, message); a.log.push(10);
+    h_write_atomic(h_str_range(&a.log_path, 0, a.log_path.len() as uint64), &a.log, 384);
+}
+# frames a message and appends it to out
+$fn:"debug_adapter_message"(&mut DebugAdapter a, &$list[uint8] body, &mut $list[uint8] out) -> void {
+    $var: Arr[uint8:64] h;
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    debug_adapter_protocol_write_header(body.len() as uint64, h[0:64], &n);
+    $while (i < n) { out.push(h[i]); i += 1; }
+    debug_bytes(out, body);
+    debug_adapter_log(a, "send ", body);
+}
+$fn:"debug_adapter_event"(&mut DebugAdapter a, str name, &$list[uint8] body, &mut $list[uint8] out) -> void {
+    $var: $list[uint8] m <- [];
+    a.seq <- a.seq + 1;
+    dap_put(&mut m, "{\"seq\":"); debug_number(&mut m, a.seq); dap_put(&mut m, ",\"type\":\"event\",\"event\":\""); dap_put(&mut m, name); m.push(34);
+    $if (body.len() > 0) { dap_put(&mut m, ",\"body\":"); debug_bytes(&mut m, body); }
+    m.push('}');
+    debug_adapter_message(a, &m, out);
+}
+$fn:"debug_adapter_send"(&mut DebugAdapter a, &$list[uint8] data) -> void { $if (a.connected && data.len() > 0 && !hn_send(a.fd, data)) { a.connected <- false; } }
+# arguments.<key> of the request
+$fn:"debug_adapter_argument"(&$list[uint8] req, str key, &uint64 at) -> bool {
+    $var: uint64 args <- 0;
+    $if (!dap_member(req, 0, "arguments", &args)) { $ret false; }
+    $ret dap_member(req, args, key, at);
+}
+$fn:"debug_adapter_true"(&$list[uint8] req, str key) -> bool {
+    $var: uint64 at <- 0;
+    $ret debug_adapter_argument(req, key, &at) && req[at] == 't';
+}
+$fn:"debug_adapter_set_breakpoints"(&mut DebugAdapter a, &$list[uint8] req, &mut $list[uint8] body) -> bool {
+    $var: uint64 src <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 list <- 0;
+    $var: uint64 one <- 0;
+    $var: uint64 line <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 id <- 0;
+    $var: $list[uint8] path <- [];
+    $if (!debug_adapter_argument(req, "source", &src) || !dap_member(req, src, "path", &at) || !dap_string(req, at, &mut path)) { $ret false; }
+    $while (i < a.s.b_line.len()) { $if (debug_same(&a.s.b_file[i], path[0:path.len()])) { a.s.b_line[i] <- 0; } i += 1; }
+    dap_put(body, "{\"breakpoints\":[");
+    i <- 0;
+    $if (debug_adapter_argument(req, "breakpoints", &list)) {
+        $while (dap_element(req, list, i, &one)) {
+            $if (!dap_member(req, one, "line", &at) || !dap_uint(req, at, &line)) { $ret false; }
+            $var: $list[uint8] cond <- [];
+            $if (dap_member(req, one, "condition", &at)) { dap_string(req, at, &mut cond); }
+            id <- debug_add_breakpoint(&mut a.s, path[0:path.len()], line, cond[0:cond.len()], false);
+            $if (i > 0) { body.push(','); }
+            dap_put(body, "{\"verified\":true,\"id\":"); debug_number(body, id); dap_put(body, ",\"line\":"); debug_number(body, line); body.push('}');
+            i += 1;
+        }
+    }
+    dap_put(body, "]}");
+    $ret true;
+}
+# the frame a frameId or variablesReference names (1 is the outermost)
+$fn:"debug_adapter_frame"(&mut DebugAdapter a, &$list[uint8] req, str key, &uint64 frame) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 v <- 0;
+    $var: uint64 n <- debug_depth(&a.s);
+    $if (!debug_adapter_argument(req, key, &at)) { $if (n == 0) { $ret false; } *frame <- n - 1; $ret true; }
+    $if (!dap_uint(req, at, &v) || v == 0 || v > n) { $ret false; }
+    *frame <- v - 1;
+    $ret true;
+}
+$fn:"debug_adapter_stack_trace"(&mut DebugAdapter a, &mut $list[uint8] body) -> void {
+    $var: uint64 n <- debug_depth(&a.s);
+    $var: uint64 i <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 slash <- 0;
+    $var: uint64 k <- 0;
+    dap_put(body, "{\"stackFrames\":[");
+    $while (i < n) {
+        f <- n - 1 - i;
+        $if (i > 0) { body.push(','); }
+        dap_put(body, "{\"id\":"); debug_number(body, f + 1); dap_put(body, ",\"name\":"); dap_quote(body, a.s.stack.func[f][0:a.s.stack.func[f].len()]);
+        slash <- 0; k <- 0;
+        $while (k < a.s.stack.file[f].len() as uint64) { $if (a.s.stack.file[f][k] == '/') { slash <- k + 1; } k += 1; }
+        dap_put(body, ",\"source\":{\"name\":"); dap_quote(body, a.s.stack.file[f][slash:a.s.stack.file[f].len()]);
+        dap_put(body, ",\"path\":"); dap_quote(body, a.s.stack.file[f][0:a.s.stack.file[f].len()]);
+        dap_put(body, "},\"line\":"); debug_number(body, a.s.stack.line[f]); dap_put(body, ",\"column\":1}");
+        i += 1;
+    }
+    dap_put(body, "],\"totalFrames\":"); debug_number(body, n); body.push('}');
+}
+$fn:"debug_adapter_type"(&[uint8] v) -> str {
+    $if (debug_is_number(v)) { $ret "int"; }
+    $var: $list[uint8] t <- debug_copy(v);
+    $if (debug_same(&t, "True") || debug_same(&t, "False")) { $ret "bool"; }
+    $ret "str";
+}
+$fn:"debug_adapter_variables"(&mut DebugAdapter a, uint64 f, &mut $list[uint8] body) -> void {
+    $var: uint64 i <- a.s.stack.vstart[f];
+    $var: uint64 end <- a.s.stack.name.len() as uint64;
+    $var: bool first <- true;
+    $if (f + 1 < debug_depth(&a.s)) { end <- a.s.stack.vstart[f + 1]; }
+    dap_put(body, "{\"variables\":[");
+    $while (i < end) {
+        $if (!first) { body.push(','); }
+        first <- false;
+        dap_put(body, "{\"name\":"); dap_quote(body, a.s.stack.name[i][0:a.s.stack.name[i].len()]);
+        dap_put(body, ",\"value\":"); dap_quote(body, a.s.stack.value[i][0:a.s.stack.value[i].len()]);
+        dap_put(body, ",\"type\":\""); dap_put(body, debug_adapter_type(a.s.stack.value[i][0:a.s.stack.value[i].len()]));
+        dap_put(body, "\",\"variablesReference\":0}");
+        i += 1;
+    }
+    dap_put(body, "]}");
+}
+# answers one request: the response, and any event it causes, are appended to out
+$fn:"debug_adapter_dispatch"(&mut DebugAdapter a, uint64 command, &$list[uint8] req, &mut $list[uint8] out) -> int64 {
+    $var: $list[uint8] body <- [];
+    $var: $list[uint8] name <- [];
+    $var: $list[uint8] m <- [];
+    $var: $list[uint8] none <- [];
+    $var: uint64 at <- 0;
+    $var: uint64 request <- 0;
+    $var: uint64 f <- 0;
+    $var: uint64 i <- 0;
+    $var: bool ok <- true;
+    $if (dap_member(req, 0, "seq", &at)) { dap_uint(req, at, &request); }
+    $if (dap_member(req, 0, "command", &at)) { dap_string(req, at, &mut name); }
+    $if (command == 1) { dap_put(&mut body, "{\"supportsConfigurationDoneRequest\":true,\"supportsConditionalBreakpoints\":true,\"supportsSetVariable\":true,\"supportsEvaluateForHovers\":true,\"exceptionBreakpointFilters\":[{\"filter\":\"uncaught\",\"label\":\"Uncaught\"}]}"); }
+    $elif (command == 2 || command == 3) { $if (debug_adapter_true(req, "stopOnEntry")) { a.stop_on_entry <- true; } }
+    $elif (command == 4) { ok <- debug_adapter_set_breakpoints(a, req, &mut body); }
+    $elif (command == 5) { a.configured <- true; $if (a.stop_on_entry) { a.s.mode <- 1; } }
+    $elif (command == 6) { dap_put(&mut body, "{\"threads\":[{\"id\":1,\"name\":\"main\"}]}"); }
+    $elif (command == 7) { debug_adapter_stack_trace(a, &mut body); }
+    $elif (command == 8) {
+        ok <- debug_adapter_frame(a, req, "frameId", &f);
+        $if (ok) { dap_put(&mut body, "{\"scopes\":[{\"name\":\"Locals\",\"expensive\":false,\"variablesReference\":"); debug_number(&mut body, f + 1); dap_put(&mut body, "}]}"); }
+    }
+    $elif (command == 9) { ok <- debug_adapter_frame(a, req, "variablesReference", &f); $if (ok) { debug_adapter_variables(a, f, &mut body); } }
+    $elif (command == 10) { a.s.mode <- 0; a.resume <- true; dap_put(&mut body, "{\"allThreadsContinued\":true}"); }
+    $elif (command == 11) { a.s.mode <- 2; a.s.mode_depth <- debug_depth(&a.s); a.resume <- true; }
+    $elif (command == 12) { a.s.mode <- 1; a.resume <- true; }
+    $elif (command == 13) { a.s.mode <- 3; a.s.mode_depth <- debug_depth(&a.s); a.resume <- true; }
+    $elif (command == 14) { a.s.mode <- 1; }
+    $elif (command == 15) {
+        $var: $list[uint8] expr <- [];
+        $var: $list[uint8] val <- [];
+        ok <- debug_adapter_frame(a, req, "frameId", &f) && debug_adapter_argument(req, "expression", &at) && dap_string(req, at, &mut expr);
+        $if (ok) { ok <- debug_evaluate(&a.s.stack, f, expr[0:expr.len()], &mut val); }
+        $if (ok) { dap_put(&mut body, "{\"result\":"); dap_quote(&mut body, val[0:val.len()]); dap_put(&mut body, ",\"variablesReference\":0}"); }
+    }
+    $elif (command == 16 || command == 17) {
+        a.resume <- true; a.terminated <- true; a.s.mode <- 0;
+        $while (i < a.s.b_line.len()) { a.s.b_line[i] <- 0; i += 1; }
+    }
+    $elif (command == 18) {
+        a.break_on_exception <- false;
+        $if (debug_adapter_argument(req, "filters", &at)) {
+            $var: uint64 one <- 0;
+            $while (dap_element(req, at, i, &one)) { $var: $list[uint8] t <- []; dap_string(req, one, &mut t); $if (debug_same(&t, "uncaught")) { a.break_on_exception <- true; } i += 1; }
+        }
+    }
+    $elif (command == 19) {
+        $var: uint64 src <- 0;
+        $var: $list[uint8] path <- [];
+        $var: $list[uint8] data <- [];
+        ok <- debug_adapter_argument(req, "source", &src) && dap_member(req, src, "path", &at) && dap_string(req, at, &mut path) && path.len() > 0;
+        # only files of the frames on the stack are served
+        $var: bool known <- false;
+        $while (ok && i < a.s.stack.file.len()) { $if (debug_same(&a.s.stack.file[i], path[0:path.len()])) { known <- true; } i += 1; }
+        ok <- ok && known;
+        $if (ok) { ok <- h_read_file_follow(h_str_range(&path, 0, path.len() as uint64), 16777216, &mut data) >= 0; }
+        $if (ok) { dap_put(&mut body, "{\"content\":"); dap_quote(&mut body, data[0:data.len()]); body.push('}'); }
+    }
+    $elif (command == 20) {
+        $var: $list[uint8] var_name <- [];
+        $var: $list[uint8] val <- [];
+        ok <- debug_adapter_frame(a, req, "variablesReference", &f) && debug_adapter_argument(req, "name", &at) && dap_string(req, at, &mut var_name)
+              && debug_adapter_argument(req, "value", &at) && dap_string(req, at, &mut val);
+        $if (ok) { ok <- debug_assign(&mut a.s, f, var_name[0:var_name.len()], val[0:val.len()]); }
+        $if (ok) { dap_put(&mut body, "{\"value\":"); dap_quote(&mut body, val[0:val.len()]); body.push('}'); }
+    }
+    $else { ok <- false; }
+    a.seq <- a.seq + 1;
+    dap_put(&mut m, "{\"seq\":"); debug_number(&mut m, a.seq); dap_put(&mut m, ",\"type\":\"response\",\"request_seq\":"); debug_number(&mut m, request);
+    dap_put(&mut m, ",\"command\":"); dap_quote(&mut m, name[0:name.len()]);
+    $if (ok) { dap_put(&mut m, ",\"success\":true"); $if (body.len() > 0) { dap_put(&mut m, ",\"body\":"); debug_bytes(&mut m, &body); } }
+    $else { dap_put(&mut m, ",\"success\":false,\"message\":\"request could not be handled\""); }
+    m.push('}');
+    debug_adapter_message(a, &m, out);
+    $if (command == 1) { debug_adapter_event(a, "initialized", &none, out); }
+    $if (!ok && command == 0) { $ret ERR_DEBUG_ADAPTER_UNKNOWN_COMMAND; }
+    $ret 0;
+}
+# reads one message and answers it; false when the client is gone or sent something that is not the protocol
+$fn:"debug_adapter_serve_one"(&mut DebugAdapter a) -> bool {
+    $var: uint64 len <- 0;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: $list[uint8] req <- [];
+    $var: $list[uint8] rest <- [];
+    $var: $list[uint8] out <- [];
+    $var: $list[uint8] name <- [];
+    $loop {
+        $var: int64 st <- debug_adapter_protocol_parse_header(a.inbuf[0:a.inbuf.len()], &len, &at);
+        $if (st == 0 && len <= a.inbuf.len() as uint64 - at) { $break; }
+        $if (st != 0 && st != ERR_DEBUG_ADAPTER_NEED_MORE) { $ret false; }
+        $if (hn_recv(a.fd, &mut a.inbuf, 65536, 600000) <= 0) { $ret false; }
+    }
+    i <- at; $while (i < at + len) { req.push(a.inbuf[i]); i += 1; }
+    $while (i < a.inbuf.len() as uint64) { rest.push(a.inbuf[i]); i += 1; }
+    a.inbuf <- rest;
+    debug_adapter_log(a, "recv ", &req);
+    $if (dap_member(&req, 0, "command", &at)) { dap_string(&req, at, &mut name); }
+    debug_adapter_dispatch(a, debug_adapter_protocol_command_id(name[0:name.len()]), &req, &mut out);
+    debug_adapter_send(a, &out);
+    $ret a.connected;
+}
+$fn:"debug_adapter_configuration"(&mut DebugAdapter a) -> int64 {
+    a.connected <- true; a.terminated <- false;
+    $while (!a.configured && !a.terminated) { $if (!debug_adapter_serve_one(a)) { a.connected <- false; $ret ERR_DEBUG_ADAPTER_NO_TRANSPORT; } }
+    $ret 0;
+}
+$fn:"debug_adapter_listen"(&mut DebugAdapter a, &[uint8] endpoint) -> int64 {
+    $var: uint64 port <- 0;
+    $var: uint64 i <- endpoint.len();
+    # "host:0" asks for any free port
+    $if (i >= 2 && endpoint[i - 1] == '0' && endpoint[i - 2] == ':') { port <- 0; }
+    $elif (debug_adapter_protocol_parse_port(endpoint, &port) != 0) { $ret ERR_DEBUG_ADAPTER_BAD_PORT; }
+    a.listener <- hs_listen(port as int64, &a.port);
+    $if (a.listener < 0) { $ret ERR_DEBUG_ADAPTER_NO_TRANSPORT; }
+    $ret 0;
+}
+$fn:"debug_adapter_wait_for_client"(&mut DebugAdapter a, uint64 timeout_ms) -> int64 {
+    a.fd <- hs_accept(a.listener, timeout_ms as int64);
+    $if (a.fd < 0) { $ret ERR_DEBUG_ADAPTER_NO_TRANSPORT; }
+    $ret debug_adapter_configuration(a);
+}
+$fn:"debug_adapter_connect"(&mut DebugAdapter a, &[uint8] endpoint) -> int64 {
+    $var: uint64 port <- 0;
+    $var: uint64 colon <- endpoint.len();
+    $var: $list[uint8] e <- debug_copy(endpoint);
+    $if (debug_adapter_protocol_parse_port(endpoint, &port) != 0) { $ret ERR_DEBUG_ADAPTER_BAD_PORT; }
+    $while (colon > 0 && endpoint[colon - 1] != ':') { colon -= 1; }
+    $if (colon > 0) { colon -= 1; }
+    a.fd <- hn_connect(h_str_range(&e, 0, colon), port as int64, 5000);
+    $if (a.fd < 0) { $ret ERR_DEBUG_ADAPTER_NO_TRANSPORT; }
+    $ret debug_adapter_configuration(a);
+}
+$fn:"debug_adapter_is_client_connected"(&DebugAdapter a) -> bool { $ret a.connected && !a.terminated; }
+$fn:"debug_adapter_breakpoint"(&mut DebugAdapter a) -> void { a.s.mode <- 1; }
+$fn:"debug_adapter_trace_this_thread"(&mut DebugAdapter a, bool enabled) -> void { a.untraced <- !enabled; }
+# "stopOnEntry" = "true" | "false"; "breakOnException" = "true" | "false"
+$fn:"debug_adapter_configure"(&mut DebugAdapter a, &[uint8] key, &[uint8] value) -> int64 {
+    $var: $list[uint8] k <- debug_copy(key);
+    $var: $list[uint8] v <- debug_copy(value);
+    $var: bool on <- debug_same(&v, "true");
+    $if (!on && !debug_same(&v, "false")) { $ret ERR_DEBUG_ADAPTER_BAD_HEADER; }
+    $if (debug_same(&k, "stopOnEntry")) { a.stop_on_entry <- on; $if (on && a.configured) { a.s.mode <- 1; } }
+    $elif (debug_same(&k, "breakOnException")) { a.break_on_exception <- on; }
+    $else { $ret ERR_DEBUG_ADAPTER_UNKNOWN_COMMAND; }
+    $ret 0;
+}
+# sends "stopped" and answers requests until one resumes the program
+$fn:"debug_adapter_stopped"(&mut DebugAdapter a, str reason, &[uint8] text) -> void {
+    $var: $list[uint8] body <- [];
+    $var: $list[uint8] out <- [];
+    dap_put(&mut body, "{\"reason\":\""); dap_put(&mut body, reason); dap_put(&mut body, "\",\"threadId\":1,\"allThreadsStopped\":true");
+    $if (text.len() > 0) { dap_put(&mut body, ",\"text\":"); dap_quote(&mut body, text); }
+    body.push('}');
+    a.s.mode <- 0; a.resume <- false;
+    debug_adapter_event(a, "stopped", &body, &mut out);
+    debug_adapter_send(a, &out);
+    $while (!a.resume && a.connected) { $if (!debug_adapter_serve_one(a)) { a.connected <- false; } }
+}
+$fn:"debug_adapter_enter"(&mut DebugAdapter a, &[uint8] func, &[uint8] file, uint64 first) -> void { debug_enter(&mut a.s, func, file, first); }
+$fn:"debug_adapter_var"(&mut DebugAdapter a, &[uint8] name, &[uint8] value) -> void { debug_var(&mut a.s, name, value); }
+$fn:"debug_adapter_exit"(&mut DebugAdapter a) -> void { debug_pop(&mut a.s); }
+# 1 after the client asked to terminate or disconnect
+$fn:"debug_adapter_line"(&mut DebugAdapter a, uint64 line) -> int64 {
+    $var: uint64 hit <- 0;
+    $if (!a.connected || a.terminated || a.untraced) { $if (a.terminated) { $ret 1; } $ret 0; }
+    $var: uint64 why <- debug_check(&mut a.s, line, &hit);
+    $if (why == DEBUG_STOP_BREAKPOINT) { debug_adapter_stopped(a, "breakpoint", ""); }
+    $elif (why == DEBUG_STOP_STEP) { debug_adapter_stopped(a, "step", ""); }
+    $if (a.terminated) { $ret 1; }
+    $ret 0;
+}
+$fn:"debug_adapter_exception"(&mut DebugAdapter a, &[uint8] message) -> void {
+    a.s.exception <- debug_copy(message);
+    $if (a.connected && !a.terminated && a.break_on_exception) { debug_adapter_stopped(a, "exception", message); }
+}
+$fn:"debug_adapter_output"(&mut DebugAdapter a, &[uint8] text) -> void {
+    $var: $list[uint8] body <- [];
+    $var: $list[uint8] out <- [];
+    dap_put(&mut body, "{\"category\":\"stdout\",\"output\":"); dap_quote(&mut body, text); body.push('}');
+    debug_adapter_event(a, "output", &body, &mut out);
+    debug_adapter_send(a, &out);
+}
+$fn:"debug_adapter_close"(&mut DebugAdapter a) -> void {
+    $var: $list[uint8] none <- [];
+    $var: $list[uint8] out <- [];
+    $if (a.connected) {
+        debug_adapter_event(a, "terminated", &none, &mut out);
+        debug_adapter_send(a, &out);
+        hs_close(a.fd);
+    }
+    $if (a.listener > 0) { hs_close(a.listener); }
+    a.connected <- false; a.listener <- 0;
+}
