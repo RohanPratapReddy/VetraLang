@@ -1,0 +1,45 @@
+$lang: 6;
+# syntax_highlight_cli_test.vtra : a filter around syntax_highlight for the differential test (data/syntax_highlight_diff.py). SH_MODE: lex (one line "type start end" per token), highlight (SH_FORMAT null|html|terminal256, SH_STYLE), guess (the lexer id guessed). SH_LANG names the lexer.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/devtools/editor_support/syntax_highlight/vpi;
+$import: ../../../vetra/vdk/vre/vlib/_base/stdio/direct;
+$buf[uint8:262144] input_text;
+$buf[uint8:1048576] output_text;
+$fn: env_text(name: str, out: &[uint8]) -> uint64 {
+    $var: uint64 n <- 0;
+    $if (!tty_env_value(name, out, &n)) { $ret 0; }
+    $ret n;
+}
+$fn: main() -> int32 {
+    $var: Arr[uint8:32] mode;
+    $var: Arr[uint8:32] lang;
+    $var: Arr[uint8:32] fmt;
+    $var: Arr[uint8:32] style;
+    $var: uint64 mn <- env_text("SH_MODE", mode[0:32]);
+    $var: uint64 ln <- env_text("SH_LANG", lang[0:32]);
+    $var: uint64 fnn <- env_text("SH_FORMAT", fmt[0:32]);
+    $var: uint64 sn <- env_text("SH_STYLE", style[0:32]);
+    $var: uint64 len <- 0;
+    $var: uint64 lexer <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    io_read_all_stdin(input_text[0:262144], &len);
+    $if (ln > 0) {
+        st <- syntax_highlight_get_lexer_by_name(lang[0:ln], &lexer);
+        $if (st != 0) { io_print("error="); io_print_i64(st); io_print("\n"); $ret 0; }
+    } $else { syntax_highlight_guess_lexer(input_text[0:len], &lexer); }
+    $if (mn == 5 && mode[0] == 'g') { io_print_u64(lexer); io_flush(); $ret 0; }
+    $if (mn == 3 && mode[0] == 'l') {
+        $var: $list[uint64] ty <- [];
+        $var: $list[uint64] sa <- [];
+        $var: $list[uint64] en <- [];
+        $var: uint64 k <- 0;
+        st <- syntax_highlight_lex(input_text[0:len], lexer, &mut ty, &mut sa, &mut en);
+        $while (k < ty.len()) { io_print_u64(ty[k]); io_print(" "); io_print_u64(sa[k]); io_print(" "); io_print_u64(en[k]); io_print("\n"); k += 1; }
+    } $else {
+        st <- syntax_highlight_highlight(input_text[0:len], lexer, fmt[0:fnn], style[0:sn], output_text[0:1048576], &n);
+        $if (st != 0) { io_print("error="); io_print_i64(st); io_print("\n"); $ret 0; }
+        io_write_stream(1, output_text[0:n]);
+    }
+    io_flush();
+    $ret 0;
+}

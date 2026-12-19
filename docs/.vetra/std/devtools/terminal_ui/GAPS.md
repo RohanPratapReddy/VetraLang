@@ -25,7 +25,7 @@ Status values: `built`, `subset`, `stub`, `out-of-scope`. Tests: `tests/stdlib/t
 | markup (`[bold red]..[/]`) | built | closing by name, `\\[` escapes, unknown styles ignored, downgrade to 256/16 identical to rich |
 | `Text`, `Span`, `Segment`, `Style` objects, `Theme`, `Highlighter` | out-of-scope | object model; the output layer is the SGR builders |
 | `Table`, `Panel`, `Columns`, `Tree`, `Layout` | subset | `Panel` (title, rounded box, identical to rich on plain text), `Table`; no `Columns`, `Tree`, `Layout`; panels do not word-wrap or carry styles across lines |
-| `Syntax` (pygments) | stub | `terminal_render_syntax_highlight` removed until the lexers in editor_support/syntax_highlight exist |
+| `Syntax` (pygments) | subset | `terminal_render_syntax_highlight(code, lexer, out, &n)`: the lexers of editor_support/syntax_highlight with rich's default theme (monokai) in the console colour system; no line numbers, no word wrap, no background |
 | `Markdown` | out-of-scope | markdown parser module |
 | `Progress`, `track`, `Live` | subset | `progress_track/advance/stop`, `live_update/stop`; redraw with CR on a terminal, final line otherwise; no spinner |
 | `RichHandler` (logging) | out-of-scope | logging module |

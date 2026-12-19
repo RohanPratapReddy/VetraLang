@@ -1,0 +1,214 @@
+$lang: 6;
+# syntax_highlight_highlight.vtra : styles and formatters over the tokens of lexers.vtra: highlight (null, html, terminal256), get_style_by_name, cmdline_main.
+#   The style tables hold, for each of the 63 token ids, the resolved colour (rrggbb or xxxxxx for none) and a flag digit (1 bold, 2 italic, 4 underline) of the Pygments styles default, monokai and friendly (2.19.2).
+$import: ./errors;
+$import: ./tokens;
+$import: ./format;
+$import: ./lexers;
+$import: ../../../../_base/stdio/direct;
+
+$fn:"sh_style_default"() -> str { $ret "xxxxxx0xxxxxx0bbbbbb0xxxxxx0xxxxxx0xxxxxx000800010080001008000100800010080001B000400xxxxxx000800000000FF18800000AA22FF0CB3F3810000FF00000FF1008000119177C0xxxxxx0BA21210BA21212AA5D1F1A45A771BA21210BA2121066666606666660666666066666606666660AA22FF1xxxxxx03D7B7B23D7B7B23D7B7B29C650003D7B7B23D7B7B2xxxxxx0A000000xxxxxx2E4000000000801008400071717100000801xxxxxx180008010044DD068782203D7B7B20080000BA2121066666606666660BA2121019177C00000FF0BA21210"; }
+$fn:"sh_style_monokai"() -> str { $ret "f8f8f20f8f8f20f8f8f20f8f8f20ed007e0f8f8f2066d9ef066d9ef066d9ef0ff4689066d9ef066d9ef0f8f8f20f8f8f20a6e22e066d9ef0a6e22e0a6e22e0a6e22e0f8f8f20ff46890f8f8f20ae81ff0e6db740e6db740ae81ff0e6db740e6db740e6db740ae81ff0ae81ff0ae81ff0ae81ff0ff46890ff46890f8f8f20959077095907709590770959077095907709590770f8f8f20ff46890f8f8f22f8f8f20f8f8f20a6e22e066d9ef0ff46891f8f8f219590770f8f8f20a6e22e09590770f8f8f20e6db740ae81ff0ae81ff0e6db740f8f8f20a6e22e0e6db740"; }
+$fn:"sh_style_friendly"() -> str { $ret "xxxxxx0xxxxxx0bbbbbb0xxxxxx0xxxxxx0xxxxxx0007020100702010070201007020100702019020000xxxxxx000702000e84b5160add505555551007020006287e00e84b510628731bb60d50xxxxxx04070a004070a024070a0170a0d024070a004070a0040a070040a070040a070040a070066666600070201xxxxxx060a0b0260a0b0260a0b02007020060a0b0260a0b00xxxxxx0A000000xxxxxx2FF00000000080100A00008888880c65d091xxxxxx180008010044DD04070a0060a0b0200702004070a0040a070040a07004070a00bb60d5006287e04070a00"; }
+
+# style ids: 1 default, 2 monokai, 3 friendly
+$fn:"syntax_highlight_get_style_by_name"(&[uint8] name, &uint64 style_id) -> int64 {
+    *style_id <- 0;
+    $if (sh_word_is(name, 0, name.len(), "default")) { *style_id <- 1; $ret 0; }
+    $if (sh_word_is(name, 0, name.len(), "monokai")) { *style_id <- 2; $ret 0; }
+    $if (sh_word_is(name, 0, name.len(), "friendly")) { *style_id <- 3; $ret 0; }
+    $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_NAME;
+}
+$fn:"sh_hexval"(uint64 c) -> uint64 {
+    $if (c >= '0' && c <= '9') { $ret c - '0'; }
+    $if (c >= 'a' && c <= 'f') { $ret c - 'a' + 10; }
+    $ret c - 'A' + 10;
+}
+# the colour (0xRRGGBB, with has set) and the flags of token t in a style
+$fn:"sh_style_of"(uint64 style, uint64 t, &bool has, &uint64 rgb, &uint64 flags) -> void {
+    $var: str tab <- sh_style_default();
+    $var: uint64 p <- t * 7;
+    $var: uint64 k <- 0;
+    $var: uint64 v <- 0;
+    $if (style == 2) { tab <- sh_style_monokai(); }
+    $if (style == 3) { tab <- sh_style_friendly(); }
+    *has <- tab[p] != 'x';
+    $while (k < 6 && *has) { v <- v * 16 + sh_hexval(tab[p + k] as uint64); k += 1; }
+    *rgb <- v;
+    *flags <- (tab[p + 6] - '0') as uint64;
+}
+$fn:"sh_nl"(&SyntaxHighlightOut w) -> void { syntax_highlight_put(w, 10); }
+# terminal256: each token is written with its colour start, text and reset; a line feed ends the colour, as Pygments does
+$fn:"sh_term_token"(&SyntaxHighlightOut w, &[uint8] code, uint64 s, uint64 e, uint64 style, uint64 t) -> void {
+    $var: bool has <- false;
+    $var: uint64 rgb <- 0;
+    $var: uint64 flags <- 0;
+    $var: uint64 a <- s;
+    $var: uint64 k <- s;
+    sh_style_of(style, t, &has, &rgb, &flags);
+    $while (k <= e) {
+        $if (k == e || code[k] == 10) {
+            $if (k > a) {
+                $if (has || flags != 0) {
+                    syntax_highlight_put(w, 27); syntax_highlight_raw(w, "[");
+                    $var: bool first <- true;
+                    $if (has) { syntax_highlight_raw(w, "38;5;"); syntax_highlight_dec(w, syntax_highlight_closest_256((rgb >&s 16) & 255, (rgb >&s 8) & 255, rgb & 255)); first <- false; }
+                    $if ((flags & 1) != 0) { $if (!first) { syntax_highlight_put(w, ';'); } syntax_highlight_raw(w, "01"); first <- false; }
+                    $if ((flags & 4) != 0) { $if (!first) { syntax_highlight_put(w, ';'); } syntax_highlight_raw(w, "04"); first <- false; }
+                    $if ((flags & 2) != 0) { $if (!first) { syntax_highlight_put(w, ';'); } syntax_highlight_raw(w, "03"); first <- false; }
+                    syntax_highlight_put(w, 'm');
+                }
+                $var: uint64 j <- a;
+                $while (j < k) { syntax_highlight_put(w, code[j] as uint64); j += 1; }
+                $if (has || flags != 0) {
+                    syntax_highlight_put(w, 27); syntax_highlight_raw(w, "[");
+                    $if (has) { syntax_highlight_raw(w, "39"); }
+                    $if (flags != 0) { $if (has) { syntax_highlight_put(w, ';'); } syntax_highlight_raw(w, "00"); }
+                    syntax_highlight_put(w, 'm');
+                }
+            }
+            $if (k < e) { syntax_highlight_put(w, 10); }
+            a <- k + 1;
+        }
+        k += 1;
+    }
+}
+$fn:"sh_html_put"(&SyntaxHighlightOut w, uint64 c) -> void {
+    $switch (c) {
+        $case 38: { syntax_highlight_raw(w, "&amp;"); }
+        $case 60: { syntax_highlight_raw(w, "&lt;"); }
+        $case 62: { syntax_highlight_raw(w, "&gt;"); }
+        $case 34: { syntax_highlight_raw(w, "&quot;"); }
+        $case 39: { syntax_highlight_raw(w, "&#39;"); }
+        else: { syntax_highlight_put(w, c); }
+    }
+}
+# the CSS class of a token (HtmlFormatter without classprefix): the short name, none for Token and Text
+$fn:"sh_html_open"(&SyntaxHighlightOut w, uint64 t) -> bool {
+    $var: Arr[uint8:4] sn;
+    $var: uint64 n <- 0;
+    $var: uint64 k <- 0;
+    syntax_highlight_token_short(t, sn[0:4], &n);
+    $if (n == 0) { $ret false; }
+    syntax_highlight_raw(w, "<span class=\"");
+    $while (k < n) { syntax_highlight_put(w, sn[k] as uint64); k += 1; }
+    syntax_highlight_raw(w, "\">");
+    $ret true;
+}
+$fn:"sh_html_class_same"(uint64 a, uint64 b) -> bool {
+    $var: Arr[uint8:4] x;
+    $var: Arr[uint8:4] y;
+    $var: uint64 n <- 0;
+    $var: uint64 m <- 0;
+    $var: uint64 k <- 0;
+    syntax_highlight_token_short(a, x[0:4], &n);
+    syntax_highlight_token_short(b, y[0:4], &m);
+    $if (n != m) { $ret false; }
+    $while (k < n) { $if (x[k] != y[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+$fn:"sh_html"(&SyntaxHighlightOut w, &[uint8] code, &$list[uint64] ty, &$list[uint64] sa, &$list[uint64] en) -> void {
+    $var: uint64 k <- 0;
+    $var: bool open <- false;
+    $var: uint64 cur <- 0;
+    $var: uint64 j <- 0;
+    $while (k < ty.len()) {
+        j <- sa[k];
+        $while (j < en[k]) {
+            $if (code[j] == 10) {
+                $if (open) { syntax_highlight_raw(w, "</span>"); open <- false; }
+                syntax_highlight_put(w, 10);
+                j += 1;
+            } $else {
+                $if (open && !sh_html_class_same(cur, ty[k])) { syntax_highlight_raw(w, "</span>"); open <- false; }
+                $if (!open) { open <- sh_html_open(w, ty[k]); cur <- ty[k]; }
+                sh_html_put(w, code[j] as uint64);
+                j += 1;
+            }
+        }
+        k += 1;
+    }
+    $if (open) { syntax_highlight_raw(w, "</span>"); }
+}
+# highlight code with a lexer id, a formatter (null, html, terminal256) and a style (empty: default); the text is written to out
+$fn:"syntax_highlight_highlight"(&[uint8] code, uint64 lexer_id, &[uint8] formatter, &[uint8] style, &[uint8] out, &uint64 wrote) -> int64 {
+    $var: $list[uint64] ty <- [];
+    $var: $list[uint64] sa <- [];
+    $var: $list[uint64] en <- [];
+    $var: SyntaxHighlightOut w;
+    $var: uint64 sid <- 1;
+    $var: int64 st <- 0;
+    $var: uint64 k <- 0;
+    w.out <- out; w.pos <- 0; w.failed <- 0;
+    *wrote <- 0;
+    $if (style.len() > 0) { st <- syntax_highlight_get_style_by_name(style, &sid); $if (st != 0) { $ret st; } }
+    st <- syntax_highlight_lex(code, lexer_id, &mut ty, &mut sa, &mut en);
+    $if (st != 0) { $ret st; }
+    $if (sh_word_is(formatter, 0, formatter.len(), "null") || sh_word_is(formatter, 0, formatter.len(), "text")) {
+        $while (k < code.len()) { syntax_highlight_put(&w, code[k] as uint64); k += 1; }
+    } $elif (sh_word_is(formatter, 0, formatter.len(), "html")) {
+        sh_html(&w, code, &ty, &sa, &en);
+    } $elif (sh_word_is(formatter, 0, formatter.len(), "terminal256")) {
+        $while (k < ty.len()) { sh_term_token(&w, code, sa[k], en[k], sid, ty[k]); k += 1; }
+    } $else { $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_NAME; }
+    *wrote <- w.pos;
+    $if (w.failed != 0) { $ret ERR_SYNTAX_HIGHLIGHT_BUFFER_TOO_SMALL; }
+    $ret 0;
+}
+
+# ---- command line (pygmentize): -l LEXER | -g (guess) | -N FILE (lexer for a file name), -f FORMATTER (null, html, terminal256), -O style=NAME, -L (list), -V, -h; the text comes from standard input and the result goes to standard output.
+# argv_joined holds the arguments separated by one space.
+$buf[uint8:1048576] sh_cli_in;
+$buf[uint8:4194304] sh_cli_out;
+$fn:"sh_cli_arg"(&[uint8] argv, uint64 from, &uint64 s, &uint64 e) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i < argv.len() && argv[i] == 32) { i += 1; }
+    *s <- i;
+    $while (i < argv.len() && argv[i] != 32) { i += 1; }
+    *e <- i;
+    $ret i;
+}
+$fn:"syntax_highlight_cmdline_main"(&[uint8] argv_joined) -> int64 {
+    $var: uint64 pos <- 0;
+    $var: uint64 s <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 lexer <- 0;
+    $var: bool have_lexer <- false;
+    $var: bool guess <- false;
+    $var: uint64 fmt_s <- 0;
+    $var: uint64 fmt_e <- 0;
+    $var: uint64 sty_s <- 0;
+    $var: uint64 sty_e <- 0;
+    $var: uint64 len <- 0;
+    $var: uint64 n <- 0;
+    $var: int64 st <- 0;
+    $var: uint64 ls <- 0;
+    $var: uint64 le <- 0;
+    $var: uint64 ns <- 0;
+    $var: uint64 ne <- 0;
+    $while (pos < argv_joined.len()) {
+        pos <- sh_cli_arg(argv_joined, pos, &s, &e);
+        $if (e == s) { $break; }
+        $if (sh_word_is(argv_joined, s, e, "-V")) { io_print("syntax_highlight 1.0 (Pygments 2.19.2 compatible token model)\n"); io_flush(); $ret 0; }
+        $if (sh_word_is(argv_joined, s, e, "-h")) { io_print("usage: pygmentize [-l lexer | -g | -N filename] [-f null|html|terminal256] [-O style=name] [-L]\n"); io_flush(); $ret 0; }
+        $if (sh_word_is(argv_joined, s, e, "-L")) { io_print("lexers: python (py) c (h) json bash (sh shell zsh) ini (cfg) vetra (vtra) text\nformatters: null html terminal256\nstyles: default monokai friendly\n"); io_flush(); $ret 0; }
+        $if (sh_word_is(argv_joined, s, e, "-g")) { guess <- true; }
+        $elif (sh_word_is(argv_joined, s, e, "-l")) { pos <- sh_cli_arg(argv_joined, pos, &ls, &le); st <- syntax_highlight_get_lexer_by_name(argv_joined[ls:le], &lexer); $if (st != 0) { $ret st; } have_lexer <- true; }
+        $elif (sh_word_is(argv_joined, s, e, "-N")) { pos <- sh_cli_arg(argv_joined, pos, &ns, &ne); st <- syntax_highlight_lexer_for_filename(argv_joined[ns:ne], &lexer); $if (st != 0) { lexer <- 0; } have_lexer <- true; }
+        $elif (sh_word_is(argv_joined, s, e, "-f")) { pos <- sh_cli_arg(argv_joined, pos, &fmt_s, &fmt_e); }
+        $elif (sh_word_is(argv_joined, s, e, "-O")) {
+            pos <- sh_cli_arg(argv_joined, pos, &sty_s, &sty_e);
+            $if (sty_e - sty_s > 6 && argv_joined[sty_s] == 's' && argv_joined[sty_s + 1] == 't' && argv_joined[sty_s + 2] == 'y' && argv_joined[sty_s + 3] == 'l' && argv_joined[sty_s + 4] == 'e' && argv_joined[sty_s + 5] == '=') { sty_s += 6; } $else { sty_s <- sty_e; }
+        }
+        $else { $ret ERR_SYNTAX_HIGHLIGHT_INVALID_ARGUMENT; }
+    }
+    io_read_all_stdin(sh_cli_in[0:1048576], &len);
+    $if (!have_lexer || guess) { syntax_highlight_guess_lexer(sh_cli_in[0:len], &lexer); }
+    $var: &[uint8] fmt <- "terminal256";
+    $if (fmt_e > fmt_s) { fmt <- argv_joined[fmt_s:fmt_e]; }
+    st <- syntax_highlight_highlight(sh_cli_in[0:len], lexer, fmt, argv_joined[sty_s:sty_e], sh_cli_out[0:4194304], &n);
+    $if (st != 0) { $ret st; }
+    io_write_stream(1, sh_cli_out[0:n]);
+    io_flush();
+    $ret 0;
+}

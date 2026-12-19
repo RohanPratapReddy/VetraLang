@@ -1,0 +1,18 @@
+$lang: 6;
+# syntax.vtra : rich's Syntax: source text highlighted by the lexers of editor_support/syntax_highlight with rich's default theme (monokai) in the console's colour system.
+#   terminal_render_syntax_highlight(code, lexer, out, &n)   lexer is a name (python, c, json, bash, ini, vetra, text); the colour system is the console's (none: the text unchanged)
+$import: ./errors;
+$import: ./console;
+$import: ../../../editor_support/syntax_highlight/vpi;
+
+$fn:"terminal_render_syntax_highlight"(&[uint8] code, &[uint8] lexer, &[uint8] out, &uint64 n) -> int64 {
+    $var: uint64 id <- 0;
+    $var: uint64 sys <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    st <- syntax_highlight_get_lexer_by_name(lexer, &id);
+    $if (st != 0) { $ret ERR_TERMINAL_RENDER_BAD_STATE; }
+    terminal_render_console_detect_color_system(&sys);
+    $if (sys == 0) { $ret syntax_highlight_highlight(code, id, "null", "", out, n); }
+    $ret syntax_highlight_highlight(code, id, "terminal256", "monokai", out, n);
+}

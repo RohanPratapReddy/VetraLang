@@ -1,6 +1,6 @@
 $lang: 6;
 # syntax_highlight_tokens.vtra : the token type tree (syntax_highlight.token), CSS short names (STANDARD_TYPES), is_token_subtype.
-#   SYNTAX_HIGHLIGHT_T_* are the ids of the 53 standard token types; id 0 is the root `Token`.
+#   SYNTAX_HIGHLIGHT_T_* are the ids of the 53 standard token types (0..52) and ten finer ones (53..62: Name.Attribute, Comment.PreprocFile, Name.Builtin.Pseudo, String.Affix, Number.Oct, Number.Bin, String.Char, Name.Variable.Magic, Name.Function.Magic, String.Backtick); id 0 is the root `Token`.
 $import: ./errors;
 
 $const: uint64 SYNTAX_HIGHLIGHT_T_TOKEN <- 0;
@@ -56,6 +56,16 @@ $const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_PROMPT <- 49;
 $const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_STRONG <- 50;
 $const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_SUBHEADING <- 51;
 $const: uint64 SYNTAX_HIGHLIGHT_T_GENERIC_TRACEBACK <- 52;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_ATTRIBUTE <- 53;
+$const: uint64 SYNTAX_HIGHLIGHT_T_COMMENT_PREPROCFILE <- 54;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_BUILTIN_PSEUDO <- 55;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING_AFFIX <- 56;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NUMBER_OCT <- 57;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NUMBER_BIN <- 58;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING_CHAR <- 59;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_VARIABLE_MAGIC <- 60;
+$const: uint64 SYNTAX_HIGHLIGHT_T_NAME_FUNCTION_MAGIC <- 61;
+$const: uint64 SYNTAX_HIGHLIGHT_T_STRING_BACKTICK <- 62;
 
 # parent type id (the root is its own parent)
 $fn:"syntax_highlight_token_parent"(uint64 t) -> uint64 {
@@ -68,6 +78,16 @@ $fn:"syntax_highlight_token_parent"(uint64 t) -> uint64 {
     $if (t == 34) { $ret 33; }
     $if (t >= 37 && t <= 41) { $ret 36; }
     $if (t >= 43 && t <= 52) { $ret 42; }
+    $if (t == 53) { $ret 12; }
+    $if (t == 54) { $ret 36; }
+    $if (t == 55) { $ret 13; }
+    $if (t == 56) { $ret 23; }
+    $if (t == 57) { $ret 29; }
+    $if (t == 58) { $ret 29; }
+    $if (t == 59) { $ret 23; }
+    $if (t == 60) { $ret 21; }
+    $if (t == 61) { $ret 18; }
+    $if (t == 62) { $ret 23; }
     $ret 0;
 }
 
@@ -90,7 +110,7 @@ $fn:"syntax_highlight_token_short"(uint64 t, &[uint8] out, &uint64 wrote) -> int
     $var: uint64 b <- 0;
     $var: uint64 c <- 0;
     $var: uint64 n <- 0;
-    $if (t > 52) { *wrote <-0; $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_TOKEN; }
+    $if (t > 62) { *wrote <-0; $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_TOKEN; }
     $switch (t) {
         $case 2: { a <- 'w'; n <- 1; }
         $case 3: { a <- 'e'; b <- 's'; c <- 'c'; n <- 3; }
@@ -143,6 +163,16 @@ $fn:"syntax_highlight_token_short"(uint64 t, &[uint8] out, &uint64 wrote) -> int
         $case 50: { a <- 'g'; b <- 's'; n <- 2; }
         $case 51: { a <- 'g'; b <- 'u'; n <- 2; }
         $case 52: { a <- 'g'; b <- 't'; n <- 2; }
+        $case 53: { a <- 'n'; b <- 'a'; n <- 2; }
+        $case 54: { a <- 'c'; b <- 'p'; c <- 'f'; n <- 3; }
+        $case 55: { a <- 'b'; b <- 'p'; n <- 2; }
+        $case 56: { a <- 's'; b <- 'a'; n <- 2; }
+        $case 57: { a <- 'm'; b <- 'o'; n <- 2; }
+        $case 58: { a <- 'm'; b <- 'b'; n <- 2; }
+        $case 59: { a <- 's'; b <- 'c'; n <- 2; }
+        $case 60: { a <- 'v'; b <- 'm'; n <- 2; }
+        $case 61: { a <- 'f'; b <- 'm'; n <- 2; }
+        $case 62: { a <- 's'; b <- 'b'; n <- 2; }
         else: { }
     }
     $if (out.len() < 3) { *wrote <-0; $ret ERR_SYNTAX_HIGHLIGHT_BUFFER_TOO_SMALL; }

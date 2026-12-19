@@ -1,0 +1,966 @@
+$lang: 6;
+# syntax_highlight_lexers.vtra : lexers (Python, C, JSON, Bash, INI, Vetra, plain text) written as scanners; each produces spans (token type, start, end) over the whole input, the spans cover every byte in order.
+#   Token types are the SYNTAX_HIGHLIGHT_T_* ids of tokens.vtra. Pygments' finer types (String.Affix, Name.Builtin.Pseudo, Number.Oct, String.Char, ...) are reported as their nearest parent in that table.
+#   The word tables (builtins, exceptions, keywords, types) were taken from Pygments 2.19.2 by lexing each word on its own.
+$import: ./errors;
+$import: ./tokens;
+
+$const: uint64 SYNTAX_HIGHLIGHT_L_TEXT <- 0;
+$const: uint64 SYNTAX_HIGHLIGHT_L_PYTHON <- 1;
+$const: uint64 SYNTAX_HIGHLIGHT_L_C <- 2;
+$const: uint64 SYNTAX_HIGHLIGHT_L_JSON <- 3;
+$const: uint64 SYNTAX_HIGHLIGHT_L_BASH <- 4;
+$const: uint64 SYNTAX_HIGHLIGHT_L_INI <- 5;
+$const: uint64 SYNTAX_HIGHLIGHT_L_VETRA <- 6;
+
+$struct:ShLex { $list[uint64] ty; $list[uint64] st; $list[uint64] en; }
+
+$fn:"sh_py_words"() -> str { $ret "ArithmeticError:17,AssertionError:17,AttributeError:17,BaseException:17,BlockingIOError:17,BrokenPipeError:17,BufferError:17,BytesWarning:17,ChildProcessError:17,ConnectionAbortedError:17,ConnectionError:17,ConnectionRefusedError:17,ConnectionResetError:17,DeprecationWarning:17,EOFError:17,Ellipsis:55,EncodingWarning:17,EnvironmentError:17,Exception:17,False:7,FileExistsError:17,FileNotFoundError:17,FloatingPointError:17,FutureWarning:17,GeneratorExit:17,IOError:17,ImportError:17,ImportWarning:17,IndentationError:17,IndexError:17,InterruptedError:17,IsADirectoryError:17,KeyError:17,KeyboardInterrupt:17,LookupError:17,MemoryError:17,ModuleNotFoundError:17,NameError:17,None:7,NotADirectoryError:17,NotImplemented:55,NotImplementedError:17,OSError:17,OverflowError:17,PendingDeprecationWarning:17,PermissionError:17,ProcessLookupError:17,RecursionError:17,ReferenceError:17,ResourceWarning:17,RuntimeError:17,RuntimeWarning:17,StopAsyncIteration:17,StopIteration:17,SyntaxError:17,SyntaxWarning:17,SystemError:17,SystemExit:17,TabError:17,TimeoutError:17,True:7,TypeError:17,UnboundLocalError:17,UnicodeDecodeError:17,UnicodeEncodeError:17,UnicodeError:17,UnicodeTranslateError:17,UnicodeWarning:17,UserWarning:17,ValueError:17,Warning:17,ZeroDivisionError:17,__annotations__:60,__bases__:60,__call__:61,__class__:60,__del__:61,__dict__:60,__doc__:60,__enter__:61,__eq__:61,__exit__:61,__file__:60,__getitem__:61,__hash__:61,__import__:13,__init__:61,__iter__:61,__len__:61,__module__:60,__mro__:60,__name__:60,__new__:61,__next__:61,__qualname__:60,__repr__:61,__setitem__:61,__slots__:60,__str__:61,abs:13,aiter:13,all:13,and:34,any:13,as:6,assert:6,async:6,await:6,bin:13,bool:13,break:6,breakpoint:13,bytearray:13,bytes:13,callable:13,case:6,chr:13,class:6,classmethod:13,cls:55,compile:13,complex:13,continue:6,def:6,del:6,delattr:13,dict:13,dir:13,divmod:13,elif:6,else:6,enumerate:13,eval:13,except:6,filter:13,finally:6,float:13,for:6,format:13,from:9,frozenset:13,getattr:13,global:6,globals:13,hasattr:13,hash:13,hex:13,id:13,if:6,import:9,in:34,input:13,int:13,is:34,isinstance:13,issubclass:13,iter:13,lambda:6,len:13,list:13,locals:13,map:13,match:6,max:13,memoryview:13,min:13,next:13,nonlocal:6,not:34,object:13,oct:13,open:13,or:34,ord:13,pass:6,pow:13,print:13,property:13,raise:6,range:13,repr:13,return:6,reversed:13,round:13,self:55,set:13,setattr:13,slice:13,sorted:13,staticmethod:13,str:13,sum:13,super:13,try:6,tuple:13,type:13,vars:13,while:6,with:6,yield:6,zip:13"; }
+$fn:"sh_c_words"() -> str { $ret "FILE:11,NULL:13,_Alignas:6,_Alignof:6,_Atomic:11,_Bool:11,_Complex:11,_Generic:6,_Imaginary:6,_Noreturn:6,_Static_assert:6,_Thread_local:6,asm:6,auto:6,bool:11,break:6,case:6,char:11,const:6,continue:6,default:6,do:6,double:11,else:6,enum:6,extern:6,false:13,float:11,for:6,goto:6,if:6,inline:10,int:11,int16_t:11,int32_t:11,int64_t:11,int8_t:11,intptr_t:11,long:11,off_t:11,ptrdiff_t:11,register:6,restricted:6,return:6,short:11,sig_atomic_t:11,signed:11,size_t:11,sizeof:6,ssize_t:11,static:6,struct:6,switch:6,true:13,typedef:6,uint16_t:11,uint32_t:11,uint64_t:11,uint8_t:11,uintptr_t:11,union:6,unsigned:11,void:11,volatile:6,wchar_t:11,while:6"; }
+$fn:"sh_bash_words"() -> str { $ret "alias:13,break:6,case:6,cd:13,continue:6,declare:13,do:6,done:6,echo:13,elif:6,else:6,esac:6,eval:13,exec:13,exit:13,export:13,false:13,fi:6,for:6,function:6,if:6,in:6,kill:13,local:13,printf:13,read:13,readonly:13,return:6,select:6,set:13,shift:13,source:13,test:13,then:6,time:13,trap:13,true:13,unset:13,until:6,wait:13,while:6"; }
+
+$fn:"sh_emit"(&mut ShLex lx, uint64 ty, uint64 s, uint64 e) -> void {
+    $if (e > s) { lx.ty.push(ty); lx.st.push(s); lx.en.push(e); }
+}
+$fn:"sh_is_digit"(uint64 c) -> bool { $ret c >= '0' && c <= '9'; }
+$fn:"sh_is_hex"(uint64 c) -> bool { $ret (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+$fn:"sh_is_idstart"(uint64 c) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128; }
+$fn:"sh_is_idchar"(uint64 c) -> bool { $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 128 || (c >= '0' && c <= '9'); }
+$fn:"sh_is_space"(uint64 c) -> bool { $ret c == 32 || c == 9 || c == 10 || c == 13 || c == 12 || c == 11; }
+# byte of the code, 0 past the end
+$fn:"sh_at"(&[uint8] code, uint64 i, uint64 to) -> uint64 { $if (i < to) { $ret code[i] as uint64; } $ret 0; }
+# only blanks between the last line feed and i
+$fn:"sh_line_start"(&[uint8] code, uint64 i) -> bool {
+    $var: uint64 k <- i;
+    $while (k > 0) {
+        k -= 1;
+        $if (code[k] == 10) { $ret true; }
+        $if (code[k] != 32 && code[k] != 9) { $ret false; }
+    }
+    $ret true;
+}
+# the type listed for code[s..e) in a word table "word:type,word:type", 12 (Name) when it is not listed
+$fn:"sh_word_type"(str table, &[uint8] code, uint64 s, uint64 e) -> uint64 {
+    $var: uint64 p <- 0;
+    $var: uint64 n <- e - s;
+    $var: uint64 k <- 0;
+    $var: uint64 t <- 0;
+    $var: bool same <- true;
+    $while (p < table.len) {
+        $if (p == 0 || table[p - 1] == ',') {
+            same <- true; k <- 0;
+            $while (k < n && same) { $if (p + k >= table.len || table[p + k] != code[s + k]) { same <- false; } k += 1; }
+            $if (same && p + n < table.len && table[p + n] == ':') {
+                t <- 0; k <- p + n + 1;
+                $while (k < table.len && table[k] != ',') { t <- t * 10 + (table[k] - '0') as uint64; k += 1; }
+                $ret t;
+            }
+        }
+        p += 1;
+    }
+    $ret 12;
+}
+$fn:"sh_word_is"(&[uint8] code, uint64 s, uint64 e, str w) -> bool {
+    $var: uint64 k <- 0;
+    $if (e - s != w.len) { $ret false; }
+    $while (k < w.len) { $if (code[s + k] != w[k]) { $ret false; } k += 1; }
+    $ret true;
+}
+# a run of blanks and line feeds, and a backslash before a line feed, as Whitespace
+$fn:"sh_ws"(&[uint8] code, uint64 i, uint64 to, &mut ShLex lx) -> uint64 {
+    $var: uint64 k <- i;
+    $while (k < to) {
+        $if (sh_is_space(code[k] as uint64)) { k += 1; }
+        $elif (code[k] == 92 && k + 1 < to && code[k + 1] == 10) { k += 2; }
+        $elif (code[k] == 92 && k + 2 < to && code[k + 1] == 13 && code[k + 2] == 10) { k += 3; }
+        $else { $ret sh_ws_done(lx, i, k); }
+    }
+    $ret sh_ws_done(lx, i, k);
+}
+# Python whitespace: a line feed is Whitespace, a run of blanks is htype (Text, except right after def, class, import and from), a backslash continuation is Text
+$fn:"sh_py_ws"(&[uint8] code, uint64 i, uint64 to, &mut ShLex lx, uint64 htype) -> uint64 {
+    $var: uint64 k <- i;
+    $var: uint64 a <- i;
+    $while (k < to) {
+        $if (code[k] == 10) { sh_emit(lx, htype, a, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, k, k + 1); k += 1; a <- k; }
+        $elif (code[k] == 13 && sh_at(code, k + 1, to) == 10) { sh_emit(lx, htype, a, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, k, k + 2); k += 2; a <- k; }
+        $elif (code[k] == 92 && sh_at(code, k + 1, to) == 10) { sh_emit(lx, htype, a, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_TEXT, k, k + 2); k += 2; a <- k; }
+        $elif (sh_is_space(code[k] as uint64)) { k += 1; }
+        $else { $break; }
+    }
+    sh_emit(lx, htype, a, k);
+    $ret k;
+}
+# the blanks before a docstring are Whitespace, not Text (Pygments takes them with the docstring rule)
+$fn:"sh_retype_indent"(&mut ShLex lx, uint64 i) -> void {
+    $var: uint64 n <- lx.ty.len();
+    $if (n > 0 && lx.en[n - 1] == i && lx.ty[n - 1] == SYNTAX_HIGHLIGHT_T_TEXT) { lx.ty[n - 1] <- SYNTAX_HIGHLIGHT_T_WHITESPACE; }
+}
+# does the triple quote at i have its closing triple quote
+$fn:"sh_triple_closed"(&[uint8] code, uint64 i, uint64 to) -> bool {
+    $var: uint64 q <- code[i] as uint64;
+    $var: uint64 k <- i + 3;
+    $while (k + 2 < to + 0) { $if (code[k] == q && code[k + 1] == q && code[k + 2] == q) { $ret true; } k += 1; }
+    $ret false;
+}
+$fn:"sh_all_blank"(&[uint8] code, uint64 i, uint64 e) -> bool {
+    $var: uint64 k <- i;
+    $while (k < e) { $if (code[k] != 32 && code[k] != 9) { $ret false; } k += 1; }
+    $ret true;
+}
+# blanks and line feeds only (Bash: a backslash before a line feed is an escape, not blank)
+$fn:"sh_ws_plain"(&[uint8] code, uint64 i, uint64 to, &mut ShLex lx) -> uint64 {
+    $var: uint64 k <- i;
+    $while (k < to && sh_is_space(code[k] as uint64)) { k += 1; }
+    $ret sh_ws_done(lx, i, k);
+}
+$fn:"sh_ws_done"(&mut ShLex lx, uint64 i, uint64 k) -> uint64 { sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, i, k); $ret k; }
+$fn:"sh_eol"(&[uint8] code, uint64 i, uint64 to) -> uint64 {
+    $var: uint64 k <- i;
+    $while (k < to && code[k] != 10) { k += 1; }
+    $ret k;
+}
+
+# ---- strings
+# an escape at code[i] (a backslash) of a Python string; its length, 0 when it is none
+$fn:"sh_py_escape"(&[uint8] code, uint64 i, uint64 to) -> uint64 {
+    $var: uint64 c <- sh_at(code, i + 1, to);
+    $var: uint64 k <- 0;
+    $var: uint64 n <- 0;
+    $if (c == 0) { $ret 0; }
+    $if (c == 92 || c == 'a' || c == 'b' || c == 'f' || c == 'n' || c == 'r' || c == 't' || c == 'v' || c == 34 || c == 39 || c == 10) { $ret 2; }
+    $if (c == 'x') { k <- 0; $while (k < 2 && sh_is_hex(sh_at(code, i + 2 + k, to))) { k += 1; } $if (k == 2) { $ret 4; } $ret 0; }
+    $if (c == 'u') { k <- 0; $while (k < 4 && sh_is_hex(sh_at(code, i + 2 + k, to))) { k += 1; } $if (k == 4) { $ret 6; } $ret 0; }
+    $if (c == 'U') { k <- 0; $while (k < 8 && sh_is_hex(sh_at(code, i + 2 + k, to))) { k += 1; } $if (k == 8) { $ret 10; } $ret 0; }
+    $if (c == 'N' && sh_at(code, i + 2, to) == '{') {
+        k <- i + 3;
+        $while (k < to && code[k] != '}' && code[k] != 10) { k += 1; }
+        $if (k < to && code[k] == '}') { $ret k + 1 - i; }
+        $ret 0;
+    }
+    $if (c >= '0' && c <= '7') { n <- 1; $while (n < 3 && sh_at(code, i + 1 + n, to) >= '0' && sh_at(code, i + 1 + n, to) <= '7') { n += 1; } $ret 1 + n; }
+    $ret 0;
+}
+# a "%..." conversion at code[i]: its length, 0 when it is none
+$fn:"sh_py_percent"(&[uint8] code, uint64 i, uint64 to) -> uint64 {
+    $var: uint64 k <- i + 1;
+    $var: uint64 c <- 0;
+    $if (sh_at(code, k, to) == '(') {
+        k += 1;
+        $while (k < to && sh_is_idchar(code[k] as uint64)) { k += 1; }
+        $if (sh_at(code, k, to) != ')') { $ret 0; }
+        k += 1;
+    }
+    $while (k < to && (code[k] == '-' || code[k] == '#' || code[k] == '0' || code[k] == 32 || code[k] == '+')) { k += 1; }
+    $if (sh_at(code, k, to) == '*') { k += 1; } $else { $while (k < to && sh_is_digit(code[k] as uint64)) { k += 1; } }
+    $if (sh_at(code, k, to) == '.') {
+        k += 1;
+        $if (sh_at(code, k, to) == '*') { k += 1; } $else { $while (k < to && sh_is_digit(code[k] as uint64)) { k += 1; } }
+    }
+    $if (sh_at(code, k, to) == 'h' || sh_at(code, k, to) == 'l' || sh_at(code, k, to) == 'L') { k += 1; }
+    c <- sh_at(code, k, to);
+    $if ((c >= 'E' && c <= 'G') || c == 'X' || (c >= 'c' && c <= 'g') || c == 'i' || c == 'o' || c == 'r' || c == 's' || c == 'a' || c == 'u' || c == 'x' || c == '%') { $ret k + 1 - i; }
+    $ret 0;
+}
+# a "{...}" replacement field at code[i]: its length, 0 when it is none
+$fn:"sh_py_field"(&[uint8] code, uint64 i, uint64 to) -> uint64 {
+    $var: uint64 k <- i + 1;
+    $var: uint64 c <- 0;
+    $var: uint64 m <- 0;
+    $if (sh_is_idchar(sh_at(code, k, to))) {
+        $while (k < to && sh_is_idchar(code[k] as uint64)) { k += 1; }
+        $while (k < to) {
+            $if (code[k] == '.' && sh_is_idchar(sh_at(code, k + 1, to))) { k += 1; $while (k < to && sh_is_idchar(code[k] as uint64)) { k += 1; } }
+            $elif (code[k] == '[') {
+                m <- k + 1;
+                $while (m < to && code[m] != ']' && code[m] != 10) { m += 1; }
+                $if (m < to && code[m] == ']' && m > k + 1) { k <- m + 1; } $else { $ret 0; }
+            }
+            $else { $break; }
+        }
+    }
+    $if (sh_at(code, k, to) == '!' && (sh_at(code, k + 1, to) == 's' || sh_at(code, k + 1, to) == 'r' || sh_at(code, k + 1, to) == 'a')) { k += 2; }
+    $if (sh_at(code, k, to) == ':') {
+        k += 1;
+        m <- 0;
+        $while (k < to && code[k] != '}' && code[k] != '{' && code[k] != 10 && code[k] != 34 && code[k] != 39 && m < 16) { k += 1; m += 1; }
+    }
+    c <- sh_at(code, k, to);
+    $if (c == '}') { $ret k + 1 - i; }
+    $ret 0;
+}
+$fn:"sh_py_expr"(&[uint8] code, uint64 from, uint64 to, &mut ShLex lx, uint64 depth) -> void { sh_lex_python(code, from, to, lx, depth); }
+
+# a Python string whose opening quote is at i (the prefix, if any, is already emitted); returns the end
+$fn:"sh_py_string"(&[uint8] code, uint64 i, uint64 to, &mut ShLex lx, bool raw, bool fmt, bool doc, uint64 depth) -> uint64 {
+    $var: uint64 q <- code[i] as uint64;
+    $var: uint64 ty <- SYNTAX_HIGHLIGHT_T_STRING_DOUBLE;
+    $var: bool triple <- false;
+    $var: uint64 k <- i + 1;
+    $var: uint64 seg <- i;
+    $var: uint64 n <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 m <- 0;
+    $if (q == 39) { ty <- SYNTAX_HIGHLIGHT_T_STRING_SINGLE; }
+    $if (sh_at(code, i + 1, to) == q && sh_at(code, i + 2, to) == q) { triple <- true; k <- i + 3; }
+    $if (doc) { ty <- SYNTAX_HIGHLIGHT_T_STRING_DOC; }
+    $while (k < to) {
+        $var: uint64 c <- code[k] as uint64;
+        $if (c == q) {
+            $if (!triple) { sh_emit(lx, ty, seg, k + 1); $ret k + 1; }
+            $if (sh_at(code, k + 1, to) == q && sh_at(code, k + 2, to) == q) { sh_emit(lx, ty, seg, k + 3); $ret k + 3; }
+            k += 1;
+        } $elif (c == 10 && !triple) {
+            sh_emit(lx, ty, seg, k); $ret k;
+        } $elif (c == 92 && !doc) {
+            $if (raw) {
+                # a raw string keeps the backslash and the character after it together, so \" does not close it
+                $if (k + 1 < to && code[k + 1] != 10) { k += 2; } $else { k += 1; }
+            } $else {
+                n <- sh_py_escape(code, k, to);
+                $if (n > 0) {
+                    sh_emit(lx, ty, seg, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_ESCAPE, k, k + n); k += n; seg <- k;
+                } $else { $if (k + 1 < to && code[k + 1] != 10) { k += 2; } $else { k += 1; } }
+            }
+        } $elif (c == '%' && !doc) {
+            n <- sh_py_percent(code, k, to);
+            $if (n > 0) { sh_emit(lx, ty, seg, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_INTERPOL, k, k + n); k += n; seg <- k; } $else { k += 1; }
+        } $elif (c == '{' && fmt && !doc) {
+            $if (sh_at(code, k + 1, to) == '{') { sh_emit(lx, ty, seg, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_ESCAPE, k, k + 2); k += 2; seg <- k; }
+            $else {
+                # an f-string field: the braces and the format part are Interpol, the expression is lexed as code
+                d <- 1; m <- k + 1;
+                $while (m < to && d > 0 && code[m] != 10) {
+                    $if (code[m] == '{') { d += 1; } $elif (code[m] == '}') { d -= 1; }
+                    $if (d > 0) { m += 1; }
+                }
+                $if (d == 0) {
+                    sh_emit(lx, ty, seg, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_INTERPOL, k, k + 1);
+                    $var: uint64 e <- k + 1;
+                    $var: uint64 depth2 <- 0;
+                    $while (e < m && !((code[e] == '!' && sh_at(code, e + 1, to) != '=' && depth2 == 0) || (code[e] == ':' && depth2 == 0))) {
+                        $if (code[e] == '(' || code[e] == '[' || code[e] == '{') { depth2 += 1; }
+                        $if (code[e] == ')' || code[e] == ']' || code[e] == '}') { depth2 -= 1; }
+                        e += 1;
+                    }
+                    sh_py_expr(code, k + 1, e, lx, depth + 1);
+                    $var: uint64 pe <- e;
+                    $if (pe < m && code[pe] == '!') { pe += 2; }
+                    $if (pe < m && code[pe] == ':') { pe += 1; }
+                    sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_INTERPOL, e, pe);
+                    sh_emit(lx, ty, pe, m);
+                    sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_INTERPOL, m, m + 1);
+                    k <- m + 1; seg <- k;
+                } $else { k += 1; }
+            }
+        } $elif (c == '}' && fmt && !doc && sh_at(code, k + 1, to) == '}') {
+            sh_emit(lx, ty, seg, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_ESCAPE, k, k + 2); k += 2; seg <- k;
+        } $elif (c == '{' && !doc && sh_at(code, k + 1, to) == '{') {
+            k += 2;
+        } $elif (c == '{' && !doc) {
+            n <- sh_py_field(code, k, to);
+            $if (n > 0) { sh_emit(lx, ty, seg, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_INTERPOL, k, k + n); k += n; seg <- k; } $else { k += 1; }
+        } $else { k += 1; }
+    }
+    sh_emit(lx, ty, seg, to);
+    $ret to;
+}
+
+# ---- Python
+# a number at i (a digit, or a point before a digit); returns the end and the type
+$fn:"sh_py_number"(&[uint8] code, uint64 i, uint64 to, &uint64 ty) -> uint64 {
+    $var: uint64 k <- i;
+    $var: uint64 c <- sh_at(code, i, to);
+    $var: uint64 c1 <- sh_at(code, i + 1, to);
+    $var: bool isfloat <- false;
+    $if (c == '0' && (c1 == 'x' || c1 == 'X') && sh_is_hex(sh_at(code, i + 2, to))) {
+        k <- i + 2;
+        $while (k < to && (sh_is_hex(code[k] as uint64) || (code[k] == '_' && sh_is_hex(sh_at(code, k + 1, to))))) { k += 1; }
+        *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_HEX; $ret k;
+    }
+    $if (c == '0' && (c1 == 'o' || c1 == 'O' || c1 == 'b' || c1 == 'B') && sh_is_digit(sh_at(code, i + 2, to))) {
+        k <- i + 2;
+        $while (k < to && (sh_is_digit(code[k] as uint64) || (code[k] == '_' && sh_is_digit(sh_at(code, k + 1, to))))) { k += 1; }
+        $if (c1 == 'o' || c1 == 'O') { *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_OCT; } $else { *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_BIN; }
+        $ret k;
+    }
+    $while (k < to && (sh_is_digit(code[k] as uint64) || (code[k] == '_' && k > i && sh_is_digit(sh_at(code, k + 1, to))))) { k += 1; }
+    $if (sh_at(code, k, to) == '.' && (sh_is_digit(sh_at(code, k + 1, to)) || k > i)) {
+        isfloat <- true; k += 1;
+        $while (k < to && (sh_is_digit(code[k] as uint64) || (code[k] == '_' && sh_is_digit(sh_at(code, k + 1, to))))) { k += 1; }
+    }
+    $if ((sh_at(code, k, to) == 'e' || sh_at(code, k, to) == 'E') && (sh_is_digit(sh_at(code, k + 1, to)) || ((sh_at(code, k + 1, to) == '+' || sh_at(code, k + 1, to) == '-') && sh_is_digit(sh_at(code, k + 2, to))))) {
+        isfloat <- true; k += 2;
+        $while (k < to && (sh_is_digit(code[k] as uint64) || (code[k] == '_' && sh_is_digit(sh_at(code, k + 1, to))))) { k += 1; }
+    }
+    $if (isfloat) { *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_FLOAT; } $else { *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_INTEGER; }
+    $ret k;
+}
+# is code[s..e) a string prefix (r u b f, br rb fr rf in either case)
+$fn:"sh_py_prefix"(&[uint8] code, uint64 s, uint64 e, &bool raw, &bool fmt) -> bool {
+    $var: uint64 k <- s;
+    $var: uint64 c <- 0;
+    $var: bool r <- false;
+    $var: bool f <- false;
+    $var: uint64 b <- 0;
+    $var: uint64 u <- 0;
+    $if (e - s > 2) { $ret false; }
+    $while (k < e) {
+        c <- code[k] as uint64;
+        $if (c >= 'A' && c <= 'Z') { c <- c + 32; }
+        $if (c == 'r') { $if (r) { $ret false; } r <- true; }
+        $elif (c == 'f') { $if (f) { $ret false; } f <- true; }
+        $elif (c == 'b') { b += 1; }
+        $elif (c == 'u') { u += 1; }
+        $else { $ret false; }
+        k += 1;
+    }
+    $if (b > 1 || u > 1 || (u > 0 && (e - s) > 1) || (f && (b > 0 || u > 0))) { $ret false; }
+    *raw <- r; *fmt <- f;
+    $ret true;
+}
+$fn:"sh_lex_python"(&[uint8] code, uint64 from, uint64 to, &mut ShLex lx, uint64 depth) -> void {
+    $var: uint64 i <- from;
+    $var: uint64 ctx <- 0;
+    $var: uint64 c <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 ty <- 0;
+    $var: bool raw <- false;
+    $var: bool fmt <- false;
+    $var: bool ls <- false;
+    $while (i < to) {
+        c <- code[i] as uint64;
+        $if (sh_is_space(c) || (c == 92 && (sh_at(code, i + 1, to) == 10 || sh_at(code, i + 1, to) == 13))) {
+            $var: uint64 htype <- SYNTAX_HIGHLIGHT_T_TEXT;
+            $if (ctx >= 1 && ctx <= 4) { htype <- SYNTAX_HIGHLIGHT_T_WHITESPACE; }
+            e <- sh_py_ws(code, i, to, lx, htype);
+            $var: uint64 q <- i;
+            $while (q < e) { $if (code[q] == 10 && depth == 0) { ctx <- 0; } q += 1; }
+            i <- e;
+        } $elif (c == '#') {
+            e <- sh_eol(code, i, to);
+            $if (i == 0 && sh_at(code, 1, to) == '!') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_HASHBANG, i, e); }
+            $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE, i, e); }
+            i <- e;
+        } $elif (sh_is_idstart(c)) {
+            e <- i;
+            $while (e < to && sh_is_idchar(code[e] as uint64)) { e += 1; }
+            $if ((sh_at(code, e, to) == 34 || sh_at(code, e, to) == 39) && sh_py_prefix(code, i, e, &raw, &fmt)) {
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_AFFIX, i, e);
+                ls <- false;
+                $if (sh_at(code, e + 1, to) == sh_at(code, e, to) && sh_at(code, e + 2, to) == sh_at(code, e, to)) { ls <- sh_line_start(code, i) && sh_triple_closed(code, e, to); }
+                $if (ls) { sh_retype_indent(lx, i); }
+                i <- sh_py_string(code, e, to, lx, raw, fmt, ls, depth);
+            } $else {
+                $var: bool dot <- i > from && code[i - 1] == '.';
+                $if (!dot && sh_word_is(code, i, e, "yield") && sh_at(code, e, to) == 32 && sh_at(code, e + 1, to) == 'f' && sh_at(code, e + 2, to) == 'r' && sh_at(code, e + 3, to) == 'o' && sh_at(code, e + 4, to) == 'm' && !sh_is_idchar(sh_at(code, e + 5, to))) {
+                    sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD, i, e + 5); e <- e + 5;
+                } $else { ctx <- sh_py_word(code, i, e, lx, ctx, dot); }
+                i <- e;
+            }
+        } $elif (sh_is_digit(c) || (c == '.' && sh_is_digit(sh_at(code, i + 1, to)))) {
+            e <- sh_py_number(code, i, to, &ty);
+            sh_emit(lx, ty, i, e);
+            i <- e;
+        } $elif (c == 34 || c == 39) {
+            ls <- false;
+            $if (sh_at(code, i + 1, to) == c && sh_at(code, i + 2, to) == c) { ls <- sh_line_start(code, i) && sh_triple_closed(code, i, to); }
+            $if (ls) { sh_retype_indent(lx, i); }
+            i <- sh_py_string(code, i, to, lx, false, false, ls, depth);
+        } $elif (c == '@' && sh_line_start(code, i) && sh_is_idstart(sh_at(code, i + 1, to))) {
+            e <- i + 1;
+            $while (e < to && sh_is_idchar(code[e] as uint64)) { e += 1; }
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_DECORATOR, i, e);
+            i <- e;
+        } $elif (c == '.' && (ctx == 3 || ctx == 4)) {
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_NAMESPACE, i, i + 1); i += 1;
+        } $elif (c == ',' && (ctx == 3 || ctx == 5)) {
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 1); i += 1;
+        } $elif (c == ':' && sh_at(code, i + 1, to) == '=') {
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 2); i += 2;
+        } $elif (c == '[' || c == ']' || c == '{' || c == '}' || c == ':' || c == '(' || c == ')' || c == ',' || c == ';') {
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_PUNCTUATION, i, i + 1); i += 1;
+        } $elif (c == '-' || c == '~' || c == '+' || c == '/' || c == '*' || c == '%' || c == '=' || c == '<' || c == '>' || c == '&' || c == '^' || c == '|' || c == '.' || c == '@' || c == '!') {
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 1); i += 1;
+        } $else {
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_ERROR, i, i + 1); i += 1;
+        }
+    }
+}
+# one name or keyword; returns the new context: 1 after def, 2 after class, 3 names of an import, 4 the module of a from, 5 after from ... import
+$fn:"sh_py_word"(&[uint8] code, uint64 s, uint64 e, &mut ShLex lx, uint64 ctx, bool dot) -> uint64 {
+    $var: uint64 t <- 12;
+    $if (dot) {
+        $if (ctx == 3 || ctx == 4) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_NAMESPACE, s, e); $ret ctx; }
+        t <- sh_word_type(sh_py_words(), code, s, e);
+        $if (t == SYNTAX_HIGHLIGHT_T_NAME_FUNCTION_MAGIC || t == SYNTAX_HIGHLIGHT_T_NAME_VARIABLE_MAGIC) { sh_emit(lx, t, s, e); } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME, s, e); }
+        $ret ctx;
+    }
+    $if (ctx == 1) {
+        t <- sh_word_type(sh_py_words(), code, s, e);
+        $if (t == SYNTAX_HIGHLIGHT_T_NAME_FUNCTION_MAGIC) { sh_emit(lx, t, s, e); } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_FUNCTION, s, e); }
+        $ret 0;
+    }
+    $if (ctx == 2) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_CLASS, s, e); $ret 0; }
+    $if (ctx == 3) {
+        $if (sh_word_is(code, s, e, "as")) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD, s, e); } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_NAMESPACE, s, e); }
+        $ret 3;
+    }
+    $if (ctx == 4) {
+        $if (sh_word_is(code, s, e, "import")) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD_NAMESPACE, s, e); $ret 5; }
+        sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_NAMESPACE, s, e); $ret 4;
+    }
+    $if (ctx == 5) {
+        $if (sh_word_is(code, s, e, "as")) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD, s, e); } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME, s, e); }
+        $ret 5;
+    }
+    t <- sh_word_type(sh_py_words(), code, s, e);
+    sh_emit(lx, t, s, e);
+    $if (sh_word_is(code, s, e, "def")) { $ret 1; }
+    $if (sh_word_is(code, s, e, "class")) { $ret 2; }
+    $if (sh_word_is(code, s, e, "import")) { $ret 3; }
+    $if (sh_word_is(code, s, e, "from") && sh_line_start(code, s)) { $ret 4; }
+    $ret 0;
+}
+
+# ---- C
+$fn:"sh_c_number"(&[uint8] code, uint64 i, uint64 to, &uint64 ty) -> uint64 {
+    $var: uint64 k <- i;
+    $var: uint64 c <- sh_at(code, i, to);
+    $var: uint64 c1 <- sh_at(code, i + 1, to);
+    $var: bool isfloat <- false;
+    $var: bool octal <- false;
+    $if (c == '0' && (c1 == 'x' || c1 == 'X')) {
+        k <- i + 2;
+        $while (k < to && (sh_is_hex(code[k] as uint64) || code[k] == 39)) { k += 1; }
+        *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_HEX;
+    } $else {
+        $while (k < to && sh_is_digit(code[k] as uint64)) { k += 1; }
+        $if (c == '0' && k > i + 1) { octal <- true; }
+        $if (sh_at(code, k, to) == '.') { isfloat <- true; k += 1; $while (k < to && sh_is_digit(code[k] as uint64)) { k += 1; } }
+        $if ((sh_at(code, k, to) == 'e' || sh_at(code, k, to) == 'E') && (sh_is_digit(sh_at(code, k + 1, to)) || ((sh_at(code, k + 1, to) == '+' || sh_at(code, k + 1, to) == '-') && sh_is_digit(sh_at(code, k + 2, to))))) {
+            isfloat <- true; k += 2;
+            $while (k < to && sh_is_digit(code[k] as uint64)) { k += 1; }
+        }
+        $if (isfloat) { *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_FLOAT; }
+        $elif (octal) { *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_OCT; }
+        $else { *ty <- SYNTAX_HIGHLIGHT_T_NUMBER_INTEGER; }
+    }
+    $while (k < to && (code[k] == 'u' || code[k] == 'U' || code[k] == 'l' || code[k] == 'L' || (isfloat && (code[k] == 'f' || code[k] == 'F')))) { k += 1; }
+    $ret k;
+}
+# a C string or character literal whose quote is at i
+$fn:"sh_c_string"(&[uint8] code, uint64 i, uint64 to, &mut ShLex lx) -> uint64 {
+    $var: uint64 q <- code[i] as uint64;
+    $var: uint64 sty <- SYNTAX_HIGHLIGHT_T_STRING;
+    $if (q == 39) { sty <- SYNTAX_HIGHLIGHT_T_STRING_CHAR; }
+    $var: uint64 k <- i + 1;
+    $var: uint64 seg <- i;
+    $var: uint64 n <- 0;
+    $var: uint64 c <- 0;
+    $while (k < to) {
+        c <- code[k] as uint64;
+        $if (c == q) { sh_emit(lx, sty, seg, k + 1); $ret k + 1; }
+        $if (c == 10) { sh_emit(lx, sty, seg, k); $ret k; }
+        $if (c == 92 && k + 1 < to) {
+            $var: uint64 d <- code[k + 1] as uint64;
+            n <- 0;
+            $if (d == 92 || d == 'a' || d == 'b' || d == 'f' || d == 'n' || d == 'r' || d == 't' || d == 'v' || d == 34 || d == 39) { n <- 2; }
+            $elif (d == 'x') { n <- 2; $while (n < 6 && sh_is_hex(sh_at(code, k + n, to))) { n += 1; } $if (n == 2) { n <- 0; } }
+            $elif (d == 'u') { n <- 0; $if (sh_is_hex(sh_at(code, k + 2, to)) && sh_is_hex(sh_at(code, k + 3, to)) && sh_is_hex(sh_at(code, k + 4, to)) && sh_is_hex(sh_at(code, k + 5, to))) { n <- 6; } }
+            $elif (d >= '0' && d <= '7') { n <- 2; $while (n < 4 && sh_at(code, k + n, to) >= '0' && sh_at(code, k + n, to) <= '7') { n += 1; } }
+            $if (n > 0 && q == 39) { k += n; }
+            $elif (n > 0) { sh_emit(lx, sty, seg, k); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_ESCAPE, k, k + n); k += n; seg <- k; }
+            $elif (d == 10) { k += 2; }
+            $else { k += 2; }
+        } $else { k += 1; }
+    }
+    sh_emit(lx, sty, seg, to);
+    $ret to;
+}
+# the end of the "/* ... */" comment that starts at i
+$fn:"sh_block_end"(&[uint8] code, uint64 i, uint64 to) -> uint64 {
+    $var: uint64 k <- i + 2;
+    $while (k + 1 < to) { $if (code[k] == '*' && code[k + 1] == '/') { $ret k + 2; } k += 1; }
+    $ret to;
+}
+# is the declaration that starts the parenthesis at p followed by a body: the matching ) then up to a { before any ;
+$fn:"sh_c_body_follows"(&[uint8] code, uint64 p, uint64 to) -> bool {
+    $var: uint64 k <- p;
+    $var: uint64 d <- 0;
+    $while (k < to) {
+        $if (code[k] == '(') { d += 1; }
+        $elif (code[k] == ')') { d -= 1; $if (d == 0) { k += 1; $break; } }
+        k += 1;
+    }
+    $while (k < to) {
+        $if (code[k] == '{') { $ret true; }
+        $if (code[k] == ';' || code[k] == '=') { $ret false; }
+        k += 1;
+    }
+    $ret false;
+}
+$fn:"sh_lex_c"(&[uint8] code, uint64 from, uint64 to, &mut ShLex lx) -> void {
+    $var: uint64 i <- from;
+    $var: uint64 c <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 prev <- 0;
+    $var: uint64 after <- 0;
+    $var: uint64 incase <- 0;
+    $while (i < to) {
+        c <- code[i] as uint64;
+        $if (sh_is_space(c) || (c == 92 && sh_at(code, i + 1, to) == 10)) { i <- sh_ws(code, i, to, lx); }
+        $elif (c == '#' && sh_line_start(code, i)) {
+            # preprocessor line: # and the directive, then the rest up to a comment or the end of the line (a backslash continues it)
+            e <- i + 1;
+            $while (e < to && (code[e] == 32 || code[e] == 9)) { e += 1; }
+            $while (e < to && sh_is_idchar(code[e] as uint64)) { e += 1; }
+            $if (sh_word_is(code, i + 1, e, "include") || sh_word_is(code, i + 1, e, "import")) {
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_PREPROC, i, e);
+                $var: uint64 w <- e;
+                $while (w < to && (code[w] == 32 || code[w] == 9)) { w += 1; }
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, e, w);
+                $var: uint64 f <- w;
+                $if (sh_at(code, w, to) == '<' || sh_at(code, w, to) == 34) {
+                    f <- w + 1;
+                    $while (f < to && code[f] != 10 && code[f] != '>' && code[f] != 34) { f += 1; }
+                    $if (f < to && code[f] != 10) { f += 1; }
+                }
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_PREPROCFILE, w, f);
+                i <- f;
+            } $else {
+                $var: uint64 ps <- i;
+                $while (e < to && code[e] != 10) {
+                    $if (code[e] == 92 && e + 1 < to && code[e + 1] == 10) {
+                        sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_PREPROC, ps, e + 1);
+                        sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, e + 1, e + 2);
+                        e += 2; ps <- e;
+                    }
+                    $elif (code[e] == '/' && (sh_at(code, e + 1, to) == '/' || sh_at(code, e + 1, to) == '*')) { $break; }
+                    $else { e += 1; }
+                }
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_PREPROC, ps, e);
+                i <- e;
+            }
+        }
+        $elif (c == '/' && sh_at(code, i + 1, to) == '/') { e <- sh_eol(code, i, to); sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE, i, e); i <- e; }
+        $elif (c == '/' && sh_at(code, i + 1, to) == '*') { e <- sh_block_end(code, i, to); sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_MULTILINE, i, e); i <- e; }
+        $elif (sh_is_idstart(c)) {
+            e <- i;
+            $while (e < to && sh_is_idchar(code[e] as uint64)) { e += 1; }
+            $if ((sh_at(code, e, to) == 34 || sh_at(code, e, to) == 39) && (sh_word_is(code, i, e, "L") || sh_word_is(code, i, e, "u") || sh_word_is(code, i, e, "U") || sh_word_is(code, i, e, "u8"))) {
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_AFFIX, i, e);
+                i <- sh_c_string(code, e, to, lx);
+            } $else {
+                t <- sh_word_type(sh_c_words(), code, i, e);
+                $if (t == 12 && after == 1) { t <- SYNTAX_HIGHLIGHT_T_NAME_CLASS; }
+                $elif (t == 12 && depth == 0 && (prev == 1 || prev == 2) ) {
+                    # name followed by ( and a body: a function definition
+                    $var: uint64 w2 <- e;
+                    $while (w2 < to && (code[w2] == 32 || code[w2] == 9)) { w2 += 1; }
+                    $if (sh_at(code, w2, to) == '(' && sh_c_body_follows(code, w2, to)) { t <- SYNTAX_HIGHLIGHT_T_NAME_FUNCTION; }
+                }
+                sh_emit(lx, t, i, e);
+                $if (sh_word_is(code, i, e, "struct") || sh_word_is(code, i, e, "union") || sh_word_is(code, i, e, "enum")) { after <- 1; } $else { after <- 0; }
+                $if (sh_word_is(code, i, e, "case")) { incase <- 1; }
+                $if (t == 6 || t == 11 || t == 10 || t == 12 || t == 13) { prev <- 1; } $else { prev <- 0; }
+                i <- e;
+                $continue;
+            }
+            after <- 0; prev <- 0;
+        }
+        $elif (sh_is_digit(c) || (c == '.' && sh_is_digit(sh_at(code, i + 1, to)))) {
+            e <- sh_c_number(code, i, to, &t); sh_emit(lx, t, i, e); i <- e; prev <- 0; after <- 0;
+        }
+        $elif (c == 34 || c == 39) { i <- sh_c_string(code, i, to, lx); prev <- 0; after <- 0; }
+        $else {
+            $if (c == '{') { depth += 1; }
+            $if (c == '}' && depth > 0) { depth -= 1; }
+            $if (c == '*' && prev == 1) { prev <- 2; } $else { prev <- 0; }
+            after <- 0;
+            $if (c == ':' && incase == 1) { incase <- 0; sh_emit(lx, SYNTAX_HIGHLIGHT_T_PUNCTUATION, i, i + 1); }
+            $elif (c == ';' || c == ',' || c == '(' || c == ')' || c == '{' || c == '}' || c == '[' || c == ']') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_PUNCTUATION, i, i + 1); }
+            $elif (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '<' || c == '>' || c == '=' || c == '&' || c == '|' || c == '^' || c == '!' || c == '~' || c == '?' || c == ':' || c == '.') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 1); }
+            $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_ERROR, i, i + 1); }
+            i += 1;
+        }
+    }
+}
+
+# ---- JSON
+$fn:"sh_lex_json"(&[uint8] code, uint64 from, uint64 to, &mut ShLex lx) -> void {
+    $var: uint64 i <- from;
+    $var: uint64 c <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 w <- 0;
+    $var: uint64 t <- 0;
+    $while (i < to) {
+        c <- code[i] as uint64;
+        $if (sh_is_space(c)) { e <- i; $while (e < to && sh_is_space(code[e] as uint64)) { e += 1; } sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, i, e); i <- e; }
+        $elif (c == 34) {
+            e <- i + 1;
+            $while (e < to && code[e] != 34 && code[e] != 10) { $if (code[e] == 92 && e + 1 < to) { e += 2; } $else { e += 1; } }
+            $if (e < to && code[e] == 34) { e += 1; }
+            w <- e;
+            $while (w < to && sh_is_space(code[w] as uint64)) { w += 1; }
+            $if (sh_at(code, w, to) == ':') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_TAG, i, e); } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_DOUBLE, i, e); }
+            i <- e;
+        }
+        $elif (c == '/' && sh_at(code, i + 1, to) == '/') { e <- sh_eol(code, i, to); sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE, i, e); i <- e; }
+        $elif (c == '/' && sh_at(code, i + 1, to) == '*') { e <- sh_block_end(code, i, to); sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_MULTILINE, i, e); i <- e; }
+        $elif (c == '{' || c == '}' || c == '[' || c == ']' || c == ',' || c == ':') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_PUNCTUATION, i, i + 1); i += 1; }
+        $elif (sh_is_digit(c) || (c == '-' && sh_is_digit(sh_at(code, i + 1, to)))) {
+            e <- i + 1; t <- SYNTAX_HIGHLIGHT_T_NUMBER_INTEGER;
+            $while (e < to && sh_is_digit(code[e] as uint64)) { e += 1; }
+            $if (sh_at(code, e, to) == '.' && sh_is_digit(sh_at(code, e + 1, to))) { t <- SYNTAX_HIGHLIGHT_T_NUMBER_FLOAT; e += 1; $while (e < to && sh_is_digit(code[e] as uint64)) { e += 1; } }
+            $if ((sh_at(code, e, to) == 'e' || sh_at(code, e, to) == 'E') && (sh_is_digit(sh_at(code, e + 1, to)) || ((sh_at(code, e + 1, to) == '+' || sh_at(code, e + 1, to) == '-') && sh_is_digit(sh_at(code, e + 2, to))))) {
+                t <- SYNTAX_HIGHLIGHT_T_NUMBER_FLOAT; e += 2; $while (e < to && sh_is_digit(code[e] as uint64)) { e += 1; }
+            }
+            sh_emit(lx, t, i, e); i <- e;
+        }
+        $elif (sh_is_idstart(c)) {
+            e <- i; $while (e < to && sh_is_idchar(code[e] as uint64)) { e += 1; }
+            $if (sh_word_is(code, i, e, "true") || sh_word_is(code, i, e, "false") || sh_word_is(code, i, e, "null")) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD_CONSTANT, i, e); } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_ERROR, i, e); }
+            i <- e;
+        }
+        $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_ERROR, i, i + 1); i += 1; }
+    }
+}
+
+# ---- INI
+$fn:"sh_lex_ini"(&[uint8] code, uint64 from, uint64 to, &mut ShLex lx) -> void {
+    $var: uint64 i <- from;
+    $var: uint64 e <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 k <- 0;
+    $var: uint64 ks <- 0;
+    $var: uint64 ke <- 0;
+    $var: uint64 vs <- 0;
+    $var: uint64 ve <- 0;
+    $var: uint64 cm <- 0;
+    $while (i < to) {
+        $if (sh_is_space(code[i] as uint64)) { i <- sh_ws(code, i, to, lx); $continue; }
+        l <- sh_eol(code, i, to);
+        $if (code[i] == ';' || code[i] == '#') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE, i, l); i <- l; }
+        $elif (code[i] == '[') {
+            e <- i; $while (e < l && code[e] != ']') { e += 1; }
+            $if (e < l) { e += 1; }
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD, i, e);
+            $if (e < l) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_TEXT, e, l); }
+            i <- l;
+        } $else {
+            k <- i; $while (k < l && code[k] != '=' && code[k] != ':') { k += 1; }
+            $if (k >= l) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_TAG, i, l); i <- l; }
+            $else {
+                ke <- k; $while (ke > i && (code[ke - 1] == 32 || code[ke - 1] == 9)) { ke -= 1; }
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_ATTRIBUTE, i, ke); sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, ke, k);
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, k, k + 1);
+                vs <- k + 1; $while (vs < l && (code[vs] == 32 || code[vs] == 9)) { vs += 1; }
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, k + 1, vs);
+                ve <- l; cm <- l;
+                e <- vs;
+                $while (e < l) { $if ((code[e] == ';' || code[e] == '#') && e > vs && (code[e - 1] == 32 || code[e - 1] == 9)) { cm <- e; $break; } e += 1; }
+                ve <- cm; $while (ve > vs && (code[ve - 1] == 32 || code[ve - 1] == 9)) { ve -= 1; }
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING, vs, ve); sh_emit(lx, SYNTAX_HIGHLIGHT_T_WHITESPACE, ve, cm);
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE, cm, l);
+                i <- l;
+            }
+        }
+    }
+}
+
+# ---- Bash
+# the inside of a double quoted string or a command substitution: $name, ${name}, $( ... )
+$fn:"sh_bash_dollar"(&[uint8] code, uint64 i, uint64 to, &mut ShLex lx, uint64 depth) -> uint64 {
+    $var: uint64 e <- i + 1;
+    $var: uint64 c <- sh_at(code, i + 1, to);
+    $var: uint64 d <- 0;
+    $if (c == '{') {
+        sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_INTERPOL, i, i + 2);
+        e <- i + 2;
+        $while (e < to && code[e] != '}' && code[e] != 10) { e += 1; }
+        $var: uint64 ve2 <- i + 2;
+        $while (ve2 < e && sh_is_idchar(code[ve2] as uint64)) { ve2 += 1; }
+        sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_VARIABLE, i + 2, ve2);
+        sh_emit(lx, SYNTAX_HIGHLIGHT_T_PUNCTUATION, ve2, e);
+        $if (e < to && code[e] == '}') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_INTERPOL, e, e + 1); e += 1; }
+        $ret e;
+    }
+    $if (c == '(') {
+        $var: uint64 n <- 1;
+        $if (sh_at(code, i + 2, to) == '(') { n <- 2; }
+        sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD, i, i + 1 + n);
+        e <- i + 1 + n; d <- n;
+        $while (e < to && d > 0) { $if (code[e] == '(') { d += 1; } $elif (code[e] == ')') { d -= 1; } $if (d > 0) { e += 1; } }
+        sh_lex_bash(code, i + 1 + n, e, lx, depth + 1);
+        $if (e < to) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD, e, e + n); e += n; }
+        $ret e;
+    }
+    $if (sh_is_idstart(c)) { $while (e < to && sh_is_idchar(code[e] as uint64)) { e += 1; } sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_VARIABLE, i, e); $ret e; }
+    $if (sh_is_digit(c) || c == '@' || c == '*' || c == '#' || c == '?' || c == '$' || c == '!' || c == '-') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_VARIABLE, i, i + 2); $ret i + 2; }
+    sh_emit(lx, SYNTAX_HIGHLIGHT_T_TEXT, i, i + 1);
+    $ret i + 1;
+}
+$fn:"sh_lex_bash"(&[uint8] code, uint64 from, uint64 to, &mut ShLex lx, uint64 depth) -> void {
+    $var: uint64 i <- from;
+    $var: uint64 c <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 seg <- 0;
+    $var: uint64 t <- 0;
+    $while (i < to) {
+        c <- code[i] as uint64;
+        $if (sh_is_space(c)) { i <- sh_ws_plain(code, i, to, lx); }
+        $elif (c == '#' && (i == from || sh_is_space(code[i - 1] as uint64) || code[i - 1] == ';')) {
+            e <- sh_eol(code, i, to);
+            $if (i == 0 && sh_at(code, 1, to) == '!') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_HASHBANG, i, e); } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE, i, e); }
+            i <- e;
+        }
+        $elif (c == 39) {
+            e <- i + 1; $while (e < to && code[e] != 39) { e += 1; }
+            $if (e < to) { e += 1; }
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_SINGLE, i, e); i <- e;
+        }
+        $elif (c == 34) {
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_DOUBLE, i, i + 1);
+            e <- i + 1; seg <- e;
+            $while (e < to && code[e] != 34) {
+                $if (code[e] == 92 && e + 1 < to) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_DOUBLE, seg, e); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_ESCAPE, e, e + 2); e += 2; seg <- e; }
+                $elif (code[e] == '$') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_DOUBLE, seg, e); e <- sh_bash_dollar(code, e, to, lx, depth); seg <- e; }
+                $else { e += 1; }
+            }
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_DOUBLE, seg, e);
+            $if (e < to) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_DOUBLE, e, e + 1); e += 1; }
+            i <- e;
+        }
+        $elif (c == '`') {
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_BACKTICK, i, i + 1);
+            e <- i + 1; $while (e < to && code[e] != '`') { e += 1; }
+            sh_lex_bash(code, i + 1, e, lx, depth + 1);
+            $if (e < to) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_BACKTICK, e, e + 1); e += 1; }
+            i <- e;
+        }
+        $elif (c == 92 && i + 1 < to) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_ESCAPE, i, i + 2); i += 2; }
+        $elif (c == '$') { i <- sh_bash_dollar(code, i, to, lx, depth); }
+        $elif (c == '&' && sh_at(code, i + 1, to) == '&') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 2); i += 2; }
+        $elif (c == '|' && sh_at(code, i + 1, to) == '|') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 2); i += 2; }
+        $elif (c == '|' || c == ';' || c == '&') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_PUNCTUATION, i, i + 1); i += 1; }
+        $elif (c == '=' ) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 1); i += 1; }
+        $elif (c == '[' || c == ']' || c == '(' || c == ')' || c == '{' || c == '}') {
+            $if (c == '{' || c == '}' || c == '[' || c == ']') {
+                # a bracket that is a word of its own is an operator; inside a word it belongs to the word
+                $if ((i == from || sh_is_space(code[i - 1] as uint64)) && (i + 1 >= to || sh_is_space(code[i + 1] as uint64) || code[i + 1] == ';')) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 1); i += 1; $continue; }
+                $if (c == ']' && i > from && sh_is_space(code[i - 1] as uint64)) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 1); i += 1; $continue; }
+            } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 1); i += 1; $continue; }
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_TEXT, i, i + 1); i += 1;
+        }
+        $else {
+            # a word: up to a blank or an operator character
+            e <- i;
+            $while (e < to && !sh_is_space(code[e] as uint64) && code[e] != 34 && code[e] != 39 && code[e] != '$' && code[e] != '`' && code[e] != ';' && code[e] != '|' && code[e] != '&' && code[e] != '=' && code[e] != '(' && code[e] != ')' && code[e] != '<' && code[e] != '>') {
+                $if (code[e] == 92 && e + 1 < to) { e += 2; } $else { e += 1; }
+            }
+            $if (e == i) { e <- i + 1; }
+            $if (sh_is_digit(c)) {
+                # a number is the digits up to a character that cannot be part of a word
+                $var: uint64 dk <- i;
+                $while (dk < e && sh_is_digit(code[dk] as uint64)) { dk += 1; }
+                $if (dk < e && !sh_is_idchar(code[dk] as uint64) && code[dk] != '-') { e <- dk; }
+            }
+            $if (sh_at(code, e, to) == '=' && sh_is_idstart(code[i] as uint64)) {
+                sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_VARIABLE, i, e);
+            } $else {
+                t <- sh_word_type(sh_bash_words(), code, i, e);
+                $if (t == 12) {
+                    t <- SYNTAX_HIGHLIGHT_T_TEXT;
+                    $var: uint64 k <- i;
+                    $while (k < e && sh_is_digit(code[k] as uint64)) { k += 1; }
+                    $if (k == e) { t <- SYNTAX_HIGHLIGHT_T_NUMBER; }
+                }
+                sh_emit(lx, t, i, e);
+            }
+            i <- e;
+        }
+    }
+}
+
+# ---- Vetra
+$fn:"sh_vetra_type"(&[uint8] code, uint64 s, uint64 e) -> bool {
+    $if (sh_word_is(code, s, e, "bool") || sh_word_is(code, s, e, "str") || sh_word_is(code, s, e, "void") || sh_word_is(code, s, e, "Arr")) { $ret true; }
+    $if (e - s >= 4 && (code[s] == 'i' || code[s] == 'u') && code[s + 1] == 'n' && code[s + 2] == 't') { $ret true; }
+    $if (e - s == 7 && code[s] == 'f' && code[s + 1] == 'l' && code[s + 2] == 'o' && code[s + 3] == 'a' && code[s + 4] == 't') { $ret true; }
+    $ret false;
+}
+$fn:"sh_lex_vetra"(&[uint8] code, uint64 from, uint64 to, &mut ShLex lx) -> void {
+    $var: uint64 i <- from;
+    $var: uint64 c <- 0;
+    $var: uint64 e <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 prevfn <- 0;
+    $while (i < to) {
+        c <- code[i] as uint64;
+        $if (sh_is_space(c)) { i <- sh_ws(code, i, to, lx); }
+        $elif (c == '#') { e <- sh_eol(code, i, to); sh_emit(lx, SYNTAX_HIGHLIGHT_T_COMMENT_SINGLE, i, e); i <- e; }
+        $elif (c == '$' && (sh_is_idstart(sh_at(code, i + 1, to)))) {
+            e <- i + 1; $while (e < to && sh_is_idchar(code[e] as uint64)) { e += 1; }
+            $if (sh_word_is(code, i, e, "$fn") || sh_word_is(code, i, e, "$struct") || sh_word_is(code, i, e, "$enum")) { prevfn <- 1; } $else { prevfn <- 0; }
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_KEYWORD, i, e); i <- e;
+        }
+        $elif (c == 34) {
+            $var: uint64 seg <- i;
+            e <- i + 1;
+            $while (e < to && code[e] != 34 && code[e] != 10) {
+                $if (code[e] == 92 && e + 1 < to) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING, seg, e); sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_ESCAPE, e, e + 2); e += 2; seg <- e; }
+                $else { e += 1; }
+            }
+            $if (e < to && code[e] == 34) { e += 1; }
+            $if (prevfn == 1) { sh_emit(lx, SYNTAX_HIGHLIGHT_T_NAME_FUNCTION, seg, e); prevfn <- 0; } $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_DOUBLE, seg, e); }
+            i <- e;
+        }
+        $elif (c == 39) {
+            e <- i + 1;
+            $while (e < to && code[e] != 39 && code[e] != 10) { $if (code[e] == 92 && e + 1 < to) { e += 2; } $else { e += 1; } }
+            $if (e < to && code[e] == 39) { e += 1; }
+            sh_emit(lx, SYNTAX_HIGHLIGHT_T_STRING_SINGLE, i, e); i <- e;
+        }
+        $elif (sh_is_idstart(c)) {
+            e <- i; $while (e < to && sh_is_idchar(code[e] as uint64)) { e += 1; }
+            $if (sh_vetra_type(code, i, e)) { t <- SYNTAX_HIGHLIGHT_T_KEYWORD_TYPE; }
+            $elif (sh_word_is(code, i, e, "true") || sh_word_is(code, i, e, "false")) { t <- SYNTAX_HIGHLIGHT_T_KEYWORD_CONSTANT; }
+            $elif (sh_word_is(code, i, e, "as")) { t <- SYNTAX_HIGHLIGHT_T_OPERATOR_WORD; }
+            $else { t <- SYNTAX_HIGHLIGHT_T_NAME; }
+            sh_emit(lx, t, i, e); i <- e;
+        }
+        $elif (sh_is_digit(c)) {
+            e <- i + 1; t <- SYNTAX_HIGHLIGHT_T_NUMBER_INTEGER;
+            $if (c == '0' && (sh_at(code, i + 1, to) == 'x' || sh_at(code, i + 1, to) == 'X')) { t <- SYNTAX_HIGHLIGHT_T_NUMBER_HEX; e <- i + 2; $while (e < to && (sh_is_hex(code[e] as uint64) || code[e] == '_')) { e += 1; } }
+            $else {
+                $while (e < to && (sh_is_digit(code[e] as uint64) || code[e] == '_')) { e += 1; }
+                $if (sh_at(code, e, to) == '.' && sh_is_digit(sh_at(code, e + 1, to))) { t <- SYNTAX_HIGHLIGHT_T_NUMBER_FLOAT; e += 1; $while (e < to && (sh_is_digit(code[e] as uint64) || code[e] == '_')) { e += 1; } }
+            }
+            sh_emit(lx, t, i, e); i <- e;
+        }
+        $elif (c == '(' || c == ')' || c == '{' || c == '}' || c == '[' || c == ']' || c == ',' || c == ';' || c == ':') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_PUNCTUATION, i, i + 1); i += 1; }
+        $elif (c == '<' || c == '>' || c == '=' || c == '+' || c == '-' || c == '*' || c == '/' || c == '%' || c == '&' || c == '|' || c == '^' || c == '!' || c == '~' || c == '.' || c == '?') { sh_emit(lx, SYNTAX_HIGHLIGHT_T_OPERATOR, i, i + 1); i += 1; }
+        $else { sh_emit(lx, SYNTAX_HIGHLIGHT_T_ERROR, i, i + 1); i += 1; }
+    }
+}
+
+# ---- entry points
+# the lexer named by an alias (case blind): python py python3 c h json bash sh shell zsh ini cfg vetra vtra text plain txt
+$fn:"syntax_highlight_get_lexer_by_name"(&[uint8] alias, &uint64 lexer_id) -> int64 {
+    $var: Arr[uint8:16] w;
+    $var: uint64 n <- alias.len();
+    $var: uint64 k <- 0;
+    $var: uint64 c <- 0;
+    *lexer_id <- 0;
+    $if (n == 0 || n > 15) { $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_NAME; }
+    $while (k < n) { c <- alias[k] as uint64; $if (c >= 'A' && c <= 'Z') { c <- c + 32; } w[k] <- c as uint8; k += 1; }
+    $var: &[uint8] s <- w[0:n];
+    $if (sh_word_is(s, 0, n, "python") || sh_word_is(s, 0, n, "py") || sh_word_is(s, 0, n, "python3") || sh_word_is(s, 0, n, "py3")) { *lexer_id <- SYNTAX_HIGHLIGHT_L_PYTHON; $ret 0; }
+    $if (sh_word_is(s, 0, n, "c") || sh_word_is(s, 0, n, "h")) { *lexer_id <- SYNTAX_HIGHLIGHT_L_C; $ret 0; }
+    $if (sh_word_is(s, 0, n, "json")) { *lexer_id <- SYNTAX_HIGHLIGHT_L_JSON; $ret 0; }
+    $if (sh_word_is(s, 0, n, "bash") || sh_word_is(s, 0, n, "sh") || sh_word_is(s, 0, n, "shell") || sh_word_is(s, 0, n, "zsh") || sh_word_is(s, 0, n, "console")) { *lexer_id <- SYNTAX_HIGHLIGHT_L_BASH; $ret 0; }
+    $if (sh_word_is(s, 0, n, "ini") || sh_word_is(s, 0, n, "cfg") || sh_word_is(s, 0, n, "dosini")) { *lexer_id <- SYNTAX_HIGHLIGHT_L_INI; $ret 0; }
+    $if (sh_word_is(s, 0, n, "vetra") || sh_word_is(s, 0, n, "vtra")) { *lexer_id <- SYNTAX_HIGHLIGHT_L_VETRA; $ret 0; }
+    $if (sh_word_is(s, 0, n, "text") || sh_word_is(s, 0, n, "plain") || sh_word_is(s, 0, n, "txt") || sh_word_is(s, 0, n, "null")) { *lexer_id <- SYNTAX_HIGHLIGHT_L_TEXT; $ret 0; }
+    $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_NAME;
+}
+# the lexer for a file name by its extension
+$fn:"syntax_highlight_lexer_for_filename"(&[uint8] name, &uint64 lexer_id) -> int64 {
+    $var: uint64 k <- name.len();
+    $var: uint64 n <- 0;
+    *lexer_id <- 0;
+    $while (k > 0 && name[k - 1] != '.' && name[k - 1] != '/') { k -= 1; }
+    $if (k == 0 || name[k - 1] != '.') { $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_NAME; }
+    n <- name.len() - k;
+    $if (n == 0) { $ret ERR_SYNTAX_HIGHLIGHT_UNKNOWN_NAME; }
+    $ret syntax_highlight_get_lexer_by_name(name[k:name.len()], lexer_id);
+}
+# a lexer guessed from the text: a shebang, a leading brace or bracket that parses as JSON start, #include, def/import/class, a [section] line, $fn
+$fn:"syntax_highlight_guess_lexer"(&[uint8] code, &uint64 lexer_id) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- code.len();
+    $var: uint64 e <- 0;
+    $var: uint64 line <- 0;
+    $var: uint64 score_py <- 0;
+    $var: uint64 score_c <- 0;
+    $var: uint64 score_sh <- 0;
+    $var: uint64 score_ini <- 0;
+    $var: uint64 score_vt <- 0;
+    *lexer_id <- 0;
+    $if (n >= 2 && code[0] == '#' && code[1] == '!') {
+        e <- sh_eol(code, 0, n);
+        $var: uint64 k <- 0;
+        $while (k + 6 <= e) { $if (code[k] == 'p' && code[k + 1] == 'y' && code[k + 2] == 't' && code[k + 3] == 'h' && code[k + 4] == 'o' && code[k + 5] == 'n') { *lexer_id <- SYNTAX_HIGHLIGHT_L_PYTHON; $ret 0; } k += 1; }
+        *lexer_id <- SYNTAX_HIGHLIGHT_L_BASH; $ret 0;
+    }
+    $while (i < n && sh_is_space(code[i] as uint64)) { i += 1; }
+    $if (i < n && (code[i] == '{' || code[i] == '[')) {
+        $var: uint64 j <- i + 1;
+        $while (j < n && sh_is_space(code[j] as uint64)) { j += 1; }
+        $if (code[i] == '{' && j < n && (code[j] == 34 || code[j] == '}')) { *lexer_id <- SYNTAX_HIGHLIGHT_L_JSON; $ret 0; }
+        $if (code[i] == '[' && j < n && (code[j] == '{' || code[j] == '[' || code[j] == 34 || sh_is_digit(code[j] as uint64) || code[j] == ']' || code[j] == '-')) {
+            $if (code[i] == '[' && j < n && code[j] != 34 && !(sh_is_digit(code[j] as uint64))) { *lexer_id <- SYNTAX_HIGHLIGHT_L_JSON; $ret 0; }
+        }
+    }
+    i <- 0;
+    $while (i < n) {
+        e <- sh_eol(code, i, n);
+        $var: uint64 s0 <- i;
+        $while (s0 < e && (code[s0] == 32 || code[s0] == 9)) { s0 += 1; }
+        $if (s0 < e) {
+            $if (e - s0 >= 8 && sh_word_is(code, s0, s0 + 8, "#include")) { score_c += 3; }
+            $if (e - s0 >= 4 && sh_word_is(code, s0, s0 + 4, "def ")) { score_py += 3; }
+            $if (e - s0 >= 6 && sh_word_is(code, s0, s0 + 6, "class ")) { score_py += 2; }
+            $if (e - s0 >= 7 && sh_word_is(code, s0, s0 + 7, "import ")) { score_py += 2; }
+            $if (e - s0 >= 5 && sh_word_is(code, s0, s0 + 5, "from ")) { score_py += 1; }
+            $if (e - s0 >= 3 && sh_word_is(code, s0, s0 + 3, "fi")) { score_sh += 1; }
+            $if (e - s0 >= 5 && sh_word_is(code, s0, s0 + 5, "echo ")) { score_sh += 2; }
+            $if (e - s0 >= 7 && sh_word_is(code, s0, s0 + 7, "export ")) { score_sh += 2; }
+            $if (code[s0] == '[' && code[e - 1] == ']') { score_ini += 3; }
+            $if (code[s0] == '$' && e - s0 > 3 && (sh_word_is(code, s0, s0 + 3, "$fn") || sh_word_is(code, s0, s0 + 4, "$lan") || sh_word_is(code, s0, s0 + 4, "$imp"))) { score_vt += 4; }
+            $if (code[e - 1] == '{' || code[e - 1] == ';') { score_c += 1; }
+            $if (code[e - 1] == ':' ) { score_py += 1; }
+        }
+        line += 1;
+        $if (line > 200) { $break; }
+        i <- e + 1;
+    }
+    $var: uint64 best <- 0;
+    $var: uint64 id <- 0;
+    $if (score_vt > best) { best <- score_vt; id <- SYNTAX_HIGHLIGHT_L_VETRA; }
+    $if (score_py > best) { best <- score_py; id <- SYNTAX_HIGHLIGHT_L_PYTHON; }
+    $if (score_c > best) { best <- score_c; id <- SYNTAX_HIGHLIGHT_L_C; }
+    $if (score_sh > best) { best <- score_sh; id <- SYNTAX_HIGHLIGHT_L_BASH; }
+    $if (score_ini > best) { best <- score_ini; id <- SYNTAX_HIGHLIGHT_L_INI; }
+    *lexer_id <- id;
+    $ret 0;
+}
+# the tokens of code for lexer id: parallel lists of type, start, end (end exclusive) that cover every byte in order
+$fn:"syntax_highlight_lex"(&[uint8] code, uint64 lexer_id, &mut $list[uint64] types, &mut $list[uint64] starts, &mut $list[uint64] ends) -> int64 {
+    $var: ShLex lx;
+    $var: uint64 n <- code.len();
+    $var: uint64 i <- 0;
+    $var: uint64 pos <- 0;
+    $var: uint64 k <- 0;
+    $if (lexer_id > 6) { $ret ERR_SYNTAX_HIGHLIGHT_INVALID_ARGUMENT; }
+    $switch (lexer_id) {
+        $case 1: { sh_lex_python(code, 0, n, &mut lx, 0); }
+        $case 2: { sh_lex_c(code, 0, n, &mut lx); }
+        $case 3: { sh_lex_json(code, 0, n, &mut lx); }
+        $case 4: { sh_lex_bash(code, 0, n, &mut lx, 0); }
+        $case 5: { sh_lex_ini(code, 0, n, &mut lx); }
+        $case 6: { sh_lex_vetra(code, 0, n, &mut lx); }
+        else: { sh_emit(&mut lx, SYNTAX_HIGHLIGHT_T_TEXT, 0, n); }
+    }
+    # whatever a scanner left uncovered becomes Text, so the spans always cover the input
+    $while (k < lx.ty.len()) {
+        $if (lx.st[k] > pos) { types.push(SYNTAX_HIGHLIGHT_T_TEXT); starts.push(pos); ends.push(lx.st[k]); }
+        $if (lx.st[k] >= pos) { types.push(lx.ty[k]); starts.push(lx.st[k]); ends.push(lx.en[k]); pos <- lx.en[k]; }
+        k += 1;
+    }
+    $if (pos < n) { types.push(SYNTAX_HIGHLIGHT_T_TEXT); starts.push(pos); ends.push(n); }
+    $ret 0;
+}

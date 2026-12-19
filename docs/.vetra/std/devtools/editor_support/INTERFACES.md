@@ -48,9 +48,9 @@ Covered by an existing module: the general highlighter (token classes, themes, A
 | `Token.Name.Function` (tuple subclass) | id constant `SYNTAX_HIGHLIGHT_T_NAME_FUNCTION` and `syntax_highlight_token_parent` | tuples and attribute chains |
 | `STANDARD_TYPES[t]` string | `syntax_highlight_token_short(t, out, &wrote)` bytes written to the caller buffer | strings as values |
 | `Result[T, E]` | status `int64` (0 success, else `ERR_SYNTAX_HIGHLIGHT_*`) and `&uint64` out parameters | payload enums |
-| lexer / formatter / style objects | stubs returning `ERR_SYNTAX_HIGHLIGHT_NOT_IMPLEMENTED` | classes, regex tables as values |
+| lexer / formatter / style objects | a lexer id (`SYNTAX_HIGHLIGHT_L_*`, from `syntax_highlight_get_lexer_by_name`), a formatter name, a style id | classes, regex tables as values |
 
-Functions: `syntax_highlight_token_parent`, `syntax_highlight_token_is_subtype`, `syntax_highlight_token_short`, `syntax_highlight_html_escape`, `syntax_highlight_closest_256`, `syntax_highlight_attribute_256`, `syntax_highlight_attribute_truecolor`, `syntax_highlight_line_count`; stubs `syntax_highlight_highlight`, `syntax_highlight_lex`, `syntax_highlight_get_lexer_by_name`, `syntax_highlight_guess_lexer`, `syntax_highlight_get_style_by_name`, `syntax_highlight_cmdline_main`.
+Functions: `syntax_highlight_token_parent`, `syntax_highlight_token_is_subtype`, `syntax_highlight_token_short`, `syntax_highlight_html_escape`, `syntax_highlight_closest_256`, `syntax_highlight_attribute_256`, `syntax_highlight_attribute_truecolor`, `syntax_highlight_line_count`; `syntax_highlight_highlight(code, lexer_id, formatter, style, out, &wrote)`, `syntax_highlight_lex(code, lexer_id, &mut types, &mut starts, &mut ends)`, `syntax_highlight_get_lexer_by_name`, `syntax_highlight_lexer_for_filename`, `syntax_highlight_guess_lexer`, `syntax_highlight_get_style_by_name`, `syntax_highlight_cmdline_main`. Token ids 0..52 are Pygments' standard types, 53..62 finer ones (Name.Attribute, Comment.PreprocFile, Name.Builtin.Pseudo, String.Affix, Number.Oct, Number.Bin, String.Char, Name.Variable.Magic, Name.Function.Magic, String.Backtick).
 
 ## Part `editor_widget` (converted from qscintilla)
 

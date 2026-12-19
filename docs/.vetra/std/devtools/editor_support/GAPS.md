@@ -63,23 +63,23 @@ Status words: built, subset, stub, out-of-scope. Only the token tree (53 of abou
 | string_to_tokentype | out-of-scope | needs strings as attribute paths |
 | STANDARD_TYPES | subset | short names of the 53 ids; pseudo/label/date/regex/bin/oct/marker types missing |
 | Text, Whitespace, Escape, Error, Other, Keyword, Name, Literal, String, Number, Operator, Punctuation, Comment, Generic | built | id constants |
-| highlight, lex, format | stub | needs lexers and object formatters |
+| highlight, lex, format | built | `syntax_highlight_highlight` (formatters null, html, terminal256), `syntax_highlight_lex` (spans type/start/end); html and terminal256 output checked against Pygments 2.19.2 by `tests/vdk/vlib_run/data/syntax_highlight_diff.py` |
 | Lexer, RegexLexer, ExtendedRegexLexer, DelegatingLexer, LexerContext | stub | classes and regex tables |
 | include, inherit, bygroups, using, this, default, words, combined | out-of-scope | rule table builders for the regex engine |
-| get_lexer_by_name, get_lexer_for_filename, get_lexer_for_mimetype, guess_lexer, guess_lexer_for_filename, find_lexer_class, get_all_lexers, load_lexer_from_file | stub | registry of strings |
-| PythonLexer and the ~550 language lexers | out-of-scope | token streams come from lint_analysis and syntax_highlighting |
+| get_lexer_by_name, get_lexer_for_filename, guess_lexer | subset | `syntax_highlight_get_lexer_by_name`, `_lexer_for_filename`, `_guess_lexer` (shebang, JSON start, keyword scoring) over the seven lexers; no mimetype lookup, no `find_lexer_class`, no `load_lexer_from_file` |
+| PythonLexer, CLexer, JsonLexer, BashLexer, IniLexer + Vetra and plain text | subset | `lexers.vtra`; Python, C, JSON, INI match Pygments token for token on the corpus and on every line prefix of it (so unterminated strings and comments too), including f-string fields, `%`/`{}` formats, docstrings, decorators, imports, preprocessor lines, case labels; Python and C also on real stdlib sources. Bash is a subset (no here-documents, arithmetic expansion contents, case patterns, command-position rules for builtins). The other ~545 lexers are not built |
 | HtmlFormatter escape table | built | syntax_highlight_html_escape |
 | HtmlFormatter linenos width | subset | syntax_highlight_line_count gives the count only |
 | HtmlFormatter document, css, anchors, hl_lines | stub | strings and styles as values |
 | Terminal256Formatter colour match | built | syntax_highlight_closest_256 |
-| Terminal256Formatter, TerminalTrueColorFormatter SGR | built | syntax_highlight_attribute_256, syntax_highlight_attribute_truecolor (foreground and background 256) |
+| Terminal256Formatter, TerminalTrueColorFormatter SGR | built | syntax_highlight_attribute_256, syntax_highlight_attribute_truecolor; `highlight(..., "terminal256", style)` writes tokens as Terminal256Formatter does (colour, bold, underline, italic; background colours not used); styles default, monokai, friendly |
 | TerminalFormatter, IRCFormatter, BBCodeFormatter, LatexFormatter, RtfFormatter, SvgFormatter, ImageFormatter family, RawTokenFormatter, TestcaseFormatter, NullFormatter | out-of-scope | not algorithms of the core; use syntax_highlighting renderers |
 | get_formatter_by_name, get_all_formatters | stub | registry of strings |
 | Style, StyleMeta, style_for_token, get_style_by_name, get_all_styles, STYLE_MAP | stub | dictionaries of strings |
 | Filter, simplefilter, KeywordCaseFilter, NameHighlightFilter, RaiseOnErrorTokenFilter, VisibleWhitespaceFilter, GobbleFilter, TokenMergeFilter, SymbolFilter, CodeTagFilter | out-of-scope | needs generator pipelines |
 | get_bool_opt, get_int_opt, get_list_opt, get_choice_opt | out-of-scope | option dictionaries |
 | ansiformat, colorize | out-of-scope | see colorama and termcolor modules |
-| pygmentize command line (-l -g -f -S -L -N -C -H -O -P -F -s -o -x -v -h -V) | stub | syntax_highlight_cmdline_main |
+| pygmentize command line | subset | `syntax_highlight_cmdline_main`: -l -g -N -f (null html terminal256) -O style= -L -V -h; no -S -C -H -P -F -s -o -x -v |
 
 ## Part `editor_widget` (converted from qscintilla)
 
