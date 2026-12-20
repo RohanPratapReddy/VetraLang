@@ -13,6 +13,8 @@ HOST=${4:-}
 NATIVE=$ROOT/vetra/vdk/tools/vetrac/compile_native.sh
 W=$(mktemp -d "${TMPDIR:-/root/.tmp}/fabrichost.XXXXXXXXXX") || exit 2
 trap 'rm -rf "$W"' EXIT
+# imports are written relative to the scratch folder: a folder name in an import holds no dot, and the checkout may be under one that has a dot
+REL=$(realpath --relative-to="$W" "$ROOT")
 export XDG_CACHE_HOME=$W/cache HOME=$W
 pass=0; fail=0
 . "$ROOT/tests/progress.sh"
@@ -34,7 +36,7 @@ sh "$NATIVE" --privilege=off "$ROOT/vetra/vdk/vre/vvm/exec/fabric/launchers/remo
 export VETRA_PBC=$PBC
 cat > "$W/ranges.vtra" <<EOT
 \$lang: 6;
-\$import: $ROOT/vetra/vdk/vre/vvm/exec/fabric/shard::*;
+\$import: $REL/vetra/vdk/vre/vvm/exec/fabric/shard::*;
 \$unsafe \$fn: put(ptr buf, int64 at, int64 v) -> int64 {
     \$var: Arr[uint8:24] d;
     \$var: int64 n <- fab_number_text((&d) as ptr, v);
@@ -222,10 +224,14 @@ run "run on npu $S\nrun on npu $S\nstop\n"
 first_end=$(grep -n '^job 1 status 0' "$W/out" | cut -d: -f1); second_place=$(grep -n '^place 2 ' "$W/out" | cut -d: -f1)
 if [ "$refused" = 1 ] && [ "$got" = 0 ] && [ -n "$first_end" ] && [ -n "$second_place" ] && [ "$second_place" -gt "$first_end" ] && grep -q '^job 2 status 0' "$W/out"; then ok; else bad_ device_memory "refused=$refused status $got first_end=$first_end second_place=$second_place" "$(cat "$W/out")"; fi
 
-progress_step cuda_launcher_without_driver
+# with a real GPU the launcher runs the job, without one it answers 81 and the other device still does its work
+progress_step cuda_launcher_with_or_without_a_driver
 printf 'bind gpu 0 %s\nbind gpu 1 %s\n' "$W/cuda_launcher" "$W/launch.sh" > "$H/etc/vetra/fabric.devices"
 run "run on gpu:0 $G\nrun on gpu:1 $G\nstop\n"
-if [ "$got" = 1 ] && grep -q '^place 1 gpu:0' "$W/out" && grep -q '^job 1 status 81' "$W/out" && grep -q '^job 2 status 0' "$W/out" && grep -q 'CUDA driver or the device is not there' "$W/err"; then ok; else bad_ cuda_without_driver "status $got" "$(cat "$W/out")" "$(cat "$W/err")"; fi
+if nvidia-smi -L 2>/dev/null | grep -q '^GPU '; then
+  if [ "$got" = 0 ] && grep -q '^place 1 gpu:0' "$W/out" && grep -q '^job 1 status 0' "$W/out" && grep -q '^job 2 status 0' "$W/out"; then ok; else bad_ cuda_with_driver "status $got" "$(cat "$W/out")" "$(cat "$W/err")"; fi
+elif [ "$got" = 1 ] && grep -q '^place 1 gpu:0' "$W/out" && grep -q '^job 1 status 81' "$W/out" && grep -q '^job 2 status 0' "$W/out" && grep -q 'CUDA driver or the device is not there' "$W/err"; then ok
+else bad_ cuda_without_driver "status $got" "$(cat "$W/out")" "$(cat "$W/err")"; fi
 
 progress_step cuda_launcher_refuses_system_calls
 run "run on gpu:0 $C\nstop\n"
@@ -271,9 +277,9 @@ if [ "$got" = 0 ] && grep -q '^group 1 shards 8 status 0' "$W/out" && [ "$(grep 
 progress_step par_for_over_shards
 cat > "$W/spread.vtra" <<EOT
 \$lang: 6;
-\$import: $ROOT/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
-\$import: $ROOT/vetra/vdk/vre/vvm/exec/fabric/shard::*;
-\$import: $ROOT/vetra/vdk/vre/vlib/_base/sync/primitives/base/word_ops;
+\$import: $REL/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+\$import: $REL/vetra/vdk/vre/vvm/exec/fabric/shard::*;
+\$import: $REL/vetra/vdk/vre/vlib/_base/sync/primitives/base/word_ops;
 \$static: uint64 count;
 \$static: Arr[uint8:8] one;
 \$unsafe \$fn: mark(fd: int64, x: int64) -> void {
@@ -332,8 +338,8 @@ progress_step par_for_gpu_pool_runs_on_the_cpu_without_a_gpu_and_builds_the_ptx
 mkdir -p "$W/gp"
 cat > "$W/gp/loop.vtra" <<EOT
 \$lang: 6;
-\$import: $ROOT/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
-\$import: $ROOT/vetra/vdk/vre/vlib/_base/hw/gpu/par_gpu;
+\$import: ../$REL/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+\$import: ../$REL/vetra/vdk/vre/vlib/_base/hw/gpu/par_gpu;
 \$unsafe \$fn: main(argc: int64, argv: ptr) -> int64 {
     \$var: int64 n <- 1000;
     \$var: ptr a <- \$sys_mmap(n * 8) as ptr;

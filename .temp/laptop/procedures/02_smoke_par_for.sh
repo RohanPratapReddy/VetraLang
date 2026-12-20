@@ -4,7 +4,8 @@ cd "$(dirname "$0")/../../.." || exit 2
 OUT=${OUT:-$HOME/.tmp/laptop}; export TMPDIR=${TMPDIR:-$HOME/.tmp}
 W=$OUT/smoke; rm -rf "$W"; mkdir -p "$W"
 cp .temp/laptop/programs/loop.vtra "$W/"
-sed -i "s#@REPO@#$(pwd)#" "$W/loop.vtra"
+# the import path is relative: a folder name in an import holds no dot, and the scratch folder is under ~/.tmp
+sed -i "s#@REPO@#$(realpath --relative-to="$W" .)#" "$W/loop.vtra"
 VETRA_PTX_DIR=$W COMPL=$OUT/compl PBC=$OUT/pbc sh vetra/vdk/tools/vetrac/compile_native.sh --privilege=off "$W/loop.vtra" -o "$W/loop" > "$W/build.log" 2>&1 || { echo "FAIL build: $W/build.log"; exit 1; }
 [ -s "$W/par_kernel_1.ptx" ] || { echo "FAIL no PTX file beside the program"; exit 1; }
 VETRA_PTX_DIR=$W "$W/loop" 2> "$W/err.txt"; rc=$?

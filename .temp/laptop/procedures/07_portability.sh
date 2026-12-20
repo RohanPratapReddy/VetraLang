@@ -8,7 +8,7 @@ cat > "$W/plain.vtra" <<EOT
 EOT
 cat > "$W/threads.vtra" <<EOT
 \$lang: 6;
-\$import: $(pwd)/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
+\$import: $(realpath --relative-to="$W" .)/vetra/vdk/vre/vlib/_base/concurrency/execution/par;
 \$unsafe \$fn: main(argc: int64, argv: ptr) -> int64 { \$var: ptr a <- \$sys_mmap(4096) as ptr; \$par_for: (x in 0..100) { store_i64(a + x * 8, x); } \$ret 0; }
 EOT
 for t in x86_64-linux aarch64-linux riscv64-linux x86_64-windows aarch64-windows aarch64-macos x86_64-macos x86_64-freebsd aarch64-freebsd x86_64-openbsd x86_64-netbsd aarch64-android; do
