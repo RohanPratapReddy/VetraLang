@@ -62,19 +62,19 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             $while (i < url.len && url[i] != ',') { one.push(url[i]); i += 1; }
             i += 1;
             st <- hc_h3_fetch(&mut connection, method[0:method.len()], one[0:one.len()], &fields, request[0:size], &mut reply, anchors[0:an], 10000);
-            $if (st != 0) { $ret failed(st); }
+            $if (st != 0) { hc_reply_release(&mut reply); hc_h3_close(&mut connection); $ret failed(st); }
             report(&reply, connection.connections);
         }
     } $else {
         $var: $list[uint8] u <- []; text(&mut u, url);
         st <- hc_h3_open(&mut connection, u[0:u.len()], anchors[0:an], 10000);
-        $if (st != 0) { $ret failed(st); }
+        $if (st != 0) { hc_reply_release(&mut reply); hc_h3_close(&mut connection); $ret failed(st); }
         $var: Arr[uint64:16] open;
         $var: uint64 round <- 0;
         $if (same(args[1], "multi")) {
             $while (round < count) {
                 st <- hc_h3_start(&mut connection, method[0:method.len()], u[0:u.len()], &fields, false, &mut open[round], 10000);
-                $if (st != 0) { $ret failed(st); }
+                $if (st != 0) { hc_reply_release(&mut reply); hc_h3_close(&mut connection); $ret failed(st); }
                 round += 1;
             }
         }
@@ -92,7 +92,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
                     at += take;
                 }
                 $if (st == 0) { st <- hc_h3_write(&mut connection, open[round], request[0:0], true, 10000); }
-                $if (st != 0) { $ret failed(st); }
+                $if (st != 0) { hc_reply_release(&mut reply); hc_h3_close(&mut connection); $ret failed(st); }
             }
             hc_reply_release(&mut reply);
             st <- hc_h3_response(&mut connection, open[round], &mut reply, 10000);
@@ -100,7 +100,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
                 st <- hc_h3_read(&mut connection, open[round], &mut reply.body, &mut done, 10000);
                 pieces += 1;
             }
-            $if (st != 0) { $ret failed(st); }
+            $if (st != 0) { hc_reply_release(&mut reply); hc_h3_close(&mut connection); $ret failed(st); }
             $if (reply.body.len() > 1000000 && pieces < 3) { $ret 3; }
             reply.attempts <- 1;
             report(&reply, connection.connections);

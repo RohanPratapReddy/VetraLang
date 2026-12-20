@@ -95,7 +95,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
                 $while (i < url.len && url[i] != ',') { one.push(url[i]); i += 1; }
                 i += 1;
                 st <- hc_client_fetch(&mut c, method[0:method.len()], one[0:one.len()], &fields, body[0:body.len()], &mut reply, anchors[0:an], anchors[0:an], 10000);
-                $if (st != 0) { $ret failed(st, false); }
+                $if (st != 0) { hc_reply_release(&mut reply); hc_client_close(&mut c); $ret failed(st, false); }
                 report(&reply, &c);
             }
         } $else {
@@ -119,7 +119,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
                     st <- hc_client_read(&mut c, &mut reply.body, &mut done, 10000);
                     pieces += 1;
                 }
-                $if (st != 0) { $ret failed(st, false); }
+                $if (st != 0) { hc_reply_release(&mut reply); hc_client_close(&mut c); $ret failed(st, false); }
                 reply.attempts <- 1;
                 $if (reply.body.len() > 100000 && pieces < 3) { $ret 3; }
                 report(&reply, &c);
