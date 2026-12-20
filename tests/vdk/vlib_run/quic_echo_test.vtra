@@ -1,0 +1,187 @@
+$lang: 6;
+# quic_echo_test.vtra : both sides of an echo protocol (ALPN "echo") over QUIC, for data/quic_echo_check.py.
+#   test server CERT_DER SEED PORT EARLY       (0: no 0-RTT, 1: 0-RTT, 2: tickets allow it until the first connection) echoes every bidirectional stream; prints "listening PORT", then per connection
+#                                             "conn resumed=N early=N migrations=N" when it ends and per stream "stream early=N len=N"
+#   test client CA_DER PORT SIZE STREAMS ROUNDS MODE
+# MODE is a list of letters: e (send as 0-RTT when a session is held), m (migrate to a new port half way), o (odd rounds use another name), - (none). Each round is a new connection that
+# resumes the session of the one before. Prints "round=N ok resumed=N early=N migrations=N"; a failure prints "error=NAME" and ends with status 1.
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/quic;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/quic_server;
+$import: ../../../vetra/vdk/tools/tool_support/host_io::*;
+
+$static: Arr[uint8:65536] certificate;
+$static: Arr[uint8:4194304] request;
+$static: QuicListener listener;
+$static: QuicConn connection;
+$static: QuicSession session;
+
+$fn: say(text: &$list[uint8]) -> void { h_write_fd(1, text.data, text.len()); }
+$fn: text(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i += 1; } }
+$fn: number(o: &mut $list[uint8], v: uint64) -> void { $if (v >= 10) { number(o, v // 10); } o.push('0' + (v % 10) as uint8); }
+$fn: parse(s: str) -> uint64 { $var: uint64 i <- 0; $var: uint64 v <- 0; $while (i < s.len) { v <- v * 10 + (s[i] - '0') as uint64; i += 1; } $ret v; }
+$fn: has(s: str, ch: uint8) -> bool { $var: uint64 i <- 0; $while (i < s.len) { $if (s[i] == ch) { $ret true; } i += 1; } $ret false; }
+$fn: failed(st: int64) -> int64 {
+    $var: $list[uint8] o <- [];
+    text(&mut o, "error="); text(&mut o, hc_error_name(st)); text(&mut o, " code="); number(&mut o, st as uint64);
+    o.push(10); say(&o);
+    $ret 1;
+}
+
+# echoes what arrived on the streams of one connection
+$fn: serve(c: &mut QuicConn) -> void {
+    $var: uint64 i <- 0;
+    $while (quic_accept_stream(c, &mut i)) { }
+    i <- 3;
+    $while (i < c.streams.len()) {
+        $if (!c.streams[i].stopped) {
+            $var: $list[uint8] in_data <- [];
+            quic_read(c, i, &mut in_data);
+            $var: bool done <- quic_read_done(c, i);
+            $if ((in_data.len() > 0 || done) && !c.streams[i].fin) {
+                quic_write(c, i, in_data[0:in_data.len()], done);
+                $if (done) {
+                    $var: $list[uint8] o <- [];
+                    text(&mut o, "stream early="); $if (c.streams[i].early) { text(&mut o, "1"); } $else { text(&mut o, "0"); }
+                    text(&mut o, " len="); number(&mut o, c.streams[i].final_size); o.push(10); say(&o);
+                }
+            }
+            in_data.release();
+            $if (quic_stream_finished(c, i)) { quic_release_stream(c, i); }
+        }
+        i += 1;
+    }
+}
+
+$fn: server(args: &$list[str]) -> int64 {
+    $var: $list[uint8] cert <- [];
+    $var: $list[uint8] seed <- [];
+    $var: Arr[uint8:16] address;
+    $var: $list[uint64] live <- [];
+    $var: uint64 i <- 0;
+    $if (h_read_file_follow(args[2], 65536, &mut cert) < 0 || h_read_file_follow(args[3], 64, &mut seed) < 0) { $ret 2; }
+    $while (i < cert.len()) { certificate[i] <- cert[i]; i += 1; }
+    address[0] <- 127; address[3] <- 1;
+    $var: int64 st <- quic_listen(&mut listener, AF_INET, address[0:4], parse(args[4]), certificate[0:cert.len()], seed[0:seed.len()], "echo", !has(args[5], '0'));
+    $if (st != 0) { $ret failed(st); }
+    $var: $list[uint8] o <- [];
+    text(&mut o, "listening "); number(&mut o, listener.port); o.push(10); say(&o);
+    $loop {
+        st <- quic_listener_pump(&mut listener, 200);
+        $if (st != 0) { $ret failed(st); }
+        $var: uint64 a <- quic_accept(&mut listener);
+        $while (a != 0) { live.push(a); $if (has(args[5], '2')) { listener.early_data <- false; } a <- quic_accept(&mut listener); }
+        i <- 0;
+        $while (i < live.len()) {
+            $var: &mut QuicConn c <- quic_server_conn(live[i]);
+            $if (c.closed || c.failure != 0) {
+                $var: $list[uint8] line <- [];
+                text(&mut line, "conn resumed="); $if (quic_resumed(c)) { text(&mut line, "1"); } $else { text(&mut line, "0"); }
+                text(&mut line, " early="); number(&mut line, c.early_state); text(&mut line, " migrations="); number(&mut line, c.at.migrations);
+                text(&mut line, " failure="); number(&mut line, c.failure as uint64); line.push(10); say(&line);
+                quic_listener_drop(&mut listener, live[i]);
+                live.remove(i);
+                $continue;
+            }
+            serve(c);
+            i += 1;
+        }
+    }
+}
+
+$fn: client(args: &$list[str]) -> int64 {
+    $var: $list[uint8] ca <- [];
+    $var: Arr[uint8:16] address;
+    $var: uint64 i <- 0;
+    $if (h_read_file_follow(args[2], 65536, &mut ca) < 0) { $ret 2; }
+    $while (i < ca.len()) { certificate[i] <- ca[i]; i += 1; }
+    $var: uint64 an <- ca.len();
+    $var: uint64 port <- parse(args[3]);
+    $var: uint64 size <- parse(args[4]);
+    $var: uint64 streams <- parse(args[5]);
+    $var: uint64 rounds <- parse(args[6]);
+    $var: str mode <- args[7];
+    address[0] <- 127; address[3] <- 1;
+    $var: $list[uint8] name <- []; text(&mut name, "localhost");
+    $var: $list[uint8] other <- []; text(&mut other, "127.0.0.1");
+    $var: uint64 round <- 0;
+    $while (round < rounds) {
+        $var: int64 st <- 0;
+        $var: uint64 k <- 0;
+        quic_resume(&mut connection, &session);
+        # o: every other round asks for the server by another name, which must not get the session
+        $var: $list[uint8] asked <- [];
+        $var: uint64 n <- 0;
+        $if (has(mode, 'o') && round % 2 == 1) { $while (n < other.len()) { asked.push(other[n]); n += 1; } } $else { $while (n < name.len()) { asked.push(name[n]); n += 1; } }
+        $if (has(mode, 'e')) { st <- quic_begin(&mut connection, AF_INET, address[0:4], port, asked[0:asked.len()], "echo", certificate[0:an], 5000); }
+        $else { st <- quic_connect(&mut connection, AF_INET, address[0:4], port, asked[0:asked.len()], "echo", certificate[0:an], 5000); }
+        $if (st != 0) { $ret failed(st); }
+        $var: $list[uint64] open <- [];
+        $while (k < streams) {
+            $var: uint64 at <- 0;
+            $var: uint64 j <- 0;
+            st <- quic_open_stream(&mut connection, false, &mut at);
+            $if (st != 0) { $ret failed(st); }
+            $while (j < size) { request[j] <- ((j * 7 + k + round) % 256) as uint8; j += 1; }
+            quic_write(&mut connection, at, request[0:size], true);
+            open.push(at);
+            k += 1;
+        }
+        st <- quic_wait_handshake(&mut connection, 5000);
+        $if (st != 0) { $ret failed(st); }
+        $var: $list[$list[uint8]] got <- [];
+        k <- 0; $while (k < streams) { $var: $list[uint8] e <- []; got.push(e); k += 1; }
+        $var: uint64 finished <- 0;
+        $var: uint64 total <- 0;
+        $var: bool moved <- false;
+        $var: uint64 deadline <- quic_now() + 30000;
+        $while (finished < streams) {
+            $if (quic_now() > deadline) { $ret failed(ERR_HTTP_READ_TIMEOUT); }
+            st <- quic_pump(&mut connection, 100);
+            $if (st != 0) { $ret failed(st); }
+            finished <- 0; k <- 0; total <- 0;
+            $while (k < streams) {
+                quic_read(&mut connection, open[k], &mut got[k]);
+                total <- total + got[k].len();
+                $if (quic_read_done(&connection, open[k])) { finished += 1; }
+                k += 1;
+            }
+            $if (has(mode, 'm') && !moved && total >= size * streams // 2) {
+                st <- quic_migrate(&mut connection);
+                $if (st != 0) { $ret failed(st); }
+                moved <- true;
+            }
+        }
+        k <- 0;
+        $while (k < streams) {
+            $var: uint64 j <- 0;
+            $if (got[k].len() != size) { $ret failed(ERR_HTTP_PROTOCOL); }
+            $while (j < size) { $if (got[k][j] != ((j * 7 + k + round) % 256) as uint8) { $ret failed(ERR_HTTP_PROTOCOL); } j += 1; }
+            k += 1;
+        }
+        # the path must have answered, and a ticket arrived, before the connection is left
+        k <- 0;
+        $while (k < 100 && (connection.at.probing || !quic_save_session(&connection, &mut session))) {
+            st <- quic_pump(&mut connection, 20);
+            $if (st != 0) { $ret failed(st); }
+            k += 1;
+        }
+        $var: $list[uint8] o <- [];
+        text(&mut o, "round="); number(&mut o, round); text(&mut o, " ok resumed="); $if (quic_resumed(&connection)) { text(&mut o, "1"); } $else { text(&mut o, "0"); }
+        text(&mut o, " early="); number(&mut o, connection.early_state); text(&mut o, " migrations="); number(&mut o, connection.at.migrations);
+        text(&mut o, " probing="); $if (connection.at.probing) { text(&mut o, "1"); } $else { text(&mut o, "0"); }
+        o.push(10); say(&o);
+        quic_close(&mut connection, 0);
+        round += 1;
+    }
+    $ret 0;
+}
+
+$fn: main(argc: int64, argv: ptr) -> int64 {
+    $var: $list[str] args <- h_args(argc, argv);
+    $if (args.len() < 6) { $ret 2; }
+    $if (has(args[1], 's')) { $ret server(&args); }
+    $if (args.len() < 8) { $ret 2; }
+    $ret client(&args);
+}

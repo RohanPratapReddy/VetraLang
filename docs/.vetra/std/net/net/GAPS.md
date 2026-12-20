@@ -5,14 +5,14 @@ Rigorous tests still to write: IPv4 and IPv6 parse corpora (Python `ipaddress` a
 | Section | Status | Notes |
 | :--- | :--- | :--- |
 | 2.1 IP addressing | subset | parse, RFC 5952 format, classification, CIDR network, contains, overlaps, netmask, socket addresses; no `hosts`, `subnets`, `supernet` iterators (see net_automation ipnet); mapped addresses print in hex form |
-| 2.2 TCP, 2.3 UDP, 2.4 Unix sockets | subset | `loopback`: in-memory hub, byte pipes, async client and server, handler trait, `NetResult[T]`; socket listen, bind, shutdown, close, resolve for literals are real state logic; open, connect, accept, send, recv, TLS wrap, interface listing are real over the OS; QUIC is in `http_client/quic.vtra` (client only) |
+| 2.2 TCP, 2.3 UDP, 2.4 Unix sockets | subset | `loopback`: in-memory hub, byte pipes, async client and server, handler trait, `NetResult[T]`; socket listen, bind, shutdown, close, resolve for literals are real state logic; open, connect, accept, send, recv, TLS wrap, interface listing are real over the OS; QUIC is in `http_client/quic.vtra` and `quic_server.vtra` |
 | RTT timer | done | `net_rtt_*` float64 RFC 6298 |
 | 2.5 DNS | subset | name rules, wire encode and decode with compression, query builder, response header and record walker, A and AAAA rdata, reverse names, type table; no resolver, no cache, no DNSSEC |
 | 2.6 interfaces and routes | blocked | stub |
 | 2.7 constants | subset | families and socket kinds; option and message flag constants are not defined |
 | 2B TLS, 2C to 2E socket, Twisted, Scapy | blocked | `net_tls_wrap` stub only |
 | 3 DPDK and AF_XDP, 5 netpoller | blocked | DPDK and AF_XDP need privileged devices; no netpoller |
-| 4 QUIC | subset | `quic.vtra`: version 1 client with Retry, loss recovery, NewReno, both flow control levels, key update; not built: server, 0-RTT, resumption, migration, path MTU probing, ECN |
+| 4 QUIC | subset | `quic.vtra`: version 1 with Retry (client side), loss recovery, NewReno, both flow control levels, key update, session resumption, 0-RTT and connection migration; `quic_server.vtra`: a listener for many connections; not built: path MTU probing, ECN, preferred_address, and on the server Retry and stateless reset |
 | 8.1 error taxonomy | subset | NetError band complete; QuicError and DpdkError bands not defined |
 
 | constant tables (socket_constants:socket) | vars | built | data tables added by the constants pass |
@@ -93,9 +93,12 @@ Not built: interactive shells and pseudo terminals (so no prompt driven Netmiko 
 
 ## HTTP/2, HTTP/3 and proxies
 
-Tests in `tests/vdk/vlib_run`: `http_h2_proxy_test.vtra` with `data/http_h2_proxy_check.py` (node's HTTP/1.1, HTTP/2 and CONNECT servers, forward and SOCKS proxies, 87 cases), `http_h2_engine_test.vtra` (hostile and damaged bytes, priorities, flow control), `net_resolver_test.vtra` with `data/net_resolver_check.py` (12 cases), and `http_h3_test.vtra` with `data/http_h3_check.py` (OpenSSL's QUIC server, directly, with Retry and through a relay that loses, duplicates and reorders datagrams, 28 cases). Limits:
+Tests in `tests/vdk/vlib_run`: `http_h2_proxy_test.vtra` with `data/http_h2_proxy_check.py` (node's HTTP/1.1, HTTP/2 and CONNECT servers, forward and SOCKS proxies, 95 cases), `http_h2_engine_test.vtra` (hostile and damaged bytes, priorities, flow control), `net_resolver_test.vtra` with `data/net_resolver_check.py` (12 cases), and `http_h3_test.vtra` with `data/http_h3_check.py` (OpenSSL's QUIC server, directly, with Retry and through a relay that loses, duplicates and reorders datagrams, 51 cases). QUIC itself: `quic_echo_test.vtra` with `data/quic_echo_check.py` (this server against this client and OpenSSL's, resumption, 0-RTT accepted and refused, migration, a changed source port, loss, 29 cases). Limits:
 
-- One TCP TLS connection is driven at a time (one more for TLS inside an HTTPS proxy), and one QUIC connection.
-- HTTP/3 is used through `hc_h3_fetch` and the other `hc_h3_*` functions; `HcClient` does not switch to it from `Alt-Svc`, and it does not go through proxies. It has no priorities, and Happy Eyeballs does not apply to it (addresses are tried one after another).
-- AES-GCM in vlib is constant-time software: about 2 MB/s receiving. ChaCha20-Poly1305 is faster, but the server picks the suite.
+- Any number of TLS and QUIC connections can be open at once; each has its state in mapped memory of its own.
+- `HcClient` switches to HTTP/3 from `Alt-Svc`, falls back to TCP, takes HTTP/3 through SOCKS5 and CONNECT-UDP proxies, and sends priorities. There are no HTTPS/SVCB DNS records, Happy Eyeballs does not apply to QUIC (addresses are tried one after another), and there is no HTTP/3 server.
+- HTTP/3 reconnections of one `HcH3` resume the TLS session. They send no request as 0-RTT data: that is offered only on the QUIC interface (`quic_begin`), because early data can be replayed.
+- A QUIC server accepts 0-RTT data only with a fresh ticket and a ClientHello it has not seen (the last 256 are remembered, in memory); streams that carried any are marked `early`. Tickets and that memory do not survive the listener, and are not shared between processes.
+- AES-GCM in vlib is constant-time software: a few MB/s (about 7 MB/s for an HTTPS download here). ChaCha20-Poly1305 is faster, but the server picks the suite.
+- Seen once and not reproduced in several hundred further runs: a 3 MB HTTP/3 download through a CONNECT-UDP proxy stopped at about 1.7 MB and ended with `ERR_HTTP_READ_TIMEOUT`. The cause is not known.
 - The compiler does not free lists held by a struct that is returned or is an element of a list. These libraries release theirs explicitly; a caller must call `hc_reply_release`, `hc_client_close` and `hc_h3_close`.

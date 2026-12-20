@@ -50,6 +50,10 @@ $fn:"tls_client_hello_build"(&TlsConn c, &[uint8] out) -> int64 {
     $if (c.quic == 1) { s <- p; p <- tls_put_ext_begin(out, p, 57); p <- tls_put_bytes(out, p, c.quic_params); p <- tls_put_ext_end(out, p, s); }
     s <- p; p <- tls_put_ext_begin(out, p, 51); p <- tls_put_short(out, p, 36); p <- tls_put_short(out, p, 0x001d); p <- tls_put_short(out, p, 32); p <- tls_put_bytes(out, p, c.my_pub[0:32]); p <- tls_put_ext_end(out, p, s);
     $if (c.psk_offered == 1) {
+        $if (c.quic == 1 && c.early_wanted == 1 && c.ticket_in.max_early > 0) {
+            s <- p; p <- tls_put_ext_begin(out, p, 42); p <- tls_put_ext_end(out, p, s);
+            c.early_state <- 1;
+        }
         s <- p; p <- tls_put_ext_begin(out, p, 41);
         p <- tls_put_short(out, p, c.ticket_in.ticket_len + 6);
         p <- tls_put_short(out, p, c.ticket_in.ticket_len); p <- tls_put_bytes(out, p, c.ticket_in.ticket[0:c.ticket_in.ticket_len]);
@@ -93,6 +97,16 @@ $fn:"tls_client_fill_binder"(&TlsConn c, &[uint8] hello) -> int64 {
 }
 
 
+# client_early_traffic_secret, from the early secret and the hash of the whole ClientHello (RFC 8446 7.1)
+$fn:"tls_early_secret_of"(&TlsConn c, &[uint8] hello) -> int64 {
+    $var: Arr[uint8:48] th;
+    $var: HashCtx t;
+    hash_ctx_init(&t, c.halg);
+    hash_ctx_update(&t, hello);
+    hash_ctx_final(&t, th[0:c.hlen]);
+    $ret tls_derive(c.halg, c.early_secret[0:c.hlen], "c e traffic", th[0:c.hlen], c.client_early_secret[0:c.hlen]);
+}
+
 # transcript start, queue of the ClientHello record (legacy record version 0x0301) and of the compatibility ChangeCipherSpec
 $fn:"tls_client_launch"(&TlsConn c, &[uint8] hello, uint64 compat) -> int64 {
     $var: Arr[uint8:1] one;
@@ -134,6 +148,7 @@ $fn:"tls_client_start"(&TlsConn c) -> int64 {
     x25519_base(c.my_pub[0:32], c.my_priv[0:32]);
     c.hlen <- 32; c.halg <- HashAlg::Sha256;
     c.psk_offered <- 0;
+    c.early_state <- 0;
     $if (c.ticket_in.valid == 1 && tls_suite_supported(c.ticket_in.suite) && c.ticket_in.psk_len == hash_alg_digest_len(tls_suite_hash(c.ticket_in.suite))) {
         c.psk_offered <- 1; c.suite <- c.ticket_in.suite; c.halg <- tls_suite_hash(c.suite); c.hlen <- hash_alg_digest_len(c.halg);
         st <- tls_schedule_early(c.halg, c.ticket_in.psk[0:c.hlen], c.early_secret[0:c.hlen]);
@@ -144,6 +159,7 @@ $fn:"tls_client_start"(&TlsConn c) -> int64 {
     $if (c.psk_offered == 1) {
         st <- tls_client_fill_binder(c, hello[0:n as uint64]);
         $if (st != 0) { $ret st; }
+        $if (c.early_state == 1) { st <- tls_early_secret_of(c, hello[0:n as uint64]); $if (st != 0) { $ret st; } }
     }
     $ret tls_client_launch(c, hello[0:n as uint64], 1);
 }
@@ -300,6 +316,9 @@ $fn:"tls_client_on_encrypted_extensions"(&TlsConn c, &[uint8] msg) -> int64 {
             $var: Arr[uint8:64] pick;
             $var: uint64 pn <- 0;
             $if (!tls_alpn_pick(c.alpn_offer, msg[6 + at + 6:6 + at + 6 + 1 + n], pick[0:64], &pn)) { $ret ERR_TLS_PEER_MISBEHAVED; }
+        } $elif (t == 42 && c.quic == 1) {
+            $if (c.early_state != 1 || c.psk_used != 1 || l != 0) { $ret ERR_TLS_PEER_MISBEHAVED; }
+            c.early_state <- 2;
         } $elif (t == 57 && c.quic == 1) {
             $if (l > 512) { $ret ERR_TLS_PEER_MISBEHAVED; }
             $var: uint64 k <- 0;

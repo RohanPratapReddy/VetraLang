@@ -133,6 +133,24 @@ $fn:"tls_server_send_tickets"(&TlsConn c) -> int64 {
 }
 
 # ---- PSK offered by the client ----
+# true the first time a binder is seen; the newest 256 are kept
+$fn:"tls_replay_first"(uint64 cache, &[uint8] binder) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $if (cache == 0 || binder.len() < 32) { $ret false; }
+    $var: &mut TlsReplay r <- tls_replay_at(cache);
+    $while (i < r.count) {
+        k <- 0; $while (k < 32 && r.seen[i * 32 + k] == binder[k]) { k += 1; }
+        $if (k == 32) { $ret false; }
+        i += 1;
+    }
+    k <- 0; $while (k < 32) { r.seen[r.next * 32 + k] <- binder[k]; k += 1; }
+    r.next <- (r.next + 1) % 256;
+    $if (r.count < 256) { r.count <- r.count + 1; }
+    $ret true;
+}
+$fn: tls_replay_at(address: uint64) -> &mut TlsReplay { $unsafe { $ret address as ptr as &mut TlsReplay; } }
+
 # identities and binders of a pre_shared_key extension: try each identity; on success psk holds the secret and the index is returned (a negative value: none usable)
 $fn:"tls_server_try_psk"(&TlsConn c, &[uint8] msg, uint64 ext_off, uint64 ext_len, uint64 suite) -> int64 {
     $var: Arr[uint8:48] psk;
@@ -181,6 +199,10 @@ $fn:"tls_server_try_psk"(&TlsConn c, &[uint8] msg, uint64 ext_off, uint64 ext_le
                 tls_finished_data(ha, binder_key[0:hl], th[0:hl], bd[0:hl]);
                 $if (!tls_ct_equal(bd[0:hl], msg[b + 1:b + 1 + hl])) { c.psk_offered <- 2; c.alert_force <- 51; secure_zero_u8(psk[0:48]); $ret 0 - 1; }
                 $if (true) {
+                    # the age the client told, unwrapped, against the age this side counts (to the second the ticket was stamped in)
+                    $var: uint64 told <- (tls_get_word(msg, p + 2 + tl) -% age_add) & 0xFFFFFFFF;
+                    $var: uint64 counted <- (now - issued) * 1000;
+                    $if (told > counted) { c.psk_age_skew <- told - counted; } $else { c.psk_age_skew <- counted - told; }
                     found <- idx;
                     tls_psk_store(c, psk[0:hl]);
                     $break;
@@ -261,6 +283,10 @@ $fn:"tls_server_flight"(&TlsConn c, uint64 resumed) -> int64 {
         s <- p; p <- tls_put_ext_begin(c.appbuf[0:TLS_APPBUF], p, 16);
         p <- tls_put_short(c.appbuf[0:TLS_APPBUF], p, c.alpn_len + 1); p <- tls_put_byte(c.appbuf[0:TLS_APPBUF], p, c.alpn_len); p <- tls_put_bytes(c.appbuf[0:TLS_APPBUF], p, c.alpn_selected[0:c.alpn_len]);
         p <- tls_put_ext_end(c.appbuf[0:TLS_APPBUF], p, s);
+    }
+    $if (c.quic == 1) {
+        s <- p; p <- tls_put_ext_begin(c.appbuf[0:TLS_APPBUF], p, 57); p <- tls_put_bytes(c.appbuf[0:TLS_APPBUF], p, c.quic_params); p <- tls_put_ext_end(c.appbuf[0:TLS_APPBUF], p, s);
+        $if (c.early_state == 2) { s <- p; p <- tls_put_ext_begin(c.appbuf[0:TLS_APPBUF], p, 42); p <- tls_put_ext_end(c.appbuf[0:TLS_APPBUF], p, s); }
     }
     tls_put_short(c.appbuf[0:TLS_APPBUF], ext_at, p - ext_at - 2);
     tls_hs_finish(c.appbuf[0:TLS_APPBUF], p);
@@ -466,6 +492,25 @@ $fn:"tls_server_on_client_hello"(&TlsConn c, &[uint8] msg) -> int64 {
     x25519_base(c.my_pub[0:32], c.my_priv[0:32]);
     st <- x25519_agree(c.my_priv[0:32], client_pub[0:32], shared[0:32]);
     $if (st != 0) { $ret ERR_TLS_NO_COMMON_GROUP; }
+    c.early_state <- 0;
+    $if (c.quic == 1) {
+        # the client's transport parameters are required (RFC 9001 8.2), and a protocol must have been agreed (8.1)
+        st <- tls_ext_find(msg[ex:msg.len()], 57, &off, &len);
+        $if (st != 0 || len > 512) { $ret ERR_TLS_PEER_MISBEHAVED; }
+        i <- 0;
+        $while (i < len) { c.peer_params[i] <- msg[ex + off + i]; i += 1; }
+        c.peer_params_len <- len;
+        $if (c.alpn_len == 0) { $ret ERR_SSL_NO_PROTOCOLS_AVAILABLE; }
+        # early data: offered with the first identity, accepted when the ticket is fresh and the hello was not used before
+        st <- tls_ext_find(msg[ex:msg.len()], 42, &off, &len);
+        $if (st == 0 && pidx == 0 && c.accept_early == 1 && c.psk_age_skew <= 10000 && tls_replay_first(c.early_replay, msg[msg.len() - c.hlen:msg.len()])) {
+            st <- tls_schedule_early(c.halg, c.psk[0:c.hlen], c.early_secret[0:c.hlen]);
+            $if (st != 0) { $ret st; }
+            st <- tls_early_secret_of(c, msg);
+            $if (st != 0) { $ret st; }
+            c.early_state <- 2;
+        }
+    }
     hash_ctx_init(&c.th, c.halg);
     tls_transcript_add(c, msg);
     sh_at <- tls_hs_begin(sh[0:300], 2);

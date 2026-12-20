@@ -142,6 +142,19 @@ $struct: TlsConn {
     &[uint8] quic_params;
     Arr[uint8:512] peer_params;
     uint64 peer_params_len;
+    # 0-RTT (QUIC only). Client: set early_wanted before the start; early_state says what became of it. Server: early data is accepted only with a
+    # TlsReplay to remember which hellos were already used (early_replay, its address).
+    uint64 early_wanted;
+    uint64 early_state;          # 0 none, 1 offered (client), 2 accepted
+    uint64 early_replay;
+    uint64 psk_age_skew;         # how far the ticket age the client told is from the age seen here, in milliseconds
+    Arr[uint8:48] client_early_secret;
+}
+# the binders of the ClientHellos that early data was accepted with (RFC 8446 8.2): a replayed hello is served without its early data
+$struct: TlsReplay {
+    Arr[uint8:8192] seen;        # 256 entries of 32 bytes
+    uint64 next;
+    uint64 count;
 }
 
 
@@ -160,6 +173,7 @@ $fn:"tls_conn_init"(&TlsConn c, uint64 role) {
     c.peer_sig_ok <- 0; c.alpn_len <- 0; c.sni_len <- 0; c.saw_cert_request <- 0;
     c.ticket_in.valid <- 0; c.ticket_got <- 0; c.peer_close <- 0; c.own_close <- 0; c.ext_offered <- 0; c.alert_force <- 0; c.write_limit <- 16384;
     c.quic <- 0; c.quic_params <- ""; c.peer_params_len <- 0;
+    c.early_wanted <- 0; c.early_state <- 0; c.early_replay <- 0; c.psk_age_skew <- 0;
     $ret;
 }
 

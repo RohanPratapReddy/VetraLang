@@ -10,7 +10,7 @@ Status words: `done`, `subset`, `blocked`. Rigorous tests still to write: every 
 | 3 pyOpenSSL parity | subset | connection object over the session engine (ssl_openssl_connection_new); tested against openssl s_server and s_client on loopback |
 | 4 async TLS transport | subset | nonblocking stream read and write over loopback sockets; async runtime integration not built |
 | 5 code point tables | done | cipher suites, groups, signature schemes, alerts, record header check |
-| 6 handshake machines | subset | client and server machines of the session engine, ssl_fsm_next; QUIC handshake mode for the client (`TlsConn.quic`, used by `net` quic.vtra); DTLS machine, 0-RTT early data and the QUIC server side are not built (no function exists) |
+| 6 handshake machines | subset | client and server machines of the session engine, ssl_fsm_next; QUIC handshake mode for both sides with 0-RTT early data and anti-replay (`TlsConn.quic`, used by `net` quic.vtra); DTLS machine and 0-RTT over TLS on TCP are not built |
 | 8 error taxonomy | done | ERR_SSL_ and ERR_TLS_ codes from the doc band |
 | 8.3 edge cases | subset | key update flood, check_hostname rule, minimum version rule |
 

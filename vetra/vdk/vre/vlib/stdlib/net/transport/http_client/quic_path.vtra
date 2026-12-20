@@ -31,9 +31,28 @@ $struct: QuicPath {
 }
 $fn: quic_path_at(address: uint64) -> &mut QuicPath { $unsafe { $ret address as ptr as &mut QuicPath; } }
 
+# The last capsule carries CONNECTION_CLOSE. Closing a TCP socket with input still unread resets the connection, and a reset can throw that capsule
+# away before the proxy takes it, so this side ends its direction first and reads until the proxy ends the other (at most about half a second).
+$fn: quic_path_finish(q: &mut QuicPath) -> void {
+    $var: uint64 got <- 0;
+    $var: uint64 rounds <- 0;
+    $if (q.carrier.open != 1) { $ret; }
+    $if (q.carrier.secure == 1) {
+        $var: &mut HcTls o <- hc_tls_at(q.carrier.tls);
+        tls_stream_close(&mut o.conn, q.carrier.sock.fd);
+        q.carrier.secure <- 0;
+    }
+    net_socket_shutdown(&mut q.carrier.sock, 1);
+    $while (rounds < 64) {
+        $if (net_socket_recv_timeout(&mut q.carrier.sock, q.packet[0:2400], &mut got, 100) != 0 || got == 0) { $break; }
+        rounds += 1;
+    }
+}
+
 $fn: quic_path_close(address: &mut uint64) -> void {
     $if (*address == 0) { $ret; }
     $var: &mut QuicPath q <- quic_path_at(*address);
+    $if (q.kind == QUIC_PATH_CAPSULE) { quic_path_finish(q); }
     hc_close(&mut q.carrier);
     $unsafe { $sys_munmap(*address as ptr, $sizeof[QuicPath] as int64); }
     *address <- 0;

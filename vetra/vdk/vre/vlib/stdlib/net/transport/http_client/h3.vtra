@@ -63,6 +63,7 @@ $struct: HcH3 {
     uint64 control_skip;
     bool got_settings;
     uint64 connections;
+    QuicSession session;         # of the last connection, to resume it
 }
 
 $fn: h3_text(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i += 1; } }
@@ -171,6 +172,8 @@ $fn: hc_h3_close(h: &mut HcH3) -> void {
     $while (i < h.requests.len()) { h3_release_request(h, i); i += 1; }
     h.requests.release(); h.control.release();
     h.code.counts.release(); h.code.sorted.release(); h.code.words.release();
+    # the ticket the server sent is kept for the next connection to it
+    quic_save_session(&h.q, &mut h.session);
     quic_close(&mut h.q, H3_NO_ERROR);
     h.open <- false;
 }
@@ -193,6 +196,7 @@ $fn: hc_h3_open_to(h: &mut HcH3, url: &[uint8], alt_host: &[uint8], alt_port: ui
     $if (alt_host.len() > 0 && alt_host.len() <= 255) { $while (pl < alt_host.len()) { place[pl] <- alt_host[pl]; pl += 1; } }
     $else { $while (pl < hc_url_host(&u).len() && pl < 255) { place[pl] <- hc_url_host(&u)[pl]; pl += 1; } }
     $if (block_private && (hc_host_blocked(hc_url_host(&u)) || hc_host_blocked(place[0:pl]))) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    quic_resume(&mut h.q, &h.session);
     $if (proxy.kind != 0) {
         st <- quic_connect_via(&mut h.q, proxy, place[0:pl], port, proxy_anchors, block_private, hc_url_host(&u), "h3", anchors, timeout_ms);
     } $else {
