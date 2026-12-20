@@ -90,7 +90,7 @@ $fn:"tls_record_seal"(&TlsCipher c, uint64 type, &[uint8] plain, &[uint8] out) -
     $if (c.active == 0) { $ret ERR_SSL_PROTOCOL_VIOLATION; }
     $if (plain.len() > TLS_MAX_PLAIN) { $ret ERR_TLS_RECORD_OVERFLOW; }
     $if (out.len() < 5 + clen) { $ret ERR_TLS_RECORD_OVERFLOW; }
-    $while (i < plain.len()) { inner[i] <- plain[i]; i += 1; }
+    tls_move(inner[0:16400], plain);
     inner[plain.len()] <- type as uint8;
     hdr[0] <- 23; hdr[1] <- 3; hdr[2] <- 3; hdr[3] <- ((clen >&s 8) & 255) as uint8; hdr[4] <- (clen & 255) as uint8;
     tls_nonce_build(c, nonce[0:12]);

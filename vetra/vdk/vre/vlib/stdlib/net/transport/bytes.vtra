@@ -138,3 +138,46 @@ $fn:"net_parse_dec"(&[uint8] s, &uint64 out) -> bool {
     *out <- v;
     $ret true;
 }
+
+# ---- bulk moves: indexing a slice costs a call per byte, so the hot paths move eight bytes at a time ----
+# src to the front of dst (dst may start before src in the same buffer)
+$fn: net_move(dst: &mut [uint8], src: &[uint8]) -> void {
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $if (n == 0) { $ret; }
+    $var: uint8 last <- dst[n - 1];
+    $unsafe {
+        $var: ptr to <- dst.ptr;
+        $var: ptr from <- src.ptr;
+        $while (i + 8 <= n) { store_u64(to + i, load_u64(from + i)); i += 8; }
+        $while (i < n) { store_u8(to + i, load_u8(from + i)); i += 1; }
+    }
+}
+# appends src, which must not lie in out itself
+$fn: net_append(out: &mut $list[uint8], src: &[uint8]) -> void {
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $if (n == 0) { $ret; }
+    $while (out.cap - out.count < n) { out.grow(); }
+    $unsafe {
+        $var: ptr to <- out.data + out.count;
+        $var: ptr from <- src.ptr;
+        $while (i + 8 <= n) { store_u64(to + i, load_u64(from + i)); i += 8; }
+        $while (i < n) { store_u8(to + i, load_u8(from + i)); i += 1; }
+    }
+    out.count <- out.count + n;
+}
+# removes the first n bytes, keeping the storage
+$fn: net_drop(l: &mut $list[uint8], n: uint64) -> void {
+    $var: uint64 i <- 0;
+    $if (n == 0) { $ret; }
+    $if (n >= l.count) { l.count <- 0; $ret; }
+    $var: uint64 left <- l.count - n;
+    $unsafe {
+        $var: ptr to <- l.data;
+        $var: ptr from <- l.data + n;
+        $while (i + 8 <= left) { store_u64(to + i, load_u64(from + i)); i += 8; }
+        $while (i < left) { store_u8(to + i, load_u8(from + i)); i += 1; }
+    }
+    l.count <- left;
+}

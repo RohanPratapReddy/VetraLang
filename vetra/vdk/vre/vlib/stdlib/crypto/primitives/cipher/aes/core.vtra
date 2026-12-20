@@ -244,10 +244,21 @@ $const_time $fn:"aes_bs_gather"($secret uint64 x) -> uint64 {
     $ret (y | (y >&s 16)) & 0xFFFFFFFF;
 }
 $const_time $fn:"aes_bs_word"($secret &[uint8] b, uint64 at) -> uint64 {
-    $ret (b[at] as uint64) | ((b[at + 1] as uint64) <&s 8) | ((b[at + 2] as uint64) <&s 16) | ((b[at + 3] as uint64) <&s 24);
+    # one bounds check for the word: indexing every byte is a call each
+    $var: uint8 last <- b[at + 3];
+    $var: uint64 w <- 0;
+    $unsafe {
+        $var: ptr p <- b.ptr + at;
+        w <- (load_u8(p) as uint64) | ((load_u8(p + 1) as uint64) <&s 8) | ((load_u8(p + 2) as uint64) <&s 16) | ((last as uint64) <&s 24);
+    }
+    $ret w;
 }
 $const_time $fn:"aes_bs_put"($secret &[uint8] b, uint64 at, $secret uint64 w) {
-    b[at] <- (w & 255) as uint8; b[at + 1] <- ((w >&s 8) & 255) as uint8; b[at + 2] <- ((w >&s 16) & 255) as uint8; b[at + 3] <- ((w >&s 24) & 255) as uint8;
+    b[at + 3] <- ((w >&s 24) & 255) as uint8;
+    $unsafe {
+        $var: ptr p <- b.ptr + at;
+        store_u8(p, (w & 255) as uint8); store_u8(p + 1, ((w >&s 8) & 255) as uint8); store_u8(p + 2, ((w >&s 16) & 255) as uint8);
+    }
     $ret;
 }
 
@@ -368,21 +379,6 @@ $const_time $fn:"aes_key_wipe"(&mut AesKey k) {
     $ret;
 }
 
-$const_time $fn:"aes_bs_encrypt"(&AesKey k, $secret &[uint64] q) {
-    $var: uint64 r <- 1;
-    aes_bs_add_key(q, k, 0);
-    $while (r < k.rounds) {
-        aes_bs_sbox(q);
-        aes_bs_shift_rows(q);
-        aes_bs_mix_columns(q);
-        aes_bs_add_key(q, k, r);
-        r += 1;
-    }
-    aes_bs_sbox(q);
-    aes_bs_shift_rows(q);
-    aes_bs_add_key(q, k, k.rounds);
-    $ret;
-}
 $const_time $fn:"aes_bs_decrypt"(&AesKey k, $secret &[uint64] q) {
     $var: uint64 r <- k.rounds;
     aes_bs_add_key(q, k, r);
@@ -400,8 +396,397 @@ $const_time $fn:"aes_bs_decrypt"(&AesKey k, $secret &[uint64] q) {
     $ret;
 }
 
-# `blocks` (1 or 4) blocks of src into out
-$const_time $fn:"aes_bs_run"(&AesKey k, &[uint8] src, &[uint8] out, uint64 blocks, bool decrypt) {
+# Encryption of 1 or 4 blocks with the eight state words in local variables: indexing an array costs far more than the gates, so this is written out
+# (generated from aes_bs_sbox, aes_bs_ortho, aes_bs_shift_rows and aes_bs_mix_columns above, which decryption and the key schedule use).
+$const_time $fn:"aes_bs_seal_run"(&AesKey k, &[uint8] src, &[uint8] out, uint64 blocks) {
+    $var: uint64 t <- 0;
+    $var: uint64 q0 <- 0;
+    $var: uint64 q1 <- 0;
+    $var: uint64 q2 <- 0;
+    $var: uint64 q3 <- 0;
+    $var: uint64 q4 <- 0;
+    $var: uint64 q5 <- 0;
+    $var: uint64 q6 <- 0;
+    $var: uint64 q7 <- 0;
+    q0 <- aes_bs_spread(aes_bs_word(src, 0)) | (aes_bs_spread(aes_bs_word(src, 8)) <&s 8);
+    q4 <- aes_bs_spread(aes_bs_word(src, 4)) | (aes_bs_spread(aes_bs_word(src, 12)) <&s 8);
+    $if (blocks > 1) { q1 <- aes_bs_spread(aes_bs_word(src, 16)) | (aes_bs_spread(aes_bs_word(src, 24)) <&s 8); q5 <- aes_bs_spread(aes_bs_word(src, 20)) | (aes_bs_spread(aes_bs_word(src, 28)) <&s 8); }
+    $if (blocks > 2) { q2 <- aes_bs_spread(aes_bs_word(src, 32)) | (aes_bs_spread(aes_bs_word(src, 40)) <&s 8); q6 <- aes_bs_spread(aes_bs_word(src, 36)) | (aes_bs_spread(aes_bs_word(src, 44)) <&s 8); }
+    $if (blocks > 3) { q3 <- aes_bs_spread(aes_bs_word(src, 48)) | (aes_bs_spread(aes_bs_word(src, 56)) <&s 8); q7 <- aes_bs_spread(aes_bs_word(src, 52)) | (aes_bs_spread(aes_bs_word(src, 60)) <&s 8); }
+    t <- q0; q0 <- (t & 0x5555555555555555) | ((q1 & 0x5555555555555555) <&s 1); q1 <- ((t & 0xAAAAAAAAAAAAAAAA) >&s 1) | (q1 & 0xAAAAAAAAAAAAAAAA);
+    t <- q2; q2 <- (t & 0x5555555555555555) | ((q3 & 0x5555555555555555) <&s 1); q3 <- ((t & 0xAAAAAAAAAAAAAAAA) >&s 1) | (q3 & 0xAAAAAAAAAAAAAAAA);
+    t <- q4; q4 <- (t & 0x5555555555555555) | ((q5 & 0x5555555555555555) <&s 1); q5 <- ((t & 0xAAAAAAAAAAAAAAAA) >&s 1) | (q5 & 0xAAAAAAAAAAAAAAAA);
+    t <- q6; q6 <- (t & 0x5555555555555555) | ((q7 & 0x5555555555555555) <&s 1); q7 <- ((t & 0xAAAAAAAAAAAAAAAA) >&s 1) | (q7 & 0xAAAAAAAAAAAAAAAA);
+    t <- q0; q0 <- (t & 0x3333333333333333) | ((q2 & 0x3333333333333333) <&s 2); q2 <- ((t & 0xCCCCCCCCCCCCCCCC) >&s 2) | (q2 & 0xCCCCCCCCCCCCCCCC);
+    t <- q1; q1 <- (t & 0x3333333333333333) | ((q3 & 0x3333333333333333) <&s 2); q3 <- ((t & 0xCCCCCCCCCCCCCCCC) >&s 2) | (q3 & 0xCCCCCCCCCCCCCCCC);
+    t <- q4; q4 <- (t & 0x3333333333333333) | ((q6 & 0x3333333333333333) <&s 2); q6 <- ((t & 0xCCCCCCCCCCCCCCCC) >&s 2) | (q6 & 0xCCCCCCCCCCCCCCCC);
+    t <- q5; q5 <- (t & 0x3333333333333333) | ((q7 & 0x3333333333333333) <&s 2); q7 <- ((t & 0xCCCCCCCCCCCCCCCC) >&s 2) | (q7 & 0xCCCCCCCCCCCCCCCC);
+    t <- q0; q0 <- (t & 0x0F0F0F0F0F0F0F0F) | ((q4 & 0x0F0F0F0F0F0F0F0F) <&s 4); q4 <- ((t & 0xF0F0F0F0F0F0F0F0) >&s 4) | (q4 & 0xF0F0F0F0F0F0F0F0);
+    t <- q1; q1 <- (t & 0x0F0F0F0F0F0F0F0F) | ((q5 & 0x0F0F0F0F0F0F0F0F) <&s 4); q5 <- ((t & 0xF0F0F0F0F0F0F0F0) >&s 4) | (q5 & 0xF0F0F0F0F0F0F0F0);
+    t <- q2; q2 <- (t & 0x0F0F0F0F0F0F0F0F) | ((q6 & 0x0F0F0F0F0F0F0F0F) <&s 4); q6 <- ((t & 0xF0F0F0F0F0F0F0F0) >&s 4) | (q6 & 0xF0F0F0F0F0F0F0F0);
+    t <- q3; q3 <- (t & 0x0F0F0F0F0F0F0F0F) | ((q7 & 0x0F0F0F0F0F0F0F0F) <&s 4); q7 <- ((t & 0xF0F0F0F0F0F0F0F0) >&s 4) | (q7 & 0xF0F0F0F0F0F0F0F0);
+    $var: uint64 end <- 8 * k.rounds;
+    $var: uint64 at <- 8;
+    q0 <- q0 ^ k.sk[0 + 0];
+    q1 <- q1 ^ k.sk[0 + 1];
+    q2 <- q2 ^ k.sk[0 + 2];
+    q3 <- q3 ^ k.sk[0 + 3];
+    q4 <- q4 ^ k.sk[0 + 4];
+    q5 <- q5 ^ k.sk[0 + 5];
+    q6 <- q6 ^ k.sk[0 + 6];
+    q7 <- q7 ^ k.sk[0 + 7];
+    $while (at < end) {
+        $var: uint64 y14 <- q4 ^ q2;
+        $var: uint64 y13 <- q7 ^ q1;
+        $var: uint64 y9 <- q7 ^ q4;
+        $var: uint64 y8 <- q7 ^ q2;
+        $var: uint64 t0 <- q6 ^ q5;
+        $var: uint64 y1 <- t0 ^ q0;
+        $var: uint64 y4 <- y1 ^ q4;
+        $var: uint64 y12 <- y13 ^ y14;
+        $var: uint64 y2 <- y1 ^ q7;
+        $var: uint64 y5 <- y1 ^ q1;
+        $var: uint64 y3 <- y5 ^ y8;
+        $var: uint64 t1 <- q3 ^ y12;
+        $var: uint64 y15 <- t1 ^ q2;
+        $var: uint64 y20 <- t1 ^ q6;
+        $var: uint64 y6 <- y15 ^ q0;
+        $var: uint64 y10 <- y15 ^ t0;
+        $var: uint64 y11 <- y20 ^ y9;
+        $var: uint64 y7 <- q0 ^ y11;
+        $var: uint64 y17 <- y10 ^ y11;
+        $var: uint64 y19 <- y10 ^ y8;
+        $var: uint64 y16 <- t0 ^ y11;
+        $var: uint64 y21 <- y13 ^ y16;
+        $var: uint64 y18 <- q7 ^ y16;
+        $var: uint64 t2 <- y12 & y15;
+        $var: uint64 t3 <- y3 & y6;
+        $var: uint64 t4 <- t3 ^ t2;
+        $var: uint64 t5 <- y4 & q0;
+        $var: uint64 t6 <- t5 ^ t2;
+        $var: uint64 t7 <- y13 & y16;
+        $var: uint64 t8 <- y5 & y1;
+        $var: uint64 t9 <- t8 ^ t7;
+        $var: uint64 t10 <- y2 & y7;
+        $var: uint64 t11 <- t10 ^ t7;
+        $var: uint64 t12 <- y9 & y11;
+        $var: uint64 t13 <- y14 & y17;
+        $var: uint64 t14 <- t13 ^ t12;
+        $var: uint64 t15 <- y8 & y10;
+        $var: uint64 t16 <- t15 ^ t12;
+        $var: uint64 t17 <- t4 ^ t14;
+        $var: uint64 t18 <- t6 ^ t16;
+        $var: uint64 t19 <- t9 ^ t14;
+        $var: uint64 t20 <- t11 ^ t16;
+        $var: uint64 t21 <- t17 ^ y20;
+        $var: uint64 t22 <- t18 ^ y19;
+        $var: uint64 t23 <- t19 ^ y21;
+        $var: uint64 t24 <- t20 ^ y18;
+        $var: uint64 t25 <- t21 ^ t22;
+        $var: uint64 t26 <- t21 & t23;
+        $var: uint64 t27 <- t24 ^ t26;
+        $var: uint64 t28 <- t25 & t27;
+        $var: uint64 t29 <- t28 ^ t22;
+        $var: uint64 t30 <- t23 ^ t24;
+        $var: uint64 t31 <- t22 ^ t26;
+        $var: uint64 t32 <- t31 & t30;
+        $var: uint64 t33 <- t32 ^ t24;
+        $var: uint64 t34 <- t23 ^ t33;
+        $var: uint64 t35 <- t27 ^ t33;
+        $var: uint64 t36 <- t24 & t35;
+        $var: uint64 t37 <- t36 ^ t34;
+        $var: uint64 t38 <- t27 ^ t36;
+        $var: uint64 t39 <- t29 & t38;
+        $var: uint64 t40 <- t25 ^ t39;
+        $var: uint64 t41 <- t40 ^ t37;
+        $var: uint64 t42 <- t29 ^ t33;
+        $var: uint64 t43 <- t29 ^ t40;
+        $var: uint64 t44 <- t33 ^ t37;
+        $var: uint64 t45 <- t42 ^ t41;
+        $var: uint64 z0 <- t44 & y15;
+        $var: uint64 z1 <- t37 & y6;
+        $var: uint64 z2 <- t33 & q0;
+        $var: uint64 z3 <- t43 & y16;
+        $var: uint64 z4 <- t40 & y1;
+        $var: uint64 z5 <- t29 & y7;
+        $var: uint64 z6 <- t42 & y11;
+        $var: uint64 z7 <- t45 & y17;
+        $var: uint64 z8 <- t41 & y10;
+        $var: uint64 z9 <- t44 & y12;
+        $var: uint64 z10 <- t37 & y3;
+        $var: uint64 z11 <- t33 & y4;
+        $var: uint64 z12 <- t43 & y13;
+        $var: uint64 z13 <- t40 & y5;
+        $var: uint64 z14 <- t29 & y2;
+        $var: uint64 z15 <- t42 & y9;
+        $var: uint64 z16 <- t45 & y14;
+        $var: uint64 z17 <- t41 & y8;
+        $var: uint64 t46 <- z15 ^ z16;
+        $var: uint64 t47 <- z10 ^ z11;
+        $var: uint64 t48 <- z5 ^ z13;
+        $var: uint64 t49 <- z9 ^ z10;
+        $var: uint64 t50 <- z2 ^ z12;
+        $var: uint64 t51 <- z2 ^ z5;
+        $var: uint64 t52 <- z7 ^ z8;
+        $var: uint64 t53 <- z0 ^ z3;
+        $var: uint64 t54 <- z6 ^ z7;
+        $var: uint64 t55 <- z16 ^ z17;
+        $var: uint64 t56 <- z12 ^ t48;
+        $var: uint64 t57 <- t50 ^ t53;
+        $var: uint64 t58 <- z4 ^ t46;
+        $var: uint64 t59 <- z3 ^ t54;
+        $var: uint64 t60 <- t46 ^ t57;
+        $var: uint64 t61 <- z14 ^ t57;
+        $var: uint64 t62 <- t52 ^ t58;
+        $var: uint64 t63 <- t49 ^ t58;
+        $var: uint64 t64 <- z4 ^ t59;
+        $var: uint64 t65 <- t61 ^ t62;
+        $var: uint64 t66 <- z1 ^ t63;
+        $var: uint64 s0 <- t59 ^ t63;
+        $var: uint64 s6 <- t56 ^ t62 ^ 0xFFFFFFFFFFFFFFFF;
+        $var: uint64 s7 <- t48 ^ t60 ^ 0xFFFFFFFFFFFFFFFF;
+        $var: uint64 t67 <- t64 ^ t65;
+        $var: uint64 s3 <- t53 ^ t66;
+        $var: uint64 s4 <- t51 ^ t66;
+        $var: uint64 s5 <- t47 ^ t65;
+        $var: uint64 s1 <- t64 ^ s3 ^ 0xFFFFFFFFFFFFFFFF;
+        $var: uint64 s2 <- t55 ^ t67 ^ 0xFFFFFFFFFFFFFFFF;
+        q7 <- s0;
+        q6 <- s1;
+        q5 <- s2;
+        q4 <- s3;
+        q3 <- s4;
+        q2 <- s5;
+        q1 <- s6;
+        q0 <- s7;
+        t <- q0; q0 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q1; q1 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q2; q2 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q3; q3 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q4; q4 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q5; q5 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q6; q6 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q7; q7 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        $var: uint64 m0 <- (q0 >&s 16) | (q0 <&s 48);
+        $var: uint64 m1 <- (q1 >&s 16) | (q1 <&s 48);
+        $var: uint64 m2 <- (q2 >&s 16) | (q2 <&s 48);
+        $var: uint64 m3 <- (q3 >&s 16) | (q3 <&s 48);
+        $var: uint64 m4 <- (q4 >&s 16) | (q4 <&s 48);
+        $var: uint64 m5 <- (q5 >&s 16) | (q5 <&s 48);
+        $var: uint64 m6 <- (q6 >&s 16) | (q6 <&s 48);
+        $var: uint64 m7 <- (q7 >&s 16) | (q7 <&s 48);
+        $var: uint64 a0 <- q0 ^ m0;
+        $var: uint64 b0 <- (a0 <&s 32) | (a0 >&s 32);
+        $var: uint64 a1 <- q1 ^ m1;
+        $var: uint64 b1 <- (a1 <&s 32) | (a1 >&s 32);
+        $var: uint64 a2 <- q2 ^ m2;
+        $var: uint64 b2 <- (a2 <&s 32) | (a2 >&s 32);
+        $var: uint64 a3 <- q3 ^ m3;
+        $var: uint64 b3 <- (a3 <&s 32) | (a3 >&s 32);
+        $var: uint64 a4 <- q4 ^ m4;
+        $var: uint64 b4 <- (a4 <&s 32) | (a4 >&s 32);
+        $var: uint64 a5 <- q5 ^ m5;
+        $var: uint64 b5 <- (a5 <&s 32) | (a5 >&s 32);
+        $var: uint64 a6 <- q6 ^ m6;
+        $var: uint64 b6 <- (a6 <&s 32) | (a6 >&s 32);
+        $var: uint64 a7 <- q7 ^ m7;
+        $var: uint64 b7 <- (a7 <&s 32) | (a7 >&s 32);
+        t <- q7 ^ m7;
+        $var: uint64 n0 <- t ^ m0 ^ b0;
+        $var: uint64 n1 <- q0 ^ m0 ^ t ^ m1 ^ b1;
+        $var: uint64 n2 <- q1 ^ m1 ^ m2 ^ b2;
+        $var: uint64 n3 <- q2 ^ m2 ^ t ^ m3 ^ b3;
+        $var: uint64 n4 <- q3 ^ m3 ^ t ^ m4 ^ b4;
+        $var: uint64 n5 <- q4 ^ m4 ^ m5 ^ b5;
+        $var: uint64 n6 <- q5 ^ m5 ^ m6 ^ b6;
+        $var: uint64 n7 <- q6 ^ m6 ^ m7 ^ b7;
+        q0 <- n0;
+        q1 <- n1;
+        q2 <- n2;
+        q3 <- n3;
+        q4 <- n4;
+        q5 <- n5;
+        q6 <- n6;
+        q7 <- n7;
+        q0 <- q0 ^ k.sk[at + 0];
+        q1 <- q1 ^ k.sk[at + 1];
+        q2 <- q2 ^ k.sk[at + 2];
+        q3 <- q3 ^ k.sk[at + 3];
+        q4 <- q4 ^ k.sk[at + 4];
+        q5 <- q5 ^ k.sk[at + 5];
+        q6 <- q6 ^ k.sk[at + 6];
+        q7 <- q7 ^ k.sk[at + 7];
+        at += 8;
+    }
+    {
+        $var: uint64 y14 <- q4 ^ q2;
+        $var: uint64 y13 <- q7 ^ q1;
+        $var: uint64 y9 <- q7 ^ q4;
+        $var: uint64 y8 <- q7 ^ q2;
+        $var: uint64 t0 <- q6 ^ q5;
+        $var: uint64 y1 <- t0 ^ q0;
+        $var: uint64 y4 <- y1 ^ q4;
+        $var: uint64 y12 <- y13 ^ y14;
+        $var: uint64 y2 <- y1 ^ q7;
+        $var: uint64 y5 <- y1 ^ q1;
+        $var: uint64 y3 <- y5 ^ y8;
+        $var: uint64 t1 <- q3 ^ y12;
+        $var: uint64 y15 <- t1 ^ q2;
+        $var: uint64 y20 <- t1 ^ q6;
+        $var: uint64 y6 <- y15 ^ q0;
+        $var: uint64 y10 <- y15 ^ t0;
+        $var: uint64 y11 <- y20 ^ y9;
+        $var: uint64 y7 <- q0 ^ y11;
+        $var: uint64 y17 <- y10 ^ y11;
+        $var: uint64 y19 <- y10 ^ y8;
+        $var: uint64 y16 <- t0 ^ y11;
+        $var: uint64 y21 <- y13 ^ y16;
+        $var: uint64 y18 <- q7 ^ y16;
+        $var: uint64 t2 <- y12 & y15;
+        $var: uint64 t3 <- y3 & y6;
+        $var: uint64 t4 <- t3 ^ t2;
+        $var: uint64 t5 <- y4 & q0;
+        $var: uint64 t6 <- t5 ^ t2;
+        $var: uint64 t7 <- y13 & y16;
+        $var: uint64 t8 <- y5 & y1;
+        $var: uint64 t9 <- t8 ^ t7;
+        $var: uint64 t10 <- y2 & y7;
+        $var: uint64 t11 <- t10 ^ t7;
+        $var: uint64 t12 <- y9 & y11;
+        $var: uint64 t13 <- y14 & y17;
+        $var: uint64 t14 <- t13 ^ t12;
+        $var: uint64 t15 <- y8 & y10;
+        $var: uint64 t16 <- t15 ^ t12;
+        $var: uint64 t17 <- t4 ^ t14;
+        $var: uint64 t18 <- t6 ^ t16;
+        $var: uint64 t19 <- t9 ^ t14;
+        $var: uint64 t20 <- t11 ^ t16;
+        $var: uint64 t21 <- t17 ^ y20;
+        $var: uint64 t22 <- t18 ^ y19;
+        $var: uint64 t23 <- t19 ^ y21;
+        $var: uint64 t24 <- t20 ^ y18;
+        $var: uint64 t25 <- t21 ^ t22;
+        $var: uint64 t26 <- t21 & t23;
+        $var: uint64 t27 <- t24 ^ t26;
+        $var: uint64 t28 <- t25 & t27;
+        $var: uint64 t29 <- t28 ^ t22;
+        $var: uint64 t30 <- t23 ^ t24;
+        $var: uint64 t31 <- t22 ^ t26;
+        $var: uint64 t32 <- t31 & t30;
+        $var: uint64 t33 <- t32 ^ t24;
+        $var: uint64 t34 <- t23 ^ t33;
+        $var: uint64 t35 <- t27 ^ t33;
+        $var: uint64 t36 <- t24 & t35;
+        $var: uint64 t37 <- t36 ^ t34;
+        $var: uint64 t38 <- t27 ^ t36;
+        $var: uint64 t39 <- t29 & t38;
+        $var: uint64 t40 <- t25 ^ t39;
+        $var: uint64 t41 <- t40 ^ t37;
+        $var: uint64 t42 <- t29 ^ t33;
+        $var: uint64 t43 <- t29 ^ t40;
+        $var: uint64 t44 <- t33 ^ t37;
+        $var: uint64 t45 <- t42 ^ t41;
+        $var: uint64 z0 <- t44 & y15;
+        $var: uint64 z1 <- t37 & y6;
+        $var: uint64 z2 <- t33 & q0;
+        $var: uint64 z3 <- t43 & y16;
+        $var: uint64 z4 <- t40 & y1;
+        $var: uint64 z5 <- t29 & y7;
+        $var: uint64 z6 <- t42 & y11;
+        $var: uint64 z7 <- t45 & y17;
+        $var: uint64 z8 <- t41 & y10;
+        $var: uint64 z9 <- t44 & y12;
+        $var: uint64 z10 <- t37 & y3;
+        $var: uint64 z11 <- t33 & y4;
+        $var: uint64 z12 <- t43 & y13;
+        $var: uint64 z13 <- t40 & y5;
+        $var: uint64 z14 <- t29 & y2;
+        $var: uint64 z15 <- t42 & y9;
+        $var: uint64 z16 <- t45 & y14;
+        $var: uint64 z17 <- t41 & y8;
+        $var: uint64 t46 <- z15 ^ z16;
+        $var: uint64 t47 <- z10 ^ z11;
+        $var: uint64 t48 <- z5 ^ z13;
+        $var: uint64 t49 <- z9 ^ z10;
+        $var: uint64 t50 <- z2 ^ z12;
+        $var: uint64 t51 <- z2 ^ z5;
+        $var: uint64 t52 <- z7 ^ z8;
+        $var: uint64 t53 <- z0 ^ z3;
+        $var: uint64 t54 <- z6 ^ z7;
+        $var: uint64 t55 <- z16 ^ z17;
+        $var: uint64 t56 <- z12 ^ t48;
+        $var: uint64 t57 <- t50 ^ t53;
+        $var: uint64 t58 <- z4 ^ t46;
+        $var: uint64 t59 <- z3 ^ t54;
+        $var: uint64 t60 <- t46 ^ t57;
+        $var: uint64 t61 <- z14 ^ t57;
+        $var: uint64 t62 <- t52 ^ t58;
+        $var: uint64 t63 <- t49 ^ t58;
+        $var: uint64 t64 <- z4 ^ t59;
+        $var: uint64 t65 <- t61 ^ t62;
+        $var: uint64 t66 <- z1 ^ t63;
+        $var: uint64 s0 <- t59 ^ t63;
+        $var: uint64 s6 <- t56 ^ t62 ^ 0xFFFFFFFFFFFFFFFF;
+        $var: uint64 s7 <- t48 ^ t60 ^ 0xFFFFFFFFFFFFFFFF;
+        $var: uint64 t67 <- t64 ^ t65;
+        $var: uint64 s3 <- t53 ^ t66;
+        $var: uint64 s4 <- t51 ^ t66;
+        $var: uint64 s5 <- t47 ^ t65;
+        $var: uint64 s1 <- t64 ^ s3 ^ 0xFFFFFFFFFFFFFFFF;
+        $var: uint64 s2 <- t55 ^ t67 ^ 0xFFFFFFFFFFFFFFFF;
+        q7 <- s0;
+        q6 <- s1;
+        q5 <- s2;
+        q4 <- s3;
+        q3 <- s4;
+        q2 <- s5;
+        q1 <- s6;
+        q0 <- s7;
+        t <- q0; q0 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q1; q1 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q2; q2 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q3; q3 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q4; q4 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q5; q5 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q6; q6 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+        t <- q7; q7 <- (t & 0x000000000000FFFF) | ((t & 0x00000000FFF00000) >&s 4) | ((t & 0x00000000000F0000) <&s 12) | ((t & 0x0000FF0000000000) >&s 8) | ((t & 0x000000FF00000000) <&s 8) | ((t & 0xF000000000000000) >&s 12) | ((t & 0x0FFF000000000000) <&s 4);
+    }
+    q0 <- q0 ^ k.sk[end + 0];
+    q1 <- q1 ^ k.sk[end + 1];
+    q2 <- q2 ^ k.sk[end + 2];
+    q3 <- q3 ^ k.sk[end + 3];
+    q4 <- q4 ^ k.sk[end + 4];
+    q5 <- q5 ^ k.sk[end + 5];
+    q6 <- q6 ^ k.sk[end + 6];
+    q7 <- q7 ^ k.sk[end + 7];
+    t <- q0; q0 <- (t & 0x5555555555555555) | ((q1 & 0x5555555555555555) <&s 1); q1 <- ((t & 0xAAAAAAAAAAAAAAAA) >&s 1) | (q1 & 0xAAAAAAAAAAAAAAAA);
+    t <- q2; q2 <- (t & 0x5555555555555555) | ((q3 & 0x5555555555555555) <&s 1); q3 <- ((t & 0xAAAAAAAAAAAAAAAA) >&s 1) | (q3 & 0xAAAAAAAAAAAAAAAA);
+    t <- q4; q4 <- (t & 0x5555555555555555) | ((q5 & 0x5555555555555555) <&s 1); q5 <- ((t & 0xAAAAAAAAAAAAAAAA) >&s 1) | (q5 & 0xAAAAAAAAAAAAAAAA);
+    t <- q6; q6 <- (t & 0x5555555555555555) | ((q7 & 0x5555555555555555) <&s 1); q7 <- ((t & 0xAAAAAAAAAAAAAAAA) >&s 1) | (q7 & 0xAAAAAAAAAAAAAAAA);
+    t <- q0; q0 <- (t & 0x3333333333333333) | ((q2 & 0x3333333333333333) <&s 2); q2 <- ((t & 0xCCCCCCCCCCCCCCCC) >&s 2) | (q2 & 0xCCCCCCCCCCCCCCCC);
+    t <- q1; q1 <- (t & 0x3333333333333333) | ((q3 & 0x3333333333333333) <&s 2); q3 <- ((t & 0xCCCCCCCCCCCCCCCC) >&s 2) | (q3 & 0xCCCCCCCCCCCCCCCC);
+    t <- q4; q4 <- (t & 0x3333333333333333) | ((q6 & 0x3333333333333333) <&s 2); q6 <- ((t & 0xCCCCCCCCCCCCCCCC) >&s 2) | (q6 & 0xCCCCCCCCCCCCCCCC);
+    t <- q5; q5 <- (t & 0x3333333333333333) | ((q7 & 0x3333333333333333) <&s 2); q7 <- ((t & 0xCCCCCCCCCCCCCCCC) >&s 2) | (q7 & 0xCCCCCCCCCCCCCCCC);
+    t <- q0; q0 <- (t & 0x0F0F0F0F0F0F0F0F) | ((q4 & 0x0F0F0F0F0F0F0F0F) <&s 4); q4 <- ((t & 0xF0F0F0F0F0F0F0F0) >&s 4) | (q4 & 0xF0F0F0F0F0F0F0F0);
+    t <- q1; q1 <- (t & 0x0F0F0F0F0F0F0F0F) | ((q5 & 0x0F0F0F0F0F0F0F0F) <&s 4); q5 <- ((t & 0xF0F0F0F0F0F0F0F0) >&s 4) | (q5 & 0xF0F0F0F0F0F0F0F0);
+    t <- q2; q2 <- (t & 0x0F0F0F0F0F0F0F0F) | ((q6 & 0x0F0F0F0F0F0F0F0F) <&s 4); q6 <- ((t & 0xF0F0F0F0F0F0F0F0) >&s 4) | (q6 & 0xF0F0F0F0F0F0F0F0);
+    t <- q3; q3 <- (t & 0x0F0F0F0F0F0F0F0F) | ((q7 & 0x0F0F0F0F0F0F0F0F) <&s 4); q7 <- ((t & 0xF0F0F0F0F0F0F0F0) >&s 4) | (q7 & 0xF0F0F0F0F0F0F0F0);
+    aes_bs_put(out, 0, aes_bs_gather(q0)); aes_bs_put(out, 4, aes_bs_gather(q4)); aes_bs_put(out, 8, aes_bs_gather(q0 >&s 8)); aes_bs_put(out, 12, aes_bs_gather(q4 >&s 8));
+    $if (blocks > 1) { aes_bs_put(out, 16, aes_bs_gather(q1)); aes_bs_put(out, 20, aes_bs_gather(q5)); aes_bs_put(out, 24, aes_bs_gather(q1 >&s 8)); aes_bs_put(out, 28, aes_bs_gather(q5 >&s 8)); }
+    $if (blocks > 2) { aes_bs_put(out, 32, aes_bs_gather(q2)); aes_bs_put(out, 36, aes_bs_gather(q6)); aes_bs_put(out, 40, aes_bs_gather(q2 >&s 8)); aes_bs_put(out, 44, aes_bs_gather(q6 >&s 8)); }
+    $if (blocks > 3) { aes_bs_put(out, 48, aes_bs_gather(q3)); aes_bs_put(out, 52, aes_bs_gather(q7)); aes_bs_put(out, 56, aes_bs_gather(q3 >&s 8)); aes_bs_put(out, 60, aes_bs_gather(q7 >&s 8)); }
+    q0 <- 0;
+    q1 <- 0;
+    q2 <- 0;
+    q3 <- 0;
+    q4 <- 0;
+    q5 <- 0;
+    q6 <- 0;
+    q7 <- 0;
+    $ret;
+}
+# decryption of `blocks` blocks
+$const_time $fn:"aes_bs_run"(&AesKey k, &[uint8] src, &[uint8] out, uint64 blocks) {
     $var: Arr[uint64:8] q;
     $var: uint64 i <- 0;
     $while (i < 8) { q[i] <- 0; i += 1; }
@@ -411,7 +796,7 @@ $const_time $fn:"aes_bs_run"(&AesKey k, &[uint8] src, &[uint8] out, uint64 block
         i += 1;
     }
     aes_bs_ortho(q[0:8]);
-    $if (decrypt) { aes_bs_decrypt(k, q[0:8]); } $else { aes_bs_encrypt(k, q[0:8]); }
+    aes_bs_decrypt(k, q[0:8]);
     aes_bs_ortho(q[0:8]);
     i <- 0;
     $while (i < blocks) {
@@ -425,6 +810,6 @@ $const_time $fn:"aes_bs_run"(&AesKey k, &[uint8] src, &[uint8] out, uint64 block
     $while (i < 8) { q[i] <- 0; i += 1; }
     $ret;
 }
-$const_time $fn:"aes_encrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_run(k, src, out, 1, false); $ret; }
-$const_time $fn:"aes_encrypt_blocks4"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_run(k, src, out, 4, false); $ret; }
-$const_time $fn:"aes_decrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_run(k, src, out, 1, true); $ret; }
+$const_time $fn:"aes_encrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_seal_run(k, src, out, 1); $ret; }
+$const_time $fn:"aes_encrypt_blocks4"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_seal_run(k, src, out, 4); $ret; }
+$const_time $fn:"aes_decrypt_block"(&AesKey k, &[uint8] src, &[uint8] out) { aes_bs_run(k, src, out, 1); $ret; }

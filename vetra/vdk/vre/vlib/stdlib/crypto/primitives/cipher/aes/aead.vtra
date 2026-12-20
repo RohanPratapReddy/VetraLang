@@ -172,6 +172,15 @@ $fn:"gcm_ctr"(&AesKey k, &[uint8] j0, &[uint8] src, &[uint8] out) {
         n <- src.len() - pos;
         $if (n > 64) { n <- 64; }
         i <- 0;
+        # whole batches are combined eight bytes at a time; src and out may be the same bytes
+        $if (n == 64 && out.len() >= pos + 64) {
+            $unsafe {
+                $var: ptr from <- src.ptr + pos;
+                $var: ptr to <- out.ptr + pos;
+                $var: ptr stream <- &ks[0] as ptr;
+                $while (i < 64) { store_u64(to + i, load_u64(from + i) ^ load_u64(stream + i)); i += 8; }
+            }
+        }
         $while (i < n) { out[pos + i] <- src[pos + i] ^ ks[i]; i += 1; }
         pos += n;
     }

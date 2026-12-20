@@ -225,21 +225,18 @@ $fn:"tls_on_alert"(&TlsConn c, &[uint8] body) -> int64 {
 }
 
 $fn:"tls_consume"(&TlsConn c, uint64 n) {
-    $var: uint64 i <- 0;
-    $while (i + n < c.inlen) { c.inbuf[i] <- c.inbuf[i + n]; i += 1; }
+    tls_move(c.inbuf[0:TLS_INBUF], c.inbuf[n:c.inlen]);
     c.inlen -= n;
     $ret;
 }
 
 $fn:"tls_app_append"(&TlsConn c, &[uint8] data) {
-    $var: uint64 i <- 0;
     $var: uint64 at <- c.apphead + c.applen;
     $if (at + data.len() > TLS_APPBUF) {
-        $while (i < c.applen) { c.appbuf[i] <- c.appbuf[c.apphead + i]; i += 1; }
+        tls_move(c.appbuf[0:TLS_APPBUF], c.appbuf[c.apphead:c.apphead + c.applen]);
         c.apphead <- 0; at <- c.applen;
     }
-    i <- 0;
-    $while (i < data.len()) { c.appbuf[at + i] <- data[i]; i += 1; }
+    tls_move(c.appbuf[at:TLS_APPBUF], data);
     c.applen += data.len();
     $ret;
 }
@@ -304,7 +301,7 @@ $fn:"tls_conn_feed"(&TlsConn c, &[uint8] data, &uint64 used) -> int64 {
     *used <- 0;
     $if (c.state == TLS_ST_ERROR) { $ret ERR_TLS_ALERT_SENT; }
     $if (n > room) { n <- room; }
-    $while (i < n) { c.inbuf[c.inlen + i] <- data[i]; i += 1; }
+    tls_move(c.inbuf[c.inlen:TLS_INBUF], data[0:n]);
     c.inlen += n;
     *used <- n;
     $ret tls_pump(c);
@@ -314,9 +311,8 @@ $fn:"tls_conn_drain"(&TlsConn c, &[uint8] out, &uint64 n) -> int64 {
     $var: uint64 k <- c.outlen;
     $var: uint64 i <- 0;
     $if (k > out.len()) { k <- out.len(); }
-    $while (i < k) { out[i] <- c.outbuf[i]; i += 1; }
-    i <- 0;
-    $while (i + k < c.outlen) { c.outbuf[i] <- c.outbuf[i + k]; i += 1; }
+    tls_move(out, c.outbuf[0:k]);
+    tls_move(c.outbuf[0:TLS_OUTBUF], c.outbuf[k:c.outlen]);
     c.outlen -= k;
     *n <- k;
     $ret 0;
@@ -336,7 +332,7 @@ $fn:"tls_conn_read"(&TlsConn c, &[uint8] out, &uint64 n) -> int64 {
         $ret ERR_SSL_WANT_READ;
     }
     $if (k > out.len()) { k <- out.len(); }
-    $while (i < k) { out[i] <- c.appbuf[c.apphead + i]; i += 1; }
+    tls_move(out, c.appbuf[c.apphead:c.apphead + k]);
     c.apphead += k; c.applen -= k;
     $if (c.applen == 0) { c.apphead <- 0; }
     *n <- k;

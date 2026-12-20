@@ -49,3 +49,17 @@ $fn:"tls_ct_equal"(&[uint8] a, &[uint8] b) -> bool {
     $while (i < a.len()) { d |= (a[i] ^ b[i]) as uint64; i += 1; }
     $ret d == 0;
 }
+
+# src to the front of dst, eight bytes at a time (indexing costs a call per byte); dst may start before src in the same buffer
+$fn: tls_move(dst: &mut [uint8], src: &[uint8]) -> void {
+    $var: uint64 n <- src.len();
+    $var: uint64 i <- 0;
+    $if (n == 0) { $ret; }
+    $var: uint8 last <- dst[n - 1];
+    $unsafe {
+        $var: ptr to <- dst.ptr;
+        $var: ptr from <- src.ptr;
+        $while (i + 8 <= n) { store_u64(to + i, load_u64(from + i)); i += 8; }
+        $while (i < n) { store_u8(to + i, load_u8(from + i)); i += 1; }
+    }
+}

@@ -219,7 +219,7 @@ $fn: quic_get(d: &[uint8], at: &mut uint64, end: uint64) -> uint64 {
     *at <- *at + n;
     $ret v;
 }
-$fn: quic_copy(o: &mut $list[uint8], d: &[uint8]) -> void { $var: uint64 i <- 0; $while (i < d.len()) { o.push(d[i]); i += 1; } }
+$fn: quic_copy(o: &mut $list[uint8], d: &[uint8]) -> void { net_append(o, d); }
 
 # ---- packet protection ----
 $fn: quic_keys_from(k: &mut QuicKeys, hash: HashAlg, secret: &[uint8], klen: uint64, chacha: bool) -> int64 {
@@ -313,7 +313,7 @@ $fn: quic_open_stream(c: &mut QuicConn, uni: bool, index: &mut uint64) -> int64 
 $fn: quic_write(c: &mut QuicConn, index: uint64, data: &[uint8], end: bool) -> void {
     $var: uint64 k <- 0;
     $if (index >= c.streams.len() || c.streams[index].fin || c.streams[index].stopped) { $ret; }
-    $while (k < data.len()) { c.streams[index].out.push(data[k]); k += 1; }
+    net_append(&mut c.streams[index].out, data);
     $if (end) { c.streams[index].fin <- true; }
 }
 $fn: quic_unsent(c: &QuicConn, index: uint64) -> uint64 {
@@ -330,13 +330,8 @@ $fn: quic_read(c: &mut QuicConn, index: uint64, out: &mut $list[uint8]) -> void 
     $if (end <= c.streams[index].in_base) { $ret; }
     $var: uint64 n <- end - c.streams[index].in_base;
     $var: uint64 k <- 0;
-    $while (k < n) { out.push(c.streams[index].data[k]); k += 1; }
-    $var: $list[uint8] rest <- [];
-    $while (k < c.streams[index].data.len()) { rest.push(c.streams[index].data[k]); k += 1; }
-    c.streams[index].data.release();
-    k <- 0;
-    $while (k < rest.len()) { c.streams[index].data.push(rest[k]); k += 1; }
-    rest.release();
+    net_append(out, c.streams[index].data[0:n]);
+    net_drop(&mut c.streams[index].data, n);
     c.streams[index].in_base <- end;
     $if (index < 3) { $ret; }
     # credit goes back when half a window was used up
@@ -363,7 +358,7 @@ $fn: quic_store(c: &mut QuicConn, i: uint64, offset: uint64, d: &[uint8], from: 
     $if (offset + n <= base) { $ret; }
     $if (offset < base) { k <- base - offset; }
     $while (c.streams[i].data.len() < offset + n - base) { c.streams[i].data.push(0); }
-    $while (k < n) { c.streams[i].data[offset + k - base] <- d[from + k]; k += 1; }
+    net_move(c.streams[i].data[offset + k - base:offset + n - base], d[from + k:from + n]);
     quic_range_add(&mut c.streams[i].got, offset, offset + n);
 }
 
@@ -794,8 +789,8 @@ $fn: quic_data_frame(c: &mut QuicConn, i: uint64, room: uint64, o: &mut $list[ui
         $if (fin) { o.push(0x0f); } $else { o.push(0x0e); }
         quic_varint(o, c.streams[i].id); quic_varint(o, lo); quic_varint(o, n);
     }
-    $var: uint64 k <- 0;
-    $while (k < n) { o.push(c.streams[i].out[lo - c.streams[i].out_base + k]); k += 1; }
+    $var: uint64 first <- lo - c.streams[i].out_base;
+    net_append(o, c.streams[i].out[first:first + n]);
     $if (fresh) { c.streams[i].out_sent <- lo + n; $if (i >= 3) { c.data_sent <- c.data_sent + n; } }
     $if (fin) { c.streams[i].fin_sent <- true; }
     e.data <- true; e.stream <- i; e.lo <- lo; e.hi <- lo + n; e.fin <- fin;

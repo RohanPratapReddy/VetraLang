@@ -271,7 +271,7 @@ $fn: h3_parse(h: &mut HcH3, r: uint64) -> void {
             $var: uint64 n <- end - at;
             $if (n > h.requests[r].data_left) { n <- h.requests[r].data_left; }
             $var: uint64 k <- 0;
-            $while (k < n) { h.requests[r].body.push(h.requests[r].raw[at + k]); k += 1; }
+            net_append(&mut h.requests[r].body, h.requests[r].raw[at:at + n]);
             at <- at + n; h.requests[r].data_left <- h.requests[r].data_left - n;
             $continue;
         }
@@ -321,12 +321,7 @@ $fn: h3_parse(h: &mut HcH3, r: uint64) -> void {
         }
         at <- p + size;
     }
-    $var: $list[uint8] rest <- [];
-    $while (at < end) { rest.push(h.requests[r].raw[at]); at += 1; }
-    h.requests[r].raw.release();
-    $var: uint64 k <- 0;
-    $while (k < rest.len()) { h.requests[r].raw.push(rest[k]); k += 1; }
-    rest.release();
+    net_drop(&mut h.requests[r].raw, at);
     $if (h.requests[r].body.len() > 67108864) { h.requests[r].failure <- ERR_HTTP_BODY_TOO_LARGE; }
     $if (quic_reset_by_peer(&h.q, stream)) {
         h.requests[r].failure <- ERR_HTTP_H2_RST_STREAM;
@@ -471,7 +466,7 @@ $fn: hc_h3_read(h: &mut HcH3, request: uint64, out: &mut $list[uint8], done: &mu
         $if (st != 0) { $ret st; }
     }
     $var: uint64 k <- 0;
-    $while (k < h.requests[request].body.len()) { out.push(h.requests[request].body[k]); k += 1; }
+    net_append(out, h.requests[request].body[0:h.requests[request].body.len()]);
     h.requests[request].body.release();
     $if (h.requests[request].done) {
         *done <- true;

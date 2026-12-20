@@ -17,6 +17,7 @@ $import: ../../header_packing/prefix_code::{PackError};
 $import: ../../wire_headers/web_frames::*;
 $import: ../../wire_headers/packets::{WireError};
 $import: ./common;
+$import: ../bytes;
 
 $const: uint64 H2_NO_ERROR <- 0;
 $const: uint64 H2_PROTOCOL_ERROR <- 1;
@@ -105,7 +106,7 @@ $fn: h2_frame(c: &mut H2Conn, kind: uint64, flags: uint64, stream: uint32, paylo
     c.output.push(((n >&s 16) & 255) as uint8); c.output.push(((n >&s 8) & 255) as uint8); c.output.push((n & 255) as uint8);
     c.output.push(kind as uint8); c.output.push(flags as uint8);
     c.output.push(((s >&s 24) & 127) as uint8); c.output.push(((s >&s 16) & 255) as uint8); c.output.push(((s >&s 8) & 255) as uint8); c.output.push((s & 255) as uint8);
-    $while (i < n) { c.output.push(payload[i]); i += 1; }
+    net_append(&mut c.output, payload[0:n]);
 }
 $fn: h2_word(out: &mut $list[uint8], v: uint64) -> void {
     out.push(((v >&s 24) & 255) as uint8); out.push(((v >&s 16) & 255) as uint8); out.push(((v >&s 8) & 255) as uint8); out.push((v & 255) as uint8);
@@ -230,7 +231,7 @@ $fn: h2_flush_bodies(c: &mut H2Conn) -> void {
         $if (n > 0 && n > c.streams[i].send_window as uint64) { n <- c.streams[i].send_window as uint64; }
         $var: $list[uint8] part <- [];
         $var: uint64 k <- 0;
-        $while (k < n) { part.push(c.streams[i].pending[c.streams[i].sent + k]); k += 1; }
+        net_append(&mut part, c.streams[i].pending[c.streams[i].sent:c.streams[i].sent + n]);
         $var: uint64 flags <- 0;
         $if (n == left && !c.streams[i].more) { flags <- 1; c.streams[i].local_closed <- true; }
         h2_frame(c, 0, flags, c.streams[i].id, part[0:part.len()]);
@@ -342,7 +343,7 @@ $fn: h2_read_body(c: &mut H2Conn, id: uint32, out: &mut $list[uint8]) -> void {
     $var: uint64 k <- 0;
     $if (i == c.streams.len()) { $ret; }
     $var: uint64 n <- c.streams[i].body.len();
-    $while (k < n) { out.push(c.streams[i].body[k]); k += 1; }
+    net_append(out, c.streams[i].body[0:n]);
     c.streams[i].body.release();
     $if (c.streams[i].manual) { h2_credit(c, i, n); }
 }
@@ -488,8 +489,7 @@ $fn: h2_data(c: &mut H2Conn, i: uint64, p: &$list[uint8], flags: uint64) -> int6
     c.streams[i].recv_window <- c.streams[i].recv_window - n as int64;
     $if (c.streams[i].recv_window < 0) { h2_stream_fault(c, i, H2_FLOW_CONTROL_ERROR, ERR_HTTP_PROTOCOL); $ret 0; }
     $if (c.streams[i].body.len() + (to - from) > H2_BODY_LIMIT) { h2_stream_fault(c, i, H2_CANCEL, ERR_HTTP_BODY_TOO_LARGE); $ret 0; }
-    $var: uint64 k <- from;
-    $while (k < to) { c.streams[i].body.push(p[k]); k += 1; }
+    net_append(&mut c.streams[i].body, p[from:to]);
     c.streams[i].received <- c.streams[i].received + (to - from);
     $if ((flags & 1) != 0) { h2_end_remote(c, i); $ret 0; }
     $var: uint64 used <- n;
@@ -575,7 +575,7 @@ $fn: h2_feed(c: &mut H2Conn, data: &[uint8]) -> int64 {
     $var: uint64 at <- 0;
     $var: int64 st <- 0;
     $if (c.dead) { $ret ERR_HTTP_H2_GOAWAY; }
-    $while (i < data.len()) { c.input.push(data[i]); i += 1; }
+    net_append(&mut c.input, data);
     $while (st == 0 && at + 9 <= c.input.len()) {
         $var: uint64 length <- h2_read(&c.input, at, 3);
         # this side never raised SETTINGS_MAX_FRAME_SIZE
@@ -591,20 +591,16 @@ $fn: h2_feed(c: &mut H2Conn, data: &[uint8]) -> int64 {
         }
         $if (!ok) { st <- h2_fail(c, H2_PROTOCOL_ERROR); $break; }
         $var: $list[uint8] payload <- [];
-        i <- at + 9;
-        $while (i < at + 9 + length) { payload.push(c.input[i]); i += 1; }
+        net_append(&mut payload, c.input[at + 9:at + 9 + length]);
         at <- at + 9 + length;
         st <- h2_dispatch(c, kind, flags, id, &payload);
     }
-    $var: $list[uint8] rest <- [];
-    $while (at < c.input.len()) { rest.push(c.input[at]); at += 1; }
-    c.input.release();
-    c.input <- rest;
+    net_drop(&mut c.input, at);
     $ret st;
 }
 $fn: h2_take_output(c: &mut H2Conn, out: &mut $list[uint8]) -> void {
     $var: uint64 i <- 0;
-    $while (i < c.output.len()) { out.push(c.output[i]); i += 1; }
+    net_append(out, c.output[0:c.output.len()]);
     # assigning a new list to a field would not give the old storage back
     c.output.release();
 }
