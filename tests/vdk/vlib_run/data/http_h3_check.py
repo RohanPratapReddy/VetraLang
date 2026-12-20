@@ -111,6 +111,8 @@ with tempfile.TemporaryDirectory() as d:
             run(label + " multi", "multi", url("/m"), count=8, want=line(b"hello /m", x) * 8)
             run(label + " stream", "stream", url("/echo"), method="POST", size=3000000, count=2, want=line(body(3000000), "POST vetra") * 2)
         base = "https://localhost:%d" % port
+        run("two connections", "pair", "https://localhost:%d/a,https://localhost:%d/b" % (port, retry_port), count=3,
+            want=(line(b"hello /b", x) + line(b"hello /a", x)) * 3)
         run("key update", "fetch", ",".join([base + "/update", base + "/a"]), want=line(big, x) + line(b"hello /a", x))
         run("huffman", "fetch", base + "/huff", want=line(b"huffman", "www.example.com"))
         run("interim", "fetch", base + "/interim", want=line(b"after early hints", x))

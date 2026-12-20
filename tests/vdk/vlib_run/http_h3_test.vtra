@@ -12,6 +12,7 @@ $import: ../../../vetra/vdk/tools/tool_support/host_io::*;
 $static: Arr[uint8:4194304] request;
 $static: Arr[uint8:65536] anchors;
 $static: HcH3 connection;
+$static: HcH3 other;
 
 $fn: say(text: &$list[uint8]) -> void { h_write_fd(1, text.data, text.len()); }
 $fn: text(o: &mut $list[uint8], s: str) -> void { $var: uint64 i <- 0; $while (i < s.len) { o.push(s[i]); i += 1; } }
@@ -55,6 +56,40 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[uint8] name <- []; text(&mut name, "x-client");
     $var: $list[uint8] value <- []; text(&mut value, "vetra");
     fields.push(PackField { name: name, value: value, sensitive: false });
+    $if (same(args[1], "pair")) {
+        # two connections open at the same time, to the two URLs of the list, served alternately
+        $var: $list[uint8] first <- [];
+        $var: $list[uint8] second <- [];
+        i <- 0;
+        $while (i < url.len && url[i] != ',') { first.push(url[i]); i += 1; }
+        i += 1;
+        $while (i < url.len) { second.push(url[i]); i += 1; }
+        st <- hc_h3_open(&mut connection, first[0:first.len()], anchors[0:an], 10000);
+        $if (st == 0) { st <- hc_h3_open(&mut other, second[0:second.len()], anchors[0:an], 10000); }
+        $var: uint64 one <- 0;
+        $var: uint64 two <- 0;
+        $var: uint64 turn <- 0;
+        $while (st == 0 && turn < count) {
+            st <- hc_h3_start(&mut connection, method[0:method.len()], first[0:first.len()], &fields, false, &mut one, 10000);
+            $if (st == 0) { st <- hc_h3_start(&mut other, method[0:method.len()], second[0:second.len()], &fields, false, &mut two, 10000); }
+            hc_reply_release(&mut reply);
+            $var: bool done <- false;
+            $if (st == 0) { st <- hc_h3_response(&mut other, two, &mut reply, 10000); }
+            $while (st == 0 && !done) { st <- hc_h3_read(&mut other, two, &mut reply.body, &mut done, 10000); }
+            $if (st == 0) { reply.attempts <- 1; report(&reply, other.connections); }
+            hc_reply_release(&mut reply);
+            done <- false;
+            $if (st == 0) { st <- hc_h3_response(&mut connection, one, &mut reply, 10000); }
+            $while (st == 0 && !done) { st <- hc_h3_read(&mut connection, one, &mut reply.body, &mut done, 10000); }
+            $if (st == 0) { reply.attempts <- 1; report(&reply, connection.connections); }
+            turn += 1;
+        }
+        hc_reply_release(&mut reply);
+        hc_h3_close(&mut connection);
+        hc_h3_close(&mut other);
+        $if (st != 0) { $ret failed(st); }
+        $ret 0;
+    }
     $if (same(args[1], "fetch")) {
         i <- 0;
         $while (i < url.len) {

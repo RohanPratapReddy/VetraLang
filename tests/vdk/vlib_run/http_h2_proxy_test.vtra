@@ -58,6 +58,39 @@ $fn: report(reply: &HcReply, c: &HcClient) -> void {
     text(&mut o, " conns="); number(&mut o, c.connections); text(&mut o, " joins="); number(&mut o, c.joins);
     o.push(10); say(&o);
 }
+# three clients with their connections open at the same time, the second through the proxy, served in an order that interleaves them
+$fn: trio(method: &[uint8], url: &[uint8], fields: &$list[PackField], p: &HcProxy, proxied: bool, an: uint64) -> int64 {
+    $var: HcClient a; $var: HcClient b; $var: HcClient d;
+    $var: HcReply ra; $var: HcReply rb; $var: HcReply rd;
+    $var: uint64 round <- 0;
+    $var: int64 st <- 0;
+    hc_client_init(&mut a); hc_client_init(&mut b); hc_client_init(&mut d);
+    $if (proxied) { hc_client_proxy(&mut b, p); }
+    $while (st == 0 && round < 3) {
+        st <- hc_client_open(&mut a, method, url, fields, 0, anchors[0:an], anchors[0:an], 10000);
+        $if (st == 0) { st <- hc_client_open(&mut b, method, url, fields, 0, anchors[0:an], anchors[0:an], 10000); }
+        $if (st == 0) { st <- hc_client_open(&mut d, method, url, fields, 0, anchors[0:an], anchors[0:an], 10000); }
+        $if (st == 0) { st <- hc_client_finish(&mut a, 10000); }
+        $if (st == 0) { st <- hc_client_finish(&mut b, 10000); }
+        $if (st == 0) { st <- hc_client_finish(&mut d, 10000); }
+        hc_reply_release(&mut ra); hc_reply_release(&mut rb); hc_reply_release(&mut rd);
+        $if (st == 0) { st <- hc_client_response(&mut d, &mut rd, 10000); }
+        $if (st == 0) { st <- hc_client_response(&mut a, &mut ra, 10000); }
+        $if (st == 0) { st <- hc_client_response(&mut b, &mut rb, 10000); }
+        $var: bool da <- false; $var: bool db <- false; $var: bool dd <- false;
+        $while (st == 0 && !(da && db && dd)) {
+            $if (!da) { st <- hc_client_read(&mut a, &mut ra.body, &mut da, 10000); }
+            $if (st == 0 && !db) { st <- hc_client_read(&mut b, &mut rb.body, &mut db, 10000); }
+            $if (st == 0 && !dd) { st <- hc_client_read(&mut d, &mut rd.body, &mut dd, 10000); }
+        }
+        $if (st == 0) { ra.attempts <- 1; rb.attempts <- 1; rd.attempts <- 1; report(&ra, &a); report(&rb, &b); report(&rd, &d); }
+        round += 1;
+    }
+    hc_reply_release(&mut ra); hc_reply_release(&mut rb); hc_reply_release(&mut rd);
+    hc_client_close(&mut a); hc_client_close(&mut b); hc_client_close(&mut d);
+    $if (st != 0) { $ret failed(st, false); }
+    $ret 0;
+}
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] environment <- h_environment(argc, argv);
@@ -80,6 +113,13 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $if (same(args[3], "env")) { st <- hc_proxy_from_env(url, &environment, &p, &proxied); $if (st != 0) { $ret failed(st, false); } }
     $elif (!same(args[3], "-")) { st <- hc_proxy_parse(args[3], &p); $if (st != 0) { $ret failed(st, false); } proxied <- true; }
     s.open <- 0; s.want_h2 <- 0;
+    $if (same(args[1], "trio")) {
+        $var: $list[PackField] fields <- [];
+        field(&mut fields, "x-client", "vetra");
+        $var: $list[uint8] method <- []; text(&mut method, args[5]);
+        $var: $list[uint8] target <- []; text(&mut target, url);
+        $ret trio(method[0:method.len()], target[0:target.len()], &fields, &p, proxied, an);
+    }
     $if (same(args[1], "client") || same(args[1], "stream")) {
         $var: HcClient c;
         $var: HcReply reply;

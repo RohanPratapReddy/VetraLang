@@ -106,6 +106,13 @@ with tempfile.TemporaryDirectory() as d:
             run("client %s stream" % label, "stream", base + "/e", method="POST", size=3000000, count=2,
                 want=cline(bytes((i * 7 + 1) % 256 for i in range(3000000)), "POST vetra", v) * 2)
             run("client %s early answer" % label, "client", base + "/early-answer", method="POST", size=2000000, want=cline(b"refused", "no", v, status=403))
+        # three connections held at once, one of them inside an HTTPS proxy's TLS (or a SOCKS or CONNECT tunnel)
+        for proxy_label, through in (("alone", "-"), ("connect", px("auth_proxy", user=creds)), ("tls proxy", px("tls_proxy", "https")), ("socks", px("socks", "socks5h"))):
+            for label, base, v in (("h2", dual, 2), ("h1", "https://localhost:%d" % port["h1s"], 11)):
+                if label == "h2":
+                    run("trio %s %s" % (label, proxy_label), "trio", base + "/a", through, want=cline(b"hello /a", get, v) * 9)
+                else:
+                    run("trio %s %s" % (label, proxy_label), "trio", base + "/a", through, want=("status=200 len=8 sum=%d x=GET /a v=11 tries=1 conns=1 joins=0\n" % checksum(b"hello /a")) * 9)
         run("client h1 only server", "client", "https://localhost:%d/s" % port["h1s"], want="status=200 len=8 sum=%d x=GET /s v=11 tries=1 conns=1 joins=0\n" % checksum(b"hello /s"))
         run("client refused stream", "client", dual + "/refuse-once?a", method="POST", size=5, want=cline(body[:5], "POST vetra", tries=2, conns=2))
         run("client falls back to 1.1", "client", ",".join([dual + "/need11", dual + "/need11"]), want=cline(b"hello /need11", get, 11, tries=2, conns=2) + cline(b"hello /need11", get, 11, conns=2))
