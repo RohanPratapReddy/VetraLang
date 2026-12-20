@@ -5,7 +5,7 @@
 #
 #   git push origin staging:refs/heads/ci/targets            Linux: x86-64, ARM64 and RISC-V 64 (the cheap default)
 #   git push origin staging:refs/heads/ci/targets/windows    Windows
-#   git push origin staging:refs/heads/ci/targets/bsd        FreeBSD, NetBSD and OpenBSD, each in a virtual machine on the runner
+#   git push origin staging:refs/heads/ci/targets/bsd        FreeBSD, NetBSD and OpenBSD, x86-64 and ARM64 (emulated), each in a virtual machine on the runner
 #   git push origin staging:refs/heads/ci/targets/seeds      the seed chains for ARM64 and RISC-V 64
 #   git push origin staging:refs/heads/ci/targets/macos      macOS (the jobs are skipped while compl writes no macOS image)
 #   git push origin staging:refs/heads/ci/targets/linker     the images of mvc's own linker compared with those of LLD
@@ -255,16 +255,18 @@ jobs:
         run: sh images/run.sh x86_64-windows
 
   bsd:
-    name: ${{ matrix.system }} x86-64 in a virtual machine
+    name: ${{ matrix.system }} ${{ matrix.arch }} in a virtual machine
     needs: [plan, build]
     if: ${{ !cancelled() && needs.plan.outputs.bsd == 'true' && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # x86-64 runs on the runner's hardware virtualisation; ARM64 is emulated in software, which is much slower
+    timeout-minutes: ${{ matrix.arch == 'aarch64' && 90 || 30 }}
     permissions: {}
     strategy:
       fail-fast: false
       matrix:
         system: [freebsd, netbsd, openbsd]
+        arch: [x86_64, aarch64]
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -275,19 +277,22 @@ jobs:
         uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
         with:
           usesh: true
-          run: sh images/run.sh x86_64-freebsd
+          arch: ${{ matrix.arch }}
+          run: sh images/run.sh ${{ matrix.arch }}-freebsd
       - name: NetBSD
         if: matrix.system == 'netbsd'
         uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
         with:
           usesh: true
-          run: sh images/run.sh x86_64-netbsd
+          arch: ${{ matrix.arch }}
+          run: sh images/run.sh ${{ matrix.arch }}-netbsd
       - name: OpenBSD
         if: matrix.system == 'openbsd'
         uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
         with:
           usesh: true
-          run: sh images/run.sh x86_64-openbsd
+          arch: ${{ matrix.arch }}
+          run: sh images/run.sh ${{ matrix.arch }}-openbsd
 
   macos:
     name: macOS
