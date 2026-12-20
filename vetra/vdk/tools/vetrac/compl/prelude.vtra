@@ -113,6 +113,16 @@ $impl: $list[T] {
         $var: &mut T slot <- (($cslf.data as uint64) + $cslf.count * $sizeof[T]) as ptr as &mut T;
         $ret Option[T]::Some(*slot);
     }
+    # whether an element equals "x" (the first one found ends the look)
+    $mtd: contains(x: T) -> bool {
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) {
+            $var: &mut T slot <- (($cslf.data as uint64) + i * $sizeof[T]) as ptr as &mut T;
+            $if (*slot == x) { $ret true; }
+            i <- i + 1;
+        }
+        $ret false;
+    }
     # "x" becomes element "i"; the elements from there on move up by one (their bytes move, nothing is copied twice or dropped)
     $mtd: insert(i: uint64, x: T) -> void {
         $if (i > $cslf.count) { panic("index out of bounds", 19); $unreachable; }

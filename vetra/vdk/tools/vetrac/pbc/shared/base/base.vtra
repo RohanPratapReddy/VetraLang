@@ -859,6 +859,8 @@ $fn: diag_emit(ptr cx, int64 code, int64 off, ptr detail) -> void {
     out_dec(cx, 2, diag_line(cx, off)); out_str(2, ":"); out_dec(cx, 2, diag_col(cx, off));
     $if (is_note == 1) { out_str(2, ": note[E"); }
     $else $if (is_warn == 1) { out_str(2, ": warning[E"); } $else { out_str(2, ": error[E"); }
+    # the codes below a thousand are written with four digits (E0801 to E0810)
+    $if (code < 1000) { out_str(2, "0"); }
     out_dec(cx, 2, code); out_str(2, "]: ");
     out_str(2, diag_text(code));
     $if (detail as int64 != 0) { out_str(2, " ("); out_str(2, detail); out_str(2, ")"); }

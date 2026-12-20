@@ -518,12 +518,24 @@ $fn: ly_item(ptr cx, ptr ly, int64 a, int64 b) -> void {
     ly_cond(cx, ly, s, t);
     ly_verbatim(cx, ly, t, b);
 }
+# whether a text literal (quoted, or with a prefix letter before the quote) starts at "at"
+$fn: ly_quote_at(ptr ly, int64 at, int64 end) -> bool {
+    $if (at >= end) { $ret false; }
+    $var: int64 c <- ly_at(ly, at);
+    $if (c == 34 || c == 39) { $ret true; }
+    $if (at + 1 < end && (c == 102 || c == 114 || c == 98 || c == 70 || c == 82 || c == 66)) { $var: int64 d <- ly_at(ly, at + 1); $ret d == 34 || d == 39; }
+    $ret false;
+}
 # "a if c else b" is the core "$if (c) { a } $else { b }"
 $fn: ly_cond(ptr cx, ptr ly, int64 a, int64 b) -> void {
     $var: int64 p <- ly_find_word(ly, a, b, "if");
     $if (p >= b || p == a) { ly_bool(cx, ly, a, b); $ret; }
     $var: int64 q <- ly_find_word(ly, p + 2, b, "else");
     $if (q >= b) { ly_refuse(cx, ly, p, "a conditional expression is written a if c else b"); $ret; }
+    # a text between the branches would travel as a bare pointer (compared by address, not by content): an if statement keeps it a text
+    $var: int64 first <- ly_trim_left(ly, a, p);
+    $var: int64 other <- ly_trim_left(ly, q + 4, b);
+    $if (ly_quote_at(ly, first, p) || ly_quote_at(ly, other, b)) { ly_refuse(cx, ly, p, "a conditional expression of text: write an if statement that assigns it"); $ret; }
     ly_put(cx, ly, "$if (", p);
     ly_bool(cx, ly, ly_trim_left(ly, p + 2, q), ly_trim_right(ly, p + 2, q));
     ly_put(cx, ly, ") { ", p);
