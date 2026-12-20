@@ -72,9 +72,9 @@ static void headers(SSL *s, int status_index, const char *x) {
 }
 
 /* reads one request; 0 when the stream or the connection failed */
-static int serve(SSL *conn, SSL *control, SSL *s) {
+static int serve(SSL *conn, SSL *control, SSL *s, SSL **peers, int npeers) {
     size_t have = 0, at = 0, got, bl = 0;
-    char method[16] = "GET", path[256] = "/", client[64] = "-", x[128];
+    char method[16] = "GET", path[256] = "/", client[64] = "-", priority[64] = "-", x[128];
     unsigned long long id = SSL_get_stream_id(s);
     int early = 0;
     for (;;) {
@@ -116,6 +116,7 @@ static int serve(SSL *conn, SSL *control, SSL *s) {
                 if (!strcmp(name, ":path")) snprintf(path, sizeof(path), "%.255s", value);
                 if (!strcmp(name, ":method")) snprintf(method, sizeof(method), "%.15s", value);
                 if (!strcmp(name, "x-client")) snprintf(client, sizeof(client), "%.63s", value);
+                if (!strcmp(name, "priority")) snprintf(priority, sizeof(priority), "%.63s", value);
             }
         }
         at = end;
@@ -138,7 +139,30 @@ static int serve(SSL *conn, SSL *control, SSL *s) {
         return 1;
     }
     if (!strcmp(path, "/reset")) { SSL_STREAM_RESET_ARGS a = {0x102}; SSL_stream_reset(s, &a, sizeof(a)); return 1; }
-    if (!strcmp(path, "/huff")) {
+    if (!strcmp(path, "/priority")) {
+        /* the request header, and the PRIORITY_UPDATE found on the client's control stream */
+        static unsigned char ctl[4096];
+        char update[80] = "-", out[200];
+        size_t n = 0, p, r;
+        int i;
+        for (i = 0; i < npeers && strcmp(update, "-") == 0; i++) {
+            SSL_set_blocking_mode(peers[i], 0);
+            n = 0;
+            while (n < sizeof(ctl) && SSL_read_ex(peers[i], ctl + n, sizeof(ctl) - n, &r)) n += r;
+            if (n == 0 || ctl[0] != 0) continue;
+            for (p = 1; p < n;) {
+                unsigned long long type = get_varint(ctl, &p), size = get_varint(ctl, &p);
+                size_t q = p;
+                if (type == 0xF0700) {
+                    unsigned long long element = get_varint(ctl, &q);
+                    snprintf(update, sizeof(update), "%s:%.*s", element == id ? "this" : "other", (int)(p + size - q), ctl + q);
+                }
+                p += size;
+            }
+        }
+        headers(s, 25, x);
+        frame(s, 0, out, snprintf(out, sizeof(out), "header=%s update=%s", priority, update));
+    } else if (!strcmp(path, "/huff")) {
         static const unsigned char sec[] = {0, 0, 0xD9, 0x26, 'x', '-', 't', 'e', 's', 't', 0x8c,
             0xf1, 0xe3, 0xc2, 0xe5, 0xf2, 0x3a, 0x6b, 0xa0, 0xab, 0x90, 0xf4, 0xff, 0x5f, 0x4d, 2, 'c', 's'};
         frame(s, 1, sec, sizeof(sec));
@@ -201,7 +225,7 @@ int main(int argc, char **argv) {
         if (control) send_all(control, "\x00\x04\x00", 3);
         while (control && (s = SSL_accept_stream(conn, 0))) {
             if (SSL_get_stream_type(s) != SSL_STREAM_TYPE_BIDI) { if (n < 16) peers[n++] = s; continue; }
-            serve(conn, control, s);
+            serve(conn, control, s, peers, n);
             SSL_free(s);
         }
         while (n > 0) SSL_free(peers[--n]);

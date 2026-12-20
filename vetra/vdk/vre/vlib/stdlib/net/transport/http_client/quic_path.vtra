@@ -1,0 +1,174 @@
+$lang: 6;
+# quic_path.vtra : how the datagrams of a QUIC connection reach the server when a proxy is in the way.
+#   SOCKS5: UDP ASSOCIATE; each datagram carries the RFC 1928 section 7 header and goes to the relay; the TCP connection that asked stays open beside it.
+#   HTTP and HTTPS proxies: CONNECT-UDP over HTTP/1.1 (RFC 9298); each datagram is a DATAGRAM capsule with context id 0 (RFC 9297) on the upgraded stream.
+#   quic_path_open(&proxy, host, port, proxy_anchors, block_private, timeout_ms, &mut sock, &mut address) -> int64
+#   quic_path_send(address, &mut sock, datagram), quic_path_recv(address, &mut sock, &mut buf, &mut n, wait_ms), quic_path_close(&mut address)
+$import: ../../proxy_negotiation/socks;
+$import: ../common;
+$import: ../bytes;
+$import: ../ip;
+$import: ../socket;
+$import: ../resolver;
+$import: ./common;
+$import: ./policy;
+$import: ./transport;
+$import: ./proxy;
+
+$const: uint64 QUIC_PATH_SOCKS <- 1;
+$const: uint64 QUIC_PATH_CAPSULE <- 2;
+
+# lives in mapped memory of its own
+$struct: QuicPath {
+    HcSession carrier;           # to the proxy: the SOCKS5 control connection, or the CONNECT-UDP stream
+    uint64 kind;
+    Arr[uint8:262] head;         # the SOCKS5 datagram header of the destination
+    uint64 head_len;
+    Arr[uint8:2400] packet;      # one datagram with its wrapping
+    Arr[uint8:4096] in;          # capsule bytes not yet taken
+    uint64 in_len;
+    uint64 skip;                 # bytes still to pass over of a capsule that is not wanted
+}
+$fn: quic_path_at(address: uint64) -> &mut QuicPath { $unsafe { $ret address as ptr as &mut QuicPath; } }
+
+$fn: quic_path_close(address: &mut uint64) -> void {
+    $if (*address == 0) { $ret; }
+    $var: &mut QuicPath q <- quic_path_at(*address);
+    hc_close(&mut q.carrier);
+    $unsafe { $sys_munmap(*address as ptr, $sizeof[QuicPath] as int64); }
+    *address <- 0;
+}
+
+# the header in front of every datagram to the SOCKS5 relay, and the socket that reaches the relay
+$fn: quic_path_socks(q: &mut QuicPath, p: &HcProxy, host: &[uint8], port: uint64, block_private: bool, timeout_ms: int64, sock: &mut NetSocket) -> int64 {
+    $var: Arr[uint8:16] relay;
+    $var: Arr[uint8:16] target;
+    $var: uint64 family <- 0;
+    $var: uint64 relay_family <- 0;
+    $var: uint64 relay_port <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 w <- 4;
+    $var: int64 st <- hc_proxy_target(host, p.kind == HC_PROXY_SOCKS5H, block_private, target[0:16], &family);
+    $if (st != 0) { $ret st; }
+    q.head[0] <- 0; q.head[1] <- 0; q.head[2] <- 0;
+    $if (family == 4) { q.head[3] <- SOCKS_FOUR as uint8; $while (i < 4) { q.head[w] <- target[i]; w += 1; i += 1; } }
+    $elif (family == 6) { q.head[3] <- SOCKS_SIX as uint8; $while (i < 16) { q.head[w] <- target[i]; w += 1; i += 1; } }
+    $else {
+        $if (host.len() > 255) { $ret ERR_HTTP_INVALID_URL; }
+        q.head[3] <- SOCKS_NAME as uint8; q.head[w] <- host.len() as uint8; w += 1;
+        $while (i < host.len()) { q.head[w] <- host[i]; w += 1; i += 1; }
+    }
+    q.head[w] <- ((port >&s 8) & 255) as uint8; q.head[w + 1] <- (port & 255) as uint8;
+    q.head_len <- w + 2;
+    st <- hc_proxy_socks5_udp(&mut q.carrier, p, relay[0:16], &relay_family, &relay_port, timeout_ms);
+    $if (st != 0) { $ret st; }
+    $var: uint64 af <- AF_INET;
+    $if (relay_family == 6) { af <- AF_INET6; }
+    st <- net_socket_open(sock, af, SOCK_DGRAM);
+    $if (st != 0) { $ret st; }
+    st <- net_socket_connect_timeout(sock, af, relay[0:16], relay_port, timeout_ms);
+    $if (st != 0) { net_socket_close(sock); $ret st; }
+    $ret 0;
+}
+$fn: quic_path_open(p: &HcProxy, host: &[uint8], port: uint64, proxy_anchors: &[uint8], block_private: bool, timeout_ms: int64, sock: &mut NetSocket, address: &mut uint64) -> int64 {
+    $var: int64 memory <- 0;
+    $var: int64 st <- ERR_HTTP_PROXY;
+    *address <- 0;
+    $if (block_private && hc_host_blocked(host)) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    $unsafe { memory <- $sys_mmap($sizeof[QuicPath] as int64); }
+    $if (memory < 0) { $ret ERR_NET_NO_BUFFER_SPACE; }
+    *address <- memory as uint64;
+    $var: &mut QuicPath q <- quic_path_at(*address);
+    $if (p.kind == HC_PROXY_SOCKS5 || p.kind == HC_PROXY_SOCKS5H) {
+        q.kind <- QUIC_PATH_SOCKS;
+        st <- quic_path_socks(q, p, host, port, block_private, timeout_ms, sock);
+    } $elif (p.kind == HC_PROXY_HTTP || p.kind == HC_PROXY_HTTPS) {
+        q.kind <- QUIC_PATH_CAPSULE;
+        st <- hc_proxy_connect_udp(&mut q.carrier, p, host, port, proxy_anchors, q.in[0:4096], &q.in_len, timeout_ms);
+    }
+    # SOCKS4 carries no UDP
+    $if (st != 0) { quic_path_close(address); }
+    $ret st;
+}
+$fn: quic_path_send(address: uint64, sock: &mut NetSocket, d: &[uint8]) -> int64 {
+    $var: &mut QuicPath q <- quic_path_at(address);
+    $var: uint64 n <- d.len();
+    $if (n + 262 > 2400) { $ret ERR_NET_MESSAGE_TOO_LONG; }
+    $if (q.kind == QUIC_PATH_SOCKS) {
+        net_move(q.packet[0:2400], q.head[0:q.head_len]);
+        net_move(q.packet[q.head_len:2400], d);
+        $ret net_socket_send_all(sock, q.packet[0:q.head_len + n], 2000);
+    }
+    q.packet[0] <- 0;
+    q.packet[1] <- (0x40 | ((n + 1) >&s 8)) as uint8; q.packet[2] <- ((n + 1) & 255) as uint8;
+    q.packet[3] <- 0;
+    net_move(q.packet[4:2400], d);
+    $ret hc_write_all(&mut q.carrier, q.packet[0:4 + n], 2000);
+}
+# a variable length integer at *at; false when it is not all there
+$fn: quic_path_number(d: &[uint8], at: &mut uint64, value: &mut uint64) -> bool {
+    $if (*at >= d.len()) { $ret false; }
+    $var: uint64 first <- d[*at] as uint64;
+    $var: uint64 size <- 1 <&s (first >&s 6);
+    $var: uint64 i <- 1;
+    $if (*at + size > d.len()) { $ret false; }
+    $var: uint64 v <- first & 63;
+    $while (i < size) { v <- v * 256 + d[*at + i] as uint64; i += 1; }
+    *at <- *at + size;
+    *value <- v;
+    $ret true;
+}
+# the bytes taken from the front of the capsule buffer
+$fn: quic_path_taken(q: &mut QuicPath, n: uint64) -> void {
+    net_move(q.in[0:4096], q.in[n:q.in_len]);
+    q.in_len <- q.in_len - n;
+}
+# the next datagram into buf; ERR_NET_TIMED_OUT when none came within wait_ms
+$fn: quic_path_recv(address: uint64, sock: &mut NetSocket, buf: &mut [uint8], n: &mut uint64, wait_ms: int64) -> int64 {
+    $var: &mut QuicPath q <- quic_path_at(address);
+    $var: uint64 got <- 0;
+    $var: int64 st <- 0;
+    *n <- 0;
+    $if (q.kind == QUIC_PATH_SOCKS) {
+        st <- net_socket_recv_timeout(sock, q.packet[0:2400], &got, wait_ms);
+        $if (st != 0) { $ret st; }
+        # fragments are not taken; the header's length follows from its address type
+        $var: uint64 head <- 10;
+        $if (got < 10 || q.packet[2] != 0) { $ret 0; }
+        $if (q.packet[3] == SOCKS_SIX as uint8) { head <- 22; } $elif (q.packet[3] == SOCKS_NAME as uint8) { head <- 7 + q.packet[4] as uint64; }
+        $if (got <= head || got - head > buf.len()) { $ret 0; }
+        net_move(buf, q.packet[head:got]);
+        *n <- got - head;
+        $ret 0;
+    }
+    $loop {
+        $if (q.skip > 0 && q.in_len > 0) {
+            $var: uint64 drop <- q.skip;
+            $if (drop > q.in_len) { drop <- q.in_len; }
+            quic_path_taken(q, drop); q.skip <- q.skip - drop;
+            $continue;
+        }
+        $if (q.skip == 0) {
+            $var: uint64 at <- 0;
+            $var: uint64 kind <- 0;
+            $var: uint64 size <- 0;
+            $if (quic_path_number(q.in[0:q.in_len], &mut at, &mut kind) && quic_path_number(q.in[0:q.in_len], &mut at, &mut size)) {
+                $if (kind != 0 || size == 0 || size > buf.len()) { quic_path_taken(q, at); q.skip <- size; $continue; }
+                $if (at + size <= q.in_len) {
+                    # context id 0 is UDP payload; others are extensions nobody asked for
+                    $var: bool payload <- q.in[at] == 0;
+                    $if (payload) { net_move(buf, q.in[at + 1:at + size]); *n <- size - 1; }
+                    quic_path_taken(q, at + size);
+                    $if (payload) { $ret 0; }
+                    $continue;
+                }
+            }
+        }
+        st <- hc_read_some(&mut q.carrier, q.in[q.in_len:4096], &got, wait_ms);
+        $if (st == ERR_HTTP_READ_TIMEOUT) { $ret ERR_NET_TIMED_OUT; }
+        $if (st != 0) { $ret st; }
+        $if (got == 0) { $ret ERR_NET_CONNECTION_RESET; }
+        q.in_len <- q.in_len + got;
+    }
+    $ret 0;
+}

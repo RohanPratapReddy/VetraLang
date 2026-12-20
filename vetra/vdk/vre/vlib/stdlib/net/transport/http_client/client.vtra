@@ -25,6 +25,26 @@ $import: ./proxy;
 $import: ./h1_stream;
 $import: ./h2::*;
 $import: ./h2_session;
+$import: ./reply;
+$import: ./quic;
+$import: ./h3;
+
+$const: uint64 HC_H3_AUTO <- 0;        # HTTP/3 once the origin has announced it (Alt-Svc), falling back to TCP when it cannot be reached
+$const: uint64 HC_H3_NEVER <- 1;
+$const: uint64 HC_H3_ALWAYS <- 2;      # every https origin over HTTP/3, without fallback
+$const: uint64 HC_ALT_COUNT <- 8;
+$const: int64 HC_ALT_BROKEN_MS <- 300000;
+
+# what an origin said about HTTP/3 (RFC 7838)
+$struct: HcAlt {
+    Arr[uint8:256] origin;
+    uint64 origin_len;           # 0: the entry is free
+    Arr[uint8:128] host;         # empty: the origin's host
+    uint64 host_len;
+    uint64 port;
+    int64 expires;               # monotonic milliseconds
+    int64 broken_until;          # not tried before this after a failure
+}
 
 $struct: HcClient {
     HcSession session;
@@ -44,6 +64,13 @@ $struct: HcClient {
     Arr[uint8:128] no_join;      # the host that answered 421 on a shared connection
     uint64 no_join_len;
     uint32 stream;
+    HcH3 h3;
+    bool is_h3;
+    uint64 request;              # of the current HTTP/3 exchange
+    Arr[HcAlt:8] alt;
+    uint64 alt_next;             # the entry replaced when all are taken
+    uint64 h3_mode;              # HC_H3_AUTO, HC_H3_NEVER or HC_H3_ALWAYS
+    int64 h3_connect_ms;         # the longest an HTTP/3 handshake may take before TCP is used
     int64 length;
     bool joined;                 # the current exchange uses a connection opened for another host
     bool sent_any;
@@ -55,18 +82,13 @@ $struct: HcClient {
     uint64 connections;
     uint64 joins;
 }
-$struct: HcReply {
-    uint64 status;
-    uint64 protocol;             # 11 or 2
-    uint64 attempts;
-    $list[PackField] headers;
-    $list[uint8] body;
-}
-
 $fn: hc_client_init(c: &mut HcClient) -> void {
     c.proxied <- false; c.open <- false; c.is_h2 <- false; c.used <- false; c.origin_len <- 0; c.only_h1_len <- 0; c.no_join_len <- 0;
     c.block_private <- false; c.retry_unsafe <- false; c.retries <- 3; c.connections <- 0; c.joins <- 0;
     c.session.open <- 0; c.session.secure <- 0; c.session.nested <- 0; c.session.want_h2 <- 0; c.session.tls <- 0; c.session.inner <- 0;
+    c.is_h3 <- false; c.h3_mode <- HC_H3_AUTO; c.h3_connect_ms <- 4000; c.alt_next <- 0;
+    $var: uint64 i <- 0;
+    $while (i < HC_ALT_COUNT) { c.alt[i].origin_len <- 0; i += 1; }
 }
 $fn: hc_client_proxy(c: &mut HcClient, p: &HcProxy) -> void {
     c.proxy.kind <- p.kind; c.proxy.port <- p.port; c.proxy.host_len <- p.host_len; c.proxy.user_len <- p.user_len; c.proxy.password_len <- p.password_len;
@@ -77,29 +99,137 @@ $fn: hc_client_proxy(c: &mut HcClient, p: &HcProxy) -> void {
     c.proxied <- true;
 }
 $fn: hc_client_drop(c: &mut HcClient) -> void {
-    $if (c.open && c.is_h2) { hc_h2_close(&c.session, &mut c.h2); } $else { $if (c.open) { hc_close(&c.session); } }
-    c.open <- false; c.used <- false; c.is_h2 <- false;
+    $if (c.open && c.is_h3) { hc_h3_close(&mut c.h3); }
+    $elif (c.open && c.is_h2) { hc_h2_close(&c.session, &mut c.h2); }
+    $elif (c.open) { hc_close(&c.session); }
+    c.open <- false; c.used <- false; c.is_h2 <- false; c.is_h3 <- false;
 }
 $fn: hc_client_close(c: &mut HcClient) -> void { hc_client_drop(c); hc_h1_release(&mut c.h1); h2_release(&mut c.h2); }
-$fn: hc_reply_release(r: &mut HcReply) -> void { pack_release_fields(&mut r.headers); r.body.release(); r.status <- 0; }
-$fn: hc_reply_header(r: &HcReply, name: str, out: &mut $list[uint8]) -> bool {
-    $var: uint64 i <- 0;
-    $var: uint64 k <- 0;
-    $while (i < r.headers.len()) {
-        $if (r.headers[i].name.len() == name.len) {
-            k <- 0; $while (k < name.len && r.headers[i].name[k] == name[k]) { k += 1; }
-            $if (k == name.len) { k <- 0; $while (k < r.headers[i].value.len()) { out.push(r.headers[i].value[k]); k += 1; } $ret true; }
-        }
-        i += 1;
-    }
-    $ret false;
-}
-
 $fn: hc_client_same(a: &[uint8], b: &[uint8]) -> bool {
     $var: uint64 i <- 0;
     $if (a.len() != b.len()) { $ret false; }
     $while (i < a.len()) { $if (a[i] != b[i]) { $ret false; } i += 1; }
     $ret true;
+}
+# ---- Alt-Svc ----
+# the entry of an origin, HC_ALT_COUNT when there is none
+$fn: hc_alt_find(c: &HcClient, origin: &[uint8]) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < HC_ALT_COUNT) {
+        $if (c.alt[i].origin_len == origin.len() && hc_client_same(origin, c.alt[i].origin[0:origin.len()])) { $ret i; }
+        i += 1;
+    }
+    $ret HC_ALT_COUNT;
+}
+# one alternative, protocol-id="host:port"; parameters, at value[*at]; true when it is h3. *at is left behind the comma that ends it.
+$fn: hc_alt_one(value: &[uint8], at: &mut uint64, host: &mut [uint8], host_len: &mut uint64, port: &mut uint64, age: &mut uint64) -> bool {
+    $var: uint64 i <- *at;
+    $var: uint64 n <- value.len();
+    $var: bool h3 <- false;
+    $var: bool good <- false;
+    *host_len <- 0; *port <- 0; *age <- 86400;
+    $while (i < n && (value[i] == ' ' || value[i] == '\t')) { i += 1; }
+    $var: uint64 name <- i;
+    $while (i < n && value[i] != '=' && value[i] != ',' && value[i] != ';') { i += 1; }
+    h3 <- i - name == 2 && value[name] == 'h' && value[name + 1] == '3';
+    $if (i + 1 < n && value[i] == '=' && value[i + 1] == '"') {
+        i += 2;
+        $var: uint64 from <- i;
+        $var: uint64 colon <- n;
+        $while (i < n && value[i] != '"') { $if (value[i] == ':') { colon <- i; } i += 1; }
+        $if (i < n && colon < i) {
+            $var: uint64 end <- colon;
+            $if (end > from && value[from] == '[') { from <- from + 1; end <- end - 1; }
+            $while (from < end && *host_len < host.len()) { host[*host_len] <- value[from]; *host_len <- *host_len + 1; from += 1; }
+            $var: uint64 p <- 0;
+            $var: uint64 k <- colon + 1;
+            good <- k < i && from == end;
+            $while (k < i && good) { $if (value[k] < '0' || value[k] > '9' || p > 65535) { good <- false; } $else { p <- p * 10 + (value[k] - '0') as uint64; } k += 1; }
+            *port <- p;
+            i += 1;
+        }
+    }
+    # parameters; ma is the lifetime in seconds
+    $while (i < n && value[i] != ',') {
+        $if (i + 3 < n && value[i] == 'm' && value[i + 1] == 'a' && value[i + 2] == '=' && (value[i - 1] == ';' || value[i - 1] == ' ')) {
+            $var: uint64 k <- i + 3;
+            $var: uint64 v <- 0;
+            $while (k < n && value[k] >= '0' && value[k] <= '9') { $if (v < 100000000) { v <- v * 10 + (value[k] - '0') as uint64; } k += 1; }
+            *age <- v;
+        }
+        i += 1;
+    }
+    *at <- i + 1;
+    $ret h3 && good && *port > 0 && *port <= 65535;
+}
+# what the response of an https origin says replaces what was known about it
+$fn: hc_alt_learn(c: &mut HcClient, value: &[uint8]) -> void {
+    $var: Arr[uint8:128] host;
+    $var: uint64 host_len <- 0;
+    $var: uint64 port <- 0;
+    $var: uint64 age <- 0;
+    $var: uint64 at <- 0;
+    $var: bool found <- false;
+    $while (at < value.len() && !found) { found <- hc_alt_one(value, &mut at, host[0:128], &mut host_len, &mut port, &mut age); }
+    $var: uint64 i <- hc_alt_find(c, c.origin[0:c.origin_len]);
+    $if (!found || age == 0) { $if (i < HC_ALT_COUNT) { c.alt[i].origin_len <- 0; } $ret; }
+    $var: int64 broken <- 0;
+    $if (i < HC_ALT_COUNT) { broken <- c.alt[i].broken_until; }
+    $else {
+        i <- 0;
+        $while (i < HC_ALT_COUNT && c.alt[i].origin_len != 0) { i += 1; }
+        $if (i == HC_ALT_COUNT) { i <- c.alt_next; c.alt_next <- (c.alt_next + 1) % HC_ALT_COUNT; }
+    }
+    $var: uint64 k <- 0;
+    $while (k < c.origin_len) { c.alt[i].origin[k] <- c.origin[k]; k += 1; }
+    c.alt[i].origin_len <- c.origin_len;
+    k <- 0; $while (k < host_len) { c.alt[i].host[k] <- host[k]; k += 1; }
+    c.alt[i].host_len <- host_len; c.alt[i].port <- port; c.alt[i].broken_until <- broken;
+    c.alt[i].expires <- net_monotonic_ms() + (age as int64) * 1000;
+}
+# HTTP/3 to the origin of url failed: TCP for a while
+$fn: hc_alt_broken(c: &mut HcClient) -> void {
+    $var: uint64 i <- hc_alt_find(c, c.origin[0:c.origin_len]);
+    $if (i < HC_ALT_COUNT) { c.alt[i].broken_until <- net_monotonic_ms() + HC_ALT_BROKEN_MS; }
+}
+# connects over HTTP/3 when the settings and what the origin announced call for it; *used tells whether the request goes that way
+$fn: hc_client_h3(c: &mut HcClient, url: &[uint8], origin: &[uint8], anchors: &[uint8], proxy_anchors: &[uint8], timeout_ms: int64, used: &mut bool) -> int64 {
+    *used <- false;
+    $if (c.h3_mode == HC_H3_NEVER) { $ret 0; }
+    # SOCKS4 carries no UDP
+    $if (c.proxied && (c.proxy.kind == HC_PROXY_SOCKS4 || c.proxy.kind == HC_PROXY_SOCKS4A)) { $ret 0; }
+    $var: uint64 i <- hc_alt_find(c, origin);
+    $var: int64 now <- net_monotonic_ms();
+    $var: bool announced <- i < HC_ALT_COUNT && now < c.alt[i].expires && now >= c.alt[i].broken_until;
+    $if (c.h3_mode != HC_H3_ALWAYS && !announced) { $ret 0; }
+    $if (c.open && c.is_h3 && hc_client_same(origin, c.origin[0:c.origin_len]) && hc_h3_usable(&c.h3)) { *used <- true; $ret 0; }
+    hc_client_drop(c);
+    $var: Arr[uint8:128] place;
+    $var: uint64 pl <- 0;
+    $var: uint64 port <- 0;
+    $if (i < HC_ALT_COUNT && now < c.alt[i].expires) {
+        $while (pl < c.alt[i].host_len) { place[pl] <- c.alt[i].host[pl]; pl += 1; }
+        port <- c.alt[i].port;
+    }
+    $var: int64 wait <- timeout_ms;
+    $if (c.h3_mode != HC_H3_ALWAYS && wait > c.h3_connect_ms) { wait <- c.h3_connect_ms; }
+    $var: HcProxy route;
+    route.kind <- 0;
+    $var: int64 st <- 0;
+    $if (c.proxied) { st <- hc_h3_open_to(&mut c.h3, url, place[0:pl], port, &c.proxy, proxy_anchors, anchors, c.block_private, wait); }
+    $else { st <- hc_h3_open_to(&mut c.h3, url, place[0:pl], port, &route, proxy_anchors, anchors, c.block_private, wait); }
+    $var: uint64 k <- 0;
+    $while (k < origin.len()) { c.origin[k] <- origin[k]; k += 1; }
+    c.origin_len <- origin.len();
+    $if (st != 0) {
+        hc_h3_close(&mut c.h3);
+        $if (c.h3_mode == HC_H3_ALWAYS || st == ERR_HTTP_SSRF_BLOCKED) { $ret st; }
+        hc_alt_broken(c);
+        $ret 0;
+    }
+    c.open <- true; c.is_h3 <- true; c.used <- false; c.secure <- true; c.connections <- c.connections + 1;
+    *used <- true;
+    $ret 0;
 }
 # may the HTTP/2 connection serve this other host?
 $fn: hc_client_can_join(c: &mut HcClient, host: &[uint8], port: uint64, timeout_ms: int64) -> bool {
@@ -126,6 +256,12 @@ $fn: hc_client_connect(c: &mut HcClient, url: &[uint8], anchors: &[uint8], proxy
     c.joined <- false;
     $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0 || hc_url_origin(&u, origin[0:256], &ol) != 0) { $ret ERR_HTTP_INVALID_URL; }
     $var: bool secure <- hc_url_is_secure(&u);
+    $if (secure && net_ieq(hc_url_scheme(&u), "https")) {
+        $var: bool over_h3 <- false;
+        st <- hc_client_h3(c, url, origin[0:ol], anchors, proxy_anchors, timeout_ms, &mut over_h3);
+        $if (st != 0 || over_h3) { $ret st; }
+    }
+    $if (c.open && c.is_h3) { hc_client_drop(c); }
     $var: bool only_h1 <- hc_client_same(origin[0:ol], c.only_h1[0:c.only_h1_len]);
     $if (c.open) {
         $var: bool usable <- true;
@@ -169,6 +305,11 @@ $fn: hc_client_open(c: &mut HcClient, method: &[uint8], url: &[uint8], headers: 
     $if (hc_url_port(&u) != hc_url_default_port(hc_url_scheme(&u))) { net_out_byte(&hw, ':'); net_out_dec(&hw, hc_url_port(&u)); }
     $if (net_out_status(&hw) != 0) { $ret ERR_HTTP_INVALID_URL; }
     c.sent_any <- true;
+    $if (c.is_h3) {
+        st <- hc_h3_start(&mut c.h3, method, url, headers, length != 0, &mut c.request, timeout_ms);
+        $if (st != 0) { c.sent_any <- false; }
+        $ret st;
+    }
     $if (c.is_h2) {
         $var: str scheme <- "http";
         $if (c.secure) { scheme <- "https"; }
@@ -190,10 +331,16 @@ $fn: hc_client_open(c: &mut HcClient, method: &[uint8], url: &[uint8], headers: 
     $ret hc_h1_begin(&mut c.session, &mut c.h1, method, target[0:w.pos], host[0:hw.pos], headers, length, c.session.auth[0:c.session.auth_len], timeout_ms);
 }
 $fn: hc_client_write(c: &mut HcClient, data: &[uint8], timeout_ms: int64) -> int64 {
+    $if (c.is_h3) { $ret hc_h3_write(&mut c.h3, c.request, data, false, timeout_ms); }
     $if (!c.is_h2) { $ret hc_h1_write(&mut c.session, &mut c.h1, data, timeout_ms); }
     $ret hc_h2_send(&mut c.session, &mut c.h2, c.stream, data, false, timeout_ms);
 }
 $fn: hc_client_finish(c: &mut HcClient, timeout_ms: int64) -> int64 {
+    $if (c.is_h3) {
+        $if (c.length == 0) { $ret 0; }
+        $var: Arr[uint8:1] nothing;
+        $ret hc_h3_write(&mut c.h3, c.request, nothing[0:0], true, timeout_ms);
+    }
     $if (!c.is_h2) { $ret hc_h1_finish(&mut c.session, &mut c.h1, timeout_ms); }
     $if (c.length == 0) { $ret 0; }
     $var: $list[uint8] none <- [];
@@ -203,7 +350,10 @@ $fn: hc_client_response(c: &mut HcClient, r: &mut HcReply, timeout_ms: int64) ->
     $var: int64 st <- 0;
     $var: uint64 i <- 0;
     pack_release_fields(&mut r.headers);
-    $if (!c.is_h2) {
+    $if (c.is_h3) {
+        st <- hc_h3_response(&mut c.h3, c.request, r, timeout_ms);
+    }
+    $elif (!c.is_h2) {
         st <- hc_h1_head(&mut c.session, &mut c.h1, timeout_ms);
         $if (st != 0) { $ret st; }
         r.status <- c.h1.status; r.protocol <- 11;
@@ -211,17 +361,36 @@ $fn: hc_client_response(c: &mut HcClient, r: &mut HcReply, timeout_ms: int64) ->
             h2_field(&mut r.headers, c.h1.headers[i].name[0:c.h1.headers[i].name.len()], c.h1.headers[i].value[0:c.h1.headers[i].value.len()]);
             i += 1;
         }
-        $ret 0;
     }
-    st <- hc_h2_wait_headers(&mut c.session, &mut c.h2, c.stream, timeout_ms);
-    $if (st != 0) { $ret st; }
-    r.status <- h2_status(&c.h2, c.stream); r.protocol <- 2;
-    h2_headers(&c.h2, c.stream, &mut r.headers);
-    $ret 0;
+    $else {
+        st <- hc_h2_wait_headers(&mut c.session, &mut c.h2, c.stream, timeout_ms);
+        $if (st == 0) {
+            r.status <- h2_status(&c.h2, c.stream); r.protocol <- 2;
+            h2_headers(&c.h2, c.stream, &mut r.headers);
+        }
+    }
+    $if (st == 0 && c.secure && c.h3_mode == HC_H3_AUTO) {
+        $var: $list[uint8] alt <- [];
+        $if (hc_reply_header(r, "alt-svc", &mut alt)) { hc_alt_learn(c, alt[0:alt.len()]); }
+        alt.release();
+    }
+    $ret st;
+}
+# the priority of the current exchange (RFC 9218): urgency 0 (first) to 7; HTTP/1.1 has none. A "priority" header says it from the start.
+$fn: hc_client_priority(c: &mut HcClient, urgency: uint64, incremental: bool, timeout_ms: int64) -> int64 {
+    $if (c.is_h3) { $ret hc_h3_priority(&mut c.h3, c.request, urgency, incremental); }
+    $if (!c.is_h2) { $ret 0; }
+    h2_set_priority(&mut c.h2, c.stream, urgency, incremental);
+    $ret hc_h2_flush(&mut c.session, &mut c.h2, timeout_ms);
 }
 $fn: hc_client_read(c: &mut HcClient, out: &mut $list[uint8], done: &mut bool, timeout_ms: int64) -> int64 {
     $var: int64 st <- 0;
     *done <- false;
+    $if (c.is_h3) {
+        st <- hc_h3_read(&mut c.h3, c.request, out, done, timeout_ms);
+        $if (st == 0 && *done) { c.used <- true; }
+        $ret st;
+    }
     $if (!c.is_h2) {
         st <- hc_h1_read(&mut c.session, &mut c.h1, out, timeout_ms);
         $if (st != 0) { $ret st; }
@@ -245,6 +414,7 @@ $fn: hc_client_once(c: &mut HcClient, method: &[uint8], url: &[uint8], headers: 
         $var: int64 end <- 0;
         $if (st == 0) { end <- hc_client_finish(c, timeout_ms); st <- end; }
         $if (st != 0 && c.is_h2 && h2_status(&c.h2, c.stream) != 0) { st <- 0; }
+        $if (st != 0 && c.is_h3 && hc_h3_answered(&c.h3, c.request)) { st <- 0; }
         $if (st != 0) { $ret st; }
     } $else { st <- hc_client_finish(c, timeout_ms); $if (st != 0) { $ret st; } }
     st <- hc_client_response(c, r, timeout_ms);
@@ -280,6 +450,8 @@ $fn: hc_client_fetch(c: &mut HcClient, method: &[uint8], url: &[uint8], headers:
         r.attempts <- attempt;
         $var: bool more <- attempt <= c.retries;
         $if (st == 0) {
+            # the announced HTTP/3 place does not serve this origin after all
+            $if (r.status == 421 && c.is_h3 && c.h3_mode == HC_H3_AUTO && more) { hc_alt_broken(c); hc_client_drop(c); $continue; }
             $if (r.status == 421 && c.joined && more) {
                 $var: HcUrl u;
                 $if (hc_url_parse(url, &u) == 0) {
@@ -303,6 +475,8 @@ $fn: hc_client_fetch(c: &mut HcClient, method: &[uint8], url: &[uint8], headers:
             refused <- h2_retryable(&c.h2, c.stream);
             want_h1 <- h2_reset_code(&c.h2, c.stream) == H2_HTTP_1_1_REQUIRED || (c.h2.goaway_received && c.h2.goaway_code == H2_HTTP_1_1_REQUIRED);
         }
+        $var: bool over_h3 <- c.open && c.is_h3;
+        $if (over_h3) { refused <- (c.sent_any && hc_h3_retryable(&c.h3, c.request)) || (!c.sent_any && st == ERR_HTTP_H2_GOAWAY); }
         $var: bool not_sent <- !c.sent_any;
         $var: bool timed_out <- st == ERR_HTTP_READ_TIMEOUT || st == ERR_HTTP_WRITE_TIMEOUT;
         hc_client_drop(c);
@@ -316,6 +490,8 @@ $fn: hc_client_fetch(c: &mut HcClient, method: &[uint8], url: &[uint8], headers:
         $if (refused) { $continue; }
         $if (not_sent && (st == ERR_HTTP_CONNECT_TIMEOUT || st == ERR_NET_CONNECTION_REFUSED || st == ERR_NET_CONNECTION_RESET)) { hc_client_pause(r, attempt, timeout_ms); $continue; }
         $if (reused && safe && !timed_out) { $continue; }
+        # a new HTTP/3 connection that does not carry the request: TCP, when repeating does no harm
+        $if (over_h3 && c.h3_mode == HC_H3_AUTO && (safe || not_sent)) { hc_alt_broken(c); $continue; }
         $ret st;
     }
     $ret 0;

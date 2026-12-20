@@ -2,9 +2,12 @@ $lang: 6;
 # http_h3_test.vtra : an HTTP/3 client program for data/http_h3_check.py, which runs an OpenSSL QUIC server and a lossy UDP relay.
 #   test KIND URL CA METHOD BODY_BYTES COUNT       KIND fetch (the URLs of a comma separated list in turn on one connection), multi (COUNT requests open at once)
 #   or stream (the body written in pieces of 10000 bytes, the response read in pieces, COUNT times)
+#   client, always, never (URL list on one HcClient with HTTP/3 found through Alt-Svc, forced, or off), upload (POST through HcClient with HTTP/3 forced,
+#   streamed, its priority changed on the way); those take a proxy URL as a seventh argument ("-" for none)
 # For each request it prints "status=N len=N sum=N x=<x-test header> tries=N conns=N"; a failure prints "error=NAME" and ends with status 1.
 $import: ../../../vetra/vdk/vre/vlib/stdlib/net/header_packing/blocks::*;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/common;
+$import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/proxy;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/client;
 $import: ../../../vetra/vdk/vre/vlib/stdlib/net/transport/http_client/h3;
 $import: ../../../vetra/vdk/tools/tool_support/host_io::*;
@@ -37,6 +40,56 @@ $fn: report(reply: &HcReply, connections: uint64) -> void {
     text(&mut o, " tries="); number(&mut o, reply.attempts); text(&mut o, " conns="); number(&mut o, connections);
     o.push(10); say(&o);
 }
+$fn: client_line(reply: &HcReply, connections: uint64) -> void {
+    $var: $list[uint8] o <- [];
+    $var: $list[uint8] x <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 sum <- 0;
+    $while (i < reply.body.len()) { sum <- (sum * 31 + reply.body[i] as uint64) % 1000000007; i += 1; }
+    hc_reply_header(reply, "x-test", &mut x);
+    text(&mut o, "status="); number(&mut o, reply.status); text(&mut o, " len="); number(&mut o, reply.body.len()); text(&mut o, " sum="); number(&mut o, sum);
+    text(&mut o, " x="); i <- 0; $while (i < x.len()) { o.push(x[i]); i += 1; }
+    text(&mut o, " v="); number(&mut o, reply.protocol); text(&mut o, " conns="); number(&mut o, connections);
+    o.push(10); say(&o);
+}
+$fn: client(kind: str, url: str, method: &[uint8], size: uint64, fields: &mut $list[PackField], proxy: str, an: uint64) -> int64 {
+    $var: HcClient c;
+    $var: HcReply reply;
+    $var: HcProxy p;
+    $var: int64 st <- 0;
+    $var: uint64 i <- 0;
+    hc_client_init(&mut c);
+    c.h3_connect_ms <- 2000;
+    $if (!same(proxy, "-")) { st <- hc_proxy_parse(proxy, &p); $if (st != 0) { $ret failed(st); } hc_client_proxy(&mut c, &p); }
+    $if (same(kind, "always") || same(kind, "upload")) { c.h3_mode <- HC_H3_ALWAYS; }
+    $if (same(kind, "never")) { c.h3_mode <- HC_H3_NEVER; }
+    $while (st == 0 && i < url.len) {
+        $var: $list[uint8] one <- [];
+        $while (i < url.len && url[i] != ',') { one.push(url[i]); i += 1; }
+        i += 1;
+        $if (same(kind, "upload")) {
+            $var: $list[uint8] n <- []; text(&mut n, "priority");
+            $var: $list[uint8] v <- []; text(&mut v, "u=5");
+            fields.push(PackField { name: n, value: v, sensitive: false });
+            hc_reply_release(&mut reply);
+            st <- hc_client_open(&mut c, method, one[0:one.len()], &*fields, size as int64, anchors[0:an], anchors[0:an], 10000);
+            $if (st == 0) { st <- hc_client_priority(&mut c, 1, true, 10000); }
+            $if (st == 0) { st <- hc_client_write(&mut c, request[0:size], 10000); }
+            $if (st == 0) { st <- hc_client_finish(&mut c, 10000); }
+            $if (st == 0) { st <- hc_client_response(&mut c, &mut reply, 10000); }
+            $var: bool done <- false;
+            $while (st == 0 && !done) { st <- hc_client_read(&mut c, &mut reply.body, &mut done, 10000); }
+            $if (st == 0) { $var: uint64 k <- 0; $while (k < reply.body.len()) { one.push(reply.body[k]); k += 1; } one.push(10); say(&one); }
+        } $else {
+            st <- hc_client_fetch(&mut c, method, one[0:one.len()], &*fields, request[0:size], &mut reply, anchors[0:an], anchors[0:an], 10000);
+            $if (st == 0) { client_line(&reply, c.connections); }
+        }
+    }
+    hc_reply_release(&mut reply);
+    hc_client_close(&mut c);
+    $if (st != 0) { $ret failed(st); }
+    $ret 0;
+}
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: HcReply reply;
@@ -56,6 +109,11 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[uint8] name <- []; text(&mut name, "x-client");
     $var: $list[uint8] value <- []; text(&mut value, "vetra");
     fields.push(PackField { name: name, value: value, sensitive: false });
+    $if (same(args[1], "client") || same(args[1], "always") || same(args[1], "never") || same(args[1], "upload")) {
+        $var: str proxy <- "-";
+        $if (args.len() > 7) { proxy <- args[7]; }
+        $ret client(args[1], url, method[0:method.len()], size, &mut fields, proxy, an);
+    }
     $if (same(args[1], "pair")) {
         # two connections open at the same time, to the two URLs of the list, served alternately
         $var: $list[uint8] first <- [];

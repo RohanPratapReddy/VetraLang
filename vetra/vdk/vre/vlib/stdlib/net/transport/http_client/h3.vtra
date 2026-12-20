@@ -5,6 +5,7 @@ $lang: 6;
 #                                                          sends a request the server rejected or never saw again (at most 3 attempts)
 #   streaming: hc_h3_start(&mut h, method, url, &headers, more, &mut request, timeout_ms), hc_h3_write(&mut h, request, data, end, timeout_ms),
 #   hc_h3_response(&mut h, request, &mut reply, timeout_ms), hc_h3_read(&mut h, request, &mut out, &mut done, timeout_ms); several requests may be open at once
+#   hc_h3_priority(&mut h, request, urgency, incremental); hc_h3_open_to(...) connects through a proxy or to an announced alternative place
 #   hc_h3_close(&mut h)
 # headers: PackField list, names in lower case. A reply has protocol 3.
 $import: ../../header_packing/blocks::*;
@@ -12,10 +13,13 @@ $import: ../../header_packing/prefix_code::*;
 $import: ../common;
 $import: ../bytes;
 $import: ../socket;
+$import: ../ip;
+$import: ./policy;
 $import: ../resolver;
 $import: ./common;
 $import: ./url;
-$import: ./client;
+$import: ./reply;
+$import: ./proxy;
 $import: ./quic;
 
 $const: uint64 H3_DATA <- 0;
@@ -23,6 +27,7 @@ $const: uint64 H3_HEADERS <- 1;
 $const: uint64 H3_SETTINGS <- 4;
 $const: uint64 H3_PUSH_PROMISE <- 5;
 $const: uint64 H3_GOAWAY <- 7;
+$const: uint64 H3_PRIORITY_UPDATE <- 0xF0700;
 $const: uint64 H3_NO_ERROR <- 0x100;
 $const: uint64 H3_REQUEST_REJECTED <- 0x10b;
 $const: uint64 H3_FRAME_UNEXPECTED <- 0x105;
@@ -54,6 +59,7 @@ $struct: HcH3 {
     uint64 goaway;               # requests on stream ids from here up are not processed; 0xFFFF...: no GOAWAY
     $list[uint8] control;        # unparsed bytes of the server's control stream
     uint64 control_index;
+    uint64 control_out;          # index in q.streams of this side's control stream
     uint64 control_skip;
     bool got_settings;
     uint64 connections;
@@ -168,7 +174,9 @@ $fn: hc_h3_close(h: &mut HcH3) -> void {
     quic_close(&mut h.q, H3_NO_ERROR);
     h.open <- false;
 }
-$fn: hc_h3_open(h: &mut HcH3, url: &[uint8], anchors: &[uint8], timeout_ms: int64) -> int64 {
+# connects to the origin of url. The server is at alt_host:alt_port when the origin announced another place (alt_host empty: the origin's host;
+# alt_port 0: the origin's port); the certificate is checked against the origin either way. proxy.kind 0: no proxy.
+$fn: hc_h3_open_to(h: &mut HcH3, url: &[uint8], alt_host: &[uint8], alt_port: uint64, proxy: &HcProxy, proxy_anchors: &[uint8], anchors: &[uint8], block_private: bool, timeout_ms: int64) -> int64 {
     $var: HcUrl u;
     $var: NetAddrList found;
     $var: Arr[uint8:256] origin;
@@ -177,15 +185,37 @@ $fn: hc_h3_open(h: &mut HcH3, url: &[uint8], anchors: &[uint8], timeout_ms: int6
     $var: uint64 index <- 0;
     $if (hc_url_parse(url, &u) != 0 || u.has_auth == 0 || !net_ieq(hc_url_scheme(&u), "https") || hc_url_origin(&u, origin[0:256], &ol) != 0) { $ret ERR_HTTP_INVALID_URL; }
     hc_h3_close(h);
-    $var: int64 st <- net_lookup(hc_url_host(&u), &mut found, timeout_ms);
-    $if (st != 0) { $ret st; }
-    st <- ERR_HTTP_CONNECT_TIMEOUT;
-    # each address in turn, sharing the time
-    $var: int64 each <- timeout_ms;
-    $if (found.count > 1) { each <- timeout_ms // found.count as int64; $if (each < 1500) { each <- 1500; } }
-    $while (i < found.count && st != 0) {
-        st <- quic_connect(&mut h.q, found.family[i], found.bytes[16 * i:16 * i + 16], hc_url_port(&u), hc_url_host(&u), "h3", anchors, each);
-        i += 1;
+    $var: int64 st <- 0;
+    $var: uint64 port <- hc_url_port(&u);
+    $if (alt_port != 0) { port <- alt_port; }
+    $var: Arr[uint8:256] place;
+    $var: uint64 pl <- 0;
+    $if (alt_host.len() > 0 && alt_host.len() <= 255) { $while (pl < alt_host.len()) { place[pl] <- alt_host[pl]; pl += 1; } }
+    $else { $while (pl < hc_url_host(&u).len() && pl < 255) { place[pl] <- hc_url_host(&u)[pl]; pl += 1; } }
+    $if (block_private && (hc_host_blocked(hc_url_host(&u)) || hc_host_blocked(place[0:pl]))) { $ret ERR_HTTP_SSRF_BLOCKED; }
+    $if (proxy.kind != 0) {
+        st <- quic_connect_via(&mut h.q, proxy, place[0:pl], port, proxy_anchors, block_private, hc_url_host(&u), "h3", anchors, timeout_ms);
+    } $else {
+        st <- net_lookup(place[0:pl], &mut found, timeout_ms);
+        $if (st != 0) { $ret st; }
+        st <- ERR_HTTP_CONNECT_TIMEOUT;
+        # each address in turn, sharing the time; every address a name resolves to is checked
+        $var: int64 each <- timeout_ms;
+        $if (found.count > 1) { each <- timeout_ms // found.count as int64; $if (each < 1500) { each <- 1500; } }
+        $while (i < found.count && st != 0) {
+            $var: bool blocked <- false;
+            $if (block_private) {
+                $var: Arr[uint8:64] text;
+                $var: uint64 tl <- 0;
+                $var: uint64 family <- 4;
+                $if (found.family[i] == AF_INET6) { family <- 6; }
+                net_ip_format(family, found.bytes[16 * i:16 * i + 16], text[0:64], &tl);
+                blocked <- hc_host_blocked(text[0:tl]);
+            }
+            $if (blocked) { st <- ERR_HTTP_SSRF_BLOCKED; }
+            $else { st <- quic_connect(&mut h.q, found.family[i], found.bytes[16 * i:16 * i + 16], port, hc_url_host(&u), "h3", anchors, each); }
+            i += 1;
+        }
     }
     $if (st != 0) { $ret st; }
     h.code <- pack_code_build();
@@ -200,9 +230,46 @@ $fn: hc_h3_open(h: &mut HcH3, url: &[uint8], anchors: &[uint8], timeout_ms: int6
     c.push(0); c.push(H3_SETTINGS as uint8); c.push(5);
     quic_varint(&mut c, 6); quic_varint(&mut c, H3_FIELD_LIMIT);
     quic_write(&mut h.q, index, c[0:c.len()], false);
+    h.control_out <- index;
+    # before every request, so that SETTINGS and priority updates are not overtaken
+    h.q.streams[index].urgency <- 0;
     c.release();
     $ret 0;
 }
+$fn: hc_h3_open(h: &mut HcH3, url: &[uint8], anchors: &[uint8], timeout_ms: int64) -> int64 {
+    $var: HcProxy direct;
+    direct.kind <- 0;
+    $ret hc_h3_open_to(h, url, anchors[0:0], 0, &direct, anchors, anchors, false, timeout_ms);
+}
+# the priority of an open request (RFC 9218): urgency 0 (first) to 7, incremental for responses usable piece by piece. It is sent to the server
+# (PRIORITY_UPDATE) and orders what this side sends. A "priority" header on the request says the same from its start.
+$fn: hc_h3_priority(h: &mut HcH3, request: uint64, urgency: uint64, incremental: bool) -> int64 {
+    $if (!h.open || urgency > 7 || request >= h.requests.len() || h.requests[request].released) { $ret ERR_HTTP_PROTOCOL; }
+    $var: uint64 stream <- h.requests[request].stream;
+    h.q.streams[stream].urgency <- urgency;
+    h.q.streams[stream].incremental <- incremental;
+    $var: $list[uint8] value <- [];
+    quic_varint(&mut value, h.q.streams[stream].id);
+    value.push('u'); value.push('='); value.push('0' + urgency as uint8);
+    $if (incremental) { value.push(','); value.push(' '); value.push('i'); }
+    $var: $list[uint8] frame <- [];
+    quic_varint(&mut frame, H3_PRIORITY_UPDATE); quic_varint(&mut frame, value.len());
+    net_append(&mut frame, value[0:value.len()]);
+    quic_write(&mut h.q, h.control_out, frame[0:frame.len()], false);
+    value.release(); frame.release();
+    $ret h3_step(h, 0);
+}
+# the server has answered this request (it may stop reading the body then)
+$fn: hc_h3_answered(h: &HcH3, request: uint64) -> bool { $ret request < h.requests.len() && h.requests[request].status != 0; }
+# the server said it did not process the request (RFC 9114 4.1.1), so it may be sent again whatever its method
+$fn: hc_h3_retryable(h: &HcH3, request: uint64) -> bool {
+    $if (request >= h.requests.len()) { $ret false; }
+    $if (h.requests[request].failure == ERR_HTTP_H2_GOAWAY) { $ret true; }
+    $var: uint64 stream <- h.requests[request].stream;
+    $ret !h.requests[request].released && h.q.streams[stream].id >= h.goaway;
+}
+# the connection can take another request
+$fn: hc_h3_usable(h: &HcH3) -> bool { $ret h.open && !h.q.closed && h.q.failure == 0 && h.goaway == 0xFFFFFFFFFFFFFFFF; }
 # the server's unidirectional streams: the control stream is parsed, the others are drained
 $fn: h3_server_streams(h: &mut HcH3) -> int64 {
     $var: uint64 i <- 3;
@@ -507,12 +574,12 @@ $fn: hc_h3_fetch(h: &mut HcH3, method: &[uint8], url: &[uint8], headers: &$list[
         $var: int64 st <- 0;
         $if (!same) { st <- hc_h3_open(h, url, anchors, timeout_ms); $if (st != 0) { $ret st; } }
         hc_reply_release(r);
-        $var: uint64 request <- 0;
+        $var: uint64 request <- QUIC_NONE;
         st <- h3_once(h, method, url, headers, body, r, timeout_ms, &mut request);
         r.attempts <- attempt;
         $if (st == 0) { $ret 0; }
         # sent again: a request after GOAWAY or rejected by H3_REQUEST_REJECTED, and on a kept connection that had gone away an idempotent one
-        $var: bool again <- st == ERR_HTTP_H2_GOAWAY;
+        $var: bool again <- hc_h3_retryable(h, request) || (request == QUIC_NONE && st == ERR_HTTP_H2_GOAWAY);
         $if (reused && st != ERR_HTTP_READ_TIMEOUT && method.len() > 0 && (method[0] == 'G' || method[0] == 'H')) { again <- true; }
         hc_h3_close(h);
         $if (!again || attempt >= 3) { $ret st; }

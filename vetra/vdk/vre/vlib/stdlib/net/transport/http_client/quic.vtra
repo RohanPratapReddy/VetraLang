@@ -1,6 +1,7 @@
 $lang: 6;
 # quic.vtra : a QUIC version 1 client connection (RFC 9000, 9001, 9002) over a connected UDP socket, with the TLS 1.3 engine of vlib in QUIC mode.
 #   quic_connect(&mut c, family, address, port, server_name, alpn, anchors, timeout_ms) -> int64      handshake; alpn is one protocol name such as "h3"
+#   quic_connect_via(&mut c, &proxy, host, port, proxy_anchors, block_private, server_name, alpn, anchors, timeout_ms)   the same through a proxy (quic_path.vtra)
 #   quic_open_stream(&mut c, unidirectional, &mut index) -> int64     a stream of this side; ERR_HTTP_H2_GOAWAY when the peer allows no more
 #   quic_write(&mut c, index, data, end)         queue bytes (and the end of the stream); quic_unsent(&c, index) tells what flow and congestion control still hold
 #   quic_read(&mut c, index, &mut out)           move the received bytes that are in order into out; this also returns flow control credit
@@ -8,7 +9,6 @@ $lang: 6;
 #   quic_pump(&mut c, timeout_ms) -> int64       send what is queued, wait for datagrams or a timer, process them; call it until what you wait for happened
 #   quic_close(&mut c, application_error)        CONNECTION_CLOSE and release of everything
 #   Server streams appear in c.streams with their ids (3, 7, 11 ...). Entries 0, 1 and 2 of c.streams are the CRYPTO streams of the three packet number spaces.
-#   One connection at a time uses the TLS engine here (its record is a static).
 #   Not built: 0-RTT, session resumption, connection migration, path MTU probing (datagrams are 1200 bytes), ECN.
 $import: ../../../crypto/primitives;
 $import: ../../../crypto/core/suites;
@@ -17,6 +17,8 @@ $import: ../../../crypto/secure_transport/transport;
 $import: ../common;
 $import: ../socket;
 $import: ./common;
+$import: ./proxy;
+$import: ./quic_path;
 
 $const: uint64 QUIC_DATAGRAM <- 1200;
 $const: uint64 QUIC_STREAM_WINDOW <- 1048576;
@@ -67,6 +69,8 @@ $struct: QuicStream {
     bool reset;
     uint64 reset_code;
     bool want_max;
+    uint64 urgency;              # 0 (first) to 7 (last), RFC 9218
+    bool incremental;            # shares with the others of its urgency
 }
 $struct: QuicSpace {
     uint64 next_pn;
@@ -100,6 +104,8 @@ $struct: QuicConn {
     NetSocket sock;
     bool open;
     uint64 io;                   # the address of the QuicIo, 0: none
+    uint64 path;                 # the address of the QuicPath through a proxy, 0: datagrams go to the server itself
+    uint64 turn;                 # where the sharing of incremental streams stands
     $list[QuicSpace] spaces;
     $list[QuicStream] streams;
     $list[QuicSent] sent;
@@ -292,7 +298,7 @@ $fn: quic_new_stream(c: &mut QuicConn, id: uint64, send_max: uint64) -> uint64 {
     $var: QuicStream s;
     s.id <- id; s.out_base <- 0; s.out_sent <- 0; s.send_max <- send_max;
     s.fin <- false; s.fin_sent <- false; s.stopped <- false; s.reset_due <- false; s.stop_code <- 0;
-    s.in_base <- 0; s.in_high <- 0; s.recv_max <- QUIC_STREAM_WINDOW; s.final_size <- 0; s.has_final <- false; s.reset <- false; s.reset_code <- 0; s.want_max <- false;
+    s.in_base <- 0; s.in_high <- 0; s.recv_max <- QUIC_STREAM_WINDOW; s.final_size <- 0; s.has_final <- false; s.reset <- false; s.reset_code <- 0; s.want_max <- false; s.urgency <- 3; s.incremental <- false;
     c.streams.push(s);
     $ret c.streams.len() - 1;
 }
@@ -806,6 +812,30 @@ $fn: quic_data_frame(c: &mut QuicConn, i: uint64, room: uint64, o: &mut $list[ui
     e.data <- true; e.stream <- i; e.lo <- lo; e.hi <- lo + n; e.fin <- fin;
     $ret true;
 }
+# one frame of stream data: the most urgent stream that has something; of one urgency first those sent whole, in their order, then the incremental ones in turn
+$fn: quic_next_stream(c: &mut QuicConn, room: uint64, o: &mut $list[uint8], e: &mut QuicSent) -> bool {
+    $var: uint64 urgency <- 0;
+    $var: uint64 count <- c.streams.len();
+    $while (urgency < 8) {
+        $var: uint64 j <- 3;
+        $while (j < count) {
+            $if (c.streams[j].urgency == urgency && !c.streams[j].incremental && quic_data_frame(c, j, room, o, e)) { $ret true; }
+            j += 1;
+        }
+        $var: uint64 k <- 0;
+        $while (k + 3 < count) {
+            j <- 3 + (c.turn + k) % (count - 3);
+            $if (c.streams[j].urgency == urgency && c.streams[j].incremental && quic_data_frame(c, j, room, o, e)) { c.turn <- j - 2; $ret true; }
+            k += 1;
+        }
+        urgency += 1;
+    }
+    $ret false;
+}
+$fn: quic_datagram_send(c: &mut QuicConn, d: &[uint8]) -> int64 {
+    $if (c.path != 0) { $ret quic_path_send(c.path, &mut c.sock, d); }
+    $ret net_socket_send_all(&c.sock, d, 2000);
+}
 # builds and sends one packet of a space; *sent_one when there was something to send
 $fn: quic_send_packet(c: &mut QuicConn, space: uint64, sent_one: &mut bool) -> int64 {
     $var: &mut QuicIo io <- quic_io(c.io);
@@ -837,8 +867,7 @@ $fn: quic_send_packet(c: &mut QuicConn, space: uint64, sent_one: &mut bool) -> i
         $var: bool put <- false;
         $if (payload.len() < room) {
             put <- quic_data_frame(c, space, room - payload.len(), &mut payload, &mut e);
-            $var: uint64 j <- 3;
-            $while (!put && space == 2 && c.complete && j < c.streams.len()) { put <- quic_data_frame(c, j, room - payload.len(), &mut payload, &mut e); j += 1; }
+            $if (!put && space == 2 && c.complete) { put <- quic_next_stream(c, room - payload.len(), &mut payload, &mut e); }
         }
     }
     $if (c.spaces[space].probe && payload.len() == ack_end) { payload.push(1); }
@@ -880,7 +909,7 @@ $fn: quic_send_packet(c: &mut QuicConn, space: uint64, sent_one: &mut bool) -> i
     $while (i < 4) { io.tx[pn_at + i] <- io.tx[pn_at + i] ^ mask[1 + i]; i += 1; }
     c.spaces[space].next_pn <- pn + 1;
     $var: uint64 total <- hl + pl + 16;
-    st <- net_socket_send_all(&c.sock, io.tx[0:total], 2000);
+    st <- quic_datagram_send(c, io.tx[0:total]);
     $if (st != 0) { $ret st; }
     $if (eliciting) {
         e.pn <- pn; e.time <- quic_now(); e.bytes <- total;
@@ -1109,7 +1138,8 @@ $fn: quic_pump(c: &mut QuicConn, timeout_ms: int64) -> int64 {
     $var: &mut QuicIo io <- quic_io(c.io);
     $if (!c.open) { $ret ERR_HTTP_H2_GOAWAY; }
     $if (c.failure != 0) { $ret c.failure; }
-    $if (c.closed) { $ret ERR_HTTP_H2_GOAWAY; }
+    # not GOAWAY: what was sent may have been processed
+    $if (c.closed) { $ret ERR_NET_CONNECTION_RESET; }
     $var: int64 st <- quic_flush(c);
     $if (st != 0) { c.failure <- st; $ret st; }
     $var: uint64 now <- quic_now();
@@ -1125,7 +1155,8 @@ $fn: quic_pump(c: &mut QuicConn, timeout_ms: int64) -> int64 {
     $var: uint64 budget <- 64;
     $while (budget > 0) {
         $var: uint64 n <- 0;
-        st <- net_socket_recv_timeout(&c.sock, io.rx[0:2048], &n, wait);
+        $if (c.path != 0) { st <- quic_path_recv(c.path, &mut c.sock, io.rx[0:2048], &mut n, wait); }
+        $else { st <- net_socket_recv_timeout(&c.sock, io.rx[0:2048], &n, wait); }
         $if (st == ERR_NET_TIMED_OUT) { $break; }
         $if (st != 0) { c.failure <- st; $ret st; }
         wait <- 0;
@@ -1167,11 +1198,12 @@ $fn: quic_close(c: &mut QuicConn, code: uint64) -> void {
             quic_mask(&mut k, io.tx[0:1600], hl, mask[0:5]);
             io.tx[0] <- io.tx[0] ^ (mask[0] & 0x1f);
             i <- 0; $while (i < 4) { io.tx[hl - 4 + i] <- io.tx[hl - 4 + i] ^ mask[1 + i]; i += 1; }
-            net_socket_send_all(&c.sock, io.tx[0:hl + pl + 16], 1000);
+            quic_datagram_send(c, io.tx[0:hl + pl + 16]);
         }
         payload.release();
     }
     $if (c.open) { net_socket_close(&c.sock); }
+    quic_path_close(&mut c.path);
     c.open <- false;
     i <- 0;
     $while (i < c.streams.len()) { quic_release_stream(c, i); i += 1; }
@@ -1185,15 +1217,26 @@ $fn: quic_close(c: &mut QuicConn, code: uint64) -> void {
 }
 
 $fn: quic_connect(c: &mut QuicConn, family: uint64, address: &[uint8], port: uint64, server_name: &[uint8], alpn: str, anchors: &[uint8], timeout_ms: int64) -> int64 {
-    $var: uint64 i <- 0;
     quic_close(c, 0);
     $var: int64 st <- net_socket_open(&c.sock, family, SOCK_DGRAM);
     $if (st != 0) { $ret st; }
     st <- net_socket_connect_timeout(&c.sock, family, address, port, timeout_ms);
     $if (st != 0) { net_socket_close(&c.sock); $ret st; }
+    $ret quic_start(c, server_name, alpn, anchors, timeout_ms);
+}
+$fn: quic_connect_via(c: &mut QuicConn, p: &HcProxy, host: &[uint8], port: uint64, proxy_anchors: &[uint8], block_private: bool, server_name: &[uint8], alpn: str, anchors: &[uint8], timeout_ms: int64) -> int64 {
+    quic_close(c, 0);
+    $var: int64 st <- quic_path_open(p, host, port, proxy_anchors, block_private, timeout_ms, &mut c.sock, &mut c.path);
+    $if (st != 0) { $ret st; }
+    $ret quic_start(c, server_name, alpn, anchors, timeout_ms);
+}
+# the handshake, once the way to the server is open
+$fn: quic_start(c: &mut QuicConn, server_name: &[uint8], alpn: str, anchors: &[uint8], timeout_ms: int64) -> int64 {
+    $var: uint64 i <- 0;
+    $var: int64 st <- 0;
     $var: int64 memory <- 0;
     $unsafe { memory <- $sys_mmap($sizeof[QuicIo] as int64); }
-    $if (memory < 0) { net_socket_close(&c.sock); $ret ERR_NET_NO_BUFFER_SPACE; }
+    $if (memory < 0) { net_socket_close(&c.sock); quic_path_close(&mut c.path); $ret ERR_NET_NO_BUFFER_SPACE; }
     c.io <- memory as uint64;
     $var: &mut QuicIo io <- quic_io(c.io);
     c.open <- true;
@@ -1204,6 +1247,7 @@ $fn: quic_connect(c: &mut QuicConn, family: uint64, address: &[uint8], port: uin
     c.cwnd <- 10 * QUIC_DATAGRAM; c.ssthresh <- 0xFFFFFFFF; c.in_flight <- 0; c.recovery_start <- 0;
     c.srtt <- 333; c.rttvar <- 166; c.min_rtt <- 0; c.latest_rtt <- 0; c.have_rtt <- false; c.pto_count <- 0; c.max_ack_delay <- 25; c.idle_timeout <- 30000; c.alert <- 0; c.failure <- 0;
     c.last_received <- quic_now();
+    c.turn <- 0;
     $while (i < 6) { $var: QuicKeys k; k.ready <- false; c.keys.push(k); i += 1; }
     i <- 0;
     $while (i < 3) {

@@ -1,0 +1,26 @@
+$lang: 6;
+# reply.vtra : the response an HTTP client hands back, whatever the version that carried it
+$import: ../../header_packing/blocks::*;
+
+$struct: HcReply {
+    uint64 status;
+    uint64 protocol;             # 11, 2 or 3
+    uint64 attempts;
+    $list[PackField] headers;
+    $list[uint8] body;
+}
+
+$fn: hc_reply_release(r: &mut HcReply) -> void { pack_release_fields(&mut r.headers); r.body.release(); r.status <- 0; }
+$fn: hc_reply_header(r: &HcReply, name: str, out: &mut $list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 k <- 0;
+    $while (i < r.headers.len()) {
+        $if (r.headers[i].name.len() == name.len) {
+            k <- 0; $while (k < name.len && r.headers[i].name[k] == name[k]) { k += 1; }
+            $if (k == name.len) { k <- 0; $while (k < r.headers[i].value.len()) { out.push(r.headers[i].value[k]); k += 1; } $ret true; }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
